@@ -1,5 +1,5 @@
 {
-  "timestamp": 1796003413619,
+  "timestamp": 1796003851948,
   "workflow_formats": [
     {
       "config": {
@@ -2632,6 +2632,31 @@
             "fromNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268-cp-format-1795689441304-cp-format-1795974745932",
             "id": "conn-ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268-cp-format-1795689441304-cp-format-1795974745932-ai-box-1795974942009-0-bpcr",
             "toNodeId": "ai-box-1795974942009-0-bpcr"
+          },
+          {
+            "fromNodeId": "ai-box-format-1795584143658-cp-format-1795689441304-cp-format-1795974745932",
+            "id": "conn-ai-box-format-1795584143658-cp-format-1795689441304-cp-format-1795974745932-destination",
+            "toNodeId": "destination"
+          },
+          {
+            "fromNodeId": "ai-box-format-1795584272163-cp-format-1795689441304-cp-format-1795974745932",
+            "id": "conn-ai-box-format-1795584272163-cp-format-1795689441304-cp-format-1795974745932-destination",
+            "toNodeId": "destination"
+          },
+          {
+            "fromNodeId": "ai-box-format-1795586689132-cp-format-1795689441304-cp-format-1795974745932",
+            "id": "conn-ai-box-format-1795586689132-cp-format-1795689441304-cp-format-1795974745932-destination",
+            "toNodeId": "destination"
+          },
+          {
+            "fromNodeId": "ai-box-1795974942009-0-bpcr",
+            "id": "conn-ai-box-1795974942009-0-bpcr-destination",
+            "toNodeId": "destination"
+          },
+          {
+            "fromNodeId": "get-images",
+            "id": "conn-get-images-destination",
+            "toNodeId": "destination"
           }
         ],
         "destination": {
@@ -2721,7 +2746,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Dot Living Post",
-      "updatedAt": 1796003413185
+      "updatedAt": 1796003851532
     }
   ]
 }
