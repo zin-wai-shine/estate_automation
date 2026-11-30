@@ -562,6 +562,10 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
               display: 'flex',
               flexDirection: 'column',
               gap: '10px',
+              padding: '12px 14px',
+              borderRadius: '10px',
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
+              border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
             }
           : {
               borderRadius: '12px',
@@ -579,7 +583,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: boxless ? '8px' : '9px' }}>
           {boxless ? (
-            <FiFolder size={15} style={{ color: isDark ? '#8B949E' : '#64748B', flexShrink: 0 }} />
+            <FiFolder size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
           ) : (
             <div
               style={{
@@ -604,13 +608,12 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
               </span>
               <span
                 style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 600,
-                  padding: '2px 7px',
-                  borderRadius: '5px',
-                  backgroundColor: isDark ? '#2A2D32' : '#F1F5F9',
-                  color: isDark ? '#B4B8BE' : '#475569',
-                  border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                  fontSize: '0.6875rem',
+                  fontWeight: 700,
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  backgroundColor: '#326EE6',
+                  color: '#FFFFFF',
                 }}
               >
                 {totalCondoImagesCount}/10
@@ -627,7 +630,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
       </div>
 
       {(hideToggle || useCondoImages) && (
-        <div style={{ paddingLeft: boxless ? '23px' : '0px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {steps.map((step, sIdx) => {
             const selectedSource = activeSources.find((s) => s.id === step.workflowSourceId) || activeSources[0];
             const isEnhance = selectedSource?.nodeType === 'enhance' || selectedSource?.title?.toLowerCase().includes('enhance') || step.sourceType === 'enhanced' || step.workflowSourceId === 'enhanced-images';
@@ -639,9 +642,10 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
               <div
                 key={step.id}
                 style={{
-                  borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                  backgroundColor: 'transparent',
-                  padding: '8px 0 12px 0',
+                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                  borderRadius: '8px',
+                  backgroundColor: isDark ? 'rgba(0, 0, 0, 0.22)' : '#F8FAFC',
+                  padding: '10px 12px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
@@ -649,7 +653,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
               >
                 {/* Group Top Bar: Title + Source Selector + Trash */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: '0.71875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
                     Group {sIdx + 1}
                   </span>
 
@@ -659,11 +663,12 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
                       <span
                         style={{
                           padding: '2px 8px',
-                          borderRadius: '4px',
-                          fontSize: '0.625rem',
+                          borderRadius: '5px',
+                          fontSize: '0.6875rem',
                           fontWeight: 600,
-                          backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#E2E8F0',
-                          color: isDark ? '#C9D1D9' : '#334155',
+                          backgroundColor: isDark ? 'rgba(59, 130, 246, 0.16)' : '#E2E8F0',
+                          color: isDark ? '#93C5FD' : '#334155',
+                          border: isDark ? '1px solid rgba(59, 130, 246, 0.3)' : 'none',
                         }}
                       >
                         {step.sourceType === 'folder' ? 'Folder' : step.sourceType === 'upload' ? 'Upload' : 'Workflow'}
@@ -673,9 +678,10 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
                         style={{
                           display: 'inline-flex',
                           padding: '2px',
-                          borderRadius: '8px',
-                          backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#E2E8F0',
+                          borderRadius: '7px',
+                          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.35)' : '#E2E8F0',
                           border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0, 0, 0, 0.06)',
+                          gap: '2px',
                         }}
                       >
                         {(['folder', 'upload', 'workflow'] as const).map((st) => {
@@ -687,13 +693,13 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
                               type="button"
                               onClick={() => handleUpdateStep(step.id, { sourceType: st })}
                               style={{
-                                padding: '2px 8px',
-                                borderRadius: '6px',
+                                padding: '3px 9px',
+                                borderRadius: '5px',
                                 border: 'none',
-                                fontSize: '0.625rem',
-                                fontWeight: isCurrent ? 600 : 400,
-                                backgroundColor: isCurrent ? (isDark ? '#21262D' : '#FFFFFF') : 'transparent',
-                                color: isCurrent ? (isDark ? '#F0F6FC' : '#0F172A') : (isDark ? '#8B949E' : '#64748B'),
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
+                                backgroundColor: isCurrent ? (isDark ? '#326EE6' : '#0F172A') : 'transparent',
+                                color: isCurrent ? '#FFFFFF' : (isDark ? '#8B949E' : '#64748B'),
                                 cursor: 'pointer',
                                 transition: 'all 0.15s ease',
                               }}

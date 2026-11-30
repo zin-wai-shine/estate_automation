@@ -5046,6 +5046,10 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
       <Modal
         isOpen={showClearConfirmModal}
         onClose={() => setShowClearConfirmModal(false)}
+        onConfirm={() => {
+          handleDeleteImport();
+          setShowClearConfirmModal(false);
+        }}
         closeOnOverlayClick={true}
         maxWidth="440px"
         title={

@@ -2425,50 +2425,40 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         </div>
       ) : (isHeroCropNode && imageSource !== 'upload' && uploadedImages.length === 0) ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', marginTop: '0.25rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                Processed Photos Preview
-              </label>
-              <span
-                style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 600,
-                  color: '#F59E0B',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  backgroundColor: 'rgba(245, 158, 11, 0.1)',
-                  padding: '2px 6px',
-                  borderRadius: '4px',
-                  border: '1px solid rgba(245, 158, 11, 0.3)',
-                }}
-              >
-                ⏳ Waiting for {heroLabel}
-              </span>
-            </div>
-
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              Processed Photos Preview
+            </label>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              title="Upload photo manually to skip waiting"
+              disabled={isProcessingCrop}
+              title="Upload photo manually"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px',
-                padding: '3px 8px',
-                borderRadius: '5px',
-                backgroundColor: isDark ? 'rgba(59, 130, 246, 0.12)' : 'rgba(59, 130, 246, 0.08)',
-                border: isDark ? '1px solid rgba(59, 130, 246, 0.35)' : '1px solid rgba(59, 130, 246, 0.3)',
-                color: '#3B82F6',
+                gap: '5px',
+                padding: '4px 10px',
+                borderRadius: '6px',
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(15, 23, 42, 0.04)',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(15, 23, 42, 0.12)',
+                color: 'var(--text-secondary)',
                 fontSize: '0.6875rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'background-color 0.15s ease',
+                fontWeight: 500,
+                cursor: isProcessingCrop ? 'not-allowed' : 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = 'rgba(59, 130, 246, 0.5)';
+                e.currentTarget.style.color = '#60A5FA';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.12)';
+                e.currentTarget.style.color = 'var(--text-secondary)';
               }}
             >
               <FiUpload size={11} />
-              <span>Upload Manual</span>
+              <span>{isProcessingCrop ? 'Uploading...' : 'Upload Manual'}</span>
             </button>
           </div>
 
@@ -2486,123 +2476,114 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
               }
             }}
             style={{
+              position: 'relative',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '2.5rem 1.25rem',
-              borderRadius: '10px',
+              padding: '2rem 1.5rem',
+              borderRadius: '12px',
               border: isDraggingOver
-                ? '2px dashed #3B82F6'
+                ? '1.5px dashed #3B82F6'
                 : isDark
-                  ? '1px solid #30363D'
+                  ? '1px solid rgba(255, 255, 255, 0.08)'
                   : '1px solid #E2E8F0',
-              backgroundColor: isDraggingOver
-                ? (isDark ? 'rgba(59, 130, 246, 0.12)' : 'rgba(59, 130, 246, 0.06)')
-                : (isDark ? 'rgba(245, 158, 11, 0.04)' : 'rgba(245, 158, 11, 0.03)'),
-              gap: '12px',
+              background: isDraggingOver
+                ? (isDark ? 'rgba(59, 130, 246, 0.1)' : 'rgba(59, 130, 246, 0.05)')
+                : isDark
+                  ? 'linear-gradient(180deg, rgba(22, 27, 34, 0.85) 0%, rgba(13, 17, 23, 0.95) 100%)'
+                  : 'linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%)',
+              boxShadow: isDark
+                ? 'inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.25)'
+                : '0 4px 16px rgba(15, 23, 42, 0.04)',
+              gap: '16px',
               textAlign: 'center',
               transition: 'all 0.2s ease',
             }}
           >
-            <div
-              style={{
-                width: '46px',
-                height: '46px',
-                borderRadius: '50%',
-                backgroundColor: 'rgba(245, 158, 11, 0.15)',
-                border: '1px solid rgba(245, 158, 11, 0.35)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#F59E0B',
-              }}
-            >
-              <FiClock size={22} />
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                Waiting for {heroLabel} Image
-              </span>
-              <span style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', maxWidth: '340px', lineHeight: 1.5 }}>
-                The upstream {heroLabel} node has not generated an image yet. Once {heroLabel} generates and downloads the image, this node will automatically set up the crop tiles without showing other photos.
-              </span>
-            </div>
-
+            {/* Mini Pipeline Connection Visual */}
             <div
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
-                padding: '4px 10px',
-                borderRadius: '6px',
-                backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                border: '1px solid rgba(245, 158, 11, 0.25)',
-                color: '#F59E0B',
-                fontSize: '0.6875rem',
-                fontWeight: 500,
+                gap: '8px',
+                padding: '6px 12px',
+                borderRadius: '999px',
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(15, 23, 42, 0.03)',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.07)' : '1px solid rgba(15, 23, 42, 0.08)',
               }}
             >
               <span
                 style={{
-                  width: '6px',
-                  height: '6px',
+                  width: '7px',
+                  height: '7px',
                   borderRadius: '50%',
                   backgroundColor: '#F59E0B',
+                  boxShadow: '0 0 8px rgba(245, 158, 11, 0.7)',
                 }}
               />
-              <span>Awaiting Hero generation</span>
+              <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                {heroLabel}
+              </span>
+              <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', letterSpacing: '1px' }}>
+                →
+              </span>
+              <span
+                style={{
+                  fontSize: '0.6875rem',
+                  fontWeight: 600,
+                  color: '#60A5FA',
+                }}
+              >
+                Auto Crop
+              </span>
             </div>
 
-            {/* Manual Upload Option if User Doesn't Want to Wait */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                Waiting for {heroLabel}
+              </span>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', maxWidth: '300px', lineHeight: 1.5 }}>
+                Crop tiles will stage automatically once the upstream image is generated.
+              </span>
+            </div>
+
+            {/* Subtle Dropzone Action */}
             <div
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!isProcessingCrop) fileInputRef.current?.click();
+              }}
               style={{
                 display: 'flex',
-                flexDirection: 'column',
                 alignItems: 'center',
+                justifyContent: 'center',
                 gap: '8px',
-                marginTop: '4px',
                 width: '100%',
-                maxWidth: '340px',
-                paddingTop: '14px',
-                borderTop: isDark ? '1px dashed #30363D' : '1px dashed #E2E8F0',
+                maxWidth: '280px',
+                padding: '9px 14px',
+                borderRadius: '8px',
+                border: isDark ? '1px dashed rgba(255, 255, 255, 0.14)' : '1px dashed #CBD5E1',
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(15, 23, 42, 0.02)',
+                color: 'var(--text-secondary)',
+                fontSize: '0.75rem',
+                fontWeight: 500,
+                cursor: isProcessingCrop ? 'not-allowed' : 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = 'rgba(59, 130, 246, 0.6)';
+                e.currentTarget.style.backgroundColor = isDark ? 'rgba(59, 130, 246, 0.08)' : 'rgba(59, 130, 246, 0.04)';
+                e.currentTarget.style.color = '#60A5FA';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1';
+                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(15, 23, 42, 0.02)';
+                e.currentTarget.style.color = 'var(--text-secondary)';
               }}
             >
-              <span style={{ fontSize: '0.71875rem', color: 'var(--text-muted)' }}>
-                Don't want to wait? You can upload manually:
-              </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  fileInputRef.current?.click();
-                }}
-                disabled={isProcessingCrop}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '7px 16px',
-                  borderRadius: '6px',
-                  backgroundColor: 'var(--accent-primary, #3B82F6)',
-                  color: '#FFFFFF',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  border: 'none',
-                  cursor: isProcessingCrop ? 'not-allowed' : 'pointer',
-                  boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
-                  transition: 'opacity 0.15s ease',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.9')}
-                onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
-              >
-                <FiUploadCloud size={15} />
-                <span>{isProcessingCrop ? 'Uploading...' : 'Upload Photo Manually'}</span>
-              </button>
-              <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
-                or drag & drop your image here
-              </span>
+              <FiUploadCloud size={15} />
+              <span>{isProcessingCrop ? 'Uploading...' : 'Drop image or click to upload'}</span>
             </div>
           </div>
         </div>

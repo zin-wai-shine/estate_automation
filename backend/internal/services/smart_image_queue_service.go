@@ -78,7 +78,10 @@ func (s *SmartImageQueueService) CreateBatchJobs(req BatchCreateJobRequest) ([]m
 	totalImages := len(req.Images)
 
 	for idx, img := range req.Images {
-		pos := idx + 1
+		pos := img.Index
+		if pos <= 0 {
+			pos = idx + 1
+		}
 		jobID := fmt.Sprintf("job-%s-%02d-%s", req.PropertyID, pos, uuid.New().String()[:6])
 
 		// Calculate hash if available or generate stable pseudo-hash

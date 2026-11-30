@@ -9,6 +9,8 @@ import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import type { DropdownOption } from '../../components/ui/CustomDropdown';
 import { BrowserPreviewModal } from '../../components/ui/BrowserPreviewModal';
 import { AIModelsSettingsSection } from './AIModelsSettingsSection';
+import { CanvasShortcutsManager } from '../workflow/CanvasShortcutsManager';
+import { FaKeyboard } from 'react-icons/fa';
 import {
   FiMoon,
   FiSun,
@@ -38,7 +40,7 @@ interface SettingsViewProps {
   initialSection?: SettingsSection;
 }
 
-type SettingsSection = 'facebook' | 'strategy' | 'profile' | 'system' | 'ai_models';
+type SettingsSection = 'facebook' | 'strategy' | 'shortcuts' | 'profile' | 'system' | 'ai_models';
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   onNavigateToFacebookLogin = () => {},
@@ -51,7 +53,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (initialSection) return initialSection;
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab') as SettingsSection;
-    if (tab && ['facebook', 'strategy', 'profile', 'system', 'ai_models'].includes(tab)) {
+    if (tab && ['facebook', 'strategy', 'shortcuts', 'profile', 'system', 'ai_models'].includes(tab)) {
       return tab;
     }
     return 'facebook';
@@ -194,6 +196,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       id: 'ai_models',
       label: 'AI Models & History',
       icon: <FiCpu style={{ color: '#3B82F6' }} />,
+    },
+    {
+      id: 'shortcuts',
+      label: 'Canvas Shortcuts',
+      icon: <FaKeyboard style={{ color: '#3B82F6' }} />,
     },
   ];
 
@@ -766,6 +773,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {activeSection === 'ai_models' && (
           <div style={{ width: '100%' }}>
             <AIModelsSettingsSection />
+          </div>
+        )}
+
+        {/* Section 6: Canvas Shortcuts */}
+        {activeSection === 'shortcuts' && (
+          <div style={{ width: '100%' }}>
+            <CanvasShortcutsManager isDark={theme === 'dark'} />
           </div>
         )}
       </div>

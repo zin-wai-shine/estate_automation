@@ -1441,6 +1441,7 @@ export const PromptTemplatesView: React.FC = () => {
         <Modal
           isOpen={!!deletePromptTarget}
           onClose={() => setDeletePromptTarget(null)}
+          onConfirm={confirmDeletePrompt}
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', color: '#EF4444' }}>
               <div

@@ -735,31 +735,29 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
   const appleTrackStyle: React.CSSProperties = {
     display: 'inline-flex',
     alignItems: 'center',
-    padding: '2px',
-    borderRadius: '7px',
-    backgroundColor: isDark ? '#1D1F22' : 'rgba(118, 118, 128, 0.12)',
-    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '0.5px solid rgba(0, 0, 0, 0.08)',
+    padding: '3px',
+    borderRadius: '8px',
+    backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : 'rgba(118, 118, 128, 0.1)',
+    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0, 0, 0, 0.07)',
     boxShadow: 'none',
-    gap: '2px',
+    gap: '3px',
   };
 
   const getAppleSegmentStyle = (isActive: boolean): React.CSSProperties => ({
-    padding: '4px 10px',
-    borderRadius: '5px',
-    border: isActive
-      ? (isDark ? '1px solid rgba(255, 255, 255, 0.16)' : '1px solid rgba(0, 0, 0, 0.08)')
-      : '1px solid transparent',
-    fontSize: '0.625rem',
+    padding: '5px 11px',
+    borderRadius: '6px',
+    border: 'none',
+    fontSize: '0.6875rem',
     fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif',
     fontWeight: isActive ? 600 : 500,
     letterSpacing: '-0.01em',
     cursor: 'pointer',
     background: isActive
-      ? (isDark ? '#2A2D32' : '#FFFFFF')
+      ? (isDark ? '#326EE6' : '#0F172A')
       : 'transparent',
     color: isActive
-      ? (isDark ? '#ECEEF0' : '#0F172A')
-      : (isDark ? '#7D828A' : 'rgba(0, 0, 0, 0.65)'),
+      ? '#FFFFFF'
+      : (isDark ? '#8B949E' : 'rgba(0, 0, 0, 0.65)'),
     boxShadow: 'none',
     textShadow: 'none',
     transition: 'all 0.15s ease',
@@ -767,6 +765,16 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
     outline: 'none',
     userSelect: 'none',
   });
+
+  const sectionCardStyle: React.CSSProperties = {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+    padding: '12px 14px',
+    borderRadius: '10px',
+    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
+    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+  };
 
   if (!isOpen) return null;
 
@@ -852,14 +860,15 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
           gap: '0.75rem',
         }}
       >
-        {/* Node Status Toggle Row */}
+        {/* Node Status & Mode Card */}
+        <div style={sectionCardStyle}>
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            padding: '0 0 12px 0',
-            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+            paddingBottom: '10px',
+            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.07)' : '1px solid var(--border-color)',
           }}
         >
           <div>
@@ -912,7 +921,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
             gap: '4px',
             padding: '3px',
             borderRadius: '8px',
-            backgroundColor: isDark ? '#1D1F22' : 'rgba(0, 0, 0, 0.05)',
+            backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : 'rgba(0, 0, 0, 0.05)',
             border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
           }}
         >
@@ -931,19 +940,17 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               alignItems: 'center',
               justifyContent: 'center',
               gap: '6px',
-              padding: '6px 10px',
+              padding: '7px 10px',
               borderRadius: '6px',
-              fontSize: '0.6875rem',
-              fontWeight: tabGroupMode === 'generate' ? 600 : 500,
+              fontSize: '0.75rem',
+              fontWeight: 600,
               backgroundColor: tabGroupMode === 'generate'
-                ? (isDark ? '#2A2D32' : '#FFFFFF')
+                ? (isDark ? '#326EE6' : '#0F172A')
                 : 'transparent',
               color: tabGroupMode === 'generate'
-                ? (isDark ? '#ECEEF0' : '#0F172A')
-                : (isDark ? '#7D828A' : 'var(--text-muted)'),
-              border: tabGroupMode === 'generate'
-                ? (isDark ? '1px solid rgba(255, 255, 255, 0.16)' : '1px solid rgba(0,0,0,0.08)')
-                : '1px solid transparent',
+                ? '#FFFFFF'
+                : (isDark ? '#8B949E' : 'var(--text-muted)'),
+              border: 'none',
               boxShadow: 'none',
               cursor: 'pointer',
               transition: 'all 0.15s ease',
@@ -968,19 +975,17 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               alignItems: 'center',
               justifyContent: 'center',
               gap: '6px',
-              padding: '6px 10px',
+              padding: '7px 10px',
               borderRadius: '6px',
-              fontSize: '0.6875rem',
-              fontWeight: tabGroupMode === 'enhance' ? 600 : 500,
+              fontSize: '0.75rem',
+              fontWeight: 600,
               backgroundColor: tabGroupMode === 'enhance'
-                ? (isDark ? '#2A2D32' : '#FFFFFF')
+                ? (isDark ? '#326EE6' : '#0F172A')
                 : 'transparent',
               color: tabGroupMode === 'enhance'
-                ? (isDark ? '#ECEEF0' : '#0F172A')
-                : (isDark ? '#7D828A' : 'var(--text-muted)'),
-              border: tabGroupMode === 'enhance'
-                ? (isDark ? '1px solid rgba(255, 255, 255, 0.16)' : '1px solid rgba(0,0,0,0.08)')
-                : '1px solid transparent',
+                ? '#FFFFFF'
+                : (isDark ? '#8B949E' : 'var(--text-muted)'),
+              border: 'none',
               boxShadow: 'none',
               cursor: 'pointer',
               transition: 'all 0.15s ease',
@@ -991,18 +996,16 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
             <span style={{ whiteSpace: 'nowrap' }}>Enhance Images</span>
           </button>
         </div>
+        </div>
 
         {/* ── HERO MODE MODULES (New Flow) ── */}
         {isHero && (
           <>
-            {/* Section: Prompt (Boxless) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingBottom: '1rem', borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9' }}>
-              <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
-                Prompt
-              </label>
+            {/* Section: Prompt */}
+            <div style={sectionCardStyle}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FiFileText size={15} style={{ color: isDark ? '#8B949E' : '#64748B', flexShrink: 0 }} />
+                  <FiFileText size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
                   <div>
                     <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
                       Connected Prompt
@@ -1011,33 +1014,14 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                 </div>
 
                 {/* Canvas AI vs Custom pill switchers */}
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    backgroundColor: isDark ? '#0D1117' : '#F1F5F9',
-                    padding: '2px',
-                    borderRadius: '6px',
-                    border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
-                  }}
-                >
+                <div style={appleTrackStyle}>
                   <button
                     type="button"
                     onClick={() => {
                       setPromptSourceMode('upstream_ai');
                       updateSettings({ promptSourceMode: 'upstream_ai' });
                     }}
-                    style={{
-                      padding: '3px 10px',
-                      borderRadius: '4px',
-                      border: 'none',
-                      fontSize: '0.65625rem',
-                      fontWeight: 600,
-                      textTransform: 'none',
-                      backgroundColor: promptSourceMode === 'upstream_ai' ? (isDark ? '#21262D' : '#FFFFFF') : 'transparent',
-                      color: promptSourceMode === 'upstream_ai' ? (isDark ? '#F0F6FC' : '#0F172A') : (isDark ? '#8B949E' : '#64748B'),
-                      cursor: 'pointer',
-                    }}
+                    style={getAppleSegmentStyle(promptSourceMode === 'upstream_ai')}
                   >
                     Canvas AI
                   </button>
@@ -1047,24 +1031,14 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                       setPromptSourceMode('custom');
                       updateSettings({ promptSourceMode: 'custom' });
                     }}
-                    style={{
-                      padding: '3px 10px',
-                      borderRadius: '4px',
-                      border: 'none',
-                      fontSize: '0.65625rem',
-                      fontWeight: 600,
-                      textTransform: 'none',
-                      backgroundColor: promptSourceMode === 'custom' ? (isDark ? '#21262D' : '#FFFFFF') : 'transparent',
-                      color: promptSourceMode === 'custom' ? (isDark ? '#F0F6FC' : '#0F172A') : (isDark ? '#8B949E' : '#64748B'),
-                      cursor: 'pointer',
-                    }}
+                    style={getAppleSegmentStyle(promptSourceMode === 'custom')}
                   >
                     Custom
                   </button>
                 </div>
               </div>
 
-              <div style={{ paddingLeft: '23px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 {promptSourceMode === 'upstream_ai' ? (
                   <Select
                     value={selectedUpstreamAiId || effectiveUpstreamPrompts[0]?.id || ''}
@@ -1151,27 +1125,36 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               </div>
             </div>
 
-            {/* Section: Attached Images (Boxless) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginTop: '4px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
+            {/* Section: Attached Images */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '2px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
+                <span style={{ fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.02em', color: isDark ? '#9BA1A8' : '#64748B' }}>
                   Attached Images
                 </span>
-                <span style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                <span
+                  style={{
+                    fontSize: '0.6875rem',
+                    fontWeight: 700,
+                    padding: '2px 9px',
+                    borderRadius: '999px',
+                    backgroundColor: '#326EE6',
+                    color: '#FFFFFF',
+                  }}
+                >
                   {(useReferenceImage && referenceImageData ? 1 : 0) + (useCondoImages ? attachmentSteps.filter((s) => s.enabled).reduce((a, b) => a + b.count, 0) : 0)} total photos
                 </span>
               </div>
 
-              {/* Reference Layout (Boxless) */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingBottom: '1rem', borderBottom: isDark ? '1px solid #21262D' : '1px solid #F1F5F9' }}>
+              {/* Reference Layout Card */}
+              <div style={sectionCardStyle}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <FiImage size={15} style={{ color: isDark ? '#8B949E' : '#64748B', flexShrink: 0 }} />
+                    <FiImage size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
                     <div>
                       <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
                         Reference Layout
                       </div>
-                      <div style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                      <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B' }}>
                         Example design attached first to guide composition
                       </div>
                     </div>
@@ -1188,7 +1171,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                 </div>
 
                 {useReferenceImage && (
-                  <div style={{ paddingLeft: '23px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {referenceImageData ? (
                       <div
                         style={{
@@ -1590,23 +1573,15 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
         )}
 
         {/* ── 6. Tab Groups & Pipelines ── */}
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.5rem',
-            padding: '14px 0 4px 0',
-            borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9',
-          }}
-        >
+        <div style={sectionCardStyle}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-              <FiLayers size={15} style={{ color: isDark ? '#7D828A' : '#64748B', flexShrink: 0 }} />
+              <FiLayers size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
               <div>
                 <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
                   Tab Groups &amp; Pipelines
                 </div>
-                <div style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
+                <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : 'var(--text-muted)' }}>
                   Multi-tab browser group orchestration
                 </div>
               </div>
@@ -1735,14 +1710,14 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                           opacity: isDisabledForDirect ? 0.4 : 1,
                           transition: 'all 0.15s ease',
                           border: isSelected
-                            ? (isDark ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid #94A3B8')
+                            ? 'none'
                             : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
                           backgroundColor: isSelected
-                            ? (isDark ? '#2A2D32' : '#E2E8F0')
-                            : (isDark ? '#1D1F22' : '#FFFFFF'),
+                            ? (isDark ? '#326EE6' : '#0F172A')
+                            : (isDark ? 'rgba(0, 0, 0, 0.25)' : '#FFFFFF'),
                           color: isSelected
-                            ? (isDark ? '#ECEEF0' : '#0F172A')
-                            : (isDark ? '#7D828A' : 'var(--text-primary)'),
+                            ? '#FFFFFF'
+                            : (isDark ? '#8B949E' : 'var(--text-primary)'),
                         }}
                       >
                         {count} {count === 1 ? 'tab' : 'tabs'}

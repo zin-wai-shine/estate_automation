@@ -33,6 +33,7 @@ import {
   FiX,
   FiAlertTriangle,
   FiEdit2,
+  FiPower,
   FiEdit3,
   FiUpload,
   FiUploadCloud,
@@ -73,7 +74,15 @@ import {
   FiHash,
 } from 'react-icons/fi';
 import JSZip from 'jszip';
-import { FaFacebook, FaFacebookF, FaInstagram, FaTiktok, FaChrome } from 'react-icons/fa';
+import { FaFacebook, FaFacebookF, FaInstagram, FaTiktok, FaChrome, FaKeyboard } from 'react-icons/fa';
+import { CanvasShortcutsManager } from '../workflow/CanvasShortcutsManager';
+import {
+  CANVAS_SHORTCUTS_UPDATED_EVENT,
+  formatShortcutKey,
+  loadCanvasShortcuts,
+  matchesShortcutEvent,
+  type CanvasShortcutItem,
+} from '../workflow/canvasShortcuts';
 import { SiGooglegemini, SiGooglesheets } from 'react-icons/si';
 import { HiSparkles } from 'react-icons/hi2';
 import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
@@ -378,6 +387,7 @@ export interface FacebookWorkflowConfig {
     y: number;
     mode?: 'extracted' | 'manual';
     manualContent?: string;
+    sourceFrom?: string;
   };
   getImages: {
     enabled: boolean;
@@ -3633,6 +3643,9 @@ export interface FacebookWorkflowCanvasProps {
   onRevertGoogleSheetRow?: (boxId: string) => Promise<boolean>;
   onContinueWorkflow?: (fromBoxId?: string) => void;
   onRunFromStep?: (nodeId: string) => void;
+  onOpenRunModal?: () => void;
+  onOpenClearModal?: () => void;
+  onReorderImages?: (reorderedImages: any[]) => void;
   onClearManualData?: (type?: 'all' | 'content' | 'images') => void;
 }
 
@@ -3830,6 +3843,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     onRevertGoogleSheetRow,
     onContinueWorkflow: _onContinueWorkflow,
     onRunFromStep,
+    onOpenRunModal,
+    onOpenClearModal,
+    onReorderImages,
     onClearManualData,
   },
   ref
@@ -4944,6 +4960,46 @@ export const FacebookWorkflowCanvas = forwardRef<
   const initialSelectedBeforeDragRef = useRef<Set<string>>(new Set());
   const shiftToggledNodeRef = useRef<string | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
+  const [draggedGetImageIdx, setDraggedGetImageIdx] = useState<number | null>(null);
+  const [dragOverGetImageIdx, setDragOverGetImageIdx] = useState<number | null>(null);
+  const [canvasShortcuts, setCanvasShortcuts] = useState<CanvasShortcutItem[]>(() => loadCanvasShortcuts());
+  const [isKeyboardShortcutsModalOpen, setIsKeyboardShortcutsModalOpen] = useState(false);
+  const [shortcutsWindowPos, setShortcutsWindowPos] = useState<{ x: number; y: number }>(() => ({
+    x: typeof window !== 'undefined' ? Math.max(24, Math.round((window.innerWidth - 960) / 2)) : 80,
+    y: 52,
+  }));
+  const [isDraggingShortcutsWindow, setIsDraggingShortcutsWindow] = useState(false);
+  const shortcutsDragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  useEffect(() => {
+    const syncShortcuts = (e: Event) => {
+      const detail = (e as CustomEvent<CanvasShortcutItem[]>).detail;
+      if (Array.isArray(detail)) {
+        setCanvasShortcuts(detail);
+      } else {
+        setCanvasShortcuts(loadCanvasShortcuts());
+      }
+    };
+    window.addEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncShortcuts);
+    return () => window.removeEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncShortcuts);
+  }, []);
+
+  useEffect(() => {
+    if (!isDraggingShortcutsWindow) return;
+    const handleMove = (e: MouseEvent) => {
+      setShortcutsWindowPos({
+        x: Math.max(8, Math.min(window.innerWidth - 220, e.clientX - shortcutsDragOffsetRef.current.x)),
+        y: Math.max(8, Math.min(window.innerHeight - 120, e.clientY - shortcutsDragOffsetRef.current.y)),
+      });
+    };
+    const handleUp = () => setIsDraggingShortcutsWindow(false);
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [isDraggingShortcutsWindow]);
   const [simulationStep, setSimulationStep] = useState<number>(-1);
   const [simulationMessage, setSimulationMessage] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -5041,10 +5097,12 @@ export const FacebookWorkflowCanvas = forwardRef<
               extractedPost: undefined,
             }
           : prev.trigger;
+        const isTriggerLinkExtraction = prev.trigger?.sourceMode !== 'manual';
         const nextGetContent = prev.getContent
           ? {
               ...prev.getContent,
               manualContent: '',
+              ...(isTriggerLinkExtraction ? { mode: 'extracted' as const } : {}),
             }
           : prev.getContent;
         const nextCfg = {
@@ -10605,6 +10663,78 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Keyboard shortcut listener for multi-selection deletion & cross-canvas copy/paste
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const closeAllShortcut = canvasShortcuts.find((s) => s.id === 'close_all_panels');
+      if (closeAllShortcut && matchesShortcutEvent(e, closeAllShortcut)) {
+        e.preventDefault();
+        setIsKeyboardShortcutsModalOpen(false);
+        setActiveModalNode(null);
+        setSelectedBoxId(null);
+        setShowFBHeroSettingsSidebox(false);
+        setShowGoogleSheetSettingsSidebox(false);
+        setShowPhotoCropSettingsSidebox(false);
+        setConnectDrawerNode(null);
+        setContextMenu(null);
+        setCanvasContextMenu(null);
+        setViewingPromptTemplate(null);
+        setLightboxImageIndex(null);
+        setShowLiveBrowserBox(false);
+        window.dispatchEvent(new CustomEvent('ea_close_active_panels'));
+        return;
+      }
+
+      const toggleExtraShortcut = canvasShortcuts.find((s) => s.id === 'toggle_extra_settings');
+      if (toggleExtraShortcut && matchesShortcutEvent(e, toggleExtraShortcut) && activeModalNode?.type === 'ai-box') {
+        const modalBox = config.aiBoxes.find((b) => b.id === activeModalNode.boxId);
+        if (modalBox) {
+          if (isGoogleSheetBox(modalBox)) {
+            e.preventDefault();
+            if (viewingPromptTemplate) {
+              setViewingPromptTemplate(null);
+              setShowFBHeroSettingsSidebox(false);
+              setShowPhotoCropSettingsSidebox(false);
+              setShowGoogleSheetSettingsSidebox(true);
+            } else {
+              setShowFBHeroSettingsSidebox(false);
+              setShowPhotoCropSettingsSidebox(false);
+              setShowGoogleSheetSettingsSidebox((prev) => !prev);
+            }
+            return;
+          }
+          if (isCropStudioBox(modalBox)) {
+            e.preventDefault();
+            if (viewingPromptTemplate) {
+              setViewingPromptTemplate(null);
+            }
+            setShowFBHeroSettingsSidebox(false);
+            setShowGoogleSheetSettingsSidebox(false);
+            setShowPhotoCropSettingsSidebox((prev) => !prev);
+            return;
+          }
+          const hasHeroSidebox =
+            isExtensionAutofillBox(modalBox) ||
+            isFolderImagesBox(modalBox) ||
+            isTextFormatAIBox(modalBox) ||
+            isChromeTabGroupAIBox(modalBox) ||
+            isExternalBrowserAIBox(modalBox) ||
+            modalBox.title?.toLowerCase().includes('hero') ||
+            modalBox.title?.toLowerCase().includes('fb');
+          if (hasHeroSidebox) {
+            e.preventDefault();
+            if (viewingPromptTemplate) {
+              setViewingPromptTemplate(null);
+              setShowGoogleSheetSettingsSidebox(false);
+              setShowPhotoCropSettingsSidebox(false);
+              setShowFBHeroSettingsSidebox(true);
+            } else {
+              setShowGoogleSheetSettingsSidebox(false);
+              setShowPhotoCropSettingsSidebox(false);
+              setShowFBHeroSettingsSidebox((prev) => !prev);
+            }
+            return;
+          }
+        }
+      }
+
       const activeElement = document.activeElement;
       const isInput =
         activeElement instanceof HTMLInputElement ||
@@ -10612,6 +10742,64 @@ export const FacebookWorkflowCanvas = forwardRef<
         activeElement?.getAttribute('contenteditable') === 'true' ||
         Boolean(activeElement?.closest('input, textarea, [contenteditable="true"]'));
       if (isInput) return;
+
+      const openShortcutsShortcut = canvasShortcuts.find((s) => s.id === 'open_keyboard_shortcuts');
+      if (openShortcutsShortcut && matchesShortcutEvent(e, openShortcutsShortcut)) {
+        e.preventDefault();
+        setIsKeyboardShortcutsModalOpen((prev) => !prev);
+        return;
+      }
+
+      const runShortcut = canvasShortcuts.find((s) => s.id === 'run_workflow');
+      if (runShortcut && matchesShortcutEvent(e, runShortcut) && onOpenRunModal) {
+        e.preventDefault();
+        onOpenRunModal();
+        return;
+      }
+
+      const addExtShortcut = canvasShortcuts.find((s) => s.id === 'add_extension_autofill');
+      if (addExtShortcut && matchesShortcutEvent(e, addExtShortcut)) {
+        e.preventDefault();
+        handleAddExtensionAutofillNodeConnectedFrom();
+        return;
+      }
+
+      const addFolderShortcut = canvasShortcuts.find((s) => s.id === 'add_folder_images');
+      if (addFolderShortcut && matchesShortcutEvent(e, addFolderShortcut)) {
+        e.preventDefault();
+        handleAddFolderImagesNode();
+        return;
+      }
+
+      const resetLayoutShortcut = canvasShortcuts.find((s) => s.id === 'reset_layout');
+      if (resetLayoutShortcut && matchesShortcutEvent(e, resetLayoutShortcut)) {
+        e.preventDefault();
+        handleResetLayout();
+        return;
+      }
+
+      const clearShortcut = canvasShortcuts.find((s) => s.id === 'clear_data');
+      if (clearShortcut && matchesShortcutEvent(e, clearShortcut) && onOpenClearModal) {
+        e.preventDefault();
+        onOpenClearModal();
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const allIds = new Set<string>();
+        if (config.trigger) allIds.add('trigger');
+        if (config.getContent && config.getContent.enabled !== false) allIds.add('get-content');
+        if (config.getImages && config.getImages.enabled !== false) allIds.add('get-images');
+        (config.aiBoxes || []).forEach((b) => allIds.add(b.id));
+        (config.combineBoxes || []).forEach((cb) => allIds.add(cb.id));
+        getNormalizedDestinations(config).forEach((d) => {
+          allIds.add(d.id);
+          if (d.id === 'destination') allIds.add('destination');
+        });
+        setSelectedNodeIds(allIds);
+        return;
+      }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
         const hasSelection =
@@ -10653,7 +10841,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedNodeIds, selectedBoxId, activeModalNode, config, deletedBoxes]);
+  }, [selectedNodeIds, selectedBoxId, activeModalNode, viewingPromptTemplate, config, deletedBoxes, canvasShortcuts, onOpenRunModal, onOpenClearModal]);
 
   // Duplicate Dynamic AI Box
   const handleDuplicateAIBox = (box: DynamicAIBoxConfig, e?: React.MouseEvent) => {
@@ -11907,6 +12095,47 @@ export const FacebookWorkflowCanvas = forwardRef<
               <FiCrosshair size={13} />
               <span>Reset View (100%)</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCanvasContextMenu(null);
+                setIsKeyboardShortcutsModalOpen(true);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '7px',
+                width: '100%',
+                padding: '7px 10px',
+                borderRadius: '7px',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: isDark ? '#CBD5E1' : '#334155',
+                fontSize: '0.75rem',
+                fontWeight: 500,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                <FaKeyboard size={13} />
+                <span>Keyboard Shortcuts</span>
+              </span>
+              <span
+                style={{
+                  fontSize: '0.625rem',
+                  fontWeight: 700,
+                  padding: '1px 6px',
+                  borderRadius: '4px',
+                  backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
+                  color: isDark ? '#CBD5E1' : '#475569',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                }}
+              >
+                {formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_keyboard_shortcuts')?.key || 'alt+k')}
+              </span>
+            </button>
             <div
               style={{
                 borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
@@ -11940,6 +12169,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               style={{
                 display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 gap: '7px',
                 width: '100%',
                 padding: '7px 10px',
@@ -11953,8 +12183,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                 textAlign: 'left',
               }}
             >
-              <FiSend size={13} style={{ color: '#3B82F6' }} />
-              <span>Extension Autofill</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                <FiSend size={13} style={{ color: '#3B82F6' }} />
+                <span>Extension Autofill</span>
+              </span>
+              <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                {formatShortcutKey(canvasShortcuts.find((s) => s.id === 'add_extension_autofill')?.key || 'mod+e')}
+              </span>
             </button>
             <button
               type="button"
@@ -11973,6 +12208,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               style={{
                 display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 gap: '7px',
                 width: '100%',
                 padding: '7px 10px',
@@ -11986,8 +12222,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                 textAlign: 'left',
               }}
             >
-              <FiFolder size={13} style={{ color: '#F59E0B' }} />
-              <span>Folder Images</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                <FiFolder size={13} style={{ color: '#F59E0B' }} />
+                <span>Folder Images</span>
+              </span>
+              <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                {formatShortcutKey(canvasShortcuts.find((s) => s.id === 'add_folder_images')?.key || 'mod+f')}
+              </span>
             </button>
           </div>
         )}
@@ -13023,13 +13264,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                   sockets="right"
                   isTrigger={true}
                   strokeColor={
-                    activeModalNode?.type === 'trigger'
+                    activeModalNode?.type === 'trigger' || selectedNodeIds.has('trigger')
                       ? PRIMARY_NODE_COLOR
                       : (isDark ? '#30363D' : '#D0D7DE')
                   }
                   strokeWidth={activeModalNode?.type === 'trigger' || selectedNodeIds.has('trigger') ? 2.25 : 1.75}
                   socketDotColor={
-                    activeModalNode?.type === 'trigger'
+                    activeModalNode?.type === 'trigger' || selectedNodeIds.has('trigger')
                       ? PRIMARY_NODE_COLOR
                       : (isDark ? '#8B949E' : '#64748B')
                   }
@@ -13199,7 +13440,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 <MergedNodeShape
                   sockets="both"
                   strokeColor={
-                    activeModalNode?.type === 'get-content'
+                    activeModalNode?.type === 'get-content' || selectedNodeIds.has('get-content')
                       ? PRIMARY_NODE_COLOR
                       : isContentReceptive
                         ? RECEPTIVE_COLOR
@@ -13207,7 +13448,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   }
                   strokeWidth={activeModalNode?.type === 'get-content' || selectedNodeIds.has('get-content') ? 2.25 : 1.75}
                   socketDotColor={
-                    activeModalNode?.type === 'get-content'
+                    activeModalNode?.type === 'get-content' || selectedNodeIds.has('get-content')
                       ? PRIMARY_NODE_COLOR
                       : isContentReceptive
                         ? RECEPTIVE_COLOR
@@ -13402,7 +13643,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 <MergedNodeShape
                   sockets="both"
                   strokeColor={
-                    activeModalNode?.type === 'get-images'
+                    activeModalNode?.type === 'get-images' || selectedNodeIds.has('get-images')
                       ? PRIMARY_NODE_COLOR
                       : isImagesReceptive
                         ? RECEPTIVE_COLOR
@@ -13410,7 +13651,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   }
                   strokeWidth={activeModalNode?.type === 'get-images' || selectedNodeIds.has('get-images') ? 2.25 : 1.75}
                   socketDotColor={
-                    activeModalNode?.type === 'get-images'
+                    activeModalNode?.type === 'get-images' || selectedNodeIds.has('get-images')
                       ? PRIMARY_NODE_COLOR
                       : isImagesReceptive
                         ? RECEPTIVE_COLOR
@@ -16260,7 +16501,16 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                         {(() => {
                           const extPlatform = (currentModalAIBox as any).extensionPlatform || 'auto';
-                          const joinedConns = (config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id);
+                          const isSrcEnabled = (id: string) => {
+                            if (id === 'get-content') return config.getContent?.enabled !== false;
+                            if (id === 'get-images') return config.getImages?.enabled !== false;
+                            const ai = config.aiBoxes.find((b) => b.id === id);
+                            if (ai) return ai.enabled !== false;
+                            const comb = (config.combineBoxes || []).find((b) => b.id === id);
+                            if (comb) return comb.enabled !== false;
+                            return true;
+                          };
+                          const joinedConns = (config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id && isSrcEnabled(c.fromNodeId));
                           const joinedIds = new Set(joinedConns.map((c) => c.fromNodeId));
                           const nodeOpts = joinedConns.map((c) => {
                             const aiSrc = config.aiBoxes.find((b) => b.id === c.fromNodeId);
@@ -17551,7 +17801,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                           setShowGoogleSheetSettingsSidebox((prev) => !prev);
                         }
                       }}
-                      title="Google Sheet & AI Agent Settings (Spreadsheet, Credentials, Model, Prompt)"
+                      title="Google Sheet Settings"
                       aria-label="Google Sheet Settings"
                       style={{
                         display: 'flex',
@@ -17588,7 +17838,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         setShowGoogleSheetSettingsSidebox(false);
                         setShowFBHeroSettingsSidebox((prev) => !prev);
                       }}
-                      title={isFolderImagesBox(currentModalAIBox) ? 'Folder Images Settings' : 'Extension Autofill Settings (Box ID, Platform, Profile, Batch Size)'}
+                      title={isFolderImagesBox(currentModalAIBox) ? 'Folder Images Settings' : 'Extension Autofill Settings'}
                       aria-label={isFolderImagesBox(currentModalAIBox) ? 'Folder Images Settings' : 'Extension Autofill Settings'}
                       style={{
                         display: 'flex',
@@ -17631,7 +17881,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                           setShowFBHeroSettingsSidebox((prev) => !prev);
                         }
                       }}
-                      title="Format Preset Settings (Prompt Template, AI Model, Listing Code)"
+                      title="Format Preset Settings"
                       aria-label="Format Preset Settings"
                       style={{
                         display: 'flex',
@@ -17678,7 +17928,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             setShowFBHeroSettingsSidebox((prev) => !prev);
                           }
                         }}
-                        title="FB Hero Settings (Reference Image, Prompt & Condo 1,2,3)"
+                        title="FB Hero Settings"
                         aria-label="FB Hero Settings"
                         style={{
                           display: 'flex',
@@ -17772,20 +18022,20 @@ export const FacebookWorkflowCanvas = forwardRef<
                         style={{
                           fontSize: '0.625rem',
                           fontWeight: 600,
-                          padding: '1px 6px',
+                          padding: '2px 7px',
                           borderRadius: '4px',
-                          backgroundColor: isDark ? 'rgba(239, 68, 68, 0.2)' : '#FEE2E2',
-                          color: '#EF4444',
+                          backgroundColor: '#DC2626',
+                          color: '#FFFFFF',
                         }}
                       >
                         Action Required
                       </span>
                     </div>
                     <div style={{ fontSize: '0.75rem', color: isDark ? '#FCA5A5' : '#B91C1C', lineHeight: 1.45, wordBreak: 'break-word', fontWeight: 500 }}>
-                      {activeDrawerError}
+                      {String(activeDrawerError || '').replace(/^❌\s*/, '')}
                     </div>
                     <div style={{ fontSize: '0.6875rem', color: isDark ? '#CBD5E1' : '#475569', lineHeight: 1.4, borderTop: isDark ? '1px solid rgba(239, 68, 68, 0.2)' : '1px solid rgba(239, 68, 68, 0.15)', paddingTop: '6px' }}>
-                      {getDiagnosticTip(activeDrawerError)}
+                      {String(getDiagnosticTip(activeDrawerError) || '').replace(/^💡\s*/, '')}
                     </div>
                   </div>
                 )}
@@ -17827,12 +18077,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                             borderRadius: '6px',
                             fontSize: '0.75rem',
                             fontWeight: !isManual ? 600 : 500,
-                            border: !isManual ? '1px solid #1877F2' : '1px solid transparent',
+                            border: 'none',
                             backgroundColor: !isManual
-                              ? (isDark ? 'rgba(24, 119, 242, 0.2)' : '#FFFFFF')
+                              ? '#326EE6'
                               : 'transparent',
-                            color: !isManual ? '#1877F2' : 'var(--text-secondary)',
-                            boxShadow: !isManual && !isDark ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                            color: !isManual ? '#FFFFFF' : 'var(--text-secondary)',
+                            boxShadow: 'none',
                             cursor: 'pointer',
                             transition: 'all 0.15s ease',
                           }}
@@ -17862,12 +18112,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                             borderRadius: '6px',
                             fontSize: '0.75rem',
                             fontWeight: isManual ? 600 : 500,
-                            border: isManual ? '1px solid #3B82F6' : '1px solid transparent',
+                            border: 'none',
                             backgroundColor: isManual
-                              ? (isDark ? 'rgba(59, 130, 246, 0.2)' : '#FFFFFF')
+                              ? '#326EE6'
                               : 'transparent',
-                            color: isManual ? '#3B82F6' : 'var(--text-secondary)',
-                            boxShadow: isManual && !isDark ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                            color: isManual ? '#FFFFFF' : 'var(--text-secondary)',
+                            boxShadow: 'none',
                             cursor: 'pointer',
                             transition: 'all 0.15s ease',
                           }}
@@ -17908,8 +18158,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   fontWeight: 600,
                                   padding: '2px 8px',
                                   borderRadius: '10px',
-                                  backgroundColor: isDark ? 'rgba(24, 119, 242, 0.15)' : 'rgba(24, 119, 242, 0.1)',
-                                  color: '#1877F2',
+                                  backgroundColor: '#059669',
+                                  color: '#FFFFFF',
                                 }}
                               >
                                 OpenClaw Active
@@ -18395,45 +18645,6 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                   return (
                     <>
-                      {/* Top Action Bar: Run from this step */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.625rem' }}>
-                        <button
-                          type="button"
-                          onClick={() => onRunFromStep?.('get-content')}
-                          disabled={contentStatus === 'running'}
-                          title="Run workflow starting from Get Content and process all downstream AI models, formats, and sheets"
-                          style={{
-                            flex: 1,
-                            height: '36px',
-                            minHeight: '36px',
-                            maxHeight: '36px',
-                            boxSizing: 'border-box',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '6px',
-                            padding: '0 12px',
-                            borderRadius: '8px',
-                            fontSize: '0.75rem',
-                            fontWeight: 600,
-                            whiteSpace: 'nowrap',
-                            backgroundColor: contentStatus === 'running'
-                              ? (isDark ? 'rgba(50, 110, 230, 0.2)' : '#E0F2FE')
-                              : (isDark ? '#25282B' : '#F8FAFC'),
-                            color: contentStatus === 'running' ? '#60A5FA' : 'var(--text-primary)',
-                            border: contentStatus === 'running'
-                              ? '1px solid rgba(50, 110, 230, 0.4)'
-                              : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0'),
-                            boxShadow: 'none',
-                            cursor: contentStatus === 'running' ? 'not-allowed' : 'pointer',
-                            transition: 'all 0.15s ease',
-                          }}
-                        >
-                          <FiPlay size={12} style={{ fill: contentStatus === 'running' ? '#60A5FA' : '#10B981', color: contentStatus === 'running' ? '#60A5FA' : '#10B981', flexShrink: 0 }} />
-                          <span style={{ whiteSpace: 'nowrap' }}>{contentStatus === 'running' ? 'Running Step...' : 'Run From This Step'}</span>
-                        </button>
-                      </div>
-
                       {/* Sub-Tabs: Link Extraction vs Manual Input */}
                       <div
                         style={{
@@ -18444,7 +18655,6 @@ export const FacebookWorkflowCanvas = forwardRef<
                           borderRadius: '8px',
                           backgroundColor: isDark ? '#25282B' : '#F1F5F9',
                           border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                          marginTop: '0.5rem',
                           marginBottom: '0.625rem',
                         }}
                       >
@@ -18523,6 +18733,89 @@ export const FacebookWorkflowCanvas = forwardRef<
                           <FiEdit3 size={13} />
                           <span>Manual Input</span>
                         </button>
+                      </div>
+
+                      {/* From Source Selector Card */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.45rem',
+                          padding: '0.625rem 0.75rem',
+                          borderRadius: '8px',
+                          backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                          border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                          marginBottom: '0.625rem',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                            From
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                            {['Facebook', 'TikTok', 'Line', 'Agent'].map((preset) => {
+                              const currentFrom = config.getContent?.sourceFrom ?? 'Facebook';
+                              const isSelected = currentFrom.toLowerCase() === preset.toLowerCase();
+                              return (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => {
+                                    updateConfig({
+                                      ...config,
+                                      getContent: {
+                                        ...config.getContent,
+                                        sourceFrom: preset,
+                                      },
+                                    });
+                                  }}
+                                  style={{
+                                    padding: '2px 7px',
+                                    borderRadius: '5px',
+                                    fontSize: '0.6875rem',
+                                    fontWeight: isSelected ? 600 : 500,
+                                    border: isSelected
+                                      ? '1px solid #326EE6'
+                                      : (isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1'),
+                                    backgroundColor: isSelected
+                                      ? '#326EE6'
+                                      : (isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF'),
+                                    color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {preset}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={config.getContent?.sourceFrom ?? 'Facebook'}
+                          onChange={(e) => {
+                            updateConfig({
+                              ...config,
+                              getContent: {
+                                ...config.getContent,
+                                sourceFrom: e.target.value,
+                              },
+                            });
+                          }}
+                          placeholder="e.g. Facebook, TikTok, Line, Agent..."
+                          style={{
+                            width: '100%',
+                            height: '30px',
+                            padding: '0 8px',
+                            borderRadius: '6px',
+                            border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                            backgroundColor: isDark ? '#181A1D' : '#FFFFFF',
+                            color: 'var(--text-primary)',
+                            fontSize: '0.75rem',
+                            outline: 'none',
+                            boxSizing: 'border-box',
+                          }}
+                        />
                       </div>
 
                       {/* --- TAB 1: LINK EXTRACTION VIEW --- */}
@@ -19151,6 +19444,36 @@ export const FacebookWorkflowCanvas = forwardRef<
                             {rawExtractedImages.map((img, i) => (
                               <div
                                 key={img.index ?? i}
+                                draggable={Boolean(onReorderImages)}
+                                onDragStart={(e) => {
+                                  if (!onReorderImages) return;
+                                  setDraggedGetImageIdx(i);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', String(i));
+                                }}
+                                onDragOver={(e) => {
+                                  if (!onReorderImages || draggedGetImageIdx === null) return;
+                                  e.preventDefault();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  if (dragOverGetImageIdx !== i) setDragOverGetImageIdx(i);
+                                }}
+                                onDrop={(e) => {
+                                  if (!onReorderImages) return;
+                                  e.preventDefault();
+                                  const fromIdx = draggedGetImageIdx;
+                                  setDraggedGetImageIdx(null);
+                                  setDragOverGetImageIdx(null);
+                                  if (fromIdx !== null && fromIdx !== i) {
+                                    const updated = [...rawExtractedImages];
+                                    const [moved] = updated.splice(fromIdx, 1);
+                                    updated.splice(i, 0, moved);
+                                    onReorderImages(updated);
+                                  }
+                                }}
+                                onDragEnd={() => {
+                                  setDraggedGetImageIdx(null);
+                                  setDragOverGetImageIdx(null);
+                                }}
                                 onClick={() => handleOpenLightbox(i, 'raw')}
                                 style={{
                                   position: 'relative',
@@ -19158,10 +19481,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   paddingTop: '100%',
                                   borderRadius: '6px',
                                   overflow: 'hidden',
-                                  cursor: 'pointer',
+                                  cursor: onReorderImages ? 'grab' : 'pointer',
                                   backgroundColor: isDark ? '#181A1D' : '#F1F5F9',
-                                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                                  transition: 'transform 0.15s ease, border-color 0.15s ease',
+                                  border:
+                                    dragOverGetImageIdx === i && draggedGetImageIdx !== i
+                                      ? '2px solid #326EE6'
+                                      : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0'),
+                                  opacity: draggedGetImageIdx === i ? 0.5 : 1,
+                                  transition: 'transform 0.15s ease, border-color 0.15s ease, opacity 0.15s ease',
                                 }}
                               >
                                 <div style={{ position: 'absolute', inset: 0 }}>
@@ -20738,6 +21065,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {isExtensionAutofillBox(currentModalAIBox) ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                         {/* Joined Upstream Inputs (Boxless, Hairline Divided) */}
+                        {(() => {
+                          const isSrcEnabled = (id: string) => {
+                            if (id === 'get-content') return config.getContent?.enabled !== false;
+                            if (id === 'get-images') return config.getImages?.enabled !== false;
+                            const ai = config.aiBoxes.find((b) => b.id === id);
+                            if (ai) return ai.enabled !== false;
+                            const comb = (config.combineBoxes || []).find((b) => b.id === id);
+                            if (comb) return comb.enabled !== false;
+                            return true;
+                          };
+                          const activeJoinedConns = (config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id && isSrcEnabled(c.fromNodeId));
+                          return (
                         <div
                           style={{
                             padding: '2px 0 14px 0',
@@ -20745,11 +21084,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                           }}
                         >
                           <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)', marginBottom: '0.55rem' }}>
-                            Joined Inputs ({(config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id).length})
+                            Joined Inputs ({activeJoinedConns.length})
                           </div>
                           {(() => {
-                            const joinedConns = (config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id);
-                            if (joinedConns.length === 0) {
+                            if (activeJoinedConns.length === 0) {
                               return (
                                 <div style={{ fontSize: '0.8125rem', color: isDark ? '#7D828A' : 'var(--text-muted)', fontStyle: 'italic' }}>
                                   No boxes joined yet. Connect a Combine Box, Format Preset, or Photo Studio node to this box.
@@ -20758,7 +21096,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             }
                             return (
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-                                {joinedConns.map((c) => {
+                                {activeJoinedConns.map((c) => {
                                   const srcBox =
                                     config.aiBoxes.find((b) => b.id === c.fromNodeId) ||
                                     (config.combineBoxes || []).find((b) => b.id === c.fromNodeId);
@@ -20784,10 +21122,21 @@ export const FacebookWorkflowCanvas = forwardRef<
                             );
                           })()}
                         </div>
+                          );
+                        })()}
 
                         {/* Resolved Preview & Sync to Extension */}
                         {(() => {
-                          const joinedConns = (config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id);
+                          const isSrcEnabled = (id: string) => {
+                            if (id === 'get-content') return config.getContent?.enabled !== false;
+                            if (id === 'get-images') return config.getImages?.enabled !== false;
+                            const ai = config.aiBoxes.find((b) => b.id === id);
+                            if (ai) return ai.enabled !== false;
+                            const comb = (config.combineBoxes || []).find((b) => b.id === id);
+                            if (comb) return comb.enabled !== false;
+                            return true;
+                          };
+                          const joinedConns = (config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id && isSrcEnabled(c.fromNodeId));
                           const joinedIds = new Set(joinedConns.map((c) => c.fromNodeId));
                           const extPlatform = (currentModalAIBox as any).extensionPlatform || 'auto';
                           const descSrcIds = getExtSourceIds(currentModalAIBox, 'extensionDescriptionSourceIds', 'extensionDescriptionSourceId', joinedIds);
@@ -21599,7 +21948,21 @@ export const FacebookWorkflowCanvas = forwardRef<
                             <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                               Google Sheets Integration
                             </div>
-                            <div style={{ fontSize: '0.625rem', color: currentModalAIBox.googleServiceAccountEmail ? '#10B981' : 'var(--text-muted)', wordBreak: 'break-all', fontWeight: currentModalAIBox.googleServiceAccountEmail ? 600 : 400 }}>
+                            <div
+                              title={
+                                currentModalAIBox.googleServiceAccountEmail
+                                  ? `Custom Key: ${currentModalAIBox.googleServiceAccountEmail}`
+                                  : 'Service Account: bolthaven-sheets@super-realestate-488219.iam.gserviceaccount.com'
+                              }
+                              style={{
+                                fontSize: '0.625rem',
+                                color: currentModalAIBox.googleServiceAccountEmail ? '#10B981' : 'var(--text-muted)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                fontWeight: currentModalAIBox.googleServiceAccountEmail ? 600 : 400,
+                              }}
+                            >
                               {currentModalAIBox.googleServiceAccountEmail
                                 ? `Custom Key: ${currentModalAIBox.googleServiceAccountEmail}`
                                 : 'Service Account: bolthaven-sheets@super-realestate-488219.iam.gserviceaccount.com'}
@@ -22988,92 +23351,42 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     </span>
                                   </div>
 
-                                  <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
-                                    {boxOutput.length} chars
-                                  </span>
-                                </div>
-
-                                {/* Action Buttons: View Result & Copy */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setViewingPromptTemplate({
-                                        id: currentModalAIBox.id,
-                                        name: `${currentModalAIBox.title || 'AI Model'} Result`,
-                                        templateText: boxOutput,
-                                        headerTitle: 'AI Generated Result',
-                                        copyButtonLabel: 'Copy Result',
-                                      });
-                                    }}
-                                    style={{
-                                      flex: 1,
-                                      height: '32px',
-                                      borderRadius: '6px',
-                                      border: '1px solid var(--border-color)',
-                                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
-                                      color: 'var(--text-primary)',
-                                      fontSize: '0.6875rem',
-                                      fontWeight: 600,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      gap: '6px',
-                                      cursor: 'pointer',
-                                      transition: 'all 0.15s ease',
-                                    }}
-                                    onMouseEnter={(e) => {
-                                      e.currentTarget.style.borderColor = 'var(--accent-primary, #3B82F6)';
-                                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(59, 130, 246, 0.08)' : '#EFF6FF';
-                                    }}
-                                    onMouseLeave={(e) => {
-                                      e.currentTarget.style.borderColor = 'var(--border-color)';
-                                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF';
-                                    }}
-                                  >
-                                    <FiEye size={13} style={{ color: '#8B5CF6' }} />
-                                    <span>View Result</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(boxOutput);
-                                      setCopiedPromptId(currentModalAIBox.id);
-                                      setTimeout(() => setCopiedPromptId(null), 2000);
-                                    }}
-                                    title="Copy full result"
-                                    style={{
-                                      height: '32px',
-                                      padding: '0 12px',
-                                      borderRadius: '6px',
-                                      border: '1px solid var(--border-color)',
-                                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
-                                      color: 'var(--text-secondary)',
-                                      fontSize: '0.6875rem',
-                                      fontWeight: 600,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                      cursor: 'pointer',
-                                      transition: 'all 0.15s ease',
-                                    }}
-                                    onMouseEnter={(e) => {
-                                      e.currentTarget.style.borderColor = 'var(--border-hover, #64748B)';
-                                      e.currentTarget.style.color = 'var(--text-primary)';
-                                    }}
-                                    onMouseLeave={(e) => {
-                                      e.currentTarget.style.borderColor = 'var(--border-color)';
-                                      e.currentTarget.style.color = 'var(--text-secondary)';
-                                    }}
-                                  >
-                                    {copiedPromptId === currentModalAIBox.id ? (
-                                      <FiCheck size={12} style={{ color: '#10B981' }} />
-                                    ) : (
-                                      <FiCopy size={12} />
-                                    )}
-                                    <span>{copiedPromptId === currentModalAIBox.id ? 'Copied' : 'Copy'}</span>
-                                  </button>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                                      {boxOutput.length} chars
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(boxOutput);
+                                        setCopiedPromptId(currentModalAIBox.id);
+                                        setTimeout(() => setCopiedPromptId(null), 2000);
+                                      }}
+                                      title="Copy full result"
+                                      style={{
+                                        height: '24px',
+                                        padding: '0 8px',
+                                        borderRadius: '5px',
+                                        border: '1px solid var(--border-color)',
+                                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+                                        color: 'var(--text-secondary)',
+                                        fontSize: '0.625rem',
+                                        fontWeight: 600,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        cursor: 'pointer',
+                                        transition: 'all 0.15s ease',
+                                      }}
+                                    >
+                                      {copiedPromptId === currentModalAIBox.id ? (
+                                        <FiCheck size={11} style={{ color: '#10B981' }} />
+                                      ) : (
+                                        <FiCopy size={11} />
+                                      )}
+                                      <span>{copiedPromptId === currentModalAIBox.id ? 'Copied' : 'Copy'}</span>
+                                    </button>
+                                  </div>
                                 </div>
 
                                 {/* Result Preview Box */}
@@ -23160,76 +23473,85 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : '#FFFFFF',
                                       }}
                                     >
-                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                          <FiFileText style={{ fontSize: '13px', color: '#6366F1' }} />
-                                          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                                          <FiFileText style={{ fontSize: '13px', color: '#6366F1', flexShrink: 0 }} />
+                                          <span
+                                            style={{
+                                              fontSize: '0.75rem',
+                                              fontWeight: 600,
+                                              color: 'var(--text-primary)',
+                                              whiteSpace: 'nowrap',
+                                              overflow: 'hidden',
+                                              textOverflow: 'ellipsis',
+                                            }}
+                                          >
                                             {node.title || 'Connected Step'}
                                           </span>
+                                          <span
+                                            style={{
+                                              fontSize: '0.5625rem',
+                                              fontWeight: 600,
+                                              padding: '1px 5px',
+                                              borderRadius: '4px',
+                                              backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#DCFCE7',
+                                              color: '#10B981',
+                                              flexShrink: 0,
+                                            }}
+                                          >
+                                            ✓
+                                          </span>
                                         </div>
-                                        <span
-                                          style={{
-                                            fontSize: '0.5625rem',
-                                            fontWeight: 600,
-                                            padding: '1px 5px',
-                                            borderRadius: '4px',
-                                            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#DCFCE7',
-                                            color: '#10B981',
-                                          }}
-                                        >
-                                          ✓ Ready
-                                        </span>
-                                      </div>
 
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setViewingPromptTemplate({
-                                              id: node.id,
-                                              name: `${node.title || 'Step'} Result`,
-                                              templateText: nodeOutput,
-                                              headerTitle: 'Connected Result',
-                                              copyButtonLabel: 'Copy Result',
-                                            });
-                                          }}
-                                          style={{
-                                            flex: 1,
-                                            height: '28px',
-                                            borderRadius: '5px',
-                                            border: '1px solid var(--border-color)',
-                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
-                                            color: 'var(--text-primary)',
-                                            fontSize: '0.6875rem',
-                                            fontWeight: 600,
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            gap: '5px',
-                                            cursor: 'pointer',
-                                            transition: 'all 0.15s ease',
-                                          }}
-                                        >
-                                          <FiEye size={12} style={{ color: '#8B5CF6' }} />
-                                          <span>View Result</span>
-                                        </button>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setViewingPromptTemplate({
+                                                id: node.id,
+                                                name: `${node.title || 'Step'} Result`,
+                                                templateText: nodeOutput,
+                                                headerTitle: 'Connected Result',
+                                                copyButtonLabel: 'Copy Result',
+                                              });
+                                            }}
+                                            title="View Result"
+                                            style={{
+                                              height: '24px',
+                                              padding: '0 8px',
+                                              borderRadius: '5px',
+                                              border: '1px solid var(--border-color)',
+                                              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+                                              color: 'var(--text-primary)',
+                                              fontSize: '0.6875rem',
+                                              fontWeight: 600,
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              gap: '4px',
+                                              cursor: 'pointer',
+                                              transition: 'all 0.15s ease',
+                                            }}
+                                          >
+                                            <FiEye size={11} style={{ color: '#8B5CF6' }} />
+                                            <span>View</span>
+                                          </button>
 
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            navigator.clipboard.writeText(nodeOutput);
-                                            setCopiedPromptId(node.id);
-                                            setTimeout(() => setCopiedPromptId(null), 2000);
-                                          }}
-                                          title="Copy result"
-                                          style={{
-                                            height: '28px',
-                                            padding: '0 10px',
-                                            borderRadius: '5px',
-                                            border: '1px solid var(--border-color)',
-                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
-                                            color: 'var(--text-secondary)',
-                                            fontSize: '0.6875rem',
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              navigator.clipboard.writeText(nodeOutput);
+                                              setCopiedPromptId(node.id);
+                                              setTimeout(() => setCopiedPromptId(null), 2000);
+                                            }}
+                                            title="Copy result"
+                                            style={{
+                                              height: '24px',
+                                              padding: '0 8px',
+                                              borderRadius: '5px',
+                                              border: '1px solid var(--border-color)',
+                                              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+                                              color: 'var(--text-secondary)',
+                                              fontSize: '0.6875rem',
                                             fontWeight: 600,
                                             display: 'flex',
                                             alignItems: 'center',
@@ -23245,6 +23567,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                           <span>{copiedPromptId === node.id ? 'Copied' : 'Copy'}</span>
                                         </button>
                                       </div>
+                                    </div>
                                     </div>
                                   );
                                 })}
@@ -23595,7 +23918,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         setShowGoogleSheetSettingsSidebox(false);
                         setShowPhotoCropSettingsSidebox((prev) => !prev);
                       }}
-                      title="Photo Format & Crop Settings (Preset, Format, Framing, Image Source)"
+                      title="Photo Format & Crop Settings"
                       aria-label="Format & Crop Settings"
                       style={{
                         display: 'flex',
@@ -27563,6 +27886,11 @@ export const FacebookWorkflowCanvas = forwardRef<
           <Modal
             isOpen={Boolean(pendingDeleteBox)}
             onClose={() => setPendingDeleteBox(null)}
+            onConfirm={() => {
+              const id = pendingDeleteBox.id;
+              setPendingDeleteBox(null);
+              confirmDeleteAIBox(id);
+            }}
             maxWidth="460px"
             zIndex={100200}
             title={
@@ -27766,6 +28094,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         <Modal
           isOpen={Boolean(pendingDeleteConnection)}
           onClose={() => setPendingDeleteConnection(null)}
+          onConfirm={confirmDeleteConnection}
           maxWidth="460px"
           zIndex={100200}
           title={
@@ -27960,6 +28289,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         <Modal
           isOpen={showResetLayoutConfirmModal}
           onClose={() => setShowResetLayoutConfirmModal(false)}
+          onConfirm={handleExecuteResetLayout}
           maxWidth="460px"
           zIndex={100200}
           title={
@@ -29471,12 +29801,14 @@ export const FacebookWorkflowCanvas = forwardRef<
           {/* Node Title Header */}
           <div
             style={{
-              padding: '6px 8px 5px 8px',
-              fontSize: '0.6875rem',
-              fontWeight: 600,
-              color: isDark ? '#8B949E' : '#64748B',
-              borderBottom: isDark ? '1px solid #2D333B' : '1px solid #F1F5F9',
-              marginBottom: '2px',
+              padding: '7px 9px',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              color: isDark ? '#F0F6FC' : '#0F172A',
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+              borderRadius: '5px',
+              borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+              marginBottom: '4px',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
@@ -29679,6 +30011,98 @@ export const FacebookWorkflowCanvas = forwardRef<
               <span>View Browser Process</span>
             </button>
           )}
+
+          {/* Node Status Toggle (Active / Disabled) */}
+          {(contextMenu.nodeType === 'get-content' ||
+            contextMenu.nodeType === 'get-images' ||
+            contextMenu.nodeType === 'ai-box' ||
+            contextMenu.nodeType === 'combine') && (() => {
+            const isNodeActive =
+              contextMenu.nodeType === 'get-content'
+                ? config.getContent.enabled !== false
+                : contextMenu.nodeType === 'get-images'
+                  ? config.getImages.enabled !== false
+                  : contextMenu.nodeType === 'ai-box'
+                    ? contextMenu.box?.enabled !== false
+                    : contextMenu.combineBox?.enabled !== false;
+            return (
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  const item = contextMenu;
+                  setContextMenu(null);
+                  if (item.nodeType === 'get-content') {
+                    updateConfig({
+                      ...config,
+                      getContent: { ...config.getContent, enabled: !isNodeActive },
+                    });
+                  } else if (item.nodeType === 'get-images') {
+                    updateConfig({
+                      ...config,
+                      getImages: { ...config.getImages, enabled: !isNodeActive },
+                    });
+                  } else if (item.nodeType === 'ai-box' && item.box) {
+                    updateConfig({
+                      ...config,
+                      aiBoxes: config.aiBoxes.map((b) =>
+                        b.id === item.box!.id ? { ...b, enabled: !isNodeActive } : b
+                      ),
+                    });
+                  } else if (item.nodeType === 'combine' && item.combineBox) {
+                    updateConfig({
+                      ...config,
+                      combineBoxes: (config.combineBoxes || []).map((b) =>
+                        b.id === item.combineBox!.id ? { ...b, enabled: !isNodeActive } : b
+                      ),
+                    });
+                  }
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  width: '100%',
+                  padding: '7px 9px',
+                  borderRadius: '5px',
+                  border: 'none',
+                  background: 'transparent',
+                  color: isDark ? '#F0F6FC' : '#1E293B',
+                  fontSize: '0.75rem',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'background-color 0.15s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <FiPower size={13} style={{ color: isNodeActive ? '#10B981' : '#EF4444', flexShrink: 0 }} />
+                  <span>Node Status</span>
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.625rem',
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: isNodeActive
+                      ? (isDark ? 'rgba(16, 185, 129, 0.16)' : '#DCFCE7')
+                      : (isDark ? 'rgba(239, 68, 68, 0.16)' : '#FEE2E2'),
+                    color: isNodeActive ? '#10B981' : '#EF4444',
+                  }}
+                >
+                  {isNodeActive ? 'Active' : 'Disabled'}
+                </span>
+              </button>
+            );
+          })()}
 
           {/* Rename Box */}
           {contextMenu.nodeType === 'ai-box' && contextMenu.box && (
@@ -29909,6 +30333,16 @@ export const FacebookWorkflowCanvas = forwardRef<
           <Modal
             isOpen={Boolean(deleteConfirmTarget)}
             onClose={() => setDeleteConfirmTarget(null)}
+            onConfirm={() => {
+              if (isDeletingSheetRow) return;
+              const target = deleteConfirmTarget;
+              target.onConfirm();
+              triggerMacNotification(
+                target.notificationTitle || (isSheetRow ? 'Row Reverted' : isConn ? 'Connection Removed' : 'Node Deleted'),
+                target.notificationMessage || (isSheetRow ? 'Row was removed from Google Sheet.' : isConn ? 'Wire connection has been disconnected.' : `"${target.title.replace(/^Delete\s*"?|"+\??$/g, '')}" was removed and saved to history.`),
+                target.notificationType || (isSheetRow ? 'info' : 'danger')
+              );
+            }}
             maxWidth="460px"
             zIndex={100200}
             title={
@@ -30658,6 +31092,89 @@ export const FacebookWorkflowCanvas = forwardRef<
           </div>
         </div>,
         document.body
+      )}
+
+      {/* Keyboard Customization Floating Draggable & Resizable Window */}
+      {isKeyboardShortcutsModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            left: shortcutsWindowPos ? `${shortcutsWindowPos.x}px` : '50%',
+            top: shortcutsWindowPos ? `${shortcutsWindowPos.y}px` : '50%',
+            transform: shortcutsWindowPos ? 'none' : 'translate(-50%, -50%)',
+            width: '960px',
+            maxWidth: '94vw',
+            height: '620px',
+            maxHeight: '88vh',
+            minWidth: '640px',
+            minHeight: '420px',
+            resize: 'both',
+            overflow: 'hidden',
+            zIndex: 100020,
+            borderRadius: '14px',
+            backgroundColor: isDark ? '#141518' : '#FFFFFF',
+            border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+            boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {/* Draggable Window Title Bar */}
+          <div
+            onMouseDown={(e) => {
+              const rect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+              shortcutsDragOffsetRef.current = {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top,
+              };
+              if (!shortcutsWindowPos) {
+                setShortcutsWindowPos({ x: rect.left, y: rect.top });
+              }
+              setIsDraggingShortcutsWindow(true);
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '10px 14px',
+              backgroundColor: isDark ? '#1B1D22' : '#F8FAFC',
+              borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+              cursor: isDraggingShortcutsWindow ? 'grabbing' : 'grab',
+              userSelect: 'none',
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <FaKeyboard style={{ fontSize: '15px', color: '#3B82F6' }} />
+              <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: isDark ? '#F1F5F9' : '#0F172A' }}>
+                Keyboard Customization
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsKeyboardShortcutsModalOpen(false)}
+              title="Close (Cmd + Shift + X)"
+              style={{
+                width: '26px',
+                height: '26px',
+                borderRadius: '6px',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: isDark ? '#9BA1A8' : '#64748B',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <FiX size={16} />
+            </button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <CanvasShortcutsManager isDark={isDark} />
+          </div>
+        </div>
       )}
     </div>
   );

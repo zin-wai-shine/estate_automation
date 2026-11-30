@@ -6,6 +6,13 @@ import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import {
+  CANVAS_SHORTCUTS_UPDATED_EVENT,
+  formatShortcutKey,
+  loadCanvasShortcuts,
+  matchesShortcutEvent,
+  type CanvasShortcutItem,
+} from './canvasShortcuts';
+import {
   FacebookWorkflowCanvas,
   DEFAULT_FB_WORKFLOW_CONFIG,
   DEFAULT_GOOGLE_SHEET_PROMPT,
@@ -299,6 +306,62 @@ export const CreateWorkflowView: React.FC = () => {
   const formatsRef = useRef<WorkflowFormat[]>(formats);
   formatsRef.current = formats;
   const [activeFormatId, setActiveId] = useState<string>(() => getActiveWorkflowFormatId());
+  const [runShortcutLabel, setRunShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'run_workflow')?.key || 'r')
+  );
+  const [clearShortcutLabel, setClearShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'clear_data')?.key || 'mod+d')
+  );
+  const [resetLayoutShortcutLabel, setResetLayoutShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'reset_layout')?.key || 'mod+l')
+  );
+  const [backShortcutLabel, setBackShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'back_to_workflows')?.key || 'mod+shift+b')
+  );
+  const handleBackClickRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const syncRunKey = (e: Event) => {
+      const detail = (e as CustomEvent<CanvasShortcutItem[]>).detail;
+      const list = Array.isArray(detail) ? detail : loadCanvasShortcuts();
+      const runItem = list.find((s) => s.id === 'run_workflow');
+      setRunShortcutLabel(formatShortcutKey(runItem?.key || 'r'));
+      const clearItem = list.find((s) => s.id === 'clear_data');
+      setClearShortcutLabel(formatShortcutKey(clearItem?.key || 'mod+d'));
+      const resetItem = list.find((s) => s.id === 'reset_layout');
+      setResetLayoutShortcutLabel(formatShortcutKey(resetItem?.key || 'mod+l'));
+      const backItem = list.find((s) => s.id === 'back_to_workflows');
+      setBackShortcutLabel(backItem?.key ? formatShortcutKey(backItem.key) : '');
+    };
+    window.addEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
+    const handleClosePanels = () => {
+      setIsRunModalOpen(false);
+      setShowClearConfirmModal(false);
+      setIsGeneralSettingsOpen(false);
+      setBundleModalState((prev) => (prev.open ? { ...prev, open: false } : prev));
+    };
+    const handleGlobalCloseKeyDown = (e: KeyboardEvent) => {
+      const shortcutsList = loadCanvasShortcuts();
+      const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
+      if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
+        e.preventDefault();
+        handleClosePanels();
+        window.dispatchEvent(new CustomEvent('ea_close_active_panels'));
+        return;
+      }
+      const backItem = shortcutsList.find((s) => s.id === 'back_to_workflows');
+      if (matchesShortcutEvent(e, backItem || 'mod+shift+b')) {
+        e.preventDefault();
+        handleBackClickRef.current();
+      }
+    };
+    window.addEventListener('ea_close_active_panels', handleClosePanels);
+    window.addEventListener('keydown', handleGlobalCloseKeyDown);
+    return () => {
+      window.removeEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
+      window.removeEventListener('ea_close_active_panels', handleClosePanels);
+      window.removeEventListener('keydown', handleGlobalCloseKeyDown);
+    };
+  }, []);
   const [bundleModalState, setBundleModalState] = useState<{
     open: boolean;
     tab: 'export' | 'import';
@@ -978,6 +1041,7 @@ export const CreateWorkflowView: React.FC = () => {
       handleCloseCanvas();
     }
   };
+  handleBackClickRef.current = handleBackClick;
 
   // Confirm leave while workflow is actively processing
   const handleConfirmLeave = () => {
@@ -1186,6 +1250,7 @@ export const CreateWorkflowView: React.FC = () => {
         getContent: {
           ...editingFormat.config.getContent,
           manualContent: '',
+          ...(editingFormat.config.trigger?.sourceMode !== 'manual' ? { mode: 'extracted' as const } : {}),
         },
         aiBoxes: (editingFormat.config.aiBoxes || []).map((b) => ({
           ...b,
@@ -1264,6 +1329,7 @@ export const CreateWorkflowView: React.FC = () => {
           getContent: {
             ...editingFormat.config.getContent,
             manualContent: '',
+            ...(editingFormat.config.trigger?.sourceMode !== 'manual' ? { mode: 'extracted' as const } : {}),
           },
         });
       }
@@ -3070,6 +3136,7 @@ export const CreateWorkflowView: React.FC = () => {
                 code_format: (box as any).codeFormat || (cfg as any)?.codeFormat || 'AAA-######-AA',
                 auto_generate_code: (box as any).autoGenerateCode !== undefined ? (box as any).autoGenerateCode : ((cfg as any)?.autoGenerateCode !== undefined ? (cfg as any).autoGenerateCode : true),
                 listing_code: (box as any).useGeneratedCode !== false ? (workflowContextRef.current?.listingCode || initialRunListingCode) : '',
+                source_from: (cfg as any)?.getContent?.sourceFrom?.trim() || 'Facebook',
               }),
             });
 
@@ -4251,6 +4318,7 @@ export const CreateWorkflowView: React.FC = () => {
             code_format: (box as any).codeFormat || (cfg as any)?.codeFormat || 'AAA-######-AA',
             auto_generate_code: (box as any).autoGenerateCode !== undefined ? (box as any).autoGenerateCode : ((cfg as any)?.autoGenerateCode !== undefined ? (cfg as any).autoGenerateCode : true),
             listing_code: shouldUseCode ? activeListingCode : '',
+            source_from: (cfg as any)?.getContent?.sourceFrom?.trim() || 'Facebook',
           }),
         });
 
@@ -5159,7 +5227,7 @@ export const CreateWorkflowView: React.FC = () => {
             <button
               type="button"
               onClick={handleBackClick}
-              data-tooltip="Back to workflows"
+              data-tooltip={backShortcutLabel ? `Back to workflows (${backShortcutLabel})` : 'Back to workflows'}
               data-tooltip-position="bottom"
               style={{
                 width: '40px',
@@ -5342,7 +5410,7 @@ export const CreateWorkflowView: React.FC = () => {
                 onClick={() => {
                   setIsRunModalOpen(true);
                 }}
-                data-tooltip="Run"
+                data-tooltip={`Run (${runShortcutLabel})`}
                 data-tooltip-position="left"
                 style={{
                   width: '40px',
@@ -5375,7 +5443,7 @@ export const CreateWorkflowView: React.FC = () => {
             <button
               type="button"
               onClick={() => canvasRef.current?.resetLayout()}
-              data-tooltip="Reset Layout"
+              data-tooltip={`Reset Layout (${resetLayoutShortcutLabel})`}
               data-tooltip-position="left"
               style={{
                 width: '40px',
@@ -5411,7 +5479,7 @@ export const CreateWorkflowView: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowClearConfirmModal(true)}
-              data-tooltip="Clear Data"
+              data-tooltip={`Clear Data (${clearShortcutLabel})`}
               data-tooltip-position="left"
               style={{
                 width: '40px',
@@ -5484,6 +5552,30 @@ export const CreateWorkflowView: React.FC = () => {
                   }))
                 : []
             }
+            onReorderImages={(reordered) => {
+              const normalized = reordered.map((img, idx) => ({
+                ...img,
+                index: idx + 1,
+              }));
+              if (extractedImages.length > 0) {
+                setExtractedImages(normalized);
+                if (workflowContextRef.current) {
+                  workflowContextRef.current.imageList = normalized;
+                }
+              } else if (editingFormat.config.trigger.sourceMode === 'manual' && editingFormat.config.trigger.manualImages?.length) {
+                const reorderedManual = normalized.map((img, idx) => ({
+                  url: img.stored_url || img.source_url,
+                  filename: (img as any).filename || `Photo #${idx + 1}`,
+                }));
+                handleCanvasConfigChange({
+                  ...editingFormat.config,
+                  trigger: {
+                    ...editingFormat.config.trigger,
+                    manualImages: reorderedManual,
+                  },
+                }, editingFormat.id);
+              }
+            }}
             watermarkedPhotos={watermarkedPhotos}
             enhancedPhotos={enhancedPhotos}
             aiGeneratedOutputs={aiGeneratedOutputs}
@@ -5494,6 +5586,8 @@ export const CreateWorkflowView: React.FC = () => {
             onRevertGoogleSheetRow={handleRevertGoogleSheetRow}
             onContinueWorkflow={handleContinueWorkflow}
             onRunFromStep={handleRunFromStep}
+            onOpenRunModal={() => setIsRunModalOpen(true)}
+            onOpenClearModal={() => setShowClearConfirmModal(true)}
             onClearManualData={handleClearManualData}
           />
         </div>
@@ -6745,147 +6839,229 @@ export const CreateWorkflowView: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '0.25rem 0' }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
-                {(() => {
-                  const detected = checkSocialPlatform(runFacebookUrl);
-                  const isTt = detected === 'tiktok';
-                  const isFb = detected === 'facebook';
-                  return (
-                    <>
-                      <div
-                        style={{
-                          width: '38px',
-                          height: '38px',
-                          borderRadius: '10px',
-                          backgroundColor: isTt ? 'rgba(254, 44, 85, 0.12)' : isFb ? 'rgba(24, 119, 242, 0.12)' : 'var(--bg-surface)',
-                          color: isTt ? '#FE2C55' : isFb ? '#1877F2' : 'var(--text-secondary)',
-                          border: '1px solid var(--border-color)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: '1.25rem',
-                          flexShrink: 0,
-                          transition: 'all 0.15s ease',
-                        }}
-                      >
-                        {isTt ? <FaTiktok /> : isFb ? <FaFacebook /> : <FiLink />}
-                      </div>
-                      <div>
-                        <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          {isTt ? 'Enter TikTok Post Link' : isFb ? 'Enter Facebook Post Link' : 'Enter Post Link (Facebook or TikTok)'}
-                        </h4>
-                        <p style={{ margin: '4px 0 0', fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                          Provide the URL of the Facebook or TikTok listing post you want to import and process with this workflow format.
-                        </p>
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
+            (() => {
+              const detected = checkSocialPlatform(runFacebookUrl);
+              const isTt = detected === 'tiktok';
+              const isFb = detected === 'facebook';
+              const hasUrl = Boolean(runFacebookUrl.trim());
+              const accentColor = isTt ? '#FE2C55' : isFb ? '#1877F2' : '#326EE6';
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    Social Post URL <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
-                  {(() => {
-                    const detected = checkSocialPlatform(runFacebookUrl);
-                    if (detected === 'tiktok') {
-                      return (
-                        <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: '#FE2C55', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <FaTiktok style={{ fontSize: '9px' }} /> TikTok Post Detected
-                        </span>
-                      );
-                    }
-                    if (detected === 'facebook') {
-                      return (
-                        <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: '#1877F2', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <FaFacebook style={{ fontSize: '10px' }} /> Facebook Post Detected
-                        </span>
-                      );
-                    }
-                    return null;
-                  })()}
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid var(--border-color)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }}
-                >
-                  <FiLink size={15} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                  <input
-                    type="url"
-                    autoFocus
-                    placeholder="Paste Facebook or TikTok post URL (e.g. facebook.com/... or tiktok.com/@...)"
-                    value={runFacebookUrl}
-                    onChange={(e) => setRunFacebookUrl(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && runFacebookUrl.trim()) {
-                        e.preventDefault();
-                        handleConfirmRun();
-                      }
-                    }}
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem', padding: '0.25rem 0' }}>
+                  {/* Header Card */}
+                  <div
                     style={{
-                      border: 'none',
-                      outline: 'none',
-                      background: 'transparent',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.875rem',
-                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.875rem',
+                      padding: '0.875rem 1rem',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
                     }}
-                  />
-                </div>
-                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                  Supports Facebook posts/groups & TikTok photos/videos. Press Enter to run immediately.
-                </span>
-              </div>
+                  >
+                    <div
+                      style={{
+                        width: '42px',
+                        height: '42px',
+                        borderRadius: '10px',
+                        backgroundColor: accentColor,
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '1.2rem',
+                        flexShrink: 0,
+                        transition: 'all 0.2s ease',
+                      }}
+                    >
+                      {isTt ? <FaTiktok /> : isFb ? <FaFacebook /> : <FiLink />}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                          {isTt ? 'TikTok Post Import' : isFb ? 'Facebook Post Import' : 'Import Social Post'}
+                        </h4>
+                        {isTt ? (
+                          <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#FE2C55', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <FaTiktok style={{ fontSize: '9px' }} /> TikTok
+                          </span>
+                        ) : isFb ? (
+                          <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#1877F2', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <FaFacebook style={{ fontSize: '10px' }} /> Facebook
+                          </span>
+                        ) : null}
+                      </div>
+                      <p style={{ margin: '3px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                        Paste a Facebook or TikTok listing URL to extract content, media, and run this workflow.
+                      </p>
+                    </div>
+                  </div>
 
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  paddingTop: '0.75rem',
-                  borderTop: '1px solid var(--border-color)',
-                }}
-              >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsRunModalOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    flushManualDraftText(manualDraftText);
-                    handleConfirmRun();
-                  }}
-                  disabled={!runFacebookUrl.trim()}
-                  leftIcon={<FiPlay style={{ fill: 'currentColor' }} />}
-                  style={{
-                    backgroundColor: checkSocialPlatform(runFacebookUrl) === 'tiktok' ? '#FE2C55' : '#1877F2',
-                    borderColor: checkSocialPlatform(runFacebookUrl) === 'tiktok' ? '#FE2C55' : '#1877F2',
-                    color: '#FFFFFF',
-                    opacity: !runFacebookUrl.trim() ? 0.6 : 1,
-                    cursor: !runFacebookUrl.trim() ? 'not-allowed' : 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                >
-                  Run Workflow
-                </Button>
-              </div>
-            </div>
+                  {/* URL Input Section */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        Post URL <span style={{ color: '#EF4444' }}>*</span>
+                      </label>
+                      <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                        Press Enter to run
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        height: '42px',
+                        padding: '0 0.5rem 0 0.75rem',
+                        borderRadius: '9px',
+                        border: hasUrl
+                          ? '1px solid rgba(255, 255, 255, 0.22)'
+                          : '1px solid rgba(255, 255, 255, 0.12)',
+                        backgroundColor: 'rgba(0, 0, 0, 0.32)',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <FiLink size={15} style={{ color: hasUrl ? accentColor : 'var(--text-muted)', flexShrink: 0 }} />
+                      <input
+                        type="url"
+                        autoFocus
+                        placeholder="https://www.facebook.com/... or https://www.tiktok.com/..."
+                        value={runFacebookUrl}
+                        onChange={(e) => setRunFacebookUrl(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && hasUrl) {
+                            e.preventDefault();
+                            handleConfirmRun();
+                          }
+                        }}
+                        style={{
+                          border: 'none',
+                          outline: 'none',
+                          background: 'transparent',
+                          color: '#F8FAFC',
+                          fontSize: '0.8125rem',
+                          width: '100%',
+                          minWidth: 0,
+                        }}
+                      />
+                      {hasUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setRunFacebookUrl('')}
+                          title="Clear URL"
+                          style={{
+                            height: '26px',
+                            padding: '0 10px',
+                            borderRadius: '6px',
+                            border: '1px solid rgba(255, 255, 255, 0.14)',
+                            backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                            color: '#E2E8F0',
+                            fontSize: '0.6875rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          Clear
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const text = await navigator.clipboard.readText();
+                              if (text) setRunFacebookUrl(text.trim());
+                            } catch {}
+                          }}
+                          title="Paste URL from clipboard"
+                          style={{
+                            height: '26px',
+                            padding: '0 10px',
+                            borderRadius: '6px',
+                            border: '1px solid rgba(255, 255, 255, 0.14)',
+                            backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                            color: '#F8FAFC',
+                            fontSize: '0.6875rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          Paste
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Footer */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'flex-end',
+                      alignItems: 'center',
+                      gap: '0.625rem',
+                      paddingTop: '0.875rem',
+                      borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setIsRunModalOpen(false)}
+                      style={{
+                        height: '36px',
+                        padding: '0 16px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(255, 255, 255, 0.12)',
+                        backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                        color: '#E2E8F0',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.1)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        flushManualDraftText(manualDraftText);
+                        handleConfirmRun();
+                      }}
+                      disabled={!hasUrl}
+                      style={{
+                        height: '36px',
+                        padding: '0 18px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        backgroundColor: accentColor,
+                        color: '#FFFFFF',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                        opacity: !hasUrl ? 0.5 : 1,
+                        cursor: !hasUrl ? 'not-allowed' : 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <FiPlay size={13} style={{ fill: 'currentColor' }} />
+                      <span>Run Workflow</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()
           )}
         </Modal>
       )}
@@ -6968,6 +7144,21 @@ export const CreateWorkflowView: React.FC = () => {
         <Modal
           isOpen={showClearConfirmModal}
           onClose={() => setShowClearConfirmModal(false)}
+          onConfirm={() => {
+            handleClearRunData();
+            setShowClearConfirmModal(false);
+            try {
+              window.dispatchEvent(
+                new CustomEvent('ea_show_mac_notification', {
+                  detail: {
+                    title: 'Canvas Data Cleared',
+                    message: 'All extracted content, photos, and AI results have been cleared.',
+                    type: 'danger',
+                  },
+                })
+              );
+            } catch { }
+          }}
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <div
@@ -7278,6 +7469,7 @@ export const CreateWorkflowView: React.FC = () => {
         <Modal
           isOpen={!!deleteFormatTarget}
           onClose={() => setDeleteFormatTarget(null)}
+          onConfirm={confirmDeleteFormat}
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', color: '#F87171' }}>
               <div

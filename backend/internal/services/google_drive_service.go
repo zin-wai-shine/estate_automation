@@ -221,16 +221,54 @@ func (s *GoogleDriveService) ListPublicFolderImages(ctx context.Context, driveUR
 	}, nil
 }
 
+func compactAlphaNum(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func alphaNumWords(s string) []string {
+	var words []string
+	var cur strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			cur.WriteRune(r)
+		} else if cur.Len() > 0 {
+			words = append(words, cur.String())
+			cur.Reset()
+		}
+	}
+	if cur.Len() > 0 {
+		words = append(words, cur.String())
+	}
+	return words
+}
+
 func matchDriveSubfolder(entries []driveEntry, query string) *driveEntry {
 	needle := strings.ToLower(strings.TrimSpace(query))
 	if needle == "" {
 		return nil
 	}
+	// 1. Exact case-insensitive match
 	for i := range entries {
 		if entries[i].IsFolder && strings.ToLower(entries[i].Name) == needle {
 			return &entries[i]
 		}
 	}
+	// 2. Compact alphanumeric exact match (ignores spaces/punctuation: "East Point" == "Eastpoint")
+	needleCompact := compactAlphaNum(needle)
+	if needleCompact != "" {
+		for i := range entries {
+			if entries[i].IsFolder && compactAlphaNum(entries[i].Name) == needleCompact {
+				return &entries[i]
+			}
+		}
+	}
+	// 3. Substring match (raw or compact alphanumeric)
 	for i := range entries {
 		if !entries[i].IsFolder {
 			continue
@@ -238,6 +276,32 @@ func matchDriveSubfolder(entries []driveEntry, query string) *driveEntry {
 		lower := strings.ToLower(entries[i].Name)
 		if strings.Contains(lower, needle) || strings.Contains(needle, lower) {
 			return &entries[i]
+		}
+		if needleCompact != "" {
+			candCompact := compactAlphaNum(entries[i].Name)
+			if candCompact != "" && (strings.Contains(candCompact, needleCompact) || strings.Contains(needleCompact, candCompact)) {
+				return &entries[i]
+			}
+		}
+	}
+	// 4. All query words included in folder name (order-independent, spacing-tolerant)
+	qWords := alphaNumWords(needle)
+	if len(qWords) > 0 {
+		for i := range entries {
+			if !entries[i].IsFolder {
+				continue
+			}
+			candCompact := compactAlphaNum(entries[i].Name)
+			allPresent := true
+			for _, w := range qWords {
+				if !strings.Contains(candCompact, w) {
+					allPresent = false
+					break
+				}
+			}
+			if allPresent {
+				return &entries[i]
+			}
 		}
 	}
 	return nil

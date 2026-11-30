@@ -114,6 +114,7 @@ type PrepareGoogleSheetDataRequest struct {
 	CodeFormat         string   `json:"code_format,omitempty"`
 	AutoGenerateCode   *bool    `json:"auto_generate_code,omitempty"`
 	ListingCode        string   `json:"listing_code,omitempty"`
+	SourceFrom         string   `json:"source_from,omitempty"`
 }
 
 // PrepareGoogleSheetData - POST /api/google-sheets/prepare-data
@@ -238,6 +239,7 @@ type SyncGoogleSheetRequest struct {
 	CodeFormat         string   `json:"code_format,omitempty"`
 	AutoGenerateCode   *bool    `json:"auto_generate_code,omitempty"`
 	ListingCode        string   `json:"listing_code,omitempty"`
+	SourceFrom         string   `json:"source_from,omitempty"`
 }
 
 // ExecuteGoogleSheetSync - POST /api/google-sheets/sync
@@ -327,6 +329,21 @@ func ExecuteGoogleSheetSync(c *fiber.Ctx) error {
 			"success": false,
 			"error":   "AI data preparation failed: " + err.Error(),
 		})
+	}
+
+	sourceFromVal := strings.TrimSpace(req.SourceFrom)
+	if sourceFromVal == "" {
+		sourceFromVal = "Facebook"
+	}
+	for i, h := range headers {
+		if strings.EqualFold(strings.TrimSpace(h), "from") {
+			if mapped != nil {
+				mapped[h] = sourceFromVal
+			}
+			if i < len(rowValues) {
+				rowValues[i] = sourceFromVal
+			}
+		}
 	}
 
 	// Append Row to Google Sheet

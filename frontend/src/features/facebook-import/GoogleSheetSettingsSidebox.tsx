@@ -201,17 +201,19 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
           padding: '0.875rem 1rem 2.5rem 1rem',
           display: 'flex',
           flexDirection: 'column',
-          gap: '1rem',
+          gap: '0.75rem',
         }}
       >
-        {/* Node Status Toggle Row */}
+        {/* Node Status Card */}
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            padding: '0 0 12px 0',
-            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+            padding: '12px 14px',
+            borderRadius: '10px',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
+            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
           }}
         >
           <div>
@@ -253,10 +255,21 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
             />
           </div>
         </div>
-        {/* ── 1. Spreadsheet Destination ─────────────────────────────────────── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+        {/* ── 1. Spreadsheet Destination Card ───────────────────────────────── */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.75rem',
+            padding: '12px 14px',
+            borderRadius: '10px',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
+            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+          }}
+        >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
               Google Spreadsheet URL / ID
             </label>
             {boxConfig.googleSpreadsheetUrl && (
@@ -265,11 +278,11 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
                 target="_blank"
                 rel="noreferrer"
                 style={{
-                  fontSize: '0.625rem',
-                  color: '#0F9D58',
+                  fontSize: '0.6875rem',
+                  color: '#10B981',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '2px',
+                  gap: '3px',
                   textDecoration: 'none',
                   fontWeight: 600,
                 }}
@@ -294,17 +307,18 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
                 onUrlChange(pasted.trim(), 150);
               }
             }}
-            placeholder="https://docs.google.com/spreadsheets/d/1lzY57D5ers2Xs6cvbV-skeqGSAK_jijbQJZt8Hn8udY/..."
+            placeholder="https://docs.google.com/spreadsheets/d/..."
             style={{
               width: '100%',
-              height: '34px',
-              padding: '0 0.625rem',
-              borderRadius: '6px',
+              height: '36px',
+              padding: '0 0.75rem',
+              borderRadius: '8px',
               border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
-              backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+              backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#FFFFFF',
               color: 'var(--text-primary)',
               fontSize: '0.75rem',
               boxSizing: 'border-box',
+              outline: 'none',
             }}
           />
         </div>
@@ -312,7 +326,7 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
         {/* ── Sheet / Tab Name & Load Headers ─────────────────────────────────── */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.5rem', alignItems: 'flex-end' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
               Sheet / Tab Name (Optional)
             </label>
             <input
@@ -322,14 +336,15 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
               placeholder="e.g. Post Properties or Sheet1"
               style={{
                 width: '100%',
-                height: '34px',
-                padding: '0 0.625rem',
-                borderRadius: '6px',
+                height: '36px',
+                padding: '0 0.75rem',
+                borderRadius: '8px',
                 border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#FFFFFF',
                 color: 'var(--text-primary)',
                 fontSize: '0.75rem',
                 boxSizing: 'border-box',
+                outline: 'none',
               }}
             />
           </div>
@@ -340,12 +355,12 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
               disabled={loadingHeaders}
               onClick={onLoadHeaders}
               style={{
-                height: '34px',
-                padding: '0 0.85rem',
-                borderRadius: '6px',
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                color: 'var(--text-primary)',
+                height: '36px',
+                padding: '0 0.9rem',
+                borderRadius: '8px',
+                border: isDark ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid #CBD5E1',
+                backgroundColor: isDark ? 'rgba(16, 185, 129, 0.12)' : '#F1F5F9',
+                color: isDark ? '#6EE7B7' : '#047857',
                 fontSize: '0.75rem',
                 fontWeight: 600,
                 cursor: loadingHeaders ? 'not-allowed' : 'pointer',
@@ -362,7 +377,7 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
                 </>
               ) : (
                 <>
-                  <SiGooglesheets size={12} color="#0F9D58" /> Load Headers
+                  <SiGooglesheets size={12} color="#10B981" /> Load Headers
                 </>
               )}
             </button>
@@ -371,20 +386,34 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
 
         {/* Detected Columns Chips */}
         {boxConfig.googleSheetHeaders && boxConfig.googleSheetHeaders.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <div style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-              Detected Columns ({boxConfig.googleSheetHeaders.length}):
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '2px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Detected Columns
+              </span>
+              <span
+                style={{
+                  fontSize: '0.625rem',
+                  fontWeight: 600,
+                  padding: '1px 7px',
+                  borderRadius: '999px',
+                  backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.1)',
+                  color: '#10B981',
+                }}
+              >
+                {boxConfig.googleSheetHeaders.length} columns
+              </span>
             </div>
             <div
               style={{
                 display: 'flex',
                 flexWrap: 'wrap',
-                gap: '4px',
-                padding: '6px',
-                borderRadius: '6px',
-                backgroundColor: isDark ? '#1D1F22' : '#F1F5F9',
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
-                maxHeight: '90px',
+                gap: '5px',
+                padding: '8px',
+                borderRadius: '8px',
+                backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#F8FAFC',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
+                maxHeight: '96px',
                 overflowY: 'auto',
               }}
             >
@@ -392,10 +421,10 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
                 <span
                   key={i}
                   style={{
-                    fontSize: '0.625rem',
-                    fontWeight: 600,
-                    padding: '2px 7px',
-                    borderRadius: '12px',
+                    fontSize: '0.6875rem',
+                    fontWeight: 500,
+                    padding: '2px 8px',
+                    borderRadius: '6px',
                     backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
                     border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
                     color: 'var(--text-primary)',
@@ -407,17 +436,31 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
             </div>
           </div>
         )}
+        </div>
 
-        {/* ── 2. Google Cloud Service Account Credentials ────────────────────── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+        {/* ── 2. Google Cloud Service Account Credentials Card ────────────────── */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.625rem',
+            padding: '12px 14px',
+            borderRadius: '10px',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
+            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
               Google Cloud Service Account
             </label>
             <span
               style={{
-                fontSize: '0.5625rem',
+                fontSize: '0.625rem',
                 fontWeight: 600,
+                padding: '2px 7px',
+                borderRadius: '999px',
+                backgroundColor: isCustomKey ? 'rgba(16, 185, 129, 0.14)' : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9'),
                 color: isCustomKey ? '#10B981' : 'var(--text-muted)',
               }}
             >
@@ -427,24 +470,28 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
 
           <div
             style={{
-              padding: '0.55rem 0.65rem',
-              borderRadius: '6px',
-              backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+              padding: '0.5rem 0.65rem',
+              borderRadius: '8px',
+              backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#F8FAFC',
               border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '6px',
+              gap: '8px',
             }}
           >
             <div
+              title={currentEmail}
               style={{
                 fontSize: '0.6875rem',
                 fontFamily: 'monospace',
                 color: isCustomKey ? '#10B981' : 'var(--text-primary)',
                 fontWeight: 500,
-                wordBreak: 'break-all',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
                 flex: 1,
+                minWidth: 0,
               }}
             >
               {currentEmail}
@@ -594,27 +641,43 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
         {/* Listing Code Generator Section */}
         <div
           style={{
-            padding: '0.875rem',
-            borderRadius: '8px',
+            padding: '12px 14px',
+            borderRadius: '10px',
             border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.625rem',
+            gap: '0.75rem',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <FiTag size={14} style={{ color: '#326EE6' }} />
-              <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+              <FiTag size={14} style={{ color: '#60A5FA' }} />
+              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Listing Code Generator
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', paddingTop: '2px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Use in Prompts</span>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '8px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '7px 10px',
+                borderRadius: '8px',
+                backgroundColor: isDark ? 'rgba(0, 0, 0, 0.22)' : '#F8FAFC',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
+              }}
+            >
+              <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Use in Prompts</span>
               <ToggleSwitch
                 checked={boxConfig.useGeneratedCode ?? true}
                 onChange={(checked) => onUpdateBoxConfig({ useGeneratedCode: checked })}
@@ -622,8 +685,18 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
                 activeColor="#326EE6"
               />
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Auto-generate</span>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '7px 10px',
+                borderRadius: '8px',
+                backgroundColor: isDark ? 'rgba(0, 0, 0, 0.22)' : '#F8FAFC',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
+              }}
+            >
+              <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Auto-generate</span>
               <ToggleSwitch
                 checked={boxConfig.autoGenerateCode ?? true}
                 onChange={(checked) => onUpdateBoxConfig({ autoGenerateCode: checked })}

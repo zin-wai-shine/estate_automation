@@ -7,6 +7,7 @@ export { useScrollLock };
 export interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onConfirm?: () => void;
   title?: React.ReactNode;
   children: React.ReactNode;
   maxWidth?: string;
@@ -25,6 +26,7 @@ export interface ModalProps {
 export const Modal: React.FC<ModalProps> = ({
   isOpen,
   onClose,
+  onConfirm,
   title,
   children,
   maxWidth = '450px',
@@ -40,6 +42,10 @@ export const Modal: React.FC<ModalProps> = ({
   headerStyle,
 }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const onConfirmRef = useRef(onConfirm);
+  useEffect(() => {
+    onConfirmRef.current = onConfirm;
+  }, [onConfirm]);
 
   // Universal scroll isolation: completely isolates background containers from wheel / touch overscroll
   useScrollLock(isOpen, { containerRef: overlayRef });
@@ -48,12 +54,29 @@ export const Modal: React.FC<ModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
+      } else if (
+        e.key === 'Enter' &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        onConfirmRef.current
+      ) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag === 'TEXTAREA') return;
+        if (target && overlayRef.current?.contains(target) && (tag === 'BUTTON' || tag === 'A')) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        onConfirmRef.current();
       }
     };
     if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
+      window.addEventListener('keydown', handleKeyDown, true);
       return () => {
-        window.removeEventListener('keydown', handleKeyDown);
+        window.removeEventListener('keydown', handleKeyDown, true);
       };
     }
   }, [isOpen, onClose]);

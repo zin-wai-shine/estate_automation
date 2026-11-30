@@ -2293,8 +2293,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       tab_mode: isNewTabsMode ? 'new_tabs' : ((boxConfig as any).workerTabMode || 'existing_tabs'),
       worker_count: effectiveWorkerCount,
       reuse_session_tabs: (boxConfig as any).reuseSessionTabs ?? true,
-      jobs: (createdBatchJobs.length > 0 ? createdBatchJobs : queueJobs).map((j) => ({
+      jobs: (createdBatchJobs.length > 0 ? createdBatchJobs : queueJobs).map((j, idx) => ({
         ...j,
+        original_position: j.original_position || imgs[idx]?.index || idx + 1,
         listing_code: effectiveListingCode || (j as any).listing_code || '',
       })),
     });
@@ -6283,12 +6284,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               {/* Grid of Enhanced and Missing Images */}
               <div
                 style={{
+                  maxHeight: '380px',
+                  overflowY: 'auto',
+                  paddingRight: '4px',
+                }}
+              >
+              <div
+                style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
                   gap: '6px',
-                  maxHeight: '420px',
-                  overflowY: 'auto',
-                  paddingRight: '2px',
+                  alignContent: 'start',
                 }}
               >
                 {(() => {
@@ -6410,11 +6416,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               justifyContent: 'center',
                               padding: '6px',
                               background: 'linear-gradient(to top, rgba(0,0,0,0.75) 0%, transparent 60%)',
+                              zIndex: 3,
                             }}
                           >
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 setSelectedGroupName(currentGroup.name || boxConfig.browserGroupName || 'Enhance IMG');
                                 handleStartGroupAutomation([item.position]);
                               }}
@@ -6426,11 +6434,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 color: '#000000',
                                 fontSize: '0.5625rem',
                                 fontWeight: 700,
-                                padding: '3px 7px',
-                                cursor: 'pointer',
+                                padding: '4px 8px',
+                                cursor: (isAutomating || isRunningTwoStage) ? 'not-allowed' : 'pointer',
+                                opacity: (isAutomating || isRunningTwoStage) ? 0.55 : 1,
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '3px',
+                                position: 'relative',
+                                zIndex: 4,
                               }}
                               title={`Queue & enhance missing Photo #${item.position}`}
                             >
@@ -6624,6 +6635,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     );
                   });
                 })()}
+              </div>
               </div>
             </div>
           )}
