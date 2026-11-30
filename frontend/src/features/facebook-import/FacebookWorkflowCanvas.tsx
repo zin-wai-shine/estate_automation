@@ -10665,20 +10665,95 @@ export const FacebookWorkflowCanvas = forwardRef<
     const handleKeyDown = (e: KeyboardEvent) => {
       const closeAllShortcut = canvasShortcuts.find((s) => s.id === 'close_all_panels');
       if (closeAllShortcut && matchesShortcutEvent(e, closeAllShortcut)) {
-        e.preventDefault();
-        setIsKeyboardShortcutsModalOpen(false);
-        setActiveModalNode(null);
-        setSelectedBoxId(null);
-        setShowFBHeroSettingsSidebox(false);
-        setShowGoogleSheetSettingsSidebox(false);
-        setShowPhotoCropSettingsSidebox(false);
-        setConnectDrawerNode(null);
-        setContextMenu(null);
-        setCanvasContextMenu(null);
-        setViewingPromptTemplate(null);
-        setLightboxImageIndex(null);
-        setShowLiveBrowserBox(false);
-        window.dispatchEvent(new CustomEvent('ea_close_active_panels'));
+        // Close one layer at a time, from topmost modal/overlay down to base inspector/sidebox
+        if (lightboxImageIndex !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setLightboxImageIndex(null);
+          return;
+        }
+        if (deleteConfirmTarget !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setDeleteConfirmTarget(null);
+          return;
+        }
+        if (pendingDeleteBox !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setPendingDeleteBox(null);
+          return;
+        }
+        if (pendingDeleteConnection !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setPendingDeleteConnection(null);
+          return;
+        }
+        if (showResetLayoutConfirmModal) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setShowResetLayoutConfirmModal(false);
+          return;
+        }
+        if (isAddFromTriggerOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setIsAddFromTriggerOpen(false);
+          return;
+        }
+        if (viewingPromptTemplate !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setViewingPromptTemplate(null);
+          return;
+        }
+        if (isKeyboardShortcutsModalOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setIsKeyboardShortcutsModalOpen(false);
+          return;
+        }
+        if (contextMenu !== null || canvasContextMenu !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setContextMenu(null);
+          setCanvasContextMenu(null);
+          return;
+        }
+        if (showLiveBrowserBox) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setShowLiveBrowserBox(false);
+          return;
+        }
+        if (showFBHeroSettingsSidebox || showGoogleSheetSettingsSidebox || showPhotoCropSettingsSidebox) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setShowFBHeroSettingsSidebox(false);
+          setShowGoogleSheetSettingsSidebox(false);
+          setShowPhotoCropSettingsSidebox(false);
+          return;
+        }
+        if (connectDrawerNode !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setConnectDrawerNode(null);
+          return;
+        }
+        if (activeModalNode !== null || selectedBoxId !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setActiveModalNode(null);
+          setSelectedBoxId(null);
+          return;
+        }
+        if (isRecoverModalOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleToggleGeneralSettings(false);
+          return;
+        }
         return;
       }
 
@@ -10785,6 +10860,60 @@ export const FacebookWorkflowCanvas = forwardRef<
         return;
       }
 
+      const exportShortcut = canvasShortcuts.find((s) => s.id === 'export_workflow');
+      if (exportShortcut && matchesShortcutEvent(e, exportShortcut) && onOpenExportBundle) {
+        e.preventDefault();
+        onOpenExportBundle();
+        return;
+      }
+
+      const importShortcut = canvasShortcuts.find((s) => s.id === 'import_workflow');
+      if (importShortcut && matchesShortcutEvent(e, importShortcut) && onOpenImportBundle) {
+        e.preventDefault();
+        onOpenImportBundle();
+        return;
+      }
+
+      const lockCanvasShortcut = canvasShortcuts.find((s) => s.id === 'toggle_lock_canvas');
+      if (lockCanvasShortcut && matchesShortcutEvent(e, lockCanvasShortcut)) {
+        e.preventDefault();
+        setIsCanvasLocked((prev) => {
+          const next = !prev;
+          try {
+            localStorage.setItem('bolthaven_canvas_locked', String(next));
+          } catch {}
+          return next;
+        });
+        setIsPanning(false);
+        return;
+      }
+
+      const lockBoxesShortcut = canvasShortcuts.find((s) => s.id === 'toggle_lock_boxes');
+      if (lockBoxesShortcut && matchesShortcutEvent(e, lockBoxesShortcut)) {
+        e.preventDefault();
+        setIsBoxesLocked((prev) => {
+          const next = !prev;
+          try {
+            localStorage.setItem('bolthaven_boxes_locked', String(next));
+          } catch {}
+          return next;
+        });
+        return;
+      }
+
+      const dblOpenShortcut = canvasShortcuts.find((s) => s.id === 'toggle_double_click_open');
+      if (dblOpenShortcut && matchesShortcutEvent(e, dblOpenShortcut)) {
+        e.preventDefault();
+        setIsDoubleClickToOpen((prev) => {
+          const next = !prev;
+          try {
+            localStorage.setItem('bolthaven_canvas_double_click_open', String(next));
+          } catch {}
+          return next;
+        });
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const allIds = new Set<string>();
@@ -10841,7 +10970,34 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedNodeIds, selectedBoxId, activeModalNode, viewingPromptTemplate, config, deletedBoxes, canvasShortcuts, onOpenRunModal, onOpenClearModal]);
+  }, [
+    selectedNodeIds,
+    selectedBoxId,
+    activeModalNode,
+    viewingPromptTemplate,
+    lightboxImageIndex,
+    deleteConfirmTarget,
+    pendingDeleteBox,
+    pendingDeleteConnection,
+    showResetLayoutConfirmModal,
+    isAddFromTriggerOpen,
+    isKeyboardShortcutsModalOpen,
+    contextMenu,
+    canvasContextMenu,
+    showLiveBrowserBox,
+    showFBHeroSettingsSidebox,
+    showGoogleSheetSettingsSidebox,
+    showPhotoCropSettingsSidebox,
+    connectDrawerNode,
+    isRecoverModalOpen,
+    config,
+    deletedBoxes,
+    canvasShortcuts,
+    onOpenRunModal,
+    onOpenClearModal,
+    onOpenExportBundle,
+    onOpenImportBundle,
+  ]);
 
   // Duplicate Dynamic AI Box
   const handleDuplicateAIBox = (box: DynamicAIBoxConfig, e?: React.MouseEvent) => {
@@ -11804,6 +11960,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 <>
                   <button
                     type="button"
+                    className="ea-soft-menu-item"
                     onClick={() => {
                       const coords = { x: canvasContextMenu.x, y: canvasContextMenu.y };
                       setCanvasContextMenu(null);
@@ -11824,12 +11981,6 @@ export const FacebookWorkflowCanvas = forwardRef<
                       fontWeight: 600,
                       cursor: 'pointer',
                       textAlign: 'left',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(56, 139, 253, 0.14)' : '#EFF6FF';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = 'transparent';
                     }}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
@@ -11865,6 +12016,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 {onOpenExportBundle && (
                   <button
                     type="button"
+                    className="ea-soft-menu-item"
                     onClick={() => {
                       setCanvasContextMenu(null);
                       onOpenExportBundle();
@@ -11872,6 +12024,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     style={{
                       display: 'flex',
                       alignItems: 'center',
+                      justifyContent: 'space-between',
                       gap: '7px',
                       width: '100%',
                       padding: '7px 10px',
@@ -11885,13 +12038,24 @@ export const FacebookWorkflowCanvas = forwardRef<
                       textAlign: 'left',
                     }}
                   >
-                    <FiDownload size={13} />
-                    <span>Export Workflow</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                      <FiDownload size={13} />
+                      <span>Export Workflow</span>
+                    </span>
+                    {(() => {
+                      const k = canvasShortcuts.find((s) => s.id === 'export_workflow')?.key;
+                      return k ? (
+                        <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                          {formatShortcutKey(k)}
+                        </span>
+                      ) : null;
+                    })()}
                   </button>
                 )}
                 {onOpenImportBundle && (
                   <button
                     type="button"
+                    className="ea-soft-menu-item"
                     onClick={() => {
                       setCanvasContextMenu(null);
                       onOpenImportBundle();
@@ -11899,6 +12063,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     style={{
                       display: 'flex',
                       alignItems: 'center',
+                      justifyContent: 'space-between',
                       gap: '7px',
                       width: '100%',
                       padding: '7px 10px',
@@ -11912,8 +12077,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                       textAlign: 'left',
                     }}
                   >
-                    <FiUpload size={13} />
-                    <span>Import Workflow</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                      <FiUpload size={13} />
+                      <span>Import Workflow</span>
+                    </span>
+                    {(() => {
+                      const k = canvasShortcuts.find((s) => s.id === 'import_workflow')?.key;
+                      return k ? (
+                        <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                          {formatShortcutKey(k)}
+                        </span>
+                      ) : null;
+                    })()}
                   </button>
                 )}
                 <div
@@ -11937,6 +12112,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             </div>
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={() => {
                 const nextLocked = !isCanvasLocked;
                 setIsCanvasLocked(nextLocked);
@@ -11966,21 +12142,32 @@ export const FacebookWorkflowCanvas = forwardRef<
                 {isCanvasLocked ? <FiLock size={13} /> : <FiUnlock size={13} />}
                 <span>Lock Canvas</span>
               </span>
-              <span
-                style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 700,
-                  padding: '1px 6px',
-                  borderRadius: '4px',
-                  backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                  color: isDark ? '#CBD5E1' : '#475569',
-                }}
-              >
-                {isCanvasLocked ? 'ON' : 'OFF'}
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                {(() => {
+                  const k = canvasShortcuts.find((s) => s.id === 'toggle_lock_canvas')?.key;
+                  return k ? (
+                    <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                      {formatShortcutKey(k)}
+                    </span>
+                  ) : null;
+                })()}
+                <span
+                  style={{
+                    fontSize: '0.625rem',
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
+                    color: isDark ? '#CBD5E1' : '#475569',
+                  }}
+                >
+                  {isCanvasLocked ? 'ON' : 'OFF'}
+                </span>
               </span>
             </button>
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={() => {
                 const nextBoxesLocked = !isBoxesLocked;
                 setIsBoxesLocked(nextBoxesLocked);
@@ -12009,21 +12196,32 @@ export const FacebookWorkflowCanvas = forwardRef<
                 {isBoxesLocked ? <FiLock size={13} /> : <FiUnlock size={13} />}
                 <span>Lock Move Box</span>
               </span>
-              <span
-                style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 700,
-                  padding: '1px 6px',
-                  borderRadius: '4px',
-                  backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                  color: isDark ? '#CBD5E1' : '#475569',
-                }}
-              >
-                {isBoxesLocked ? 'ON' : 'OFF'}
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                {(() => {
+                  const k = canvasShortcuts.find((s) => s.id === 'toggle_lock_boxes')?.key;
+                  return k ? (
+                    <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                      {formatShortcutKey(k)}
+                    </span>
+                  ) : null;
+                })()}
+                <span
+                  style={{
+                    fontSize: '0.625rem',
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
+                    color: isDark ? '#CBD5E1' : '#475569',
+                  }}
+                >
+                  {isBoxesLocked ? 'ON' : 'OFF'}
+                </span>
               </span>
             </button>
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={() => {
                 const nextDbl = !isDoubleClickToOpen;
                 setIsDoubleClickToOpen(nextDbl);
@@ -12052,21 +12250,32 @@ export const FacebookWorkflowCanvas = forwardRef<
                 <FiSliders size={13} />
                 <span>Double-Click Open</span>
               </span>
-              <span
-                style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 700,
-                  padding: '1px 6px',
-                  borderRadius: '4px',
-                  backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                  color: isDark ? '#CBD5E1' : '#475569',
-                }}
-              >
-                {isDoubleClickToOpen ? 'ON' : 'OFF'}
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                {(() => {
+                  const k = canvasShortcuts.find((s) => s.id === 'toggle_double_click_open')?.key;
+                  return k ? (
+                    <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                      {formatShortcutKey(k)}
+                    </span>
+                  ) : null;
+                })()}
+                <span
+                  style={{
+                    fontSize: '0.625rem',
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
+                    color: isDark ? '#CBD5E1' : '#475569',
+                  }}
+                >
+                  {isDoubleClickToOpen ? 'ON' : 'OFF'}
+                </span>
               </span>
             </button>
             <button
               type="button"
+              className="ea-soft-menu-item"
               disabled={isCanvasLocked}
               onClick={() => {
                 if (isCanvasLocked) return;
@@ -12097,6 +12306,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             </button>
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={() => {
                 setCanvasContextMenu(null);
                 setIsKeyboardShortcutsModalOpen(true);
@@ -12154,6 +12364,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             </div>
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={() => {
                 let targetCoords: { x: number; y: number } | undefined;
                 if (canvasRef.current && canvasContextMenu) {
@@ -12193,6 +12404,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             </button>
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={() => {
                 let targetCoords: { x: number; y: number } | undefined;
                 if (canvasRef.current && canvasContextMenu) {
@@ -19311,45 +19523,6 @@ export const FacebookWorkflowCanvas = forwardRef<
                   const imagesStatus = getNodeExecutionStatus('get-images');
                   return (
                     <>
-                      {/* Top Action Bar: Run from this step */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.625rem' }}>
-                        <button
-                          type="button"
-                          onClick={() => onRunFromStep?.('get-images')}
-                          disabled={imagesStatus === 'running'}
-                          title="Run workflow starting from Get Images and process all downstream image formatters, enhancement, and watermarks"
-                          style={{
-                            flex: 1,
-                            height: '38px',
-                            minHeight: '38px',
-                            maxHeight: '38px',
-                            boxSizing: 'border-box',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '5px',
-                            padding: '0 8px',
-                            borderRadius: '8px',
-                            fontSize: '0.75rem',
-                            fontWeight: 600,
-                            whiteSpace: 'nowrap',
-                            backgroundColor: imagesStatus === 'running'
-                              ? (isDark ? 'rgba(56, 189, 248, 0.2)' : '#E0F2FE')
-                              : (isDark ? '#15803D' : '#16A34A'),
-                            color: imagesStatus === 'running' ? '#38BDF8' : '#FFFFFF',
-                            border: imagesStatus === 'running'
-                              ? '1px solid rgba(56, 189, 248, 0.4)'
-                              : (isDark ? '1px solid #166534' : '1px solid #15803D'),
-                            boxShadow: imagesStatus === 'running' ? 'none' : '0 1px 3px rgba(0,0,0,0.12)',
-                            cursor: imagesStatus === 'running' ? 'not-allowed' : 'pointer',
-                            transition: 'all 0.15s ease',
-                          }}
-                        >
-                          <FiPlay size={12} style={{ fill: imagesStatus === 'running' ? '#38BDF8' : '#FFFFFF', color: imagesStatus === 'running' ? '#38BDF8' : '#FFFFFF', flexShrink: 0 }} />
-                          <span style={{ whiteSpace: 'nowrap' }}>{imagesStatus === 'running' ? 'Running Step...' : 'Run From This Step'}</span>
-                        </button>
-                      </div>
-
                       {/* Media Gallery Execution Result Card */}
                       <div
                         style={{
@@ -31154,7 +31327,17 @@ export const FacebookWorkflowCanvas = forwardRef<
             <button
               type="button"
               onClick={() => setIsKeyboardShortcutsModalOpen(false)}
-              title="Close (Cmd + Shift + X)"
+              title={(() => {
+                const closeItem = canvasShortcuts.find((s) => s.id === 'close_all_panels');
+                const closeKeys = Array.isArray(closeItem?.keys)
+                  ? closeItem.keys
+                  : closeItem?.key
+                    ? [closeItem.key]
+                    : [];
+                return closeKeys.length > 0
+                  ? `Close (${closeKeys.map(formatShortcutKey).join(' / ')})`
+                  : 'Close';
+              })()}
               style={{
                 width: '26px',
                 height: '26px',

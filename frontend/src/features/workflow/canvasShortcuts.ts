@@ -7,7 +7,12 @@ export type CanvasShortcutActionId =
   | 'open_keyboard_shortcuts'
   | 'close_all_panels'
   | 'toggle_extra_settings'
-  | 'back_to_workflows';
+  | 'back_to_workflows'
+  | 'export_workflow'
+  | 'import_workflow'
+  | 'toggle_lock_canvas'
+  | 'toggle_lock_boxes'
+  | 'toggle_double_click_open';
 
 export interface CanvasShortcutItem {
   id: CanvasShortcutActionId;
@@ -93,6 +98,46 @@ export const DEFAULT_CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
     description: 'Return from the workflow canvas to the workflows list',
     key: 'mod+shift+b',
     defaultKey: 'mod+shift+b',
+    category: 'Canvas',
+  },
+  {
+    id: 'export_workflow',
+    label: 'Export Workflow',
+    description: 'Open Export Workflow bundle modal',
+    key: 'mod+shift+e',
+    defaultKey: 'mod+shift+e',
+    category: 'Workflow',
+  },
+  {
+    id: 'import_workflow',
+    label: 'Import Workflow',
+    description: 'Open Import Workflow bundle modal',
+    key: 'mod+shift+i',
+    defaultKey: 'mod+shift+i',
+    category: 'Workflow',
+  },
+  {
+    id: 'toggle_lock_canvas',
+    label: 'Lock Canvas',
+    description: 'Toggle canvas pan & zoom lock',
+    key: 'alt+l',
+    defaultKey: 'alt+l',
+    category: 'Canvas',
+  },
+  {
+    id: 'toggle_lock_boxes',
+    label: 'Lock Move Box',
+    description: 'Toggle locking node positions on the canvas',
+    key: 'alt+m',
+    defaultKey: 'alt+m',
+    category: 'Canvas',
+  },
+  {
+    id: 'toggle_double_click_open',
+    label: 'Double-Click Open',
+    description: 'Toggle requiring double-click to open node inspector',
+    key: 'alt+o',
+    defaultKey: 'alt+o',
     category: 'Canvas',
   },
 ];

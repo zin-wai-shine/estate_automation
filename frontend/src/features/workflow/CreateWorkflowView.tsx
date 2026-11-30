@@ -319,6 +319,8 @@ export const CreateWorkflowView: React.FC = () => {
     formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'back_to_workflows')?.key || 'mod+shift+b')
   );
   const handleBackClickRef = useRef<() => void>(() => {});
+  const closeTopParentModalRef = useRef<() => boolean>(() => false);
+  const closeBottomParentPanelRef = useRef<() => boolean>(() => false);
   useEffect(() => {
     const syncRunKey = (e: Event) => {
       const detail = (e as CustomEvent<CanvasShortcutItem[]>).detail;
@@ -334,18 +336,27 @@ export const CreateWorkflowView: React.FC = () => {
     };
     window.addEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
     const handleClosePanels = () => {
-      setIsRunModalOpen(false);
-      setShowClearConfirmModal(false);
-      setIsGeneralSettingsOpen(false);
-      setBundleModalState((prev) => (prev.open ? { ...prev, open: false } : prev));
+      if (closeTopParentModalRef.current()) return;
+      closeBottomParentPanelRef.current();
+    };
+    const handleGlobalCloseCapture = (e: KeyboardEvent) => {
+      const shortcutsList = loadCanvasShortcuts();
+      const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
+      if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
+        if (closeTopParentModalRef.current()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      }
     };
     const handleGlobalCloseKeyDown = (e: KeyboardEvent) => {
       const shortcutsList = loadCanvasShortcuts();
       const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
       if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
-        e.preventDefault();
-        handleClosePanels();
-        window.dispatchEvent(new CustomEvent('ea_close_active_panels'));
+        if (closeBottomParentPanelRef.current()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
         return;
       }
       const backItem = shortcutsList.find((s) => s.id === 'back_to_workflows');
@@ -355,10 +366,12 @@ export const CreateWorkflowView: React.FC = () => {
       }
     };
     window.addEventListener('ea_close_active_panels', handleClosePanels);
+    window.addEventListener('keydown', handleGlobalCloseCapture, true);
     window.addEventListener('keydown', handleGlobalCloseKeyDown);
     return () => {
       window.removeEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
       window.removeEventListener('ea_close_active_panels', handleClosePanels);
+      window.removeEventListener('keydown', handleGlobalCloseCapture, true);
       window.removeEventListener('keydown', handleGlobalCloseKeyDown);
     };
   }, []);
@@ -838,6 +851,36 @@ export const CreateWorkflowView: React.FC = () => {
   const [showLeaveConfirmModal, setShowLeaveConfirmModal] = useState<boolean>(false);
   const [showClearConfirmModal, setShowClearConfirmModal] = useState<boolean>(false);
   const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
+  closeTopParentModalRef.current = () => {
+    if (showLeaveConfirmModal) {
+      setShowLeaveConfirmModal(false);
+      return true;
+    }
+    if (deleteFormatTarget) {
+      setDeleteFormatTarget(null);
+      return true;
+    }
+    if (showClearConfirmModal) {
+      setShowClearConfirmModal(false);
+      return true;
+    }
+    if (isRunModalOpen) {
+      setIsRunModalOpen(false);
+      return true;
+    }
+    if (bundleModalState.open) {
+      setBundleModalState((prev) => ({ ...prev, open: false }));
+      return true;
+    }
+    return false;
+  };
+  closeBottomParentPanelRef.current = () => {
+    if (isGeneralSettingsOpen) {
+      setIsGeneralSettingsOpen(false);
+      return true;
+    }
+    return false;
+  };
   const isCancelledRef = useRef<boolean>(false);
   const runIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -5934,6 +5977,7 @@ export const CreateWorkflowView: React.FC = () => {
                       </div>
                       <button
                         type="button"
+                        className="ea-soft-menu-item"
                         onClick={(e) => {
                           setCardMenuFormatId(null);
                           handleTogglePinFormat(format.id, e);
@@ -5960,6 +6004,7 @@ export const CreateWorkflowView: React.FC = () => {
 
                       <button
                         type="button"
+                        className="ea-soft-menu-item"
                         onClick={() => {
                           setCardMenuFormatId(null);
                           setBundleModalState({ open: true, tab: 'export', targetFormat: format });
@@ -5986,6 +6031,7 @@ export const CreateWorkflowView: React.FC = () => {
 
                       <button
                         type="button"
+                        className="ea-soft-menu-item"
                         onClick={(e) => {
                           setCardMenuFormatId(null);
                           handleDuplicateFormat(format, e);
@@ -6012,6 +6058,7 @@ export const CreateWorkflowView: React.FC = () => {
 
                       <button
                         type="button"
+                        className="ea-soft-menu-item"
                         onClick={() => {
                           setCardMenuFormatId(null);
                           setInlineRenamingId(format.id);
@@ -6062,6 +6109,7 @@ export const CreateWorkflowView: React.FC = () => {
                           <button
                             key={group.id}
                             type="button"
+                            className="ea-soft-menu-item"
                             onClick={() => {
                               setCardMenuFormatId(null);
                               handleMoveFormatToGroup(format.id, isInGroup ? undefined : group.id);
@@ -6095,6 +6143,7 @@ export const CreateWorkflowView: React.FC = () => {
                       {format.groupId && (
                         <button
                           type="button"
+                          className="ea-soft-menu-item"
                           onClick={() => {
                             setCardMenuFormatId(null);
                             handleMoveFormatToGroup(format.id, undefined);
@@ -6122,6 +6171,7 @@ export const CreateWorkflowView: React.FC = () => {
 
                       <button
                         type="button"
+                        className="ea-soft-menu-item"
                         onClick={() => {
                           setCardMenuFormatId(null);
                           setGroupModalName('');
@@ -6168,6 +6218,7 @@ export const CreateWorkflowView: React.FC = () => {
 
                       <button
                         type="button"
+                        className="ea-soft-menu-item ea-soft-menu-item--danger"
                         onClick={(e) => {
                           setCardMenuFormatId(null);
                           handleDeleteFormat(format.id, format.name, e);

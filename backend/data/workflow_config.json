@@ -1,5 +1,5 @@
 {
-  "timestamp": 1795998611267,
+  "timestamp": 1796003413619,
   "workflow_formats": [
     {
       "config": {
@@ -1297,6 +1297,16 @@
             "outputCopy": "",
             "processType": "watermark",
             "provider": "watermark",
+            "selectedImageIndices": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ],
             "subtitle": "1080×1350 (4:5)",
             "targetHeight": 1350,
             "targetWidth": 1080,
@@ -1668,7 +1678,7 @@
       "id": "format-1792648980268",
       "isPinned": true,
       "name": "General Post",
-      "updatedAt": 1795973126193
+      "updatedAt": 1795999621846
     },
     {
       "config": {
@@ -2654,9 +2664,9 @@
           "extractContacts": true,
           "extractPrice": true,
           "extractSpecs": true,
-          "manualContent": "",
-          "mode": "extracted",
-          "sourceFrom": "Best Choice BKK",
+          "manualContent": "Co-Agent Welcome 50/50\nLumpini Selected Sutthisan-Saphan Khwai for Rent\nLocation near BTS SaphanKhwai and MRT Suthisan\n❗Ready to move in❗\nRoom Details\n-Size: 33.3 sq.m.\n-27 floor\n-1 Bedroom, 1 Bathroom\n-Fully furnished with furniture and electrical appliances \nRental Price: THB 16,000/month\n-Minimum lease: 1 year\n-Deposit: 2 months’ rent\n-Advance rent: 1 month\n-Rental price includes common area fees and parking\n-No smoking\n-No pets\nFacilities \u0026 Common Areas\n-Lobby\n-Co-Working Zone\n-Swimming Pool \n-Fitness\n-Yoga Room\n-Co-Living Area\n-Infinity Garden\n-Garage\n- CCTV / Access Card (RFID)\n-Car 500 Bath/per car/month, Motorcycle 150 Bath/per motorcycle/month)\n📌Booking \u0026 Contract\nFor booking or signing the rental contract, payment is made directly to the owner.\nBooking transfer is valid for 15–30 days only, depending on the owner’s conditions.\nFor more information:\nTel: 080-698-9145 (Agent Mi)\nLine: ppiticha",
+          "mode": "manual",
+          "sourceFrom": "Facebook",
           "x": 297.72727272727275,
           "y": 90.45454545454537
         },
@@ -2711,7 +2721,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Dot Living Post",
-      "updatedAt": 1795997184520
+      "updatedAt": 1796003413185
     }
   ]
 }

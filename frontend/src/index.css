@@ -304,5 +304,25 @@ input[type="range"]::-moz-range-thumb {
   border: 1.5px solid #1C2128;
 }
 
+.ea-soft-menu-item {
+  transition: background-color 0.14s ease;
+}
+
+.ea-soft-menu-item:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+}
+
+[data-theme='light'] .ea-soft-menu-item:hover:not(:disabled) {
+  background-color: rgba(15, 23, 42, 0.05) !important;
+}
+
+.ea-soft-menu-item--danger:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.09) !important;
+}
+
+[data-theme='light'] .ea-soft-menu-item--danger:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.07) !important;
+}
+
 
 
