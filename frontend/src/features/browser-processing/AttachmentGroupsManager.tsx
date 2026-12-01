@@ -16,6 +16,12 @@ import {
   FiLoader,
 } from 'react-icons/fi';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
+import { LazyImage } from '../../components/ui/LazyImage';
+import {
+  findBestMatchingCondoFolder,
+  matchesCondoFolder,
+  normalizeCondoSearchText,
+} from './condoSearchUtils';
 import type { WorkflowImageSource } from './ChromeTabGroupConnectDrawer';
 export type { WorkflowImageSource };
 
@@ -157,7 +163,7 @@ export function clearCondoFolderCache() {
   globalLoadedCondoName = '';
 }
 
-export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = ({
+export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = React.memo(({
   steps,
   onChange,
   isDark,
@@ -246,7 +252,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
   const fetchImagesForStep = async (stepId: string, folder: string, forceReload: boolean = false) => {
     const trimmed = (folder || '').trim();
     if (!trimmed) return;
-    const cacheKey = trimmed.toLowerCase();
+    const matchedFolder = findBestMatchingCondoFolder(trimmed, availableCondoFolders) || trimmed;
+    const cacheKey = normalizeCondoSearchText(matchedFolder) || matchedFolder.toLowerCase();
     const fetchKey = `${stepId}:${cacheKey}`;
 
     if (!forceReload) {
@@ -258,6 +265,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
           return;
         }
         handleUpdateStep(stepId, {
+          folderName: matchedFolder,
           folderImages: globalCondoImagesCache[cacheKey],
         });
         return;
@@ -268,7 +276,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
     setLoadingSteps((prev) => ({ ...prev, [stepId]: true }));
     try {
       const resp = await fetch(
-        `http://127.0.0.1:9224/condo-images?condo_name=${encodeURIComponent(trimmed)}&folder=${encodeURIComponent(trimmed)}&base_dir=${encodeURIComponent(baseCondoDirectory)}`
+        `http://127.0.0.1:9224/condo-images?condo_name=${encodeURIComponent(matchedFolder)}&folder=${encodeURIComponent(matchedFolder)}&base_dir=${encodeURIComponent(baseCondoDirectory)}`
       );
       const data = await resp.json();
       if (data?.status === 'success') {
@@ -345,22 +353,25 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
     if (!trimmedCondo) return;
 
     const prevCondo = prevCondoNameRef.current;
-    const nameChanged = Boolean(prevCondo && prevCondo.toLowerCase() !== trimmedCondo.toLowerCase());
+    const normPrev = normalizeCondoSearchText(prevCondo);
+    const normNext = normalizeCondoSearchText(trimmedCondo);
+    const nameChanged = Boolean(normPrev && normNext && normPrev !== normNext);
     prevCondoNameRef.current = trimmedCondo;
 
-    // Only force auto-sync if condo name actually changed
+    // Only force auto-sync if normalized condo name actually changed
     if (!nameChanged) return;
 
+    const resolvedCondoFolder = findBestMatchingCondoFolder(trimmedCondo, availableCondoFolders) || trimmedCondo;
     const current = stepsRef.current || steps;
     let changed = false;
     const next = current.map((s) => {
       if (s.id === 'group-1' || s.sourceType === 'folder') {
         changed = true;
-        fetchImagesForStep(s.id, trimmedCondo, true);
+        fetchImagesForStep(s.id, resolvedCondoFolder, true);
         return {
           ...s,
           sourceType: 'folder' as const,
-          folderName: trimmedCondo,
+          folderName: resolvedCondoFolder,
           selectedIndices: undefined,
         };
       }
@@ -388,8 +399,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
 
   const filteredCondoFolders = useMemo(() => {
     if (!folderSearchFilter.trim()) return [];
-    const q = folderSearchFilter.toLowerCase();
-    return availableCondoFolders.filter((f) => f.toLowerCase().includes(q)).slice(0, 25);
+    return availableCondoFolders.filter((f) => matchesCondoFolder(f, folderSearchFilter)).slice(0, 25);
   }, [availableCondoFolders, folderSearchFilter]);
 
   const totalCondoImagesCount = useMemo(() => {
@@ -1082,7 +1092,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
                                       }}
                                     >
                                       {img.data_url ? (
-                                        <img src={img.data_url} alt={`#${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                        <LazyImage src={img.data_url} alt={`#${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                       ) : (
                                         <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                           <FiImage size={16} color={isDark ? '#8B949E' : '#64748B'} />
@@ -1536,7 +1546,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
                               }}
                             >
                               {img.url ? (
-                                <img src={img.url} alt={`#${tIdx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                <LazyImage src={img.url} alt={`#${tIdx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                               ) : (
                                 <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                   <FiImage size={16} color={isDark ? '#8B949E' : '#64748B'} />
@@ -1678,7 +1688,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = (
       })()}
     </div>
   );
-};
+});
 
 interface ManualChoosePhotosDialogProps {
   isDark: boolean;
@@ -1787,10 +1797,10 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
           width: '780px',
           maxWidth: '95vw',
           maxHeight: '90vh',
-          backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-          borderRadius: '10px',
-          border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-          boxShadow: '0 24px 48px rgba(0,0,0,0.6)',
+          backgroundColor: isDark ? '#181A1F' : '#FFFFFF',
+          borderRadius: '12px',
+          border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -1800,42 +1810,55 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
         <div
           style={{
             padding: '14px 18px',
-            borderBottom: isDark ? '1px solid #21262D' : '1px solid #E2E8F0',
+            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div
               style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                color: '#10B981',
+                width: '36px',
+                height: '36px',
+                borderRadius: '9px',
+                backgroundColor: '#326EE6',
+                color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                flexShrink: 0,
               }}
             >
               <FiCheckSquare size={17} />
             </div>
             <div>
-              <div style={{ fontSize: '0.875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+              <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: isDark ? '#F0F6FC' : '#0F172A', letterSpacing: '-0.01em' }}>
                 Manual Choose Photos
               </div>
-              <div style={{ fontSize: '0.65625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+              <div style={{ fontSize: '0.72rem', color: isDark ? '#9BA1A8' : '#64748B', marginTop: '2px' }}>
                 Select up to {maxAllowed} images from {isFolder ? (condoName || modalStep.folderName || 'Condo Folder') : (selectedSrc?.title || 'Workflow')} ({imagesList.length} photos found)
               </div>
             </div>
           </div>
           <button
             type="button"
+            className="ea-soft-menu-item"
             onClick={onClose}
-            style={{ background: 'transparent', border: 'none', color: isDark ? '#8B949E' : '#64748B', cursor: 'pointer', padding: '6px' }}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: isDark ? '#9BA1A8' : '#64748B',
+              cursor: 'pointer',
+              width: '30px',
+              height: '30px',
+              borderRadius: '7px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
-            <FiX size={18} />
+            <FiX size={17} />
           </button>
         </div>
 
@@ -1843,28 +1866,44 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
         <div
           style={{
             padding: '10px 18px',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
-            borderBottom: isDark ? '1px solid #21262D' : '1px solid #E2E8F0',
+            backgroundColor: isDark ? '#131519' : '#F8FAFC',
+            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
           }}
         >
-          <span style={{ fontSize: '0.71875rem', fontWeight: 500, color: isDark ? '#C9D1D9' : '#334155' }}>
-            Selected: <strong style={{ color: '#059669', fontSize: '0.8125rem' }}>{localSelected.length}</strong> / {maxAllowed} max
-          </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 500, color: isDark ? '#9BA1A8' : '#475569' }}>
+              Selected
+            </span>
+            <span
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                padding: '2px 8px',
+                borderRadius: '999px',
+                backgroundColor: localSelected.length > 0 ? 'rgba(50, 110, 230, 0.16)' : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#E2E8F0'),
+                color: localSelected.length > 0 ? (isDark ? '#60A5FA' : '#2563EB') : (isDark ? '#9BA1A8' : '#64748B'),
+              }}
+            >
+              {localSelected.length} / {maxAllowed} max
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={handleSelectFirst}
               style={{
-                padding: '4px 10px',
-                borderRadius: '5px',
-                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? '#21262D' : '#FFFFFF',
-                color: isDark ? '#C9D1D9' : '#334155',
-                fontSize: '0.65625rem',
-                fontWeight: 500,
+                height: '28px',
+                padding: '0 10px',
+                borderRadius: '6px',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+                color: isDark ? '#E2E8F0' : '#334155',
+                fontSize: '0.72rem',
+                fontWeight: 600,
                 cursor: 'pointer',
               }}
             >
@@ -1873,15 +1912,17 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
             {!isFolder && (
               <button
                 type="button"
+                className="ea-soft-menu-item"
                 onClick={handleSelectAll}
                 style={{
-                  padding: '4px 10px',
-                  borderRadius: '5px',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                  backgroundColor: isDark ? '#21262D' : '#FFFFFF',
-                  color: isDark ? '#C9D1D9' : '#334155',
-                  fontSize: '0.65625rem',
-                  fontWeight: 500,
+                  height: '28px',
+                  padding: '0 10px',
+                  borderRadius: '6px',
+                  border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+                  color: isDark ? '#E2E8F0' : '#334155',
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
                   cursor: 'pointer',
                 }}
               >
@@ -1890,15 +1931,17 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
             )}
             <button
               type="button"
+              className="ea-soft-menu-item"
               onClick={handleReset}
               style={{
-                padding: '4px 10px',
-                borderRadius: '5px',
-                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? '#21262D' : '#FFFFFF',
-                color: isDark ? '#C9D1D9' : '#334155',
-                fontSize: '0.65625rem',
-                fontWeight: 500,
+                height: '28px',
+                padding: '0 10px',
+                borderRadius: '6px',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+                color: isDark ? '#9BA1A8' : '#64748B',
+                fontSize: '0.72rem',
+                fontWeight: 600,
                 cursor: 'pointer',
               }}
             >
@@ -1910,13 +1953,14 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
         {/* Grid of photos */}
         <div
           style={{
-            padding: '16px',
+            padding: '16px 18px',
             overflowY: 'auto',
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
             gap: '12px',
             flex: 1,
             maxHeight: '520px',
+            backgroundColor: isDark ? '#14171C' : '#F8FAFC',
           }}
         >
           {imagesList.map((img: any, idx: number) => {
@@ -1928,25 +1972,21 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
                 onClick={() => toggleSelect(idx)}
                 style={{
                   aspectRatio: '1',
-                  borderRadius: '8px',
+                  borderRadius: '9px',
                   border: isChosen
-                    ? (isDark ? '2px solid rgba(5, 150, 105, 0.95)' : '2px solid #059669')
-                    : (isDark ? '1px solid #30363D' : '1px solid #CBD5E1'),
-                  boxShadow: isChosen
-                    ? (isDark ? '0 0 0 1px rgba(5, 150, 105, 0.3), 0 4px 12px rgba(5, 150, 105, 0.25)' : '0 0 0 1px rgba(5, 150, 105, 0.2), 0 4px 12px rgba(5, 150, 105, 0.2)')
-                    : 'none',
-                  opacity: isChosen ? 1 : 0.6,
+                    ? '2px solid #326EE6'
+                    : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                  boxShadow: 'none',
+                  opacity: isChosen ? 1 : 0.72,
                   overflow: 'hidden',
                   position: 'relative',
                   cursor: 'pointer',
-                  backgroundColor: isChosen
-                    ? (isDark ? 'rgba(5, 150, 105, 0.08)' : 'rgba(5, 150, 105, 0.04)')
-                    : (isDark ? '#0D1117' : '#F1F5F9'),
-                  transition: 'all 0.15s ease',
+                  backgroundColor: isDark ? '#0B0D10' : '#E2E8F0',
+                  transition: 'border-color 0.15s ease, opacity 0.15s ease',
                 }}
               >
                 {img.url ? (
-                  <img src={img.url} alt={`Photo #${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <LazyImage src={img.url} alt={`Photo #${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                 ) : (
                   <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <FiImage size={24} color={isDark ? '#8B949E' : '#64748B'} />
@@ -1955,20 +1995,21 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
                 <div
                   style={{
                     position: 'absolute',
-                    top: 6,
-                    right: 6,
+                    top: 7,
+                    right: 7,
                     minWidth: '22px',
                     height: '22px',
-                    padding: isChosen && localSelected.length > 1 ? '0 6px' : '0',
+                    padding: isChosen && localSelected.length > 1 ? '0 7px' : '0',
                     borderRadius: '9999px',
-                    backgroundColor: isChosen ? '#059669' : 'rgba(0,0,0,0.4)',
+                    backgroundColor: isChosen ? '#326EE6' : 'rgba(0, 0, 0, 0.45)',
+                    border: isChosen ? 'none' : '1px solid rgba(255, 255, 255, 0.35)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     color: '#fff',
                     fontSize: '11px',
                     fontWeight: 700,
-                    boxShadow: isChosen ? '0 2px 6px rgba(5,150,105,0.4)' : '0 2px 4px rgba(0,0,0,0.3)',
+                    boxShadow: 'none',
                     transition: 'all 0.15s ease',
                   }}
                 >
@@ -1982,8 +2023,9 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
         {/* Modal Footer */}
         <div
           style={{
-            padding: '10px 16px',
-            borderTop: isDark ? '1px solid #21262D' : '1px solid #E2E8F0',
+            padding: '12px 18px',
+            borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+            backgroundColor: isDark ? '#181A1F' : '#FFFFFF',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'flex-end',
@@ -1993,16 +2035,17 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
             type="button"
             onClick={onClose}
             style={{
-              padding: '6px 14px',
-              borderRadius: '5px',
-              backgroundColor: '#059669',
+              height: '34px',
+              padding: '0 16px',
+              borderRadius: '8px',
+              backgroundColor: '#326EE6',
               color: '#FFFFFF',
               border: 'none',
-              fontSize: '0.6875rem',
+              fontSize: '0.8125rem',
               fontWeight: 600,
               cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(5,150,105,0.35)',
-              transition: 'all 0.15s ease',
+              boxShadow: 'none',
+              transition: 'background-color 0.15s ease',
             }}
           >
             Done ({localSelected.length} Photos Selected)

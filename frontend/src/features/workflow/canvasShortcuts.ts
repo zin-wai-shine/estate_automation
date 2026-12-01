@@ -1,5 +1,6 @@
 export type CanvasShortcutActionId =
   | 'run_workflow'
+  | 'run_manual_workflow'
   | 'clear_data'
   | 'reset_layout'
   | 'add_extension_autofill'
@@ -31,9 +32,17 @@ export const DEFAULT_CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
   {
     id: 'run_workflow',
     label: 'Run Workflow',
-    description: 'Open the Run Workflow box on the canvas',
+    description: 'Open Run Workflow (Link Extraction) on the canvas',
     key: 'r',
     defaultKey: 'r',
+    category: 'Workflow',
+  },
+  {
+    id: 'run_manual_workflow',
+    label: 'Run Manual Workflow',
+    description: 'Open Run Workflow (Manual Input) on the canvas',
+    key: 'alt+r',
+    defaultKey: 'alt+r',
     category: 'Workflow',
   },
   {

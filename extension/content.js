@@ -203,6 +203,8 @@
     const tid = (el.getAttribute('data-testid') || '').toLowerCase();
     const title = (el.getAttribute('title') || '').toLowerCase();
     const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+    const svgTitle = (el.querySelector('svg title')?.textContent || '').toLowerCase();
+    const svgAria = (el.querySelector('svg')?.getAttribute('aria-label') || '').toLowerCase();
     const audioKeywords = [
       'speech',
       'voice',
@@ -213,13 +215,25 @@
       'sound',
       'listen',
       'waveform',
+      'speak',
+      'talk',
     ];
     for (const kw of audioKeywords) {
-      if (aria.includes(kw) || tid.includes(kw) || title.includes(kw) || cls.includes(kw)) {
+      if (
+        aria.includes(kw) ||
+        tid.includes(kw) ||
+        title.includes(kw) ||
+        cls.includes(kw) ||
+        svgTitle.includes(kw) ||
+        svgAria.includes(kw)
+      ) {
         return true;
       }
     }
-    return null;
+    if (el.closest('[data-testid*="speech" i], [data-testid*="voice" i], [data-testid*="dictat" i]')) {
+      return true;
+    }
+    return false;
   }
 
   // Dismiss or cancel ChatGPT audio / speech recording mode if it was accidentally triggered
@@ -261,22 +275,36 @@
 
   // Find ChatGPT send button (strictly excluding desktop app, model pickers, files, mic, audio, speech, etc.)
   function findSendButton() {
-    // 1. Explicit modern attributes & submit buttons
-    const explicit = (
-      document.querySelector('button[data-testid="send-button"]') ||
-      document.querySelector('button[data-testid="composer-send-button"]') ||
-      document.querySelector('button[data-testid*="send" i]') ||
-      document.querySelector('button[aria-label="Send"]') ||
-      document.querySelector('button[aria-label="Send prompt"]') ||
-      document.querySelector('button[aria-label="Send message"]') ||
-      document.querySelector('button[aria-label*="Send" i]') ||
-      document.querySelector('form button[type="submit"]') ||
-      document.querySelector('button[type="submit"]')
-    );
-    if (explicit && isSendButtonReady(explicit) && !isStopButton(explicit) && !isAudioOrSpeechButton(explicit)) return explicit;
+    const composer = getComposerContainer() || document.querySelector('form') || document;
+
+    // 1. Explicit modern attributes & submit buttons inside composer first, then document
+    const explicitSelectors = [
+      'button[data-testid="send-button"]',
+      'button[data-testid="composer-send-button"]',
+      'button[data-testid*="send" i]',
+      'button[aria-label="Send"]',
+      'button[aria-label="Send prompt"]',
+      'button[aria-label="Send message"]',
+      'button[aria-label*="Send" i]',
+      'form button[type="submit"]',
+      'button[type="submit"]',
+    ];
+    let explicit = null;
+    for (const sel of explicitSelectors) {
+      const candidate = composer.querySelector(sel) || document.querySelector(sel);
+      if (candidate && !isStopButton(candidate) && !isAudioOrSpeechButton(candidate)) {
+        explicit = candidate;
+        break;
+      }
+    }
+    if (explicit) {
+      // CRITICAL: If an explicit send button exists in the DOM (even if currently disabled while
+      // images are still uploading), NEVER fall back to picking an adjacent rightmost button
+      // (which would hit the Dictate / Microphone button!).
+      return isSendButtonReady(explicit) ? explicit : null;
+    }
 
     // 2. Search composer toolbar for the send button (circular button with SVG up-arrow)
-    const composer = getComposerContainer() || document.querySelector('form') || document;
     const buttons = Array.from(composer.querySelectorAll('button:not(:disabled)')).filter((b) => {
       const aria = (b.getAttribute('aria-label') || '').toLowerCase();
       const testid = (b.getAttribute('data-testid') || '').toLowerCase();
@@ -308,15 +336,23 @@
         aria.includes('sound') ||
         aria.includes('listen') ||
         aria.includes('waveform') ||
+        aria.includes('speak') ||
+        aria.includes('talk') ||
         aria.includes('attach') ||
         aria.includes('add files') ||
         aria.includes('plus') ||
         aria.includes('remove') ||
+        aria.includes('delete') ||
+        aria.includes('close') ||
         aria.includes('copy') ||
         aria.includes('share') ||
         aria.includes('pin') ||
         aria.includes('more') ||
         aria.includes('action') ||
+        aria.includes('search') ||
+        aria.includes('reason') ||
+        aria.includes('canvas') ||
+        aria.includes('tool') ||
         testid.includes('stop') ||
         testid.includes('desktop') ||
         testid.includes('app') ||
@@ -345,7 +381,7 @@
       return buttons[0];
     }
 
-    return (explicit && !isStopButton(explicit) && !isAudioOrSpeechButton(explicit)) ? explicit : null;
+    return null;
   }
 
   function isStopButton(el) {
@@ -375,40 +411,110 @@
     return Array.from(composer.querySelectorAll('[class*="attachment" i], [class*="thumbnail" i], [data-testid*="attachment" i]'));
   }
 
-  // Wait for the attachment thumbnail in composer to finish uploading to OpenAI server
-  async function waitForAttachmentUploadComplete(composerEl, maxWaitMs = 15000) {
+  // Wait for ALL attachment thumbnails in composer to finish uploading to OpenAI server
+  async function waitForAttachmentUploadComplete(composerEl, maxWaitMs = 30000, expectedCount = 0) {
     const deadline = Date.now() + maxWaitMs;
-    console.log('[BOLTHAVEN] Checking attachment upload status in composer...');
-    while (Date.now() < deadline) {
-      if (activeJobAborted) return false;
+    console.log(`[BOLTHAVEN] Checking attachment upload status in composer (expected: ${expectedCount || 'auto'})...`);
+
+    const isStillUploading = () => {
       const composer = composerEl || getComposerContainer() || document;
 
-      // Check if any thumbnail card still has an active circular progress ring / spinner
-      const cards = Array.from(composer.querySelectorAll('[class*="attachment" i], [class*="thumbnail" i], div[class*="rounded"]'));
-      let hasActiveUploadRing = false;
-      for (const card of cards) {
-        const ring = card.querySelector('svg circle[stroke-dasharray], svg circle[stroke-dashoffset], svg.animate-spin, [class*="progress" i]');
-        if (ring) {
-          const r = ring.getBoundingClientRect();
-          if (r.width >= 10 && r.height >= 10) {
-            hasActiveUploadRing = true;
-            break;
+      // 1. Check active spinners, progress rings, pulse/shimmer loaders, progressbars, aria-busy
+      const uploadIndicators = Array.from(composer.querySelectorAll(
+        'svg circle[stroke-dasharray], svg circle[stroke-dashoffset], svg.animate-spin, ' +
+        '[class*="animate-spin" i], [class*="animate-pulse" i], [class*="shimmer" i], ' +
+        '[class*="progress" i], [role="progressbar"], [aria-busy="true"]'
+      ));
+      for (const ind of uploadIndicators) {
+        if (ind.closest('nav, header, button[data-testid="send-button"], [data-message-author-role]')) continue;
+        const r = ind.getBoundingClientRect();
+        if (r.width >= 8 && r.height >= 8) {
+          return 'active-upload-indicator';
+        }
+      }
+
+      // 2. Count loaded thumbnail images vs unloaded images / remove buttons / dark placeholder tiles
+      const allComposerImgs = Array.from(composer.querySelectorAll('img')).filter((img) => {
+        if (img.closest('nav, header, [data-message-author-role="assistant"], [data-message-author-role="user"]')) return false;
+        const src = (img.src || img.getAttribute('src') || '').toLowerCase();
+        if (src && (src.includes('avatar') || src.includes('profile') || src.includes('icon') || src.includes('logo') || src.includes('svg'))) {
+          return false;
+        }
+        const r = img.getBoundingClientRect();
+        return r.width >= 20 || r.height >= 20 || src.startsWith('blob:') || src.startsWith('data:') || src.includes('oaiusercontent') || src.includes('files');
+      });
+
+      const unloadedImg = allComposerImgs.find((img) => !img.complete || img.naturalWidth === 0);
+      if (unloadedImg) {
+        return 'unloaded-img';
+      }
+
+      const loadedThumbs = allComposerImgs.filter((img) => img.complete && img.naturalWidth > 0);
+      if (expectedCount > 0 && loadedThumbs.length < expectedCount) {
+        return `loaded-${loadedThumbs.length}-of-${expectedCount}`;
+      }
+
+      const removeBtns = findAttachmentRemoveButtons(composer);
+      if (removeBtns.length > 0 && loadedThumbs.length < removeBtns.length) {
+        return `remove-btns-${removeBtns.length}-vs-loaded-${loadedThumbs.length}`;
+      }
+
+      // Detect dark/skeleton placeholder squares in the attachment strip (no loaded <img>/<canvas> yet)
+      const tileCandidates = Array.from(composer.querySelectorAll(
+        '[data-testid*="attachment" i], [data-testid*="file-tile" i], [class*="attachment" i], [class*="thumbnail" i], div[class*="rounded"]'
+      ));
+      for (const card of tileCandidates) {
+        if (card.closest('button, nav, header, [data-message-author-role]')) continue;
+        if (card.querySelector('#prompt-textarea, .ProseMirror, textarea, button[data-testid="send-button"]')) continue;
+        const r = card.getBoundingClientRect();
+        // Attachment thumbnails in ChatGPT are ~48px–220px squares/cards
+        if (r.width < 48 || r.width > 220 || r.height < 48 || r.height > 220) continue;
+        const hasLoadedMedia = Boolean(
+          Array.from(card.querySelectorAll('img')).some((im) => im.complete && im.naturalWidth > 0) ||
+          card.querySelector('canvas') ||
+          (card.style?.backgroundImage || '').includes('blob:') ||
+          (card.style?.backgroundImage || '').includes('data:')
+        );
+        if (!hasLoadedMedia) {
+          // Confirm it looks like a tile (either has a remove/cancel button, spinner, or is a leaf-ish box with dark/muted bg)
+          const hasButton = Boolean(card.querySelector('button'));
+          const cls = (typeof card.className === 'string' ? card.className : '').toLowerCase();
+          if (hasButton || cls.includes('overflow-hidden') || cls.includes('group') || cls.includes('relative')) {
+            return 'placeholder-tile';
           }
         }
       }
 
-      const sendBtn = findSendButton();
-      const sendReady = isSendButtonReady(sendBtn);
-
-      if (!hasActiveUploadRing) {
-        await new Promise((r) => setTimeout(r, 400));
-        console.log('[BOLTHAVEN] ✓ Attachment upload fully complete (no active upload rings in composer)!');
-        return true;
+      // 3. If prompt text is already present in composer, ChatGPT disables Send while any upload is pending
+      const input = findPromptInput();
+      const promptText = getComposerText(input);
+      if (promptText && promptText.length > 0) {
+        const sendBtn = findComposerSendButton() || findSendButton();
+        if (!sendBtn || !isSendButtonReady(sendBtn)) {
+          return 'send-button-not-ready';
+        }
       }
 
-      await new Promise((r) => setTimeout(r, 250));
+      return null;
+    };
+
+    let cleanStreak = 0;
+    while (Date.now() < deadline) {
+      if (activeJobAborted) return false;
+      const reason = isStillUploading();
+      if (!reason) {
+        cleanStreak++;
+        if (cleanStreak >= 2) {
+          console.log('[BOLTHAVEN] ✓ Attachment upload fully complete (all thumbnails loaded & composer ready)!');
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 350));
+      } else {
+        cleanStreak = 0;
+        await new Promise((r) => setTimeout(r, 300));
+      }
     }
-    console.log('[BOLTHAVEN] Attachment upload settle window closed, proceeding...');
+    console.log('[BOLTHAVEN] Attachment upload wait timed out, proceeding cautiously...');
     return true;
   }
 
@@ -2587,21 +2693,39 @@
   function findComposerSendButton() {
     const composer = getComposerContainer() || document.querySelector('form') || document;
 
-    const byTestId = composer.querySelector('button[data-testid="send-button"], button[data-testid="composer-send-button"]');
-    if (byTestId && !byTestId.disabled && isSendButtonReady(byTestId) && !isAudioOrSpeechButton(byTestId)) return byTestId;
-
-    const byAria = composer.querySelector('button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"]');
-    if (byAria && !byAria.disabled && isSendButtonReady(byAria) && !isAudioOrSpeechButton(byAria)) return byAria;
-
-    const bySubmit = composer.querySelector('form button[type="submit"], button[type="submit"]');
-    if (bySubmit && !bySubmit.disabled && isSendButtonReady(bySubmit) && !isAudioOrSpeechButton(bySubmit)) return bySubmit;
+    const explicitSelectors = [
+      'button[data-testid="send-button"]',
+      'button[data-testid="composer-send-button"]',
+      'button[aria-label="Send prompt"]',
+      'button[aria-label="Send message"]',
+      'button[aria-label="Send"]',
+      'button[aria-label*="Send" i]',
+      'form button[type="submit"]',
+      'button[type="submit"]',
+    ];
+    let explicit = null;
+    for (const sel of explicitSelectors) {
+      const candidate = composer.querySelector(sel);
+      if (candidate && !isAudioOrSpeechButton(candidate) && !isStopButton(candidate)) {
+        explicit = candidate;
+        break;
+      }
+    }
+    if (explicit) {
+      // Never fall back to adjacent buttons (like Dictate/Microphone) when an explicit Send button exists!
+      return isSendButtonReady(explicit) ? explicit : null;
+    }
 
     const btns = Array.from(composer.querySelectorAll('button:not(:disabled)')).filter((b) => {
       if (!isSendButtonReady(b) || isAudioOrSpeechButton(b) || isStopButton(b)) return false;
       const aria = (b.getAttribute('aria-label') || '').toLowerCase();
       const tid = (b.getAttribute('data-testid') || '').toLowerCase();
-      if (aria.includes('attach') || aria.includes('plus')) return false;
+      const text = (b.innerText || b.textContent || '').trim();
+      if (text.length > 0) return false;
+      if (aria.includes('attach') || aria.includes('plus') || aria.includes('model') || aria.includes('search') || aria.includes('reason') || aria.includes('canvas') || aria.includes('tool')) return false;
       if (tid.includes('attach') || tid.includes('plus')) return false;
+      const rect = b.getBoundingClientRect();
+      if (rect.width > 60 || rect.height > 60 || rect.width < 18 || rect.height < 18) return false;
       return Boolean(b.querySelector('svg'));
     });
 
@@ -2650,7 +2774,18 @@
         continue;
       }
 
-      // 2. Dispatch native Enter keydown on prompt textarea (ProseMirror's default submit trigger)
+      // 2. Make sure an explicit disabled send button isn't still waiting on image uploads
+      const composerNow = getComposerContainer(input) || document.querySelector('form') || document;
+      const explicitSendInDom = composerNow.querySelector(
+        'button[data-testid="send-button"], button[data-testid="composer-send-button"], button[aria-label*="Send" i]'
+      );
+      if (explicitSendInDom && !isAudioOrSpeechButton(explicitSendInDom) && !isStopButton(explicitSendInDom) && !isSendButtonReady(explicitSendInDom)) {
+        console.log(`[BOLTHAVEN] Send button is still disabled (uploads settling). Waiting... (attempt ${attempt})`);
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+
+      // 3. Dispatch native Enter keydown on prompt textarea (ProseMirror's default submit trigger)
       if (input && currentComposerText.length > 0) {
         input.focus();
         const enterOpts = {
@@ -2672,11 +2807,11 @@
         input.dispatchEvent(new KeyboardEvent('keyup', enterOpts));
 
         // Check if Enter immediately submitted the text
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 350));
         const afterEnterText = getComposerText(input);
-        if (afterEnterText.length === 0 && getAttachedImagesCount(input) === 0) {
+        if ((afterEnterText.length === 0 && getAttachedImagesCount(input) === 0) || isThinkingOrGenerating() || Boolean(findStopButton())) {
           console.log('[BOLTHAVEN] Enter key submitted prompt successfully! Waiting for generation...');
-          await new Promise((r) => setTimeout(r, 1000));
+          await new Promise((r) => setTimeout(r, 900));
           dismissVoiceOrAudioModeIfActive();
           if (isThinkingOrGenerating() || Boolean(findStopButton())) {
             return true;
@@ -2685,7 +2820,7 @@
         }
       }
 
-      // 3. Dispatch full pointer/mouse sequence on Send button ONLY if it is a valid Send button (strictly never audio/mic/speech!)
+      // 4. Dispatch full pointer/mouse sequence on Send button ONLY if it is a valid Send button (strictly never audio/mic/speech!)
       const sendBtn = findComposerSendButton() || findSendButton();
       if (sendBtn && isSendButtonReady(sendBtn) && !isAudioOrSpeechButton(sendBtn)) {
         sendBtn.focus();
@@ -2715,8 +2850,14 @@
           }
         }
 
-        // 4. Dispatch in MAIN world context (bypasses isolated world for React Fiber onClick)
-        safeSendMessage({ action: 'CLICK_SEND_MAIN_WORLD' });
+        // Only escalate to MAIN world click if composer still has unsent content after isolated-world click
+        await new Promise((r) => setTimeout(r, 350));
+        const stillHasContent = getComposerText(input).length > 0 || getAttachedImagesCount(input) > 0;
+        if (stillHasContent && !isThinkingOrGenerating() && !findStopButton()) {
+          await new Promise((resolve) => {
+            safeSendMessage({ action: 'CLICK_SEND_MAIN_WORLD' }, () => resolve());
+          });
+        }
       }
 
       await new Promise((r) => setTimeout(r, 1200));
@@ -2823,9 +2964,9 @@
     console.log(`[BOLTHAVEN] Attaching single image #${job.original_position || 1}...`);
     let attachOk = await attachImageFileToComposer(input, file, 1, 1, job.image_data_url || (primaryUrl.startsWith('data:') ? primaryUrl : null));
 
-    // Wait for the image upload to fully complete BEFORE typing the prompt (up to 15s)
+    // Wait for the image upload to fully complete BEFORE typing the prompt (up to 25s)
     const composerEl = getComposerContainer(input) || document;
-    await waitForAttachmentUploadComplete(composerEl, 15000);
+    await waitForAttachmentUploadComplete(composerEl, 25000, 1);
 
     // Verify image is attached; if not, retry once
     let curAttached = getAttachedImagesCount(input);
@@ -2895,7 +3036,8 @@
       return !c.includes('user-turn') && !c.includes('user-message');
     }).length;
 
-    // 4. Click Send button and wait for generation
+    // 4. Re-verify attachment upload & Send button readiness, then click Send
+    await waitForAttachmentUploadComplete(getComposerContainer(liveInput) || composerEl, 15000, 1);
     console.log(`[BOLTHAVEN] Sending prompt + single image #${job.original_position || 1} to ChatGPT...`);
     const sendSuccess = await triggerSendRobustly(liveInput);
     console.log(`[BOLTHAVEN] Send triggered (status: ${sendSuccess}). Launching watcher...`);
@@ -3282,9 +3424,9 @@
 
     if (activeJobAborted) throw new Error('Stage 2 aborted by user');
 
-    // 4. Wait for attachment uploads to complete
+    // 4. Wait for ALL attachment uploads to complete (including dark placeholder tiles & send button readiness)
     const composer = getComposerContainer(input) || document;
-    await waitForAttachmentUploadComplete(composer, 20000);
+    await waitForAttachmentUploadComplete(composer, 30000, targetTotalImages);
 
     if (activeJobAborted) throw new Error('Stage 2 aborted by user');
 

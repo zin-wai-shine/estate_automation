@@ -6256,7 +6256,7 @@ style={{
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              Authenticate directly in the window above. BoltHavenProperty never sees or stores your password.
+              Authenticate directly in the window above. Bave never sees or stores your password.
             </span>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <Button

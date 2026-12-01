@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { LazyImage } from '../../components/ui/LazyImage';
 import {
   FiMonitor,
   FiRefreshCw,
@@ -1031,12 +1032,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       } catch (e) { }
     };
     fetchLatestStatus();
-    const interval = setInterval(fetchLatestStatus, 2500);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchLatestStatus();
+    }, isAutomating ? 2500 : 6000);
     return () => {
       isCancelled = true;
       clearInterval(interval);
     };
-  }, [isHeroNode, condoName, condoSearchQuery, boxConfig.id, boxConfig.title, targetGroupName]);
+  }, [isHeroNode, condoName, condoSearchQuery, boxConfig.id, boxConfig.title, targetGroupName, isAutomating]);
 
   // Restore persisted reference image on mount or box change (and keep it until changed or deleted)
   useEffect(() => {
@@ -1763,7 +1767,20 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               return;
             }
             if (stData && stData.state) {
-              setTwoStageStatus(stData.state);
+              setTwoStageStatus((prev: any) => {
+                const next = stData.state;
+                if (
+                  prev &&
+                  prev.step === next.step &&
+                  prev.message === next.message &&
+                  prev.downloaded_file === next.downloaded_file &&
+                  prev.downloaded_image_url === next.downloaded_image_url &&
+                  prev.images_attached === next.images_attached
+                ) {
+                  return prev;
+                }
+                return next;
+              });
               if (stData.state.downloaded_image_url || stData.state.downloaded_file) {
                 const file = stData.state.downloaded_file;
                 const cand = {
@@ -3281,22 +3298,16 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   userSelect: 'none',
                 }}
               >
-                <img
+                <LazyImage
                   src={img.url}
+                  fallbackSrc={
+                    img.url && !img.url.startsWith('data:') && !img.url.startsWith('blob:')
+                      ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.url)}`
+                      : undefined
+                  }
                   alt={img.filename || `Photo #${photoNum}`}
                   referrerPolicy="no-referrer"
                   crossOrigin={img.url?.startsWith('data:') || img.url?.startsWith('blob:') ? undefined : 'anonymous'}
-                  onError={(e) => {
-                    const fallbackUrl = img.url;
-                    if (
-                      fallbackUrl &&
-                      !fallbackUrl.startsWith('data:') &&
-                      !fallbackUrl.startsWith('blob:') &&
-                      !e.currentTarget.src.includes('/proxy-image')
-                    ) {
-                      e.currentTarget.src = `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(fallbackUrl)}`;
-                    }
-                  }}
                   style={{
                     width: '100%',
                     height: '100%',
@@ -3304,7 +3315,6 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     display: 'block',
                     pointerEvents: 'none',
                   }}
-                  loading="lazy"
                 />
                 <div
                   style={{
@@ -7724,8 +7734,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: '520px',
-              maxHeight: '85vh',
+              maxWidth: '760px',
+              maxHeight: '88vh',
               backgroundColor: isDark ? '#181A1D' : '#FFFFFF',
               borderRadius: '12px',
               border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
@@ -7776,23 +7786,35 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             {/* Compact 4-col Draggable Grid */}
             <div
               style={{
-                padding: '14px',
+                padding: '16px 18px',
                 overflowY: 'auto',
                 display: 'grid',
                 gridTemplateColumns: 'repeat(4, 1fr)',
-                gap: '8px',
+                gap: '10px',
               }}
             >
               {orderDraft.map((img, idx) => {
                 const imgSrc = img.url
                   ? (img.url.includes('?') ? `${img.url}&_cb=${cacheBustTimestamp}` : `${img.url}?_cb=${cacheBustTimestamp}`)
                   : '';
+                const applyOrderNow = (nextList: EnhancedDownloadedImage[], hasCustom: boolean) => {
+                  const nextOrder = nextList.map((item) => item.filename || String(item.position || ''));
+                  updateMultiConfig({ enhancedImagesOrder: hasCustom ? nextOrder : [] });
+                  lastEnhancedSigRef.current = nextList
+                    .map((item) => `${item.position}:${item.backend_url || item.url}:${(item as any).size_bytes || (item as any).size || ''}`)
+                    .join('|');
+                  setEnhancedImages(nextList);
+                  if (onEnhancedPhotosUpdate) {
+                    onEnhancedPhotosUpdate(buildEnhancedPhotoMap(nextList, hasCustom));
+                  }
+                };
                 const moveDraft = (from: number, to: number) => {
                   if (to < 0 || to >= orderDraft.length || from === to) return;
                   const next = [...orderDraft];
                   const [moved] = next.splice(from, 1);
                   next.splice(to, 0, moved);
                   setOrderDraft(next);
+                  applyOrderNow(next, true);
                 };
                 return (
                   <div
@@ -7824,7 +7846,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       opacity: dragOrderIdx === idx ? 0.6 : 1,
                     }}
                   >
-                    <div style={{ width: '100%', height: '86px', position: 'relative', backgroundColor: '#181A1D' }}>
+                    <div style={{ width: '100%', height: '150px', position: 'relative', backgroundColor: '#181A1D' }}>
                       <img
                         src={imgSrc}
                         alt={img.filename}
@@ -7937,10 +7959,18 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 onClick={() => {
                   const resetList = [...orderDraft].sort((a, b) => (a.position || 0) - (b.position || 0));
                   setOrderDraft(resetList);
+                  updateMultiConfig({ enhancedImagesOrder: [] });
+                  lastEnhancedSigRef.current = resetList
+                    .map((item) => `${item.position}:${item.backend_url || item.url}:${(item as any).size_bytes || (item as any).size || ''}`)
+                    .join('|');
+                  setEnhancedImages(resetList);
+                  if (onEnhancedPhotosUpdate) {
+                    onEnhancedPhotosUpdate(buildEnhancedPhotoMap(resetList, false));
+                  }
                 }}
                 style={{
                   height: '32px',
-                  padding: '0 10px',
+                  padding: '0 12px',
                   borderRadius: '6px',
                   border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
                   backgroundColor: 'transparent',
@@ -7952,55 +7982,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               >
                 Reset Original
               </button>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowOrderModal(false)}
-                  style={{
-                    height: '32px',
-                    padding: '0 12px',
-                    borderRadius: '6px',
-                    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
-                    backgroundColor: 'transparent',
-                    color: isDark ? '#E2E8F0' : '#334155',
-                    fontSize: '0.72rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextOrder = orderDraft.map((img) => img.filename || String(img.position || ''));
-                    updateMultiConfig({ enhancedImagesOrder: nextOrder });
-                    lastEnhancedSigRef.current = orderDraft.map((img) => `${img.position}:${img.backend_url || img.url}:${(img as any).size_bytes || (img as any).size || ''}`).join('|');
-                    setEnhancedImages(orderDraft);
-                    if (onEnhancedPhotosUpdate) {
-                      onEnhancedPhotosUpdate(buildEnhancedPhotoMap(orderDraft, true));
-                    }
-                    setShowOrderModal(false);
-                  }}
-                  style={{
-                    height: '32px',
-                    padding: '0 14px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    backgroundColor: '#2563EB',
-                    color: '#FFFFFF',
-                    fontSize: '0.72rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                  }}
-                >
-                  <FiCheck size={13} />
-                  <span>Done &amp; Apply Order</span>
-                </button>
-              </div>
+              <span style={{ fontSize: '0.68rem', color: isDark ? '#6E7681' : '#94A3B8' }}>
+                Changes are saved automatically
+              </span>
             </div>
           </div>
         </div>,

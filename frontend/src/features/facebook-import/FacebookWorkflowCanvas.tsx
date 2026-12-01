@@ -4,6 +4,8 @@ import { apiUrl } from '../../services/apiClient';
 import React, { useState, useRef, useEffect, useImperativeHandle, forwardRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../../components/ui/Button';
+import { ImageOrderModal } from '../../components/ui/ImageOrderModal';
+import { LazyImage } from '../../components/ui/LazyImage';
 import { Modal } from '../../components/ui/Modal';
 import { Badge } from '../../components/ui/Badge';
 import { Select, type SelectGroup } from '../../components/ui/Select';
@@ -3643,7 +3645,7 @@ export interface FacebookWorkflowCanvasProps {
   onRevertGoogleSheetRow?: (boxId: string) => Promise<boolean>;
   onContinueWorkflow?: (fromBoxId?: string) => void;
   onRunFromStep?: (nodeId: string) => void;
-  onOpenRunModal?: () => void;
+  onOpenRunModal?: (mode?: 'paste' | 'manual') => void;
   onOpenClearModal?: () => void;
   onReorderImages?: (reorderedImages: any[]) => void;
   onClearManualData?: (type?: 'all' | 'content' | 'images') => void;
@@ -4107,17 +4109,37 @@ export const FacebookWorkflowCanvas = forwardRef<
     };
 
     pollCompanionEnhanced();
-    const isActivelyRunning = Boolean(executionState?.isRunning || locallyRunningNodeIds.length > 0);
-    const interval = isActivelyRunning ? setInterval(pollCompanionEnhanced, 3000) : null;
+    const hasRunningEnhanceNode = locallyRunningNodeIds.some((nid) => {
+      const b = (config.aiBoxes || []).find((x) => x.id === nid);
+      if (!b) return false;
+      const t = (b.title || '').toLowerCase();
+      const g = (b.browserGroupName || '').toLowerCase();
+      return !t.includes('hero') && !g.includes('hero');
+    });
+    const isActivelyRunning = Boolean(executionState?.isRunning || hasRunningEnhanceNode);
+    const interval = isActivelyRunning
+      ? setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return;
+          pollCompanionEnhanced();
+        }, 3000)
+      : null;
     return () => {
       isCancelled = true;
       if (interval) clearInterval(interval);
     };
-  }, [executionState?.propertyId, images?.length, executionState?.listingCode, previewSampleCode, locallyRunningNodeIds, executionState?.isRunning, enhancedOrderKey]);
+  }, [executionState?.propertyId, images?.length, executionState?.listingCode, previewSampleCode, locallyRunningNodeIds.length, executionState?.isRunning, enhancedOrderKey]);
 
   const allEnhancedPhotos = useMemo(() => {
     return { ...enhancedPhotos, ...companionEnhancedMap };
   }, [enhancedPhotos, companionEnhancedMap]);
+
+  const memoizedFormattedEnhancedImages = useMemo(() => {
+    return Object.entries(allEnhancedPhotos || {}).map(([k, url], i) => ({
+      url: String(url),
+      index: Number(k) + 1 || i + 1,
+      filename: `Enhanced Photo #${Number(k) + 1 || i + 1}`,
+    }));
+  }, [allEnhancedPhotos]);
 
   // Live hero image generated/downloaded by FB Hero node
   const [heroImage, setHeroImage] = useState<{ url: string; fileName?: string; condoName?: string } | null>(() => {
@@ -4166,6 +4188,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   useEffect(() => {
     let isCancelled = false;
     const fetchHeroFromCompanion = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const activeCondoName = (
           _projectName && _projectName !== 'Facebook Property Post' && _projectName !== 'Featured Property Listing'
@@ -4211,16 +4234,21 @@ export const FacebookWorkflowCanvas = forwardRef<
     };
 
     fetchHeroFromCompanion();
-    const interval = setInterval(fetchHeroFromCompanion, 2500);
+    const pollMs = executionState?.isRunning ? 2500 : 6000;
+    const interval = setInterval(fetchHeroFromCompanion, pollMs);
     return () => {
       isCancelled = true;
       clearInterval(interval);
     };
-  }, [_projectName, config.aiBoxes]);
+  }, [_projectName, config.aiBoxes, executionState?.isRunning]);
 
   useEffect(() => {
+    if (locallyRunningNodeIds.length === 0 && !executionState?.isRunning) {
+      return;
+    }
     let timer: any = null;
     const checkBrowserAutomationStatus = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const resp = await fetch('/api/browser/automation/status');
         if (resp.ok) {
@@ -4229,14 +4257,14 @@ export const FacebookWorkflowCanvas = forwardRef<
           if (auto) {
             if (auto.is_running === false) {
               setLocallyRunningNodeIds((current) => {
+                if (current.length === 0) return current;
                 const completedNonHero = current.filter((nid) => {
                   const b = config.aiBoxes.find((x) => x.id === nid);
                   const isHero = b && (isImageAIBox(b) || (b.title || '').toLowerCase().includes('hero') || (b.browserGroupName || '').toLowerCase().includes('hero'));
                   return !isHero;
                 });
-                if (completedNonHero.length > 0) {
-                  setLocallyCompletedNodeIds((prev) => Array.from(new Set([...prev, ...completedNonHero])));
-                }
+                if (completedNonHero.length === 0) return current;
+                setLocallyCompletedNodeIds((prev) => Array.from(new Set([...prev, ...completedNonHero])));
                 return current.filter((nid) => !completedNonHero.includes(nid));
               });
             }
@@ -4250,7 +4278,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     return () => {
       if (timer) clearInterval(timer);
     };
-  }, []);
+  }, [locallyRunningNodeIds.length, executionState?.isRunning]);
 
   useEffect(() => {
     const handleStopAll = () => {
@@ -5314,6 +5342,63 @@ export const FacebookWorkflowCanvas = forwardRef<
     setSheetSyncSuccessMessage(null);
     setSheetSyncErrorMessage(null);
   }, [(activeModalNode as any)?.boxId, activeModalNode?.type]);
+
+  // Smooth local drafts for Get Content "From" and "Manual Content" inputs so typing never lags
+  const [sourceFromDraft, setSourceFromDraft] = useState<string>(() => config.getContent?.sourceFrom ?? 'Facebook');
+  const [showGetImagesOrderModal, setShowGetImagesOrderModal] = useState<boolean>(false);
+  const sourceFromTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [manualContentDraft, setManualContentDraft] = useState<string>(() =>
+    config.getContent?.manualContent !== undefined
+      ? config.getContent.manualContent
+      : (rawContent || config.trigger?.manualContent || '')
+  );
+  const manualContentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const extFrom = config.getContent?.sourceFrom ?? 'Facebook';
+    setSourceFromDraft(extFrom);
+  }, [config.getContent?.sourceFrom]);
+
+  useEffect(() => {
+    const extText =
+      config.getContent?.manualContent !== undefined
+        ? config.getContent.manualContent
+        : (rawContent || config.trigger?.manualContent || '');
+    setManualContentDraft(extText);
+  }, [config.getContent?.manualContent, rawContent, config.trigger?.manualContent]);
+
+  const flushSourceFromDraft = (val: string) => {
+    if (sourceFromTimerRef.current) {
+      clearTimeout(sourceFromTimerRef.current);
+      sourceFromTimerRef.current = null;
+    }
+    const latest = latestConfigRef.current || config;
+    if ((latest.getContent?.sourceFrom ?? 'Facebook') === val) return;
+    updateConfig({
+      ...latest,
+      getContent: {
+        ...latest.getContent,
+        sourceFrom: val,
+      },
+    });
+  };
+
+  const flushManualContentDraft = (val: string) => {
+    if (manualContentTimerRef.current) {
+      clearTimeout(manualContentTimerRef.current);
+      manualContentTimerRef.current = null;
+    }
+    const latest = latestConfigRef.current || config;
+    if (latest.getContent?.manualContent === val && latest.getContent?.mode === 'manual') return;
+    updateConfig({
+      ...latest,
+      getContent: {
+        ...latest.getContent,
+        mode: 'manual',
+        manualContent: val,
+      },
+    });
+  };
 
   // Dedicated Connect Items Drawer (opened via [+] node button)
   const [connectDrawerNode, setConnectDrawerNode] = useState<{
@@ -10828,7 +10913,14 @@ export const FacebookWorkflowCanvas = forwardRef<
       const runShortcut = canvasShortcuts.find((s) => s.id === 'run_workflow');
       if (runShortcut && matchesShortcutEvent(e, runShortcut) && onOpenRunModal) {
         e.preventDefault();
-        onOpenRunModal();
+        onOpenRunModal('paste');
+        return;
+      }
+
+      const runManualShortcut = canvasShortcuts.find((s) => s.id === 'run_manual_workflow');
+      if (runManualShortcut && matchesShortcutEvent(e, runManualShortcut) && onOpenRunModal) {
+        e.preventDefault();
+        onOpenRunModal('manual');
         return;
       }
 
@@ -16055,11 +16147,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             }));
           }
 
-          const formattedEnhancedImages = Object.entries(allEnhancedPhotos || {}).map(([k, url], i) => ({
-            url: String(url),
-            index: Number(k) + 1 || i + 1,
-            filename: `Enhanced Photo #${Number(k) + 1 || i + 1}`,
-          }));
+          const formattedEnhancedImages = memoizedFormattedEnhancedImages;
 
           return (
             <aside
@@ -18966,20 +19054,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                           </span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                             {['Facebook', 'TikTok', 'Line', 'Agent'].map((preset) => {
-                              const currentFrom = config.getContent?.sourceFrom ?? 'Facebook';
-                              const isSelected = currentFrom.toLowerCase() === preset.toLowerCase();
+                              const isSelected = sourceFromDraft.toLowerCase() === preset.toLowerCase();
                               return (
                                 <button
                                   key={preset}
                                   type="button"
                                   onClick={() => {
-                                    updateConfig({
-                                      ...config,
-                                      getContent: {
-                                        ...config.getContent,
-                                        sourceFrom: preset,
-                                      },
-                                    });
+                                    setSourceFromDraft(preset);
+                                    flushSourceFromDraft(preset);
                                   }}
                                   style={{
                                     padding: '2px 7px',
@@ -19004,16 +19086,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                         </div>
                         <input
                           type="text"
-                          value={config.getContent?.sourceFrom ?? 'Facebook'}
+                          value={sourceFromDraft}
                           onChange={(e) => {
-                            updateConfig({
-                              ...config,
-                              getContent: {
-                                ...config.getContent,
-                                sourceFrom: e.target.value,
-                              },
-                            });
+                            const val = e.target.value;
+                            setSourceFromDraft(val);
+                            if (sourceFromTimerRef.current) clearTimeout(sourceFromTimerRef.current);
+                            sourceFromTimerRef.current = setTimeout(() => {
+                              flushSourceFromDraft(val);
+                            }, 350);
                           }}
+                          onBlur={() => flushSourceFromDraft(sourceFromDraft)}
                           placeholder="e.g. Facebook, TikTok, Line, Agent..."
                           style={{
                             width: '100%',
@@ -19464,17 +19546,16 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                           {/* Editable Textarea */}
                           <textarea
-                            value={currentManualText}
+                            value={manualContentDraft}
                             onChange={(e) => {
-                              updateConfig({
-                                ...config,
-                                getContent: {
-                                  ...config.getContent,
-                                  mode: 'manual',
-                                  manualContent: e.target.value,
-                                },
-                              });
+                              const val = e.target.value;
+                              setManualContentDraft(val);
+                              if (manualContentTimerRef.current) clearTimeout(manualContentTimerRef.current);
+                              manualContentTimerRef.current = setTimeout(() => {
+                                flushManualContentDraft(val);
+                              }, 350);
                             }}
+                            onBlur={() => flushManualContentDraft(manualContentDraft)}
                             placeholder="Paste or type property description, specifications, rent price, location, contact details..."
                             rows={12}
                             style={{
@@ -19600,7 +19681,56 @@ export const FacebookWorkflowCanvas = forwardRef<
                               </span>
                             )}
                           </div>
+                          {rawExtractedImages.length > 1 && onReorderImages && (
+                            <button
+                              type="button"
+                              onClick={() => setShowGetImagesOrderModal(true)}
+                              style={{
+                                height: '24px',
+                                padding: '0 8px',
+                                fontSize: '0.6875rem',
+                                fontWeight: 500,
+                                borderRadius: '5px',
+                                border: '1px solid rgba(59, 130, 246, 0.35)',
+                                backgroundColor: 'rgba(59, 130, 246, 0.12)',
+                                color: '#60A5FA',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <span>⇅ Order</span>
+                            </button>
+                          )}
                         </div>
+
+                        <ImageOrderModal
+                          isOpen={showGetImagesOrderModal}
+                          isDark={isDark}
+                          title="Adjust Extracted Images Order"
+                          subtitle="Drag photos to reorder. Updates all connected downstream nodes."
+                          images={rawExtractedImages.map((img, i) => ({
+                            key: img.index ?? i,
+                            url: img.finalUrl,
+                            fallbackUrl:
+                              img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:')
+                                ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
+                                : undefined,
+                            label: (img as any).filename || `Photo #${i + 1}`,
+                            originalNumber: i + 1,
+                            originalIndex: i,
+                          }))}
+                          onClose={() => setShowGetImagesOrderModal(false)}
+                          onSave={(reordered) => {
+                            const nextImgs = reordered
+                              .map((item) => rawExtractedImages[item.originalIndex])
+                              .filter(Boolean);
+                            onReorderImages?.(nextImgs);
+                          }}
+                        />
 
                         {rawExtractedImages.length > 0 ? (
                           <div
@@ -19665,16 +19795,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 }}
                               >
                                 <div style={{ position: 'absolute', inset: 0 }}>
-                                  <img
+                                  <LazyImage
                                     src={img.finalUrl}
+                                    fallbackSrc={
+                                      img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:')
+                                        ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
+                                        : undefined
+                                    }
                                     alt={`Photo ${i + 1}`}
                                     referrerPolicy="no-referrer"
                                     crossOrigin={img.finalUrl?.startsWith('data:') || img.finalUrl?.startsWith('blob:') ? undefined : 'anonymous'}
-                                    onError={(e) => {
-                                      if (img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:') && !e.currentTarget.src.includes('/proxy-image')) {
-                                        e.currentTarget.src = `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`;
-                                      }
-                                    }}
                                     style={{
                                       width: '100%',
                                       height: '100%',
@@ -30205,28 +30335,34 @@ export const FacebookWorkflowCanvas = forwardRef<
                 onClick={() => {
                   const item = contextMenu;
                   setContextMenu(null);
+                  const currentCfg = latestConfigRef.current || config;
+                  const nextEnabled = !isNodeActive;
                   if (item.nodeType === 'get-content') {
+                    setPersistedNodeEnabled('get-content', nextEnabled, formatId);
                     updateConfig({
-                      ...config,
-                      getContent: { ...config.getContent, enabled: !isNodeActive },
+                      ...currentCfg,
+                      getContent: { ...currentCfg.getContent, enabled: nextEnabled },
                     });
                   } else if (item.nodeType === 'get-images') {
+                    setPersistedNodeEnabled('get-images', nextEnabled, formatId);
                     updateConfig({
-                      ...config,
-                      getImages: { ...config.getImages, enabled: !isNodeActive },
+                      ...currentCfg,
+                      getImages: { ...currentCfg.getImages, enabled: nextEnabled },
                     });
                   } else if (item.nodeType === 'ai-box' && item.box) {
+                    setPersistedNodeEnabled(item.box.id, nextEnabled, formatId);
                     updateConfig({
-                      ...config,
-                      aiBoxes: config.aiBoxes.map((b) =>
-                        b.id === item.box!.id ? { ...b, enabled: !isNodeActive } : b
+                      ...currentCfg,
+                      aiBoxes: currentCfg.aiBoxes.map((b) =>
+                        b.id === item.box!.id ? { ...b, enabled: nextEnabled } : b
                       ),
                     });
                   } else if (item.nodeType === 'combine' && item.combineBox) {
+                    setPersistedNodeEnabled(item.combineBox.id, nextEnabled, formatId);
                     updateConfig({
-                      ...config,
-                      combineBoxes: (config.combineBoxes || []).map((b) =>
-                        b.id === item.combineBox!.id ? { ...b, enabled: !isNodeActive } : b
+                      ...currentCfg,
+                      combineBoxes: (currentCfg.combineBoxes || []).map((b) =>
+                        b.id === item.combineBox!.id ? { ...b, enabled: nextEnabled } : b
                       ),
                     });
                   }

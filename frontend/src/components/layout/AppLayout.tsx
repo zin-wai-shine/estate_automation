@@ -331,7 +331,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                     <h1 style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {currentNav.label}
                     </h1>
-                    <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>BoltHavenProperty</span>
+                    <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Bave</span>
                   </div>
                 </div>
               </div>
@@ -362,7 +362,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                 {!isCollapsed ? (
                   <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
                     <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
-                      BoltHavenProperty
+                      Bave
                     </h1>
                     <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
                       AI Automation Studio
@@ -370,7 +370,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                   </div>
                 ) : (
                   <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                    BHP
+                    Bave
                   </span>
                 )}
               </div>

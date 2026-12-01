@@ -133,7 +133,7 @@ async function createWindow() {
     y: state.y,
     minWidth: 1040,
     minHeight: 680,
-    title: 'BoltHaven Property Automation',
+    title: 'Bave',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     backgroundColor: '#0b0f17',
     show: false,

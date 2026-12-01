@@ -1565,7 +1565,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         target: { tabId },
         world: 'MAIN',
         func: () => {
-          const form = document.querySelector('form');
+          const pm = document.querySelector('#prompt-textarea, .ProseMirror, textarea');
+          const form = pm?.closest('form') || document.querySelector('form');
+          const composerText = pm ? (pm.innerText || pm.textContent || pm.value || '').trim() : '';
+
           const isStop = (el) => {
             if (!el) return false;
             const aria = (el.getAttribute('aria-label') || '').toLowerCase();
@@ -1578,35 +1581,58 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             const tid = (el.getAttribute('data-testid') || '').toLowerCase();
             const title = (el.getAttribute('title') || '').toLowerCase();
             const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
-            const kws = ['speech', 'voice', 'mic', 'dictat', 'audio', 'record', 'sound', 'listen', 'waveform'];
-            return kws.some((k) => aria.includes(k) || tid.includes(k) || title.includes(k) || cls.includes(k));
+            const svgTitle = (el.querySelector('svg title')?.textContent || '').toLowerCase();
+            const svgAria = (el.querySelector('svg')?.getAttribute('aria-label') || '').toLowerCase();
+            const kws = ['speech', 'voice', 'mic', 'dictat', 'audio', 'record', 'sound', 'listen', 'waveform', 'speak', 'talk'];
+            if (kws.some((k) => aria.includes(k) || tid.includes(k) || title.includes(k) || cls.includes(k) || svgTitle.includes(k) || svgAria.includes(k))) {
+              return true;
+            }
+            return Boolean(el.closest('[data-testid*="speech" i], [data-testid*="voice" i], [data-testid*="dictat" i]'));
           };
 
-          // Priority 1: Query submit/send button strictly inside form
-          let btn = (
-            form?.querySelector('button[data-testid="send-button"]') ||
-            form?.querySelector('button[data-testid="composer-send-button"]') ||
-            form?.querySelector('button[aria-label="Send prompt"]') ||
-            form?.querySelector('button[aria-label="Send message"]') ||
-            form?.querySelector('button[aria-label="Send"]') ||
-            form?.querySelector('button[type="submit"]') ||
-            document.querySelector('button[data-testid="send-button"]') ||
-            document.querySelector('form button[type="submit"]')
-          );
-
-          if (btn && (btn.disabled || btn.getAttribute('aria-disabled') === 'true' || isStop(btn) || isAudio(btn))) {
-            btn = null;
+          // If generation already started or stop button is visible, do nothing
+          const scope = form || document;
+          if (scope.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop generating" i], button[aria-label*="Stop streaming" i]')) {
+            return { clicked: false, reason: 'already generating' };
           }
 
-          if (!btn) {
-            const btns = Array.from((form || document).querySelectorAll('button:not(:disabled)')).filter((b) => {
+          // Priority 1: Query explicit submit/send button inside composer form
+          const explicitSelectors = [
+            'button[data-testid="send-button"]',
+            'button[data-testid="composer-send-button"]',
+            'button[aria-label="Send prompt"]',
+            'button[aria-label="Send message"]',
+            'button[aria-label="Send"]',
+            'button[aria-label*="Send" i]',
+            'button[type="submit"]',
+          ];
+          let explicit = null;
+          for (const sel of explicitSelectors) {
+            const candidate = form?.querySelector(sel) || document.querySelector(sel);
+            if (candidate && !isStop(candidate) && !isAudio(candidate)) {
+              explicit = candidate;
+              break;
+            }
+          }
+
+          let btn = null;
+          if (explicit) {
+            // If explicit Send button exists but is disabled (e.g. uploads pending), NEVER fall back to rightmost button!
+            if (explicit.disabled || explicit.getAttribute('aria-disabled') === 'true') {
+              return { clicked: false, reason: 'send-button disabled' };
+            }
+            btn = explicit;
+          } else if (composerText.length > 0) {
+            const btns = Array.from(scope.querySelectorAll('button:not(:disabled)')).filter((b) => {
               if (b.disabled || b.getAttribute('aria-disabled') === 'true' || isStop(b) || isAudio(b)) return false;
               const aria = (b.getAttribute('aria-label') || '').toLowerCase();
               const tid = (b.getAttribute('data-testid') || '').toLowerCase();
               const text = (b.innerText || b.textContent || '').trim();
               if (text.length > 0) return false;
-              if (aria.includes('attach') || aria.includes('plus')) return false;
+              if (aria.includes('attach') || aria.includes('plus') || aria.includes('model') || aria.includes('search') || aria.includes('reason') || aria.includes('canvas') || aria.includes('tool')) return false;
               if (tid.includes('attach') || tid.includes('plus')) return false;
+              const r = b.getBoundingClientRect();
+              if (r.width > 60 || r.height > 60 || r.width < 18 || r.height < 18) return false;
               return Boolean(b.querySelector('svg'));
             });
             if (btns.length > 0) {
@@ -1639,11 +1665,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 try { form.requestSubmit(); } catch (e2) {}
               }
             }
+            return { clicked: true };
           }
 
-          const pm = document.querySelector('.ProseMirror, #prompt-textarea, textarea');
-          const composerText = pm ? (pm.innerText || pm.textContent || pm.value || '').trim() : '';
-          // Only dispatch Enter key if there is actual text in the composer
+          // Only dispatch Enter key if no Send button was clicked and there is actual text in the composer
           if (pm && composerText.length > 0) {
             pm.focus();
             const kOpts = {
@@ -1654,7 +1679,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             pm.dispatchEvent(new KeyboardEvent('keypress', kOpts));
             pm.dispatchEvent(new KeyboardEvent('keyup', kOpts));
           }
-          return { clicked: true };
+          return { clicked: false };
         },
       }).then(() => sendResponse({ success: true })).catch((e) => sendResponse({ success: false, error: e.message }));
       return true;

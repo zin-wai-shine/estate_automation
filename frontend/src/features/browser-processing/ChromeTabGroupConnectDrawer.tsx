@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { matchesCondoFolder } from './condoSearchUtils';
 import {
   FiLayers,
   FiX,
@@ -160,8 +161,7 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
 
   const filteredCondoFolders = useMemo(() => {
     if (!folderSearchFilter.trim()) return [];
-    const q = folderSearchFilter.toLowerCase();
-    return availableCondoFolders.filter((f) => f.toLowerCase().includes(q)).slice(0, 25);
+    return availableCondoFolders.filter((f) => matchesCondoFolder(f, folderSearchFilter)).slice(0, 25);
   }, [availableCondoFolders, folderSearchFilter]);
 
   const loadCondoFolders = async (dir: string = baseCondoDirectory) => {

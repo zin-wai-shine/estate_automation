@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { FiX, FiDownload, FiImage } from 'react-icons/fi';
+import { LazyImage } from '../../components/ui/LazyImage';
 
 export interface CombineMediaAssetItem {
   id: string;
@@ -299,10 +300,9 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
                 }}
               >
                 <div style={{ position: 'absolute', inset: 0 }}>
-                  <img
+                  <LazyImage
                     src={asset.url}
                     alt={asset.label}
-                    loading="lazy"
                     style={{
                       width: '100%',
                       height: '100%',

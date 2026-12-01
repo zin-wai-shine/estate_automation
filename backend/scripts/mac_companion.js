@@ -1382,12 +1382,13 @@ const server = http.createServer(async (req, res) => {
       })
       .toLowerCase()
       .replace(/^(condo name|project name|condominium|project|ชื่อโครงการ|โครงการ|ให้เช่า|เช่า|ขาย|คอนโด|for rent|for sale|\(owner post\)|owner post)[\s:：\-–—]*/i, '')
-      .replace(/[:\/_,\.\(\)\[\]"'`\*#•\-\u2010-\u2015\u2212]/g, ' ')
+      .replace(/[:\/_,\.\(\)\[\]"'`\*#•&+@!\-\u2010-\u2015\u2212]/g, ' ')
       .replace(/\bon\s+nut\b/g, 'onnut')
       .replace(/\bhuai\s+kh?wang\b/g, 'huaikhwang')
       .replace(/\blat\s+phrao\b/g, 'ladprao')
       .replace(/\bphrama\b/g, 'rama')
       .replace(/\bsrinagarindra\b/g, 'srinakarin')
+      .replace(/\bhuamark\b/g, 'huamak')
       .replace(/\s+/g, ' ')
       .trim();
   }

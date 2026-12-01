@@ -1,5 +1,5 @@
 {
-  "timestamp": 1796003851948,
+  "timestamp": 1796136920448,
   "workflow_formats": [
     {
       "config": {
@@ -7,24 +7,24 @@
           {
             "_liveGroupTabs": [
               {
-                "id": "1778637299",
+                "id": "1778643209",
                 "title": "Edit interior photograph",
                 "url": "https://chatgpt.com/c/6b05e3f1-9384-83ec-918f-bb6c3dd5c082"
               },
               {
-                "id": "1778637300",
+                "id": "1778643210",
                 "title": "Edit Interior Photograph",
-                "url": "https://chatgpt.com/c/6b05e3f3-f848-83ec-9ff8-75e964d3876d"
+                "url": "https://chatgpt.com/c/6b0d9f9d-651c-83ec-bbda-5aaa67e14b78"
               },
               {
-                "id": "1778637301",
-                "title": "Edit Interior Photograph",
-                "url": "https://chatgpt.com/c/6b05e400-046c-83ec-b2b3-655e45bdb70d"
+                "id": "1778643211",
+                "title": "Edit interior photograph",
+                "url": "https://chatgpt.com/c/6b0d9fa1-c528-83ec-b350-9e7db0425461"
               },
               {
-                "id": "1778637652",
-                "title": "Edit Interior Photo",
-                "url": "https://chatgpt.com/c/6b05e401-7070-83ec-8534-5363f323ab34"
+                "id": "1778643212",
+                "title": "Edit architectural photograph",
+                "url": "https://chatgpt.com/c/6b0d9fa6-91cc-83ec-8102-0be877af2c4c"
               }
             ],
             "browserCondoImagesCount": 0,
@@ -32,9 +32,9 @@
             "browserGroupName": "Enhance IMG",
             "browserGroupTabUrls": [
               "https://chatgpt.com/c/6b05e3f1-9384-83ec-918f-bb6c3dd5c082",
-              "https://chatgpt.com/c/6b05e3f3-f848-83ec-9ff8-75e964d3876d",
-              "https://chatgpt.com/c/6b05e400-046c-83ec-b2b3-655e45bdb70d",
-              "https://chatgpt.com/c/6b05e401-7070-83ec-8534-5363f323ab34"
+              "https://chatgpt.com/c/6b0d9f9d-651c-83ec-bbda-5aaa67e14b78",
+              "https://chatgpt.com/c/6b0d9fa1-c528-83ec-b350-9e7db0425461",
+              "https://chatgpt.com/c/6b0d9fa6-91cc-83ec-8102-0be877af2c4c"
             ],
             "browserLaneKey": "lane-1",
             "browserMatchedFolder": "",
@@ -44,7 +44,7 @@
             "browserProfileName": "Hsu",
             "browserPromptTemplateKey": "1792793637553",
             "browserPromptText": "Edit the attached interior photograph into a clean, detailed, professional architectural real-estate image.\nUse the original photograph as the source of truth. Preserve the real interior while correcting photographic defects.\nMANDATORY RESULT\nPerform BOTH:\n1. Architectural straightening and geometric balance correction.\n2. Restrained, realistic image-quality enhancement.\nSharpening alone is insufficient. Correct visible camera tilt and leaning architectural verticals.\nPRIORITY ORDER\n1. Preserve the actual room, objects, materials, proportions, and spatial relationships.\n2. Correct camera roll, vertical convergence, and visible lens distortion.\n3. Preserve the original lighting, colors, white balance, and atmosphere.\n4. Improve clarity and technical quality.\n5. Adapt the corrected photograph to the requested output format.\nOriginal framing and perspective are references, not locks on camera defects. Small changes in crop and apparent object positions caused by legitimate geometric correction are permitted.\nSTEP 1 — ARCHITECTURAL STRAIGHTENING\nBefore enhancing detail, inspect the photograph for:\n* Left or right camera tilt.\n* Leaning architectural verticals.\n* Vertical keystone convergence.\n* Visible lens distortion.\n* An uneven-looking floor or cabinet base caused by camera orientation.\nUse reliable upright references such as:\n* Wall corners.\n* Wardrobe sides.\n* Cabinet door seams.\n* Doorframes.\n* Window jambs.\nCorrect camera roll and vertical convergence so genuinely upright architectural edges appear straight and parallel to the image’s vertical axis.\nApply one coherent photographic perspective correction across the scene. Do not separately rotate, stretch, bend, or reposition individual objects.\nDo not force every horizontal-looking line to become horizontal. Lines receding into depth must retain realistic perspective and consistent vanishing directions.\nKeep the floor plane, furniture bases, and wall junctions geometrically consistent.\nPreserve believable furniture proportions, natural asymmetry, and room depth.\nRetain the original viewing direction and the same visible faces of furniture. Do not simulate a new camera location or invent a front-facing view.\nThe result must look upright and stable. Do not hide unresolved tilt merely by cropping.\nSTEP 2 — PRESERVE THE ACTUAL INTERIOR\nPreserve every existing:\n* Architectural feature.\n* Wall, ceiling, floor, and opening.\n* Furniture item and built-in element.\n* Appliance and fixture.\n* Handle, switch, socket, and fitting.\n* Decoration, accessory, and small object.\n* Plant.\n* Visible exterior detail.\nKeep their original physical locations, sizes, shapes, materials, colors, finishes, and relationships.\nApparent image-coordinate changes resulting from global perspective correction are allowed. Physical changes to the room are prohibited.\nDo not redesign, stage, tidy, replace, duplicate, recolor, or reposition anything.\nDo not remove small objects simply because they appear untidy.\nPreserve existing plant types, shapes, sizes, positions, colors, and density.\nSTEP 3 — PRESERVE LIGHTING AND COLOR\nMatch the source photograph’s:\n* Overall brightness.\n* White balance and color temperature.\n* Color palette and saturation.\n* Lighting direction.\n* Shadow placement and depth.\n* Highlight relationships.\n* Reflections.\n* Mood and atmosphere.\nDo not automatically brighten or warm the photograph to make it look luxurious.\nKeep a warm room warm, a cool room cool, and a neutral room neutral.\nDo not neutralize an authentic color cast or turn pale materials into pure white.\nRecover highlights and shadow detail conservatively, only where supported by the source. Maintain natural differences between bright and dark areas.\nNo artificial sunlight, added illumination, switched-on lights, cinematic grading, HDR appearance, or dramatic relighting.\nSTEP 4 — RESTRAINED TECHNICAL RESTORATION\nImprove:\n* Fine edge definition.\n* Supported texture detail.\n* Clarity.\n* Compression quality.\n* Mild softness.\n* Digital and color noise.\nPreserve natural detail in wood, fabric, upholstery, glass, metal, stone, walls, and flooring.\nUse conservative sharpening and noise reduction.\nAvoid halos, crunchy edges, plastic surfaces, excessive smoothing, exaggerated contrast, and synthetic textures.\nDo not invent wood grain, labels, patterns, or detail absent from the source. Keep genuinely unresolved details natural.\nPreserve realistic depth of field.\nSTEP 5 — HUMAN PRESENCE\nIf people, body parts, photographer reflections, camera reflections, or tripod reflections are visible, remove only those elements.\nReconstruct only the immediately obscured background conservatively.\nPreserve unrelated objects, natural reflections, lighting, and architectural shadows.\nIf no human or camera presence exists, make no removal edits.\nSTEP 6 — FRAMING AND OUTPUT\nTarget:\n* 1080 × 1350 pixels.\n* 4:5 vertical format.\n* sRGB.\n* High-quality output suitable for Facebook Feed, Instagram Feed, and real-estate listings.\nComplete perspective correction before final framing.\nUse the smallest practical crop. Preserve important furniture, openings, décor, and architectural features.\nWhen trimming is necessary, prioritize unimportant blank ceiling or floor.\nDo not stretch the image to fit the aspect ratio.\nDo not expand the room or invent unseen architecture.\nIf 4:5 framing would remove essential content, preserve the corrected photograph and use a plain unobtrusive border instead of fabricated scenery.\nIf exact pixel export is unavailable, produce the highest supported resolution in the correct 4:5 ratio.\nSTEP 7 — FINAL VERIFICATION\nCompare the finished image against the original.\nConfirm:\n* Visible camera roll is corrected.\n* Upright architectural edges are straight.\n* Receding lines retain natural perspective.\n* The floor and furniture bases remain geometrically consistent.\n* Furniture and room proportions remain believable.\n* Existing objects and small details remain present.\n* Colors, brightness, lighting, and atmosphere remain faithful.\n* Texture enhancement remains natural.\n* No important elements are unnecessarily cropped.\nSTRICT NEGATIVE INSTRUCTIONS\nNo:\n* Interior redesign or virtual staging.\n* Added, replaced, duplicated, or repositioned objects.\n* Changed materials or colors.\n* Artificial symmetry.\n* New camera viewpoint.\n* Warped walls or furniture.\n* Stretched room proportions.\n* Invented architectural details.\n* Fabricated textures.\n* Artificial sunlight or shadows.\n* Excessive brightness or warmth.\n* HDR or cinematic grading.\n* CGI appearance.\n* Oversharpening or excessive smoothing.\n* Text, graphics, borders unless required above, logos, or watermarks.\nReturn ONE finished photograph with visibly corrected architectural alignment and restrained technical enhancement, faithfully preserving the original interior.",
-            "browserTabId": "1778637299",
+            "browserTabId": "1778643209",
             "browserTabTitle": "Edit interior photograph",
             "condoImages": [],
             "condoPhotos": [],
@@ -75,8 +75,8 @@
             "title": "External Browser #1",
             "uploadedImages": [],
             "useReferenceImage": true,
-            "x": 435.39315665700065,
-            "y": 483.6150314039019
+            "x": 436.52952029336444,
+            "y": 484.7513950402657
           },
           {
             "_liveGroupTabs": [
@@ -153,24 +153,24 @@
           {
             "_liveGroupTabs": [
               {
-                "id": "1778641300",
+                "id": "1778644576",
                 "title": "Edit interior photograph",
                 "url": "https://chatgpt.com/c/6b05e3f1-9384-83ec-918f-bb6c3dd5c082"
               },
               {
-                "id": "1778641301",
-                "title": "Edit architectural photograph",
-                "url": "https://chatgpt.com/c/6b0baaf8-f05c-83ec-8832-6d1cf2958937"
+                "id": "1778644970",
+                "title": "Edit Architectural Photo",
+                "url": "https://chatgpt.com/c/6b0ecc6b-703c-83ec-9bba-4cfc91b62d60"
               },
               {
-                "id": "1778641302",
+                "id": "1778644971",
                 "title": "Edit architectural photo",
-                "url": "https://chatgpt.com/c/6b0baafc-9e54-83ec-a2e8-4c2e6ff71997"
+                "url": "https://chatgpt.com/c/6b0ecc70-8af0-83ec-aa6d-0e465f762849"
               },
               {
-                "id": "1778641303",
-                "title": "Edit Architectural Photograph",
-                "url": "https://chatgpt.com/c/6b0bab01-1da8-83ec-a852-df5e5302bbc1"
+                "id": "1778644972",
+                "title": "Edit Interior Photograph",
+                "url": "https://chatgpt.com/c/6b0ecc74-0600-83ec-b2c3-5afd9d51ee09"
               }
             ],
             "autoRun": false,
@@ -179,9 +179,9 @@
             "browserGroupName": "Enhance IMG",
             "browserGroupTabUrls": [
               "https://chatgpt.com/c/6b05e3f1-9384-83ec-918f-bb6c3dd5c082",
-              "https://chatgpt.com/c/6b0baaf8-f05c-83ec-8832-6d1cf2958937",
-              "https://chatgpt.com/c/6b0baafc-9e54-83ec-a2e8-4c2e6ff71997",
-              "https://chatgpt.com/c/6b0bab01-1da8-83ec-a852-df5e5302bbc1"
+              "https://chatgpt.com/c/6b0ecc6b-703c-83ec-9bba-4cfc91b62d60",
+              "https://chatgpt.com/c/6b0ecc70-8af0-83ec-aa6d-0e465f762849",
+              "https://chatgpt.com/c/6b0ecc74-0600-83ec-b2c3-5afd9d51ee09"
             ],
             "browserMatchedFolder": "",
             "browserProfileId": 7,
@@ -189,7 +189,7 @@
             "browserProfileName": "Hsu",
             "browserPromptTemplateKey": "5",
             "browserPromptText": "Edit the attached original interior photograph into ONE clean, detailed, professional architectural real-estate image.\n\nOUTPUT TARGET\n\n- Exact 4:5 vertical aspect ratio.\n- 1080 × 1350 pixels.\n- sRGB.\n- One continuous photograph filling the entire canvas edge to edge.\n- No blurred fill, background duplicate, borders, padding, or inset photograph.\n\nUse the original photograph as the sole source of truth. Preserve the actual interior while correcting photographic defects and choosing a professional crop.\n\nMANDATORY RESULT\n\nPerform ALL THREE:\n\n1. Architectural straightening and geometric balance correction.\n2. Restrained, realistic image-quality enhancement.\n3. Subject-aware cropping to fill the entire 4:5 canvas with a balanced, intentional composition.\n\nCropping is required whenever the corrected source does not match 4:5. Do not shrink the photograph inside the canvas to preserve its complete original framing.\n\nPRIORITY ORDER\n\n1. Preserve the real appearance, proportions, and spatial relationships of the interior within the selected crop.\n2. Correct camera roll, leaning architectural verticals, and visible lens distortion.\n3. Choose the strongest balanced 4:5 composition around the photograph’s main subject.\n4. Preserve the original lighting, colors, brightness, and atmosphere.\n5. Improve clarity and technical quality conservatively.\n\nPreserving the actual interior does not require keeping every object inside the final frame. Peripheral content may fall outside the crop. Do not erase, move, resize, or reconstruct objects to make them fit.\n\nSTEP 1 — IDENTIFY THE MAIN SUBJECT\n\nBefore editing, inspect the photograph and identify:\n\n- The main furniture item, architectural feature, or functional area.\n- Supporting features that make the scene understandable.\n- The visual weight of furniture, décor, openings, and empty space.\n- Distracting or excessive space near the edges.\n- Existing cut-off objects and the best places for the final frame boundaries.\n\nChoose the focal area according to the photograph itself.\n\nExamples:\n\n- Bedroom: prioritize the bed and its immediate architectural context.\n- Living room: prioritize the main seating arrangement.\n- Kitchen: prioritize the principal cabinetry, countertop, and working area.\n- Detail photograph: prioritize the featured furniture or decorative arrangement.\n\nDo not automatically center the crop on the geometric center of the source image. Position it around the strongest visual subject.\n\nSTEP 2 — ARCHITECTURAL STRAIGHTENING\n\nInspect and correct:\n\n- Left or right camera tilt.\n- Leaning upright architectural edges.\n- Vertical keystone convergence.\n- Visible lens distortion.\n\nUse reliable upright references such as wall corners, cabinet seams, doorframes, window jambs, and built-in furniture edges.\n\nApply one coherent photographic correction across the entire scene.\n\n- Make genuinely upright architectural edges vertical.\n- Preserve natural perspective in lines receding into depth.\n- Maintain believable furniture proportions and room depth.\n- Keep floor planes, wall junctions, and furniture bases consistent.\n- Retain the original viewing direction and visible faces of furniture.\n- Do not independently warp, rotate, stretch, or reposition individual objects.\n- Do not simulate a new camera location or wider lens.\n- Do not hide unresolved tilt through cropping alone.\n\nIf correction creates empty edges, exclude them through the final crop. Do not generate replacement room details.\n\nSTEP 3 — CHOOSE A PROFESSIONAL 4:5 CROP\n\nAfter geometric correction, evaluate several possible 4:5 crop positions internally and select the strongest composition.\n\nUse uniform scaling to cover the entire canvas, then crop the excess. Never stretch or squeeze the photograph.\n\nCOMPOSITION REQUIREMENTS\n\n- Keep the main subject prominent and comfortably framed.\n- Maintain enough surrounding context to understand the scene.\n- Balance the visual weight across the frame.\n- Avoid excessive empty wall, ceiling, or floor when it weakens the composition.\n- Preserve useful negative space where it supports the subject.\n- Avoid leaving the main subject awkwardly crowded against an edge.\n- Avoid thin slivers of objects or distracting fragments at the frame boundaries.\n- Avoid cutting immediately beside a distinctive edge when a slightly different crop would look cleaner.\n- Preserve important subject features wherever the source and target ratio allow.\n- Use natural asymmetry when appropriate; do not force artificial symmetry.\n- Allow the crop to shift horizontally and vertically according to the subject.\n\nDo not apply a fixed centered crop to every photograph.\n\nWHEN CONTENT MUST BE CROPPED\n\n- First remove less useful peripheral space.\n- Then sacrifice secondary edge content before the main subject’s defining features.\n- If a large furniture item cannot fit completely, choose a deliberate, coherent partial view.\n- Make necessary cuts look intentional.\n- Do not zoom in more than needed to achieve the ratio and a strong composition.\n- Do not attempt to show the entire original photograph at the expense of full-canvas presentation.\n\nFOR A CABINET-AND-VASE DETAIL LIKE THE ATTACHED EXAMPLE\n\nTreat the cabinet and tabletop arrangement as the focal group.\n\n- Balance the leafy vase on the left with the tabletop objects and cabinet on the right.\n- Reduce surplus blank wall where useful.\n- Retain enough cabinetry to make the furniture readable.\n- Choose the top and bottom boundaries together so the arrangement feels grounded.\n- Preserve the open cabinet door in its actual position wherever included.\n- Do not close doors, move decorations, add shelves, or invent missing furniture edges.\n- Do not add surrounding room area to make the composition fit.\n\nFULL-CANVAS RULE\n\nThe final photograph must reach all four canvas edges. There must be no separate background layer or smaller photograph placed within the canvas.\n\nSTEP 4 — PRESERVE THE ACTUAL INTERIOR\n\nWithin the selected crop, preserve the original:\n\n- Architecture and openings.\n- Furniture and built-in elements.\n- Appliances and fixtures.\n- Handles, switches, sockets, and fittings.\n- Decorations and small objects.\n- Plants and visible exterior details.\n- Materials, finishes, colors, and patterns.\n\nKeep their physical locations, sizes, shapes, and relationships unchanged.\n\nChanges in image coordinates caused by global perspective correction and cropping are permitted.\n\nDo not redesign, stage, tidy, replace, duplicate, recolor, or reposition anything.\n\nDo not erase objects because they appear untidy.\n\nDo not invent text, labels, decorative patterns, or texture details.\n\nContent outside the crop is simply excluded from the frame; it must not be removed from within the visible scene.\n\nSTEP 5 — PRESERVE LIGHTING AND COLOR\n\nKeep the source photograph’s:\n\n- Overall exposure and brightness.\n- White balance and color temperature.\n- Color palette and saturation.\n- Lighting direction.\n- Shadow placement and depth.\n- Highlights and reflections.\n- Mood and atmosphere.\n\nMake only restrained tonal corrections needed for a clean, natural result.\n\nDo not automatically brighten, warm, or recolor the room.\n\nKeep warm rooms warm, cool rooms cool, and neutral rooms neutral.\n\nRecover highlight and shadow detail only where supported by the source.\n\nDo not add artificial sunlight, glowing fixtures, switched-on lights, dramatic relighting, HDR effects, or cinematic grading.\n\nSTEP 6 — RESTRAINED TECHNICAL ENHANCEMENT\n\nImprove conservatively:\n\n- Fine edge definition.\n- Supported texture detail.\n- Mild softness.\n- Compression artifacts.\n- Digital and color noise.\n\nPreserve natural texture in wood, fabric, glass, metal, stone, walls, and flooring.\n\nAvoid:\n\n- Sharpening halos.\n- Crunchy edges.\n- Plastic surfaces.\n- Excessive smoothing.\n- Exaggerated contrast.\n- Fabricated texture or unreadable text transformed into invented lettering.\n\nRetain realistic source depth of field. Do not add artificial blur.\n\nSTEP 7 — HUMAN OR CAMERA PRESENCE\n\nIf people, body parts, photographer reflections, camera reflections, or tripod reflections are visible, remove only those elements.\n\nReconstruct only the immediately obscured background conservatively, using surrounding evidence.\n\nPreserve unrelated objects, reflections, and architectural shadows.\n\nIf no human or camera presence is visible, make no removal edits.\n\nSTEP 8 — FINAL VERIFICATION\n\nConfirm that:\n\n- The output has an exact 4:5 vertical ratio.\n- The photograph fills the canvas edge to edge.\n- The focal subject is clear and appropriately prominent.\n- The crop feels balanced and intentional.\n- Empty space supports the composition rather than overwhelming it.\n- Necessary partial-object cuts look deliberate.\n- Architectural verticals are corrected.\n- Receding lines retain natural perspective.\n- Furniture proportions and room depth remain believable.\n- Visible objects retain their actual appearance and relationships.\n- Lighting, materials, colors, and atmosphere remain faithful.\n- Enhancement looks realistic and restrained.\n- No empty correction edges remain.\n- No stretching, padding, inset image, or background layer is present.\n\nSTRICT NEGATIVE INSTRUCTIONS\n\nNo blurred background fill.\nNo duplicated photograph behind the main image.\nNo picture-in-picture presentation.\nNo shrinking the photograph to fit inside the canvas.\nNo solid-color bars, gradients, blank padding, borders, frames, or decorative shadows.\nNo mirrored fill, tiled strips, or stretched edge pixels.\nNo generative expansion or invented room area.\nNo virtual staging or interior redesign.\nNo added, moved, replaced, duplicated, or resized objects.\nNo artificial symmetry or changed camera viewpoint.\nNo warped furniture or stretched room proportions.\nNo fabricated textures, labels, or architectural details.\nNo artificial lighting, excessive warmth, HDR, or CGI appearance.\nNo text, graphics, logos, or watermarks.\n\nFINAL OUTPUT\n\nReturn ONE finished 1080 × 1350 image only.\n\nThe result must be a single continuous, professionally cropped 4:5 photograph that fills the entire frame, with corrected architectural alignment, balanced subject placement, and restrained realistic enhancement.",
-            "browserTabId": "1778641300",
+            "browserTabId": "1778644576",
             "browserTabTitle": "Edit interior photograph",
             "browserWorkerCount": 4,
             "condoImages": [],
@@ -212,19 +212,6 @@
             "referenceImageMode": "custom_upload",
             "resolvedPrompt": "Edit the attached interior photograph into a clean, detailed, professional architectural real-estate image.\nUse the original photograph as the source of truth. Preserve the real interior while correcting photographic defects.\nMANDATORY RESULT\nPerform BOTH:\n1. Architectural straightening and geometric balance correction.\n2. Restrained, realistic image-quality enhancement.\nSharpening alone is insufficient. Correct visible camera tilt and leaning architectural verticals.\nPRIORITY ORDER\n1. Preserve the actual room, objects, materials, proportions, and spatial relationships.\n2. Correct camera roll, vertical convergence, and visible lens distortion.\n3. Preserve the original lighting, colors, white balance, and atmosphere.\n4. Improve clarity and technical quality.\n5. Adapt the corrected photograph to the requested output format.\nOriginal framing and perspective are references, not locks on camera defects. Small changes in crop and apparent object positions caused by legitimate geometric correction are permitted.\nSTEP 1 — ARCHITECTURAL STRAIGHTENING\nBefore enhancing detail, inspect the photograph for:\n* Left or right camera tilt.\n* Leaning architectural verticals.\n* Vertical keystone convergence.\n* Visible lens distortion.\n* An uneven-looking floor or cabinet base caused by camera orientation.\nUse reliable upright references such as:\n* Wall corners.\n* Wardrobe sides.\n* Cabinet door seams.\n* Doorframes.\n* Window jambs.\nCorrect camera roll and vertical convergence so genuinely upright architectural edges appear straight and parallel to the image’s vertical axis.\nApply one coherent photographic perspective correction across the scene. Do not separately rotate, stretch, bend, or reposition individual objects.\nDo not force every horizontal-looking line to become horizontal. Lines receding into depth must retain realistic perspective and consistent vanishing directions.\nKeep the floor plane, furniture bases, and wall junctions geometrically consistent.\nPreserve believable furniture proportions, natural asymmetry, and room depth.\nRetain the original viewing direction and the same visible faces of furniture. Do not simulate a new camera location or invent a front-facing view.\nThe result must look upright and stable. Do not hide unresolved tilt merely by cropping.\nSTEP 2 — PRESERVE THE ACTUAL INTERIOR\nPreserve every existing:\n* Architectural feature.\n* Wall, ceiling, floor, and opening.\n* Furniture item and built-in element.\n* Appliance and fixture.\n* Handle, switch, socket, and fitting.\n* Decoration, accessory, and small object.\n* Plant.\n* Visible exterior detail.\nKeep their original physical locations, sizes, shapes, materials, colors, finishes, and relationships.\nApparent image-coordinate changes resulting from global perspective correction are allowed. Physical changes to the room are prohibited.\nDo not redesign, stage, tidy, replace, duplicate, recolor, or reposition anything.\nDo not remove small objects simply because they appear untidy.\nPreserve existing plant types, shapes, sizes, positions, colors, and density.\nSTEP 3 — PRESERVE LIGHTING AND COLOR\nMatch the source photograph’s:\n* Overall brightness.\n* White balance and color temperature.\n* Color palette and saturation.\n* Lighting direction.\n* Shadow placement and depth.\n* Highlight relationships.\n* Reflections.\n* Mood and atmosphere.\nDo not automatically brighten or warm the photograph to make it look luxurious.\nKeep a warm room warm, a cool room cool, and a neutral room neutral.\nDo not neutralize an authentic color cast or turn pale materials into pure white.\nRecover highlights and shadow detail conservatively, only where supported by the source. Maintain natural differences between bright and dark areas.\nNo artificial sunlight, added illumination, switched-on lights, cinematic grading, HDR appearance, or dramatic relighting.\nSTEP 4 — RESTRAINED TECHNICAL RESTORATION\nImprove:\n* Fine edge definition.\n* Supported texture detail.\n* Clarity.\n* Compression quality.\n* Mild softness.\n* Digital and color noise.\nPreserve natural detail in wood, fabric, upholstery, glass, metal, stone, walls, and flooring.\nUse conservative sharpening and noise reduction.\nAvoid halos, crunchy edges, plastic surfaces, excessive smoothing, exaggerated contrast, and synthetic textures.\nDo not invent wood grain, labels, patterns, or detail absent from the source. Keep genuinely unresolved details natural.\nPreserve realistic depth of field.\nSTEP 5 — HUMAN PRESENCE\nIf people, body parts, photographer reflections, camera reflections, or tripod reflections are visible, remove only those elements.\nReconstruct only the immediately obscured background conservatively.\nPreserve unrelated objects, natural reflections, lighting, and architectural shadows.\nIf no human or camera presence exists, make no removal edits.\nSTEP 6 — FRAMING AND OUTPUT\nTarget:\n* 1080 × 1350 pixels.\n* 4:5 vertical format.\n* sRGB.\n* High-quality output suitable for Facebook Feed, Instagram Feed, and real-estate listings.\nComplete perspective correction before final framing.\nUse the smallest practical crop. Preserve important furniture, openings, décor, and architectural features.\nWhen trimming is necessary, prioritize unimportant blank ceiling or floor.\nDo not stretch the image to fit the aspect ratio.\nDo not expand the room or invent unseen architecture.\nIf 4:5 framing would remove essential content, preserve the corrected photograph and use a plain unobtrusive border instead of fabricated scenery.\nIf exact pixel export is unavailable, produce the highest supported resolution in the correct 4:5 ratio.\nSTEP 7 — FINAL VERIFICATION\nCompare the finished image against the original.\nConfirm:\n* Visible camera roll is corrected.\n* Upright architectural edges are straight.\n* Receding lines retain natural perspective.\n* The floor and furniture bases remain geometrically consistent.\n* Furniture and room proportions remain believable.\n* Existing objects and small details remain present.\n* Colors, brightness, lighting, and atmosphere remain faithful.\n* Texture enhancement remains natural.\n* No important elements are unnecessarily cropped.\nSTRICT NEGATIVE INSTRUCTIONS\nNo:\n* Interior redesign or virtual staging.\n* Added, replaced, duplicated, or repositioned objects.\n* Changed materials or colors.\n* Artificial symmetry.\n* New camera viewpoint.\n* Warped walls or furniture.\n* Stretched room proportions.\n* Invented architectural details.\n* Fabricated textures.\n* Artificial sunlight or shadows.\n* Excessive brightness or warmth.\n* HDR or cinematic grading.\n* CGI appearance.\n* Oversharpening or excessive smoothing.\n* Text, graphics, borders unless required above, logos, or watermarks.\nReturn ONE finished photograph with visibly corrected architectural alignment and restrained technical enhancement, faithfully preserving the original interior.",
             "reuseSessionTabs": true,
-            "selectedImageIndices": [
-              1,
-              2,
-              3,
-              4,
-              5,
-              6,
-              7,
-              8,
-              9,
-              10,
-              11
-            ],
             "selectedReferenceIndex": 1,
             "selectedUpstreamAiId": "ai-box-tabgroup-fb-hero-1792940248971",
             "selectedUpstreamGroupId": "ai-box-tabgroup-fb-hero-1792940248971",
@@ -245,15 +232,15 @@
             "useReferenceImage": true,
             "workerTabCount": 4,
             "workerTabMode": "existing_tabs",
-            "x": 297.1916814500959,
+            "x": 298.32804508645955,
             "y": 875.2454440331952
           },
           {
             "_liveGroupTabs": [
               {
-                "id": "1778641588",
-                "title": "Facebook Advertisement Replacement",
-                "url": "https://chatgpt.com/c/6b0bfcf1-9af8-83ec-ada5-6ee9e381ac00"
+                "id": "1778644893",
+                "title": "Facebook Advertisement Creation",
+                "url": "https://chatgpt.com/c/6b0ec92a-67fc-83ec-80f9-84ecd21e60d7"
               }
             ],
             "autoRun": false,
@@ -261,14 +248,14 @@
             "browserCondoName": "",
             "browserGroupName": "Facebook Hero Img",
             "browserGroupTabUrls": [
-              "https://chatgpt.com/c/6b0bfcf1-9af8-83ec-ada5-6ee9e381ac00"
+              "https://chatgpt.com/c/6b0ec92a-67fc-83ec-80f9-84ecd21e60d7"
             ],
             "browserMatchedFolder": "",
             "browserProfileId": 7,
             "browserProfileKey": "Profile 14",
             "browserProfileName": "Hsu",
-            "browserTabId": "1778641588",
-            "browserTabTitle": "Facebook Advertisement Replacement",
+            "browserTabId": "1778644893",
+            "browserTabTitle": "Facebook Advertisement Creation",
             "browserWorkerCount": 1,
             "condoImages": [],
             "condoImagesCount": 3,
@@ -281,12 +268,12 @@
               {
                 "count": 3,
                 "enabled": true,
-                "folderName": "Regent Home Bangna",
+                "folderName": "Nue Noble Srinakarin Lasalle",
                 "id": "group-1",
                 "selectedIndices": [
-                  4,
+                  0,
                   1,
-                  3
+                  6
                 ],
                 "sourceType": "folder",
                 "title": "Group 1"
@@ -643,7 +630,7 @@
             "title": "Google Sheet",
             "uploadedImages": [],
             "useGeneratedCode": true,
-            "x": 491.30107466904644,
+            "x": 492.43743830541007,
             "y": 355.13905622489966
           },
           {
@@ -760,22 +747,22 @@
           {
             "_liveGroupTabs": [
               {
-                "id": "1778641323",
+                "id": "1778644877",
                 "title": "Create Real Estate Advertisement",
-                "url": "https://chatgpt.com/c/6b0baf8e-714c-83ec-8974-33cdff026ed7"
+                "url": "https://chatgpt.com/c/6b0eb999-bb24-83ec-a4e7-a167b9644f4e"
               }
             ],
             "browserCondoImagesCount": 0,
             "browserCondoName": "",
-            "browserGroupName": "BoltHaven Tiktok Hero IMG",
+            "browserGroupName": "Bolthaven Tiktok Hero Img",
             "browserGroupTabUrls": [
-              "https://chatgpt.com/"
+              "https://chatgpt.com/c/6b0eb999-bb24-83ec-a4e7-a167b9644f4e"
             ],
             "browserMatchedFolder": "",
             "browserProfileId": 7,
             "browserProfileKey": "Profile 14",
             "browserProfileName": "Hsu",
-            "browserTabId": "1778641323",
+            "browserTabId": "1778644877",
             "browserTabTitle": "Create Real Estate Advertisement",
             "browserWorkerCount": 1,
             "condoFolderName": "Regent Home Bangna",
@@ -795,7 +782,7 @@
                 "folderName": "Regent Home Bangna",
                 "id": "group-1",
                 "selectedIndices": [
-                  3
+                  1
                 ],
                 "sourceType": "folder",
                 "title": "Group 1"
@@ -807,10 +794,10 @@
                 "id": "group-1795550838271",
                 "imageSelection": "",
                 "selectedIndices": [
-                  0,
-                  4,
                   2,
                   3,
+                  0,
+                  1,
                   5
                 ],
                 "sourceType": "workflow",
@@ -833,7 +820,7 @@
             "showTabGroupsPipelines": true,
             "skipTab1": true,
             "stagingMode": "direct_tab2",
-            "subtitle": "1 Tab",
+            "subtitle": "1 Tabs",
             "tabGroupMode": "generate",
             "templateId": "chrome-tab-group",
             "templateText": "Tab Group: Flow-5146",
@@ -852,23 +839,23 @@
           {
             "_liveGroupTabs": [
               {
-                "id": "1778641570",
-                "title": "Create Real Estate Ad",
-                "url": "https://chatgpt.com/c/6b0bf5a7-b648-83ec-a7b7-7ed36b475f13"
+                "id": "1778644967",
+                "title": "Create Real Estate Advertisement",
+                "url": "https://chatgpt.com/c/6b0eca45-e30c-83ec-9fd4-3ca65aef4b71"
               }
             ],
             "browserCondoImagesCount": 0,
             "browserCondoName": "",
-            "browserGroupName": "Dot Tiktok Hero IMG",
+            "browserGroupName": "Dot Tiktok Hero Img",
             "browserGroupTabUrls": [
-              "https://chatgpt.com/c/6b0bf5a7-b648-83ec-a7b7-7ed36b475f13"
+              "https://chatgpt.com/c/6b0eca45-e30c-83ec-9fd4-3ca65aef4b71"
             ],
             "browserMatchedFolder": "",
             "browserProfileId": 7,
             "browserProfileKey": "Profile 14",
             "browserProfileName": "Hsu",
-            "browserTabId": "1778641570",
-            "browserTabTitle": "Create Real Estate Ad",
+            "browserTabId": "1778644967",
+            "browserTabTitle": "Create Real Estate Advertisement",
             "browserWorkerCount": 1,
             "condoFolderName": "Aspire Erawan Prime",
             "condoImages": [],
@@ -887,10 +874,10 @@
                 "folderName": "Regent Home Bangna",
                 "id": "group-1",
                 "selectedIndices": [
-                  0,
-                  1,
                   2,
                   3,
+                  0,
+                  1,
                   5
                 ],
                 "sourceType": "workflow",
@@ -1274,8 +1261,8 @@
             "templateText": "",
             "title": "Photo Format \u0026 Crop #2",
             "uploadedImages": [],
-            "x": 878.2011403936614,
-            "y": 444.1316751262913
+            "x": 875.9022898189488,
+            "y": 454.47650271249813
           },
           {
             "aspect": "4:5",
@@ -1297,16 +1284,6 @@
             "outputCopy": "",
             "processType": "watermark",
             "provider": "watermark",
-            "selectedImageIndices": [
-              1,
-              2,
-              3,
-              4,
-              5,
-              6,
-              7,
-              8
-            ],
             "subtitle": "1080×1350 (4:5)",
             "targetHeight": 1350,
             "targetWidth": 1080,
@@ -1373,11 +1350,6 @@
             "toNodeId": "ai-box-external-browser-1792896028907-cp-format-1792648980268-cp-format-1792648980268"
           },
           {
-            "fromNodeId": "ai-box-1793055437331-cp-format-1792648980268-cp-format-1792648980268",
-            "id": "wire-1795336824171-e58sd",
-            "toNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268"
-          },
-          {
             "fromNodeId": "ai-box-1793261004900-cp-format-1792648980268-cp-format-1792648980268",
             "id": "wire-1795336824171-5sjo8",
             "toNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268"
@@ -1391,11 +1363,6 @@
             "fromNodeId": "ai-box-format-1793439342326-cp-format-1792648980268-cp-format-1792648980268",
             "id": "wire-1795336824171-birnh",
             "toNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268"
-          },
-          {
-            "fromNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268",
-            "id": "wire-1795336824171-kuw3y",
-            "toNodeId": "ai-box-1793055437331-cp-format-1792648980268-cp-format-1792648980268"
           },
           {
             "fromNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268",
@@ -1591,6 +1558,11 @@
             "fromNodeId": "ai-box-watermark-1795746730402",
             "id": "conn-1795854777663-gr94",
             "toNodeId": "ai-box-extension-autofill-1795582143919"
+          },
+          {
+            "fromNodeId": "ai-box-1793055437331-cp-format-1792648980268-cp-format-1792648980268",
+            "id": "conn-1796115459685-yjvd",
+            "toNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268"
           }
         ],
         "destination": {
@@ -1623,8 +1595,8 @@
           "extractContacts": true,
           "extractPrice": true,
           "extractSpecs": true,
-          "manualContent": "ปล่อยเช่าคอนโด IDEO Mobi Sukhumvit East Point ใกล้ BTS บางนา เพียง 380ม. เดิน5นาที\nห้องสวยวิวโล่ง ตึกไม่บังวิว\nห้องว่างพร้อมเข้าอยู่ 1/12/2569\nรายละเอียดห้อง :\nขนาด 25.5 ตรม. ตึกB ชั้น9 ทิศตะวันออก\n1 ห้องนอน\n1 ห้องน้ำ\n1 ห้องนั่งเล่น\n1 ห้องครัว\n1 ระเบียง\nค่าเช่า 13,000 ต่อเดือน สัญญาขั้นต่ำ 1 ปี\nประกัน 2 เดือน + ล่วงหน้า 1 เดือน\nรวมค่าส่วนกลางแล้ว\nเฟอร์นิเจอร์และอุปกรณ์ไฟฟ้าครบ\nเตียงนอน\nตู้เสื้อผ้า\nโซฟา\nโต๊ะรับประทานอาหาร\nโต๊ะวางทีวี พร้อมตู้เก็บของ มาส\nแอร์\nทีวี\nตู้เย็น\nเครื่องทำน้ำอุ่น\nไมโครเวฟ\nเครื่องซักผ้าฝาหน้า\nเครื่องดูดควัน\nเตาไฟฟ้า\nพื้นที่ส่วนกลาง:\nสระว่ายน้ำ\nฟิตเนส\nสวนหย่อม\n🚗จอดรถยนต์ 1 คัน\n🚭 ห้ามสูบบุหรี่ในห้องและระเบียง\n🚫 ห้ามเลี้ยงสัตว์\nค่าน้ำจ่ายตรงกับทางนิติ\nค่าไฟคิดตามการไฟฟ้า\nสถานที่ใกล้เคียง :\n7-11 : 300 ม.\nไบเทคบางนา : 1.5 กม.\nตลาดเอี่ยมเจริญ : 2 กม.\nอิมพิเรียลสำโรง : 2.2 กม.\nตลาดธรรมโรจน์พินิจ : 2.3 กม.\nCentral บางนา : 4 กม.\nสนใจนัดดูห้อง หรือขอข้อมูลเพิ่มเติม\nติดต่อ: Inbox หรือโทร 0639298887\nLine: hattaya.tungsakul\nAgent post (หยก)\nWelcome Co-Agent 50/50",
-          "mode": "manual",
+          "manualContent": "",
+          "mode": "extracted",
           "x": 215.46022309663317,
           "y": 243.79518072289176
         },
@@ -1651,7 +1623,7 @@
           "y": 365
         },
         "panOffset": {
-          "x": 99,
+          "x": 73,
           "y": 114
         },
         "trigger": {
@@ -1666,19 +1638,19 @@
           "monitoredPageId": "fb-page-living-bkk",
           "monitoredPageName": "Bangkok Real Estate \u0026 Condo Exchange",
           "rawUrl": "",
-          "sourceMode": "paste",
+          "sourceMode": "manual",
           "syncIntervalMinutes": 5,
           "x": -3.1072775952293483,
           "y": 366.06790799561884
         },
-        "zoom": 0.88
+        "zoom": 0.87
       },
       "createdAt": 1792648980268,
       "description": "Custom Facebook import extraction with dynamic AI prompt generator",
       "id": "format-1792648980268",
       "isPinned": true,
       "name": "General Post",
-      "updatedAt": 1795999621846
+      "updatedAt": 1796133567323
     },
     {
       "config": {
@@ -1717,8 +1689,8 @@
           "extractSpecs": true,
           "manualContent": "",
           "mode": "extracted",
-          "x": 279.0697674418605,
-          "y": 177.6744186046515
+          "x": 276.7441860465117,
+          "y": 182.3255813953493
         },
         "getImages": {
           "downloadHD": true,
@@ -1736,8 +1708,8 @@
           "y": 270
         },
         "panOffset": {
-          "x": 141,
-          "y": 107
+          "x": 384,
+          "y": 232
         },
         "trigger": {
           "autoClassifyProperty": true,
@@ -1756,14 +1728,14 @@
           "x": 80,
           "y": 270
         },
-        "zoom": 1.29
+        "zoom": 0.88
       },
       "createdAt": 1793503500192,
       "description": "Custom Facebook import extraction with dynamic AI prompt generator",
       "id": "format-1793503500192",
       "isPinned": false,
       "name": "Repost Manual",
-      "updatedAt": 1795691530495
+      "updatedAt": 1796104247219
     },
     {
       "config": {
@@ -1883,7 +1855,7 @@
             "condoImages": [],
             "condoPhotos": [],
             "customPrompt": "",
-            "enabled": true,
+            "enabled": false,
             "extensionAutoSync": true,
             "extensionBatchSize": 5,
             "extensionBoxId": "Box-3",
@@ -1926,7 +1898,7 @@
             "condoImages": [],
             "condoPhotos": [],
             "customPrompt": "",
-            "enabled": true,
+            "enabled": false,
             "generatedImages": [],
             "id": "ai-box-format-1795584143658-cp-format-1795689441304",
             "model": "gemini-1.5-flash",
@@ -1952,7 +1924,7 @@
             "condoImages": [],
             "condoPhotos": [],
             "customPrompt": "",
-            "enabled": true,
+            "enabled": false,
             "generatedImages": [],
             "id": "ai-box-format-1795584202459-cp-format-1795689441304",
             "model": "gemini-1.5-flash",
@@ -1974,7 +1946,7 @@
             "condoImages": [],
             "condoPhotos": [],
             "customPrompt": "",
-            "enabled": true,
+            "enabled": false,
             "generatedImages": [],
             "id": "ai-box-format-1795584272163-cp-format-1795689441304",
             "model": "gemini-1.5-flash",
@@ -1999,7 +1971,7 @@
             "condoImages": [],
             "condoPhotos": [],
             "customPrompt": "",
-            "enabled": true,
+            "enabled": false,
             "generatedImages": [],
             "id": "ai-box-format-1795586689132-cp-format-1795689441304",
             "model": "gemini-1.5-flash",
@@ -2025,7 +1997,7 @@
             "condoImages": [],
             "condoPhotos": [],
             "customPrompt": "",
-            "enabled": true,
+            "enabled": false,
             "generatedImages": [],
             "id": "ai-box-1795691887530-0-uble",
             "imageAttachmentSteps": [],
@@ -2122,8 +2094,8 @@
             "templateText": "",
             "title": "BoltHaven FB",
             "uploadedImages": [],
-            "x": 581.3636363636367,
-            "y": 577.045454545454
+            "x": 622.1403353927628,
+            "y": 559.5697263901143
           }
         ],
         "codeFormat": "AAA-######-AA",
@@ -2263,8 +2235,8 @@
           "y": 308
         },
         "panOffset": {
-          "x": 220,
-          "y": 191
+          "x": 115,
+          "y": 182
         },
         "trigger": {
           "autoClassifyProperty": true,
@@ -2283,7 +2255,7 @@
           "x": 80,
           "y": 308
         },
-        "zoom": 0.92
+        "zoom": 1.03
       },
       "createdAt": 1795689441334,
       "description": "Custom Facebook import extraction with dynamic AI prompt generator",
@@ -2291,7 +2263,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Repost General",
-      "updatedAt": 1795929782943
+      "updatedAt": 1796104495153
     },
     {
       "config": {
@@ -2492,8 +2464,8 @@
             "templateText": "",
             "title": "Dot FB",
             "uploadedImages": [],
-            "x": 983.6363636363615,
-            "y": 367.95454545454663
+            "x": 1056.3636363636351,
+            "y": 374.7727272727284
           },
           {
             "browserCondoImagesCount": 0,
@@ -2632,31 +2604,6 @@
             "fromNodeId": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268-cp-format-1795689441304-cp-format-1795974745932",
             "id": "conn-ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268-cp-format-1795689441304-cp-format-1795974745932-ai-box-1795974942009-0-bpcr",
             "toNodeId": "ai-box-1795974942009-0-bpcr"
-          },
-          {
-            "fromNodeId": "ai-box-format-1795584143658-cp-format-1795689441304-cp-format-1795974745932",
-            "id": "conn-ai-box-format-1795584143658-cp-format-1795689441304-cp-format-1795974745932-destination",
-            "toNodeId": "destination"
-          },
-          {
-            "fromNodeId": "ai-box-format-1795584272163-cp-format-1795689441304-cp-format-1795974745932",
-            "id": "conn-ai-box-format-1795584272163-cp-format-1795689441304-cp-format-1795974745932-destination",
-            "toNodeId": "destination"
-          },
-          {
-            "fromNodeId": "ai-box-format-1795586689132-cp-format-1795689441304-cp-format-1795974745932",
-            "id": "conn-ai-box-format-1795586689132-cp-format-1795689441304-cp-format-1795974745932-destination",
-            "toNodeId": "destination"
-          },
-          {
-            "fromNodeId": "ai-box-1795974942009-0-bpcr",
-            "id": "conn-ai-box-1795974942009-0-bpcr-destination",
-            "toNodeId": "destination"
-          },
-          {
-            "fromNodeId": "get-images",
-            "id": "conn-get-images-destination",
-            "toNodeId": "destination"
           }
         ],
         "destination": {
@@ -2689,8 +2636,8 @@
           "extractContacts": true,
           "extractPrice": true,
           "extractSpecs": true,
-          "manualContent": "Co-Agent Welcome 50/50\nLumpini Selected Sutthisan-Saphan Khwai for Rent\nLocation near BTS SaphanKhwai and MRT Suthisan\n❗Ready to move in❗\nRoom Details\n-Size: 33.3 sq.m.\n-27 floor\n-1 Bedroom, 1 Bathroom\n-Fully furnished with furniture and electrical appliances \nRental Price: THB 16,000/month\n-Minimum lease: 1 year\n-Deposit: 2 months’ rent\n-Advance rent: 1 month\n-Rental price includes common area fees and parking\n-No smoking\n-No pets\nFacilities \u0026 Common Areas\n-Lobby\n-Co-Working Zone\n-Swimming Pool \n-Fitness\n-Yoga Room\n-Co-Living Area\n-Infinity Garden\n-Garage\n- CCTV / Access Card (RFID)\n-Car 500 Bath/per car/month, Motorcycle 150 Bath/per motorcycle/month)\n📌Booking \u0026 Contract\nFor booking or signing the rental contract, payment is made directly to the owner.\nBooking transfer is valid for 15–30 days only, depending on the owner’s conditions.\nFor more information:\nTel: 080-698-9145 (Agent Mi)\nLine: ppiticha",
-          "mode": "manual",
+          "manualContent": "",
+          "mode": "extracted",
           "sourceFrom": "Facebook",
           "x": 297.72727272727275,
           "y": 90.45454545454537
@@ -2701,7 +2648,7 @@
           "preserveOrder": true,
           "watermark": false,
           "x": 307.9545454545454,
-          "y": 381.3636363636363
+          "y": 379.09090909090907
         },
         "highlightedLineColors": {
           "ai-box-extension-autofill-1795556971430": "#06B6D4",
@@ -2718,8 +2665,8 @@
           "y": 308
         },
         "panOffset": {
-          "x": 195,
-          "y": 343
+          "x": 194,
+          "y": 345
         },
         "trigger": {
           "autoClassifyProperty": true,
@@ -2746,7 +2693,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Dot Living Post",
-      "updatedAt": 1796003851532
+      "updatedAt": 1796135901989
     }
   ]
 }

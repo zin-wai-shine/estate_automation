@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
+import { ImageOrderModal } from '../../components/ui/ImageOrderModal';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import {
   CANVAS_SHORTCUTS_UPDATED_EVENT,
@@ -652,6 +653,7 @@ export const CreateWorkflowView: React.FC = () => {
 
   // General Settings sidebar open state
   const [isGeneralSettingsOpen, setIsGeneralSettingsOpen] = useState(false);
+  const [showManualImagesOrderModal, setShowManualImagesOrderModal] = useState(false);
 
   // Undo & Run States
   const [undoStack, setUndoStack] = useState<FacebookWorkflowConfig[]>([]);
@@ -4893,9 +4895,9 @@ export const CreateWorkflowView: React.FC = () => {
     }
   };
 
-  // Run ONLY this specific node / step (does not start workflow from trigger, does not run downstream steps)
+  // Run ONLY this specific node / step (can run in parallel even if another branch is currently running)
   const handleRunFromStep = async (nodeId: string) => {
-    if (isRunningWorkflow || !editingFormat?.config) return;
+    if (!editingFormat?.config) return;
     const cfg = editingFormat.config;
 
     // 1. If clicking trigger:
@@ -5038,7 +5040,7 @@ export const CreateWorkflowView: React.FC = () => {
       setExecutionState((prev) => ({
         ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
         isRunning: true,
-        activeNodeIds: [nodeId],
+        activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), nodeId])),
         currentStepMessage: `Executing step [${targetBox.title || 'Node'}]...`,
       }));
 
@@ -5057,23 +5059,29 @@ export const CreateWorkflowView: React.FC = () => {
           primaryCopy: workflowContextRef.current?.primaryCopy || aiGeneratedCopy,
           targetUrl: workflowContextRef.current?.targetUrl || runFacebookUrl,
         });
-        setExecutionState((prev) => ({
-          ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
-          isRunning: false,
-          activeNodeIds: [],
-          completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
-          currentStepMessage: `✓ Finished running step [${targetBox.title || 'Node'}]`,
-        }));
+        setExecutionState((prev) => {
+          const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
+          return {
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: remaining.length > 0,
+            activeNodeIds: remaining,
+            completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
+            currentStepMessage: `✓ Finished running step [${targetBox.title || 'Node'}]`,
+          };
+        });
       } catch (err) {
         console.warn('Error running single step:', err);
-        setExecutionState((prev) => ({
-          ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
-          isRunning: false,
-          activeNodeIds: [],
-          failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), nodeId])),
-          hasError: true,
-          currentStepMessage: `❌ Failed running step [${targetBox.title || 'Node'}]`,
-        }));
+        setExecutionState((prev) => {
+          const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
+          return {
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: remaining.length > 0,
+            activeNodeIds: remaining,
+            failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), nodeId])),
+            hasError: true,
+            currentStepMessage: `❌ Failed running step [${targetBox.title || 'Node'}]`,
+          };
+        });
       }
       return;
     }
@@ -5092,12 +5100,89 @@ export const CreateWorkflowView: React.FC = () => {
       );
 
       if (!hasAnyData) {
+        if (isRunningWorkflow) {
+          setIsRunModalOpen(true);
+          return;
+        }
         const url = (runFacebookUrl || workflowContextRef.current?.targetUrl || saved?.runFacebookUrl || '').trim();
         if (url) {
           executeCanvasWorkflow(url);
           return;
         }
         setIsRunModalOpen(true);
+        return;
+      }
+
+      if (isRunningWorkflow) {
+        // Run this branch in parallel without aborting the currently active branch
+        const rawCap = workflowContextRef.current?.rawCaption || extractedContent || saved?.extractedContent || '';
+        const imgList = (workflowContextRef.current?.imageList && workflowContextRef.current.imageList.length > 0)
+          ? workflowContextRef.current.imageList
+          : (extractedImages && extractedImages.length > 0 ? extractedImages : (saved?.extractedImages || []));
+
+        setExecutionState((prev) => ({
+          ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+          isRunning: true,
+          activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), nodeId])),
+          currentStepMessage: nodeId === 'get-content'
+            ? 'Running Get Content branch in parallel...'
+            : 'Running Get Images branch in parallel...',
+        }));
+
+        try {
+          if (nodeId === 'get-content') {
+            const connectedAiIds = (cfg.connections || [])
+              .filter((c: any) => c.fromNodeId === 'get-content')
+              .map((c: any) => c.toNodeId);
+            const targetBoxes = (cfg.aiBoxes || []).filter(
+              (b) =>
+                b.enabled !== false &&
+                connectedAiIds.includes(b.id) &&
+                !isWatermarkAIBox(b) &&
+                !isCropStudioBox(b) &&
+                !isExternalBrowserAIBox(b) &&
+                !isChromeProfileAIBox(b) &&
+                !isChromeTabGroupAIBox(b)
+            );
+            for (const box of targetBoxes) {
+              await handleRegenerateBoxOutput(box.id);
+            }
+          }
+          await executeDownstreamWorkflow({
+            cfg,
+            rawCaption: rawCap,
+            imageList: imgList,
+            propData: workflowContextRef.current?.propData || propertyData,
+            projName: workflowContextRef.current?.projName || projectName,
+            localWatermarkedMap: { ...watermarkedPhotos, ...(workflowContextRef.current?.localWatermarkedMap || {}) },
+            generatedOutputsMap: { ...aiGeneratedOutputs, ...(workflowContextRef.current?.generatedOutputsMap || {}) },
+            primaryCopy: workflowContextRef.current?.primaryCopy || aiGeneratedCopy,
+            targetUrl: workflowContextRef.current?.targetUrl || runFacebookUrl,
+          });
+          setExecutionState((prev) => {
+            const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
+            return {
+              ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+              isRunning: remaining.length > 0,
+              activeNodeIds: remaining,
+              completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
+              currentStepMessage: `✓ Finished parallel branch [${nodeId}]`,
+            };
+          });
+        } catch (err) {
+          console.warn('Error running parallel branch:', err);
+          setExecutionState((prev) => {
+            const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
+            return {
+              ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+              isRunning: remaining.length > 0,
+              activeNodeIds: remaining,
+              failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), nodeId])),
+              hasError: true,
+              currentStepMessage: `❌ Failed running parallel branch [${nodeId}]`,
+            };
+          });
+        }
         return;
       }
 
@@ -5629,7 +5714,18 @@ export const CreateWorkflowView: React.FC = () => {
             onRevertGoogleSheetRow={handleRevertGoogleSheetRow}
             onContinueWorkflow={handleContinueWorkflow}
             onRunFromStep={handleRunFromStep}
-            onOpenRunModal={() => setIsRunModalOpen(true)}
+            onOpenRunModal={(mode) => {
+              if (mode && editingFormat && editingFormat.config?.trigger?.sourceMode !== mode) {
+                handleCanvasConfigChange({
+                  ...editingFormat.config,
+                  trigger: {
+                    ...editingFormat.config.trigger,
+                    sourceMode: mode,
+                  },
+                });
+              }
+              setIsRunModalOpen(true);
+            }}
             onOpenClearModal={() => setShowClearConfirmModal(true)}
             onClearManualData={handleClearManualData}
           />
@@ -6516,32 +6612,58 @@ export const CreateWorkflowView: React.FC = () => {
           maxWidth={editingFormat?.config?.trigger?.sourceMode === 'manual' ? '920px' : '520px'}
         >
           {editingFormat?.config?.trigger?.sourceMode === 'manual' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '0.25rem 0' }}>
-              {/* Header Banner */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem', padding: '0.25rem 0' }}>
+              {/* Header Card (matched with Link Extraction Run modal) */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.875rem',
+                  padding: '0.875rem 1rem',
+                  borderRadius: '10px',
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
+                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                }}
+              >
                 <div
                   style={{
-                    width: '38px',
-                    height: '38px',
+                    width: '42px',
+                    height: '42px',
                     borderRadius: '10px',
-                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                    color: '#10B981',
-                    border: '1px solid rgba(16, 185, 129, 0.25)',
+                    backgroundColor: '#326EE6',
+                    color: '#FFFFFF',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '1.25rem',
+                    fontSize: '1.15rem',
                     flexShrink: 0,
                   }}
                 >
                   <FiEdit3 />
                 </div>
-                <div>
-                  <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    Run with Manual Input
-                  </h4>
-                  <p style={{ margin: '4px 0 0', fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                    Execute this workflow using your manually entered property description and uploaded photos.
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                      Run with Manual Input
+                    </h4>
+                    <span
+                      style={{
+                        fontSize: '0.625rem',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        backgroundColor: '#326EE6',
+                        color: '#FFFFFF',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <FiEdit3 size={10} /> Manual
+                    </span>
+                  </div>
+                  <p style={{ margin: '3px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                    Enter property details and upload listing photos to run this workflow.
                   </p>
                 </div>
               </div>
@@ -6551,18 +6673,27 @@ export const CreateWorkflowView: React.FC = () => {
                 style={{
                   display: 'grid',
                   gridTemplateColumns: '1fr 1fr',
-                  gap: '1.25rem',
+                  gap: '1rem',
                   alignItems: 'start',
                 }}
               >
                 {/* Left Column: Property Description / Content */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '24px' }}>
                     <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                       Property Description / Content
                     </label>
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                      {manualDraftText.length} characters
+                    <span
+                      style={{
+                        fontSize: '0.6875rem',
+                        fontWeight: 600,
+                        padding: '1px 7px',
+                        borderRadius: '10px',
+                        backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {manualDraftText.length} chars
                     </span>
                   </div>
                   <textarea
@@ -6582,27 +6713,33 @@ export const CreateWorkflowView: React.FC = () => {
                     style={{
                       width: '100%',
                       boxSizing: 'border-box',
-                      height: '380px',
-                      padding: '0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border-color)',
-                      backgroundColor: 'var(--bg-surface)',
+                      height: '360px',
+                      padding: '0.875rem',
+                      borderRadius: '10px',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.09)' : '1px solid #CBD5E1',
+                      backgroundColor: isDark ? '#14171C' : '#FFFFFF',
                       color: 'var(--text-primary)',
                       fontSize: '0.8125rem',
-                      lineHeight: 1.5,
+                      lineHeight: 1.55,
                       resize: 'none',
                       outline: 'none',
                       fontFamily: 'inherit',
+                      transition: 'border-color 0.15s ease',
+                    }}
+                    onFocus={(e) => {
+                      e.currentTarget.style.borderColor = '#326EE6';
+                    }}
+                    onBlurCapture={(e) => {
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.09)' : '#CBD5E1';
                     }}
                   />
                 </div>
 
                 {/* Right Column: Upload Listing Photos & Grid Container */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                  {/* Symmetrical Top Header for Right Column */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '24px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <FiImage size={14} color="#10B981" />
+                      <FiImage size={14} color="#326EE6" />
                       <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                         Listing Photos
                       </span>
@@ -6616,16 +6753,40 @@ export const CreateWorkflowView: React.FC = () => {
                           borderRadius: '10px',
                           backgroundColor:
                             (editingFormat.config.trigger.manualImages?.length || 0) > 0
-                              ? 'rgba(16, 185, 129, 0.15)'
-                              : 'rgba(255,255,255,0.06)',
+                              ? 'rgba(50, 110, 230, 0.16)'
+                              : (isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9'),
                           color:
                             (editingFormat.config.trigger.manualImages?.length || 0) > 0
-                              ? '#10B981'
+                              ? '#60A5FA'
                               : 'var(--text-muted)',
                         }}
                       >
                         {editingFormat.config.trigger.manualImages?.length || 0} Photos
                       </span>
+                      {(editingFormat.config.trigger.manualImages?.length || 0) > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowManualImagesOrderModal(true)}
+                          style={{
+                            height: '24px',
+                            padding: '0 8px',
+                            fontSize: '0.6875rem',
+                            fontWeight: 500,
+                            borderRadius: '5px',
+                            border: '1px solid rgba(59, 130, 246, 0.35)',
+                            backgroundColor: 'rgba(59, 130, 246, 0.12)',
+                            color: '#60A5FA',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <span>⇅ Order</span>
+                        </button>
+                      )}
                       {(editingFormat.config.trigger.manualImages?.length || 0) > 0 && (
                         <button
                           type="button"
@@ -6646,7 +6807,7 @@ export const CreateWorkflowView: React.FC = () => {
                             fontSize: '0.6875rem',
                             cursor: 'pointer',
                             padding: 0,
-                            fontWeight: 500,
+                            fontWeight: 600,
                           }}
                         >
                           Clear
@@ -6658,15 +6819,15 @@ export const CreateWorkflowView: React.FC = () => {
                   {/* Matching Height Container for Images Box */}
                   <div
                     style={{
-                      height: '380px',
+                      height: '360px',
                       boxSizing: 'border-box',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '0.65rem',
                       padding: '0.75rem',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--bg-surface)',
-                      border: '1px solid var(--border-color)',
+                      borderRadius: '10px',
+                      backgroundColor: isDark ? '#14171C' : '#FFFFFF',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.09)' : '1px solid #CBD5E1',
                       overflow: 'hidden',
                     }}
                   >
@@ -6717,23 +6878,23 @@ export const CreateWorkflowView: React.FC = () => {
                         justifyContent: 'center',
                         gap: '6px',
                         padding: '10px 12px',
-                        borderRadius: '6px',
-                        border: '1.5px dashed var(--border-color)',
-                        backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : '#F8FAFC',
+                        borderRadius: '8px',
+                        border: isDark ? '1px dashed rgba(255, 255, 255, 0.16)' : '1px dashed #CBD5E1',
+                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#F8FAFC',
                         cursor: 'pointer',
                         transition: 'all 0.15s ease',
                         flexShrink: 0,
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = '#10B981';
-                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(16, 185, 129, 0.05)' : '#F0FDF4';
+                        e.currentTarget.style.borderColor = '#326EE6';
+                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(50, 110, 230, 0.08)' : '#EFF6FF';
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--border-color)';
-                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.02)' : '#F8FAFC';
+                        e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.16)' : '#CBD5E1';
+                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.025)' : '#F8FAFC';
                       }}
                     >
-                      <FiUploadCloud size={17} color="#10B981" />
+                      <FiUploadCloud size={16} color="#326EE6" />
                       <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                         Click to Upload Listing Photos
                       </span>
@@ -6762,11 +6923,11 @@ export const CreateWorkflowView: React.FC = () => {
                             key={idx}
                             style={{
                               position: 'relative',
-                              borderRadius: '6px',
+                              borderRadius: '7px',
                               overflow: 'hidden',
                               aspectRatio: '1',
-                              border: '1px solid var(--border-color)',
-                              backgroundColor: isDark ? '#000000' : '#E2E8F0',
+                              border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                              backgroundColor: isDark ? '#0B0D10' : '#E2E8F0',
                             }}
                           >
                             <img
@@ -6777,13 +6938,13 @@ export const CreateWorkflowView: React.FC = () => {
                             <span
                               style={{
                                 position: 'absolute',
-                                top: '3px',
-                                left: '3px',
-                                fontSize: '0.5rem',
+                                top: '4px',
+                                left: '4px',
+                                fontSize: '0.5625rem',
                                 fontWeight: 700,
-                                padding: '1px 4px',
-                                borderRadius: '3px',
-                                backgroundColor: 'rgba(0,0,0,0.65)',
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                backgroundColor: 'rgba(0,0,0,0.72)',
                                 color: '#FFFFFF',
                               }}
                             >
@@ -6805,12 +6966,12 @@ export const CreateWorkflowView: React.FC = () => {
                               title="Remove photo"
                               style={{
                                 position: 'absolute',
-                                top: '3px',
-                                right: '3px',
+                                top: '4px',
+                                right: '4px',
                                 width: '18px',
                                 height: '18px',
                                 borderRadius: '50%',
-                                backgroundColor: 'rgba(0,0,0,0.7)',
+                                backgroundColor: 'rgba(0,0,0,0.72)',
                                 color: '#FFFFFF',
                                 border: 'none',
                                 cursor: 'pointer',
@@ -6840,10 +7001,23 @@ export const CreateWorkflowView: React.FC = () => {
                           padding: '1rem',
                         }}
                       >
-                        <FiImage size={24} style={{ opacity: 0.35 }} />
-                        <span>No photos uploaded yet</span>
-                        <span style={{ fontSize: '0.6875rem', opacity: 0.65 }}>
-                          Click above to select multiple photos
+                        <div
+                          style={{
+                            width: '40px',
+                            height: '40px',
+                            borderRadius: '10px',
+                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F1F5F9',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            marginBottom: '2px',
+                          }}
+                        >
+                          <FiImage size={20} style={{ opacity: 0.5 }} />
+                        </div>
+                        <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>No photos uploaded yet</span>
+                        <span style={{ fontSize: '0.6875rem', opacity: 0.7 }}>
+                          Click above to select multiple listing photos
                         </span>
                       </div>
                     )}
@@ -6852,41 +7026,82 @@ export const CreateWorkflowView: React.FC = () => {
               </div>
 
               {/* Modal footer buttons */}
+              <ImageOrderModal
+                isOpen={showManualImagesOrderModal}
+                isDark={isDark}
+                title="Adjust Listing Photos Order"
+                subtitle="Drag photos to reorder. Updates all connected downstream nodes."
+                images={(editingFormat.config.trigger.manualImages || []).map((img, i) => ({
+                  key: `${img.filename || 'photo'}-${i}`,
+                  url: img.url,
+                  label: img.filename || `Photo #${i + 1}`,
+                  originalNumber: i + 1,
+                  originalIndex: i,
+                }))}
+                onClose={() => setShowManualImagesOrderModal(false)}
+                onSave={(reordered) => {
+                  const list = editingFormat.config.trigger.manualImages || [];
+                  const nextImgs = reordered.map((item) => list[item.originalIndex]).filter(Boolean);
+                  handleCanvasConfigChange({
+                    ...editingFormat.config,
+                    trigger: {
+                      ...editingFormat.config.trigger,
+                      manualImages: nextImgs,
+                    },
+                  });
+                }}
+              />
               <div
                 style={{
                   display: 'flex',
                   justifyContent: 'flex-end',
                   alignItems: 'center',
-                  gap: '0.75rem',
-                  paddingTop: '0.75rem',
-                  borderTop: '1px solid var(--border-color)',
+                  gap: '0.625rem',
+                  paddingTop: '0.875rem',
+                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
                 }}
               >
-                <Button
-                  variant="outline"
-                  size="sm"
+                <button
+                  type="button"
                   onClick={() => setIsRunModalOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    flushManualDraftText(manualDraftText);
-                    handleConfirmRun();
-                  }}
-                  leftIcon={<FiPlay style={{ fill: 'currentColor' }} />}
                   style={{
-                    backgroundColor: '#10B981',
-                    borderColor: '#10B981',
-                    color: '#FFFFFF',
+                    height: '36px',
+                    padding: '0 16px',
+                    borderRadius: '8px',
+                    border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#FFFFFF',
+                    color: 'var(--text-secondary)',
+                    fontSize: '0.8125rem',
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
                 >
-                  Run Workflow
-                </Button>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    flushManualDraftText(manualDraftText);
+                    handleConfirmRun();
+                  }}
+                  style={{
+                    height: '36px',
+                    padding: '0 18px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    backgroundColor: '#326EE6',
+                    color: '#FFFFFF',
+                    fontSize: '0.8125rem',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <FiPlay size={13} style={{ fill: 'currentColor' }} />
+                  <span>Run Workflow</span>
+                </button>
               </div>
             </div>
           ) : (
