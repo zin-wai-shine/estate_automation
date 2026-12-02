@@ -92,7 +92,7 @@ export const Modal: React.FC<ModalProps> = ({
         left: 0,
         right: 0,
         bottom: 0,
-        backgroundColor: fullHeight ? '#0D1117' : 'rgba(0, 0, 0, 0.65)',
+        backgroundColor: fullHeight ? 'var(--bg-main)' : 'rgba(0, 0, 0, 0.65)',
         backdropFilter: fullHeight ? undefined : 'blur(2px)',
         display: 'flex',
         alignItems: 'center',

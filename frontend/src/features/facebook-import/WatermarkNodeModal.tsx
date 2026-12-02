@@ -61,6 +61,7 @@ interface WatermarkNodeModalProps {
   onOpenLightbox?: (index: number) => void;
   workflowBoxes?: DynamicAIBoxConfig[];
   connections?: WorkflowWireConnection[];
+  aiGeneratedOutputs?: Record<string, string>;
   listingCode?: string;
   onOpenSettingsSidebox?: () => void;
   isSettingsSideboxOpen?: boolean;
@@ -77,6 +78,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
   onOpenLightbox: _onOpenLightbox,
   workflowBoxes,
   connections,
+  aiGeneratedOutputs = {},
   listingCode,
   onOpenSettingsSidebox,
   isSettingsSideboxOpen: _isSettingsSideboxOpen,
@@ -780,11 +782,28 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
   // Image Source Selection: 'get_images' | 'enhance' | 'generate' | 'all' | 'upload' | string
   const [imageSource, setImageSource] = useState<string>(() => {
     if (box.imageSource) return box.imageSource;
+    const directUp = (connections || []).filter((c) => c.toNodeId === box.id).map((c) => c.fromNodeId);
+    const cropParentIds = directUp.filter((pid) =>
+      (workflowBoxes || []).some((b: any) => b.id === pid && (b.processType === 'crop_studio' || b.model === 'crop_studio' || b.id?.includes('crop-studio')))
+    );
+    const cropUp = (connections || []).filter((c) => cropParentIds.includes(c.toNodeId)).map((c) => c.fromNodeId);
+    const firstImgNodeId = [...directUp, ...cropUp].find((id) => {
+      if (cropParentIds.includes(id) || id === 'get-images') return false;
+      const b: any = (workflowBoxes || []).find((x: any) => x.id === id);
+      return b && b.processType !== 'text_format' && b.processType !== 'text_ai';
+    });
+    if (firstImgNodeId) return `node:${firstImgNodeId}`;
     if (isHeroCropNode) return 'generate';
     if (box.uploadedImages && box.uploadedImages.length > 0) return 'upload';
     if (isUpstreamEnhance) return 'enhance';
     return 'get_images';
   });
+
+  useEffect(() => {
+    if (box.imageSource && box.imageSource !== imageSource) {
+      setImageSource(box.imageSource);
+    }
+  }, [box.imageSource]);
 
   // Upload handler for image files
   const handleFilesUpload = async (files: FileList | File[]) => {
@@ -1107,6 +1126,38 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
       ? (workflowBoxes || []).find((b: any) => b.id === imageSource.replace('node:', '')) || null
       : null;
 
+    if (imageSource && imageSource.startsWith('node:')) {
+      const targetId = imageSource.replace('node:', '');
+      const rawOut = aiGeneratedOutputs?.[targetId];
+      if (rawOut && typeof rawOut === 'string' && rawOut.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawOut);
+          if (parsed?.__type === 'enhanced_images' && parsed.images) {
+            return Object.entries(parsed.images).map(([k, u], idx) => ({
+              id: `node-${targetId}-${Number(k) || idx + 1}`,
+              index: Number(k) || idx + 1,
+              displayNumber: idx + 1,
+              url: String(u),
+              source: 'enhance' as const,
+              label: `Photo #${idx + 1}`,
+              isEnhanced: true,
+            }));
+          }
+        } catch {}
+      }
+      if (selectedSourceNode && (selectedSourceNode.processType === 'folder_images' || selectedSourceNode.id?.includes('folder-images'))) {
+        return effectiveImageList.map((img: any, idx: number) => ({
+          id: `folder-${idx + 1}`,
+          index: idx + 1,
+          displayNumber: idx + 1,
+          url: img.url || img.source_url || (img.stored_url ? (img.stored_url.startsWith('http') ? img.stored_url : `http://localhost:8085${img.stored_url}`) : ''),
+          source: 'get_images' as const,
+          label: `Photo #${idx + 1}`,
+          isEnhanced: false,
+        }));
+      }
+    }
+
     const isTargetHero = Boolean(
       selectedSourceNode &&
       (selectedSourceNode.tabGroupMode === 'generate' ||
@@ -1306,6 +1357,8 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     effectiveHeroImage,
     heroLabel,
     uploadedImages,
+    aiGeneratedOutputs,
+    workflowBoxes,
   ]);
 
   const [selectedIndices, setSelectedIndices] = useState<number[]>(() => {
@@ -1450,6 +1503,10 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         lastRenderedKeyRef.current = currentKey;
         setFormattedPreviewItems(items);
         setLiveFormattedPhotos(resultMap);
+        (window as any).__eaCropChildOutputs = {
+          ...((window as any).__eaCropChildOutputs || {}),
+          [box.id]: items.map((it) => ({ url: it.url, label: it.label })),
+        };
         setIsProcessingCrop(false);
       }
     };
@@ -2030,9 +2087,9 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                     border: isSelected
                       ? '2px solid #3B82F6'
                       : isDark
-                        ? '1px solid #30363D'
+                        ? '1px solid var(--border-color)'
                         : '1px solid #CBD5E1',
-                    backgroundColor: isDark ? '#161B22' : '#E2E8F0',
+                    backgroundColor: isDark ? 'var(--bg-secondary)' : '#E2E8F0',
                     cursor: 'pointer',
                     boxShadow: isSelected ? '0 0 10px rgba(59, 130, 246, 0.4)' : 'none',
                     transition: 'all 0.15s ease',
@@ -2285,8 +2342,8 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                   right: 0,
                   marginTop: '4px',
                   borderRadius: '8px',
-                  border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
-                  backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                  backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
                   boxShadow: isDark
                     ? '0 10px 25px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.4)'
                     : '0 8px 20px rgba(0, 0, 0, 0.12)',
@@ -2318,7 +2375,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                       height: '28px',
                       borderRadius: '6px',
                       backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)',
-                      border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       color: 'var(--text-secondary)',
                       display: 'flex',
                       alignItems: 'center',
@@ -2359,7 +2416,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                       height: '28px',
                       borderRadius: '6px',
                       backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)',
-                      border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       color: 'var(--text-secondary)',
                       display: 'flex',
                       alignItems: 'center',
@@ -2400,7 +2457,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                       height: '28px',
                       borderRadius: '6px',
                       backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)',
-                      border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       color: 'var(--text-secondary)',
                       display: 'flex',
                       alignItems: 'center',
@@ -2728,7 +2785,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
             border: isDraggingOver
               ? '2px dashed #3B82F6'
               : isDark
-                ? '1.5px dashed #30363D'
+                ? '1.5px dashed var(--border-color)'
                 : '1.5px dashed #CBD5E1',
             backgroundColor: isDraggingOver
               ? (isDark ? 'rgba(59, 130, 246, 0.12)' : 'rgba(59, 130, 246, 0.06)')

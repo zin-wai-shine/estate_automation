@@ -11,16 +11,27 @@ import {
   FiShield,
   FiCheckCircle,
   FiCheck,
+  FiPlus,
 } from 'react-icons/fi';
 import { SiGooglegemini } from 'react-icons/si';
 import { TbBrandOpenai } from 'react-icons/tb';
+import { Select } from '../../components/ui/Select';
 import {
   getAIProviders,
   saveAIProvider,
   getAIHistory,
   clearAIHistory,
+  getCustomRunwareModels,
+  addCustomRunwareModel,
+  removeCustomRunwareModel,
+  subscribeCustomRunwareModels,
+  getModelRoutingPrefs,
+  saveModelRoutingPrefs,
   type AIProviderConfig,
   type AIHistoryEntry,
+  type CustomRunwareModel,
+  type RunwareModelPurpose,
+  type RunwareModelTaskType,
 } from '../ai-models/aiModelStorage';
 
 export const AIModelsSettingsSection: React.FC = () => {
@@ -32,15 +43,54 @@ export const AIModelsSettingsSection: React.FC = () => {
   const [tempKeyValues, setTempKeyValues] = useState<Record<string, string>>({});
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
 
-  // Model Routing Preferences
-  const [copywriterModel, setCopywriterModel] = useState<string>('gemini-flash-latest');
-  const [imageEnhanceModel, setImageEnhanceModel] = useState<string>('runware:100@1');
-  const [heroModel, setHeroModel] = useState<string>('chatgpt_browser');
+  // Model Routing Preferences (persisted)
+  const [copywriterModel, setCopywriterModel] = useState<string>(() => getModelRoutingPrefs().copywriterModel);
+  const [imageEnhanceModel, setImageEnhanceModel] = useState<string>(() => getModelRoutingPrefs().imageEnhanceModel);
+  const [heroModel, setHeroModel] = useState<string>(() => getModelRoutingPrefs().heroModel);
+
+  // Dynamic Custom Runware Models
+  const [customModels, setCustomModels] = useState<CustomRunwareModel[]>(() => getCustomRunwareModels());
+  const [newModelId, setNewModelId] = useState<string>('');
+  const [newModelName, setNewModelName] = useState<string>('');
+  const [newModelPurpose, setNewModelPurpose] = useState<RunwareModelPurpose>('all');
+  const [newModelTaskType, setNewModelTaskType] = useState<RunwareModelTaskType>('auto');
 
   useEffect(() => {
     setProviders(getAIProviders());
     setHistory(getAIHistory());
+    const unsub = subscribeCustomRunwareModels(() => {
+      setCustomModels(getCustomRunwareModels());
+    });
+    return unsub;
   }, []);
+
+  const showToast = (msg: string) => {
+    setSavedFeedback(msg);
+    setTimeout(() => setSavedFeedback(null), 2500);
+  };
+
+  const handleAddCustomModel = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = newModelId.trim();
+    if (!id) return;
+    const name = newModelName.trim() || id;
+    const updated = addCustomRunwareModel({
+      id,
+      name,
+      purpose: newModelPurpose,
+      taskType: newModelTaskType,
+    });
+    setCustomModels(updated);
+    setNewModelId('');
+    setNewModelName('');
+    showToast(`Added Runware model "${name}" (${id})`);
+  };
+
+  const handleRemoveCustomModel = (id: string) => {
+    const updated = removeCustomRunwareModel(id);
+    setCustomModels(updated);
+    showToast(`Removed Runware model "${id}"`);
+  };
 
   const toggleShowKey = (id: string) => {
     setShowKeys((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -145,12 +195,13 @@ export const AIModelsSettingsSection: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '0.375rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: '0.375rem',
+              height: '36px',
+              padding: '0 0.875rem',
+              borderRadius: '0.5rem',
               border: 'none',
               backgroundColor: activeSubTab === 'credentials' ? 'var(--accent-primary, #3B82F6)' : 'transparent',
-              color: activeSubTab === 'credentials' ? '#FFFFFF' : 'var(--text-muted)',
-              fontSize: '0.75rem',
+              color: activeSubTab === 'credentials' ? '#FFFFFF' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
               fontWeight: 600,
               cursor: 'pointer',
               transition: 'all 0.12s ease',
@@ -167,12 +218,13 @@ export const AIModelsSettingsSection: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '0.375rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: '0.375rem',
+              height: '36px',
+              padding: '0 0.875rem',
+              borderRadius: '0.5rem',
               border: 'none',
               backgroundColor: activeSubTab === 'routing' ? 'var(--accent-primary, #3B82F6)' : 'transparent',
-              color: activeSubTab === 'routing' ? '#FFFFFF' : 'var(--text-muted)',
-              fontSize: '0.75rem',
+              color: activeSubTab === 'routing' ? '#FFFFFF' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
               fontWeight: 600,
               cursor: 'pointer',
               transition: 'all 0.12s ease',
@@ -189,12 +241,13 @@ export const AIModelsSettingsSection: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '0.375rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: '0.375rem',
+              height: '36px',
+              padding: '0 0.875rem',
+              borderRadius: '0.5rem',
               border: 'none',
               backgroundColor: activeSubTab === 'history' ? 'var(--accent-primary, #3B82F6)' : 'transparent',
-              color: activeSubTab === 'history' ? '#FFFFFF' : 'var(--text-muted)',
-              fontSize: '0.75rem',
+              color: activeSubTab === 'history' ? '#FFFFFF' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
               fontWeight: 600,
               cursor: 'pointer',
               transition: 'all 0.12s ease',
@@ -325,12 +378,13 @@ export const AIModelsSettingsSection: React.FC = () => {
                         type="button"
                         onClick={() => handleSaveKey(gemini as AIProviderConfig)}
                         style={{
-                          padding: '0.45rem 0.875rem',
-                          borderRadius: '0.375rem',
+                          height: '36px',
+                          padding: '0 1rem',
+                          borderRadius: '0.5rem',
                           backgroundColor: 'var(--accent-primary, #3B82F6)',
                           color: '#FFFFFF',
                           border: 'none',
-                          fontSize: '0.75rem',
+                          fontSize: '0.8125rem',
                           fontWeight: 600,
                           cursor: 'pointer',
                           whiteSpace: 'nowrap',
@@ -347,12 +401,13 @@ export const AIModelsSettingsSection: React.FC = () => {
                         type="button"
                         onClick={() => handleStartEdit(gemini as AIProviderConfig)}
                         style={{
-                          padding: '0.45rem 0.875rem',
-                          borderRadius: '0.375rem',
+                          height: '36px',
+                          padding: '0 1rem',
+                          borderRadius: '0.5rem',
                           backgroundColor: 'var(--bg-surface)',
                           color: 'var(--text-primary)',
                           border: '1px solid var(--border-color)',
-                          fontSize: '0.75rem',
+                          fontSize: '0.8125rem',
                           fontWeight: 500,
                           cursor: 'pointer',
                           whiteSpace: 'nowrap',
@@ -463,12 +518,13 @@ export const AIModelsSettingsSection: React.FC = () => {
                         type="button"
                         onClick={() => handleSaveKey(runware as AIProviderConfig)}
                         style={{
-                          padding: '0.45rem 0.875rem',
-                          borderRadius: '0.375rem',
+                          height: '36px',
+                          padding: '0 1rem',
+                          borderRadius: '0.5rem',
                           backgroundColor: 'var(--accent-primary, #3B82F6)',
                           color: '#FFFFFF',
                           border: 'none',
-                          fontSize: '0.75rem',
+                          fontSize: '0.8125rem',
                           fontWeight: 600,
                           cursor: 'pointer',
                           whiteSpace: 'nowrap',
@@ -485,12 +541,13 @@ export const AIModelsSettingsSection: React.FC = () => {
                         type="button"
                         onClick={() => handleStartEdit(runware as AIProviderConfig)}
                         style={{
-                          padding: '0.45rem 0.875rem',
-                          borderRadius: '0.375rem',
+                          height: '36px',
+                          padding: '0 1rem',
+                          borderRadius: '0.5rem',
                           backgroundColor: 'var(--bg-surface)',
                           color: 'var(--text-primary)',
                           border: '1px solid var(--border-color)',
-                          fontSize: '0.75rem',
+                          fontSize: '0.8125rem',
                           fontWeight: 500,
                           cursor: 'pointer',
                           whiteSpace: 'nowrap',
@@ -564,7 +621,7 @@ export const AIModelsSettingsSection: React.FC = () => {
 
       {/* Sub-Tab 2: Model Routing Preferences */}
       {activeSubTab === 'routing' && (
-        <div style={{ padding: '1.25rem 1.375rem', display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+        <div style={{ padding: '1.25rem 1.375rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {/* Setting 1: Copywriting */}
           <div
             style={{
@@ -585,23 +642,21 @@ export const AIModelsSettingsSection: React.FC = () => {
                 Assigned to General AI Processor node for Facebook post description generation
               </span>
             </div>
-            <select
+            <Select
+              width="310px"
+              height="36px"
               value={copywriterModel}
-              onChange={(e) => setCopywriterModel(e.target.value)}
-              style={{
-                padding: '0.45rem 0.875rem',
-                borderRadius: '0.375rem',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-secondary)',
-                color: 'var(--text-primary)',
-                fontSize: '0.8125rem',
-                outline: 'none',
+              onChange={(val) => {
+                setCopywriterModel(val);
+                saveModelRoutingPrefs({ copywriterModel: val });
+                showToast('Copywriter model routing saved');
               }}
-            >
-              <option value="gemini-flash-latest">Gemini Flash (Recommended - Ultra Fast)</option>
-              <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
-              <option value="gemini-1.5-pro">Gemini 1.5 Pro (Deep Reasoning)</option>
-            </select>
+              options={[
+                { value: 'gemini-flash-latest', label: 'Gemini Flash (Recommended - Ultra Fast)' },
+                { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash' },
+                { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Deep Reasoning)' },
+              ]}
+            />
           </div>
 
           {/* Setting 2: Image Staging & Retouching */}
@@ -624,23 +679,37 @@ export const AIModelsSettingsSection: React.FC = () => {
                 Default model assigned to automated photo enhancement steps
               </span>
             </div>
-            <select
+            <Select
+              width="310px"
+              height="36px"
               value={imageEnhanceModel}
-              onChange={(e) => setImageEnhanceModel(e.target.value)}
-              style={{
-                padding: '0.45rem 0.875rem',
-                borderRadius: '0.375rem',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-secondary)',
-                color: 'var(--text-primary)',
-                fontSize: '0.8125rem',
-                outline: 'none',
+              onChange={(val) => {
+                setImageEnhanceModel(val);
+                saveModelRoutingPrefs({ imageEnhanceModel: val });
+                showToast('Image enhancement model routing saved');
               }}
-            >
-              <option value="runware:100@1">SDXL Realism (Runware - ~1.4s)</option>
-              <option value="runware:101@1">FLUX.1 Schnell (Runware - ~0.8s)</option>
-              <option value="runware:102@1">FLUX.1 Dev (Runware - ~2.2s)</option>
-            </select>
+              options={[
+                {
+                  label: 'Built-in Models',
+                  options: [
+                    { value: 'runware:100@1', label: 'SDXL Realism (Runware - ~1.4s)' },
+                    { value: 'runware:101@1', label: 'FLUX.1 Schnell (Runware - ~0.8s)' },
+                    { value: 'runware:102@1', label: 'FLUX.1 Dev (Runware - ~2.2s)' },
+                    { value: 'runware:upscale', label: 'Runware Upscale & Restore (2x)' },
+                  ],
+                },
+                ...(customModels.some((m) => m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all')
+                  ? [
+                      {
+                        label: 'Custom Runware Models',
+                        options: customModels
+                          .filter((m) => m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all')
+                          .map((m) => ({ value: m.id, label: `${m.name} (${m.id})` })),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           </div>
 
           {/* Setting 3: Hero Image Generator */}
@@ -661,23 +730,260 @@ export const AIModelsSettingsSection: React.FC = () => {
                 Default generator used for composite condo hero cards
               </span>
             </div>
-            <select
+            <Select
+              width="310px"
+              height="36px"
               value={heroModel}
-              onChange={(e) => setHeroModel(e.target.value)}
+              onChange={(val) => {
+                setHeroModel(val);
+                saveModelRoutingPrefs({ heroModel: val });
+                showToast('Hero image generator routing saved');
+              }}
+              options={[
+                {
+                  label: 'Built-in Generators',
+                  options: [
+                    { value: 'chatgpt_browser', label: 'ChatGPT Pro (Chrome Browser Agent)' },
+                    { value: 'runware:101@1', label: 'FLUX.1 Schnell (Runware)' },
+                    { value: 'runware:100@1', label: 'SDXL Realism (Runware)' },
+                  ],
+                },
+                ...(customModels.some((m) => m.purpose === 'hero' || m.purpose === 'all')
+                  ? [
+                      {
+                        label: 'Custom Runware Models',
+                        options: customModels
+                          .filter((m) => m.purpose === 'hero' || m.purpose === 'all')
+                          .map((m) => ({ value: m.id, label: `${m.name} (${m.id})` })),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </div>
+
+          {/* Dynamic Custom Runware Models Card */}
+          <div
+            style={{
+              marginTop: '0.25rem',
+              padding: '1.125rem',
+              borderRadius: '0.75rem',
+              backgroundColor: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <strong style={{ fontSize: '0.84375rem', color: 'var(--text-primary)' }}>
+                    Custom Runware AI Models
+                  </strong>
+                  <span
+                    style={{
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      padding: '0.125rem 0.5rem',
+                      borderRadius: '9999px',
+                      backgroundColor: 'var(--bg-surface)',
+                      border: '1px solid var(--border-color)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {customModels.length} Added
+                  </span>
+                </div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.2rem' }}>
+                  Add any Runware AIR Model ID (e.g. <code style={{ fontSize: '0.72rem' }}>topazlabs:wonder@3.5</code>, <code style={{ fontSize: '0.72rem' }}>bfl:2@1</code>) to make it selectable across workflows &amp; studio.
+                </span>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleAddCustomModel}
               style={{
-                padding: '0.45rem 0.875rem',
-                borderRadius: '0.375rem',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-secondary)',
-                color: 'var(--text-primary)',
-                fontSize: '0.8125rem',
-                outline: 'none',
+                display: 'grid',
+                gridTemplateColumns: 'minmax(180px, 1.2fr) minmax(160px, 1fr) 170px auto',
+                gap: '0.625rem',
+                alignItems: 'end',
               }}
             >
-              <option value="chatgpt_browser">ChatGPT Pro (Chrome Browser Agent)</option>
-              <option value="runware:101@1">FLUX.1 Schnell (Runware)</option>
-              <option value="runware:100@1">SDXL Realism (Runware)</option>
-            </select>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Runware Model ID
+                </label>
+                <input
+                  type="text"
+                  placeholder="topazlabs:wonder@3.5"
+                  value={newModelId}
+                  onChange={(e) => setNewModelId(e.target.value)}
+                  style={{
+                    height: '36px',
+                    padding: '0 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid var(--border-color)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.8125rem',
+                    fontFamily: 'monospace',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Display Name
+                </label>
+                <input
+                  type="text"
+                  placeholder="Topaz Wonder 3.5"
+                  value={newModelName}
+                  onChange={(e) => setNewModelName(e.target.value)}
+                  style={{
+                    height: '36px',
+                    padding: '0 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid var(--border-color)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.8125rem',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Purpose
+                </label>
+                <Select
+                  width="170px"
+                  height="36px"
+                  isSearchable={false}
+                  value={newModelPurpose}
+                  onChange={(val) => {
+                    const p = val as RunwareModelPurpose;
+                    setNewModelPurpose(p);
+                    setNewModelTaskType(p === 'upscale' ? 'upscale' : 'auto');
+                  }}
+                  options={[
+                    { value: 'all', label: 'All Image Tasks' },
+                    { value: 'enhance', label: 'Image Enhance' },
+                    { value: 'upscale', label: 'Upscale & Restore' },
+                    { value: 'hero', label: 'Hero Image Gen' },
+                  ]}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={!newModelId.trim()}
+                style={{
+                  height: '36px',
+                  padding: '0 1rem',
+                  borderRadius: '0.5rem',
+                  border: newModelId.trim() ? '1px solid var(--accent-primary, #3B82F6)' : '1px solid var(--border-color)',
+                  backgroundColor: newModelId.trim() ? 'var(--accent-primary, #3B82F6)' : 'var(--bg-surface)',
+                  color: newModelId.trim() ? '#FFFFFF' : 'var(--text-muted)',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  cursor: newModelId.trim() ? 'pointer' : 'not-allowed',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.375rem',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <FiPlus size={14} />
+                <span>Add Model</span>
+              </button>
+            </form>
+
+            {customModels.length > 0 && (
+              <div
+                style={{
+                  borderRadius: '0.5rem',
+                  border: '1px solid var(--border-color)',
+                  backgroundColor: 'var(--bg-surface)',
+                  overflow: 'hidden',
+                }}
+              >
+                {customModels.map((m, idx) => (
+                  <div
+                    key={m.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                      padding: '0.625rem 0.875rem',
+                      borderBottom: idx < customModels.length - 1 ? '1px solid var(--border-color)' : 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flexWrap: 'wrap', minWidth: 0 }}>
+                      <FiZap size={13} style={{ color: '#10B981', flexShrink: 0 }} />
+                      <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        {m.name}
+                      </span>
+                      <code
+                        style={{
+                          fontSize: '0.75rem',
+                          padding: '0.125rem 0.45rem',
+                          borderRadius: '0.3125rem',
+                          backgroundColor: 'var(--bg-secondary)',
+                          border: '1px solid var(--border-color)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {m.id}
+                      </code>
+                      <span
+                        style={{
+                          fontSize: '0.6875rem',
+                          fontWeight: 600,
+                          padding: '0.125rem 0.5rem',
+                          borderRadius: '9999px',
+                          backgroundColor: 'var(--accent-primary-alpha)',
+                          color: 'var(--accent-primary)',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.03em',
+                        }}
+                      >
+                        {m.purpose === 'all' ? 'All Image' : m.purpose}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCustomModel(m.id)}
+                      title={`Remove ${m.name}`}
+                      style={{
+                        height: '32px',
+                        padding: '0 0.75rem',
+                        borderRadius: '0.5rem',
+                        border: '1px solid var(--border-color)',
+                        backgroundColor: 'var(--bg-secondary)',
+                        color: 'var(--text-secondary)',
+                        fontSize: '0.75rem',
+                        fontWeight: 500,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <FiTrash2 size={13} />
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

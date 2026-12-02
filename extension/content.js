@@ -201,10 +201,12 @@
     if (!el) return false;
     const aria = (el.getAttribute('aria-label') || '').toLowerCase();
     const tid = (el.getAttribute('data-testid') || '').toLowerCase();
+    const idAttr = (el.getAttribute('id') || '').toLowerCase();
     const title = (el.getAttribute('title') || '').toLowerCase();
     const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
     const svgTitle = (el.querySelector('svg title')?.textContent || '').toLowerCase();
     const svgAria = (el.querySelector('svg')?.getAttribute('aria-label') || '').toLowerCase();
+    const parentAria = (el.parentElement?.getAttribute('aria-label') || el.parentElement?.getAttribute('title') || '').toLowerCase();
     const audioKeywords = [
       'speech',
       'voice',
@@ -217,20 +219,25 @@
       'waveform',
       'speak',
       'talk',
+      'mute',
+      'unmute',
+      'transcrib',
     ];
     for (const kw of audioKeywords) {
       if (
         aria.includes(kw) ||
         tid.includes(kw) ||
+        idAttr.includes(kw) ||
         title.includes(kw) ||
         cls.includes(kw) ||
         svgTitle.includes(kw) ||
-        svgAria.includes(kw)
+        svgAria.includes(kw) ||
+        parentAria.includes(kw)
       ) {
         return true;
       }
     }
-    if (el.closest('[data-testid*="speech" i], [data-testid*="voice" i], [data-testid*="dictat" i]')) {
+    if (el.closest('[data-testid*="speech" i], [data-testid*="voice" i], [data-testid*="dictat" i], [aria-label*="voice" i], [aria-label*="mic" i], [aria-label*="dictat" i]')) {
       return true;
     }
     return false;
@@ -279,9 +286,11 @@
 
     // 1. Explicit modern attributes & submit buttons inside composer first, then document
     const explicitSelectors = [
+      'button#composer-submit-button',
       'button[data-testid="send-button"]',
       'button[data-testid="composer-send-button"]',
       'button[data-testid*="send" i]',
+      'button[data-testid*="submit" i]',
       'button[aria-label="Send"]',
       'button[aria-label="Send prompt"]',
       'button[aria-label="Send message"]',
@@ -2694,8 +2703,11 @@
     const composer = getComposerContainer() || document.querySelector('form') || document;
 
     const explicitSelectors = [
+      'button#composer-submit-button',
       'button[data-testid="send-button"]',
       'button[data-testid="composer-send-button"]',
+      'button[data-testid*="send" i]',
+      'button[data-testid*="submit" i]',
       'button[aria-label="Send prompt"]',
       'button[aria-label="Send message"]',
       'button[aria-label="Send"]',
@@ -2777,7 +2789,7 @@
       // 2. Make sure an explicit disabled send button isn't still waiting on image uploads
       const composerNow = getComposerContainer(input) || document.querySelector('form') || document;
       const explicitSendInDom = composerNow.querySelector(
-        'button[data-testid="send-button"], button[data-testid="composer-send-button"], button[aria-label*="Send" i]'
+        'button#composer-submit-button, button[data-testid="send-button"], button[data-testid="composer-send-button"], button[data-testid*="send" i], button[aria-label*="Send" i]'
       );
       if (explicitSendInDom && !isAudioOrSpeechButton(explicitSendInDom) && !isStopButton(explicitSendInDom) && !isSendButtonReady(explicitSendInDom)) {
         console.log(`[BOLTHAVEN] Send button is still disabled (uploads settling). Waiting... (attempt ${attempt})`);

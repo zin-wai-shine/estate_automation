@@ -220,7 +220,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
     }
   };
 
-  const borderCol = isDark ? '#30363D' : '#E2E8F0';
+  const borderCol = isDark ? 'var(--border-color)' : '#E2E8F0';
   const rowBg = isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC';
   const rowActiveBg = isDark ? 'rgba(255, 255, 255, 0.075)' : '#EFF6FF';
   const rowActiveBorder = isDark ? 'rgba(255, 255, 255, 0.24)' : '#94A3B8';
@@ -271,8 +271,8 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
         width: '380px',
         maxWidth: 'calc(100vw - 24px)',
         borderRadius: '10px',
-        backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-        border: `1px solid ${isDark ? '#30363D' : '#CBD5E1'}`,
+        backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+        border: `1px solid ${isDark ? 'var(--border-color)' : '#CBD5E1'}`,
         boxShadow: isDark
           ? '0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5)'
           : '0 14px 36px rgba(15, 23, 42, 0.16)',
@@ -340,7 +340,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               padding: '0 9px',
               borderRadius: '4px',
               border: 'none',
-              backgroundColor: activeTab === 'export' ? (isDark ? '#30363D' : '#FFFFFF') : 'transparent',
+              backgroundColor: activeTab === 'export' ? (isDark ? 'var(--border-color)' : '#FFFFFF') : 'transparent',
               color: activeTab === 'export' ? 'var(--text-primary)' : 'var(--text-secondary)',
               fontSize: '0.6875rem',
               fontWeight: 600,
@@ -357,7 +357,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               padding: '0 9px',
               borderRadius: '4px',
               border: 'none',
-              backgroundColor: activeTab === 'import' ? (isDark ? '#30363D' : '#FFFFFF') : 'transparent',
+              backgroundColor: activeTab === 'import' ? (isDark ? 'var(--border-color)' : '#FFFFFF') : 'transparent',
               color: activeTab === 'import' ? 'var(--text-primary)' : 'var(--text-secondary)',
               fontSize: '0.6875rem',
               fontWeight: 600,
@@ -516,7 +516,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
                   height: '30px',
                   padding: '0 12px',
                   borderRadius: '6px',
-                  border: `1px solid ${isDark ? '#30363D' : '#0F172A'}`,
+                  border: `1px solid ${isDark ? 'var(--border-color)' : '#0F172A'}`,
                   backgroundColor: isDark ? '#2D333B' : '#0F172A',
                   color: '#FFFFFF',
                   fontSize: '0.75rem',
@@ -681,7 +681,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
                   height: '30px',
                   padding: '0 12px',
                   borderRadius: '6px',
-                  border: `1px solid ${isDark ? '#30363D' : '#0F172A'}`,
+                  border: `1px solid ${isDark ? 'var(--border-color)' : '#0F172A'}`,
                   backgroundColor: isDark ? '#2D333B' : '#0F172A',
                   color: '#FFFFFF',
                   fontSize: '0.75rem',

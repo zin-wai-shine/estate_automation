@@ -1579,15 +1579,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             if (!el) return false;
             const aria = (el.getAttribute('aria-label') || '').toLowerCase();
             const tid = (el.getAttribute('data-testid') || '').toLowerCase();
+            const idAttr = (el.getAttribute('id') || '').toLowerCase();
             const title = (el.getAttribute('title') || '').toLowerCase();
             const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
             const svgTitle = (el.querySelector('svg title')?.textContent || '').toLowerCase();
             const svgAria = (el.querySelector('svg')?.getAttribute('aria-label') || '').toLowerCase();
-            const kws = ['speech', 'voice', 'mic', 'dictat', 'audio', 'record', 'sound', 'listen', 'waveform', 'speak', 'talk'];
-            if (kws.some((k) => aria.includes(k) || tid.includes(k) || title.includes(k) || cls.includes(k) || svgTitle.includes(k) || svgAria.includes(k))) {
+            const parentAria = (el.parentElement?.getAttribute('aria-label') || el.parentElement?.getAttribute('title') || '').toLowerCase();
+            const kws = ['speech', 'voice', 'mic', 'dictat', 'audio', 'record', 'sound', 'listen', 'waveform', 'speak', 'talk', 'mute', 'unmute', 'transcrib'];
+            if (kws.some((k) => aria.includes(k) || tid.includes(k) || idAttr.includes(k) || title.includes(k) || cls.includes(k) || svgTitle.includes(k) || svgAria.includes(k) || parentAria.includes(k))) {
               return true;
             }
-            return Boolean(el.closest('[data-testid*="speech" i], [data-testid*="voice" i], [data-testid*="dictat" i]'));
+            return Boolean(el.closest('[data-testid*="speech" i], [data-testid*="voice" i], [data-testid*="dictat" i], [aria-label*="voice" i], [aria-label*="mic" i], [aria-label*="dictat" i]'));
           };
 
           // If generation already started or stop button is visible, do nothing
@@ -1598,8 +1600,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
           // Priority 1: Query explicit submit/send button inside composer form
           const explicitSelectors = [
+            'button#composer-submit-button',
             'button[data-testid="send-button"]',
             'button[data-testid="composer-send-button"]',
+            'button[data-testid*="send" i]',
+            'button[data-testid*="submit" i]',
             'button[aria-label="Send prompt"]',
             'button[aria-label="Send message"]',
             'button[aria-label="Send"]',

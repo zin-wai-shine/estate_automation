@@ -124,6 +124,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
 }) => {
   const [shortcuts, setShortcuts] = useState<CanvasShortcutItem[]>(() => loadCanvasShortcuts());
   const [selectedKey, setSelectedKey] = useState<string>(() => loadCanvasShortcuts()[0]?.key || 'r');
+  const [selectedCommandId, setSelectedCommandId] = useState<CanvasShortcutActionId | null>(() => loadCanvasShortcuts()[0]?.id || null);
   const [capturingTarget, setCapturingTarget] = useState<{
     cmdId: CanvasShortcutActionId;
     mode: 'add' | 'replace';
@@ -284,10 +285,10 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
     if (reset[0]?.key) setSelectedKey(reset[0].key);
   };
 
-  const panelBg = isDark ? '#181A1F' : '#F8FAFC';
-  const borderCol = isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0';
-  const keyBaseBg = isDark ? '#2B2F36' : '#FFFFFF';
-  const keyBorder = isDark ? '#3D434D' : '#CBD5E1';
+  const panelBg = 'var(--bg-secondary)';
+  const borderCol = 'var(--border-color)';
+  const keyBaseBg = isDark ? 'var(--bg-surface-hover)' : '#FFFFFF';
+  const keyBorder = isDark ? 'var(--border-color-hover, #3C3E45)' : '#CBD5E1';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? '0.875rem' : '1.125rem', flex: 1, minHeight: 0 }}>
@@ -297,9 +298,10 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
           display: 'flex',
           gap: '14px',
           padding: compact ? '14px 16px' : '16px 18px',
-          borderRadius: '10px',
-          backgroundColor: isDark ? '#101216' : '#F1F5F9',
-          border: `1px solid ${borderCol}`,
+          borderRadius: '0px',
+          backgroundColor: 'var(--bg-main)',
+          border: 'none',
+          borderBottom: `1px solid ${borderCol}`,
           alignItems: 'center',
           flexShrink: 0,
         }}
@@ -370,6 +372,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                         }
                         assignKeyToCommand(capturingTarget, nextKey);
                       } else {
+                        setSelectedCommandId(null);
                         setSelectedKey(normalizedId);
                       }
                     }}
@@ -444,6 +447,8 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
           gap: '12px',
           flex: 1,
           minHeight: '210px',
+          padding: compact ? '0 12px 12px 12px' : '0 14px 14px 14px',
+          boxSizing: 'border-box',
         }}
       >
         {/* Left Panel: Active Key */}
@@ -636,7 +641,13 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
               const isCapturingForCmd = capturingTarget?.cmdId === item.id;
               const isAdding = isCapturingForCmd && capturingTarget?.mode === 'add';
               const isSaved = savedId === item.id;
-              const isSelectedRow = keys.some((k) => getShortcutBaseKey(k) === getShortcutBaseKey(selectedKey));
+              const isSelectedRow = selectedCommandId
+                ? selectedCommandId === item.id
+                : keys.some((k) => {
+                    if (getShortcutBaseKey(k) !== getShortcutBaseKey(selectedKey)) return false;
+                    if (activeModifiers.size === 0) return !k.includes('+');
+                    return matchesActiveModifiers(k);
+                  });
               const conflicts = keys
                 .map((k) => ({
                   key: k,
@@ -651,6 +662,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                 <div
                   key={item.id}
                   onClick={() => {
+                    setSelectedCommandId(item.id);
                     if (keys[0]) setSelectedKey(getShortcutBaseKey(keys[0]));
                   }}
                   style={{

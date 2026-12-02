@@ -9,6 +9,7 @@ import {
   FiMinus,
   FiTrash2,
   FiChevronDown,
+  FiChevronUp,
   FiX,
   FiImage,
   FiMonitor,
@@ -22,6 +23,11 @@ import {
   matchesCondoFolder,
   normalizeCondoSearchText,
 } from './condoSearchUtils';
+import {
+  saveGroupReferenceImage,
+  loadGroupReferenceImage,
+  deleteGroupReferenceImage,
+} from './referenceImageStorage';
 import type { WorkflowImageSource } from './ChromeTabGroupConnectDrawer';
 export type { WorkflowImageSource };
 
@@ -29,12 +35,13 @@ export interface AttachmentStep {
   id: string;
   title: string;
   count: number;
-  sourceType: 'folder' | 'upload' | 'workflow' | 'enhanced';
+  sourceType: 'folder' | 'upload' | 'workflow' | 'enhanced' | 'reference';
   workflowSourceId?: string;
   folderName: string;
   folderImages?: Array<{ filename: string; data_url?: string; full_path?: string; index?: number }>;
   imageSelection?: string;
   uploadedUrls?: string[];
+  referenceImageUrl?: string;
   selectedIndices?: number[];
   enabled: boolean;
 }
@@ -51,7 +58,9 @@ export function resolveAttachedPhotosFromSteps(
   steps: AttachmentStep[],
   workflowImageSources: WorkflowImageSource[] = [],
   propertyImages: Array<{ url: string; index?: number; filename?: string }> = [],
-  enhancedImages: Array<{ url: string; index?: number; filename?: string }> = []
+  enhancedImages: Array<{ url: string; index?: number; filename?: string }> = [],
+  _condoName: string = '',
+  strictWorkflowSources: boolean = false
 ): ResolvedAttachedPhoto[] {
   const result: ResolvedAttachedPhoto[] = [];
   if (!Array.isArray(steps)) return result;
@@ -61,7 +70,17 @@ export function resolveAttachedPhotosFromSteps(
     if (step.enabled === false) continue;
     const count = Math.max(1, step.count || 1);
 
-    if (step.sourceType === 'upload') {
+    if (step.sourceType === 'reference') {
+      const refUrl = (step.referenceImageUrl || '').trim();
+      if (refUrl) {
+        result.push({
+          index: globalIndex++,
+          filename: step.title ? `${step.title} (Reference)` : 'Reference Image',
+          url: refUrl,
+          data_url: refUrl,
+        });
+      }
+    } else if (step.sourceType === 'upload') {
       const urls = step.uploadedUrls || [];
       if (urls.length > 0) {
         const validIndices = (step.selectedIndices || []).filter((idx) => typeof idx === 'number' && idx >= 0 && idx < urls.length);
@@ -102,7 +121,9 @@ export function resolveAttachedPhotosFromSteps(
         : null;
       const isEnhance = (src?.nodeType === 'enhance') || (src?.title?.toLowerCase().includes('enhance')) || step.workflowSourceId === 'enhanced-images' || step.sourceType === 'enhanced';
       const isFolderNode = src?.nodeType === 'folder-images';
-      const imgs = (src?.images && src.images.length > 0)
+      const imgs = strictWorkflowSources
+        ? (src?.images || [])
+        : (src?.images && src.images.length > 0)
         ? src.images
         : isEnhance
         ? (enhancedImages && enhancedImages.length > 0 ? enhancedImages : [])
@@ -145,10 +166,15 @@ interface AttachmentGroupsManagerProps {
   title?: string;
   subtitle?: string;
   boxless?: boolean;
+  flat?: boolean;
   hideToggle?: boolean;
   hideAddGroup?: boolean;
   hideDeleteGroup?: boolean;
   isMainBox?: boolean;
+  allowReference?: boolean;
+  allowReorder?: boolean;
+  strictWorkflowSources?: boolean;
+  storageScopeId?: string;
 }
 
 // Global in-memory cache preserved across unmounts, sidebar toggles, and node switches
@@ -176,14 +202,22 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
   title = 'Condo Photos',
   subtitle = 'Exterior & facility photos (10 max combined across all groups)',
   boxless = false,
+  flat = false,
   hideToggle = false,
   hideAddGroup = false,
   hideDeleteGroup = false,
   isMainBox = false,
+  allowReference = false,
+  allowReorder = false,
+  strictWorkflowSources = false,
+  storageScopeId = '',
 }) => {
+  const getScopedRefKey = (stepId: string) => (storageScopeId ? `${storageScopeId}__${stepId}` : stepId);
   const [availableCondoFolders, setAvailableCondoFolders] = useState<string[]>(() => globalAvailableCondoFolders);
   const [baseCondoDirectory, setBaseCondoDirectory] = useState<string>(() => globalBaseCondoDirectory);
   const [activeFolderDropdownStepId, setActiveFolderDropdownStepId] = useState<string | null>(null);
+  const [dragStepIdx, setDragStepIdx] = useState<number | null>(null);
+  const [dragOverStepIdx, setDragOverStepIdx] = useState<number | null>(null);
   const [activeWorkflowDropdownStepId, setActiveWorkflowDropdownStepId] = useState<string | null>(null);
   const [manualChooseModalStepId, setManualChooseModalStepId] = useState<string | null>(null);
   const [folderSearchFilter, setFolderSearchFilter] = useState<string>('');
@@ -192,6 +226,9 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
   // Resolved workflow sources with fallbacks
   const activeSources = useMemo<WorkflowImageSource[]>(() => {
+    if (strictWorkflowSources) {
+      return workflowImageSources || [];
+    }
     if (workflowImageSources && workflowImageSources.length > 0) {
       return workflowImageSources.filter((s) => !s.groupTitle || (!s.title?.toLowerCase().startsWith('external browser') && s.title !== s.groupTitle));
     }
@@ -444,10 +481,63 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
   const handleRemoveStep = (id: string) => {
     const current = stepsRef.current || steps;
+    const removed = current.find((s) => s.id === id);
+    if (removed?.sourceType === 'reference' || removed?.referenceImageUrl) {
+      deleteGroupReferenceImage(getScopedRefKey(id));
+    }
     const next = current.filter((s) => s.id !== id);
     stepsRef.current = next;
     onChange(next);
   };
+
+  const handleMoveStep = (fromIdx: number, toIdx: number) => {
+    const current = stepsRef.current || steps;
+    if (fromIdx < 0 || toIdx < 0 || fromIdx >= current.length || toIdx >= current.length || fromIdx === toIdx) return;
+    const next = [...current];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    const reindexed = next.map((s, idx) => ({
+      ...s,
+      title: /^Group \d+$/.test(s.title || '') ? `Group ${idx + 1}` : s.title,
+    }));
+    stepsRef.current = reindexed;
+    onChange(reindexed);
+  };
+
+  // Hydrate persisted Reference Images on mount and preserve them after Clear Canvas until explicitly deleted
+  useEffect(() => {
+    let cancelled = false;
+    const hydrateRefs = async () => {
+      const current = stepsRef.current || steps;
+      const refSteps = current.filter((s) => s.sourceType === 'reference' && !s.referenceImageUrl);
+      if (refSteps.length === 0) return;
+      const updates: Record<string, string> = {};
+      await Promise.all(
+        refSteps.map(async (s) => {
+          const saved = await loadGroupReferenceImage(getScopedRefKey(s.id));
+          if (saved) updates[s.id] = saved;
+        })
+      );
+      if (cancelled || Object.keys(updates).length === 0) return;
+      const next = (stepsRef.current || steps).map((s) =>
+        updates[s.id] ? { ...s, referenceImageUrl: updates[s.id] } : s
+      );
+      stepsRef.current = next;
+      onChange(next);
+    };
+    hydrateRefs();
+
+    const onCleared = () => {
+      setTimeout(() => {
+        if (!cancelled) hydrateRefs();
+      }, 60);
+    };
+    window.addEventListener('ea_workflow_cleared', onCleared);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('ea_workflow_cleared', onCleared);
+    };
+  }, [steps.map((s) => `${s.id}:${s.sourceType}:${Boolean(s.referenceImageUrl)}`).join('|')]);
 
   const renderCountStepper = (s: AttachmentStep) => {
     if (isMainBox) return null;
@@ -464,9 +554,9 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+            backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
             borderRadius: '4px',
-            border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+            border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
             height: '24px',
             padding: '0 2px',
           }}
@@ -567,7 +657,13 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
   return (
     <div
       style={
-        boxless
+        flat
+          ? {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }
+          : boxless
           ? {
               display: 'flex',
               flexDirection: 'column',
@@ -644,28 +740,122 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           {steps.map((step, sIdx) => {
             const selectedSource = activeSources.find((s) => s.id === step.workflowSourceId) || activeSources[0];
             const isEnhance = selectedSource?.nodeType === 'enhance' || selectedSource?.title?.toLowerCase().includes('enhance') || step.sourceType === 'enhanced' || step.workflowSourceId === 'enhanced-images';
-            const sourceImages = (selectedSource?.images && selectedSource.images.length > 0 && (!isEnhance || selectedSource.images !== propertyImages))
+            const sourceImages = strictWorkflowSources
+              ? (selectedSource?.images || [])
+              : (selectedSource?.images && selectedSource.images.length > 0 && (!isEnhance || selectedSource.images !== propertyImages))
               ? selectedSource.images
               : (isEnhance ? (enhancedImages && enhancedImages.length > 0 ? enhancedImages : []) : propertyImages);
 
             return (
               <div
                 key={step.id}
+                draggable={allowReorder && steps.length > 1}
+                onDragStart={(e) => {
+                  if (!allowReorder || steps.length <= 1) return;
+                  setDragStepIdx(sIdx);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  if (!allowReorder || dragStepIdx === null) return;
+                  e.preventDefault();
+                  if (dragOverStepIdx !== sIdx) setDragOverStepIdx(sIdx);
+                }}
+                onDrop={(e) => {
+                  if (!allowReorder || dragStepIdx === null) return;
+                  e.preventDefault();
+                  handleMoveStep(dragStepIdx, sIdx);
+                  setDragStepIdx(null);
+                  setDragOverStepIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDragStepIdx(null);
+                  setDragOverStepIdx(null);
+                }}
                 style={{
-                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                  border:
+                    allowReorder && dragOverStepIdx === sIdx && dragStepIdx !== sIdx
+                      ? '1px dashed #10B981'
+                      : isDark
+                      ? '1px solid rgba(255, 255, 255, 0.08)'
+                      : '1px solid #E2E8F0',
                   borderRadius: '8px',
                   backgroundColor: isDark ? 'rgba(0, 0, 0, 0.22)' : '#F8FAFC',
                   padding: '10px 12px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
+                  opacity: allowReorder && dragStepIdx === sIdx ? 0.55 : 1,
+                  transition: 'border-color 0.15s ease, opacity 0.15s ease',
                 }}
               >
-                {/* Group Top Bar: Title + Source Selector + Trash */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
-                    Group {sIdx + 1}
-                  </span>
+                {/* Group Top Bar: Title + Reorder + Source Selector + Trash */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    {allowReorder && steps.length > 1 && (
+                      <span
+                        title="Drag to reorder group"
+                        style={{
+                          cursor: 'grab',
+                          color: isDark ? '#6E7681' : '#94A3B8',
+                          fontSize: '0.75rem',
+                          lineHeight: 1,
+                          userSelect: 'none',
+                          letterSpacing: '-1px',
+                        }}
+                      >
+                        ⋮⋮
+                      </span>
+                    )}
+                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                      Group {sIdx + 1}
+                    </span>
+                    {allowReorder && steps.length > 1 && (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                        <button
+                          type="button"
+                          disabled={sIdx === 0}
+                          onClick={() => handleMoveStep(sIdx, sIdx - 1)}
+                          title="Move group up"
+                          style={{
+                            width: '18px',
+                            height: '18px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            borderRadius: '4px',
+                            border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #CBD5E1',
+                            backgroundColor: 'transparent',
+                            color: sIdx === 0 ? (isDark ? '#484F58' : '#CBD5E1') : (isDark ? '#8B949E' : '#475569'),
+                            cursor: sIdx === 0 ? 'default' : 'pointer',
+                            padding: 0,
+                          }}
+                        >
+                          <FiChevronUp size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sIdx === steps.length - 1}
+                          onClick={() => handleMoveStep(sIdx, sIdx + 1)}
+                          title="Move group down"
+                          style={{
+                            width: '18px',
+                            height: '18px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            borderRadius: '4px',
+                            border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #CBD5E1',
+                            backgroundColor: 'transparent',
+                            color: sIdx === steps.length - 1 ? (isDark ? '#484F58' : '#CBD5E1') : (isDark ? '#8B949E' : '#475569'),
+                            cursor: sIdx === steps.length - 1 ? 'default' : 'pointer',
+                            padding: 0,
+                          }}
+                        >
+                          <FiChevronDown size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     {/* Source Selector Tabs / Badge */}
@@ -681,7 +871,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                           border: isDark ? '1px solid rgba(59, 130, 246, 0.3)' : 'none',
                         }}
                       >
-                        {step.sourceType === 'folder' ? 'Folder' : step.sourceType === 'upload' ? 'Upload' : 'Workflow'}
+                        {step.sourceType === 'folder' ? 'Folder' : step.sourceType === 'upload' ? 'Upload' : step.sourceType === 'reference' ? 'Reference' : 'Workflow'}
                       </span>
                     ) : (
                       <div
@@ -694,16 +884,17 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                           gap: '2px',
                         }}
                       >
-                        {(['folder', 'upload', 'workflow'] as const).map((st) => {
+                        {(allowReference ? (['folder', 'upload', 'workflow', 'reference'] as const) : (['folder', 'upload', 'workflow'] as const)).map((st) => {
                           const isCurrent = step.sourceType === st;
-                          const label = st === 'folder' ? 'Folder' : st === 'upload' ? 'Upload' : 'Workflow';
+                          const label = st === 'folder' ? 'Folder' : st === 'upload' ? 'Upload' : st === 'reference' ? 'Ref' : 'Workflow';
                           return (
                             <button
                               key={st}
                               type="button"
+                              title={st === 'reference' ? 'Reference Image (persists across Clear Canvas until deleted)' : label}
                               onClick={() => handleUpdateStep(step.id, { sourceType: st })}
                               style={{
-                                padding: '3px 9px',
+                                padding: allowReference ? '3px 7px' : '3px 9px',
                                 borderRadius: '5px',
                                 border: 'none',
                                 fontSize: '0.6875rem',
@@ -807,8 +998,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                   maxHeight: '160px',
                                   overflowY: 'auto',
                                   borderRadius: '4px',
-                                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                                  backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+                                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                                  backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
                                   boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
                                   padding: '4px',
                                 }}
@@ -823,8 +1014,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                     height: '24px',
                                     padding: '0 6px',
                                     borderRadius: '3px',
-                                    border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
-                                    backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+                                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                                    backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
                                     color: isDark ? '#F0F6FC' : '#0F172A',
                                     fontSize: '0.625rem',
                                     marginBottom: '4px',
@@ -846,7 +1037,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                       padding: '0 6px',
                                       borderRadius: '3px',
                                       border: 'none',
-                                      backgroundColor: step.folderName === f ? (isDark ? '#21262D' : '#E2E8F0') : 'transparent',
+                                      backgroundColor: step.folderName === f ? (isDark ? 'var(--bg-surface-hover)' : '#E2E8F0') : 'transparent',
                                       color: isDark ? '#F0F6FC' : '#0F172A',
                                       fontSize: '0.625rem',
                                       textAlign: 'left',
@@ -1017,7 +1208,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                     width: '64px',
                                     height: '64px',
                                     borderRadius: '8px',
-                                    border: isDark ? '1px dashed #30363D' : '1px dashed #CBD5E1',
+                                    border: isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1',
                                     backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
                                     display: 'flex',
                                     flexDirection: 'column',
@@ -1076,7 +1267,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                         borderRadius: '8px',
                                         border: isSelected
                                           ? (isDark ? '2px solid rgba(5, 150, 105, 0.95)' : '2px solid #059669')
-                                          : (isDark ? '1px dashed #30363D' : '1px dashed #CBD5E1'),
+                                          : (isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1'),
                                         opacity: isSelected ? 1 : 0.45,
                                         overflow: 'hidden',
                                         position: 'relative',
@@ -1084,7 +1275,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                         cursor: 'pointer',
                                         backgroundColor: isSelected
                                           ? (isDark ? 'rgba(5, 150, 105, 0.08)' : 'rgba(5, 150, 105, 0.04)')
-                                          : (isDark ? '#0D1117' : '#F1F5F9'),
+                                          : (isDark ? 'var(--bg-main)' : '#F1F5F9'),
                                         boxShadow: isSelected
                                           ? (isDark ? '0 0 0 1px rgba(5, 150, 105, 0.3), 0 2px 8px rgba(5, 150, 105, 0.25)' : '0 0 0 1px rgba(5, 150, 105, 0.2), 0 2px 8px rgba(5, 150, 105, 0.2)')
                                           : 'none',
@@ -1149,6 +1340,147 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                   </div>
                 )}
 
+                {/* Source 4: Reference Image (Persists across Clear Canvas until explicitly deleted) */}
+                {step.sourceType === 'reference' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <input
+                        type="text"
+                        placeholder="Paste reference image URL or upload..."
+                        value={step.referenceImageUrl || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          handleUpdateStep(step.id, { referenceImageUrl: val });
+                          if (val.trim()) {
+                            saveGroupReferenceImage(getScopedRefKey(step.id), val.trim());
+                          } else {
+                            deleteGroupReferenceImage(getScopedRefKey(step.id));
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          height: '28px',
+                          padding: '0 8px',
+                          borderRadius: '5px',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                          backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
+                          color: isDark ? '#F0F6FC' : '#0F172A',
+                          fontSize: '0.6875rem',
+                          outline: 'none',
+                          minWidth: 0,
+                        }}
+                      />
+                      <label
+                        style={{
+                          height: '28px',
+                          padding: '0 8px',
+                          borderRadius: '5px',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                          backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
+                          color: isDark ? '#F0F6FC' : '#0F172A',
+                          fontSize: '0.6875rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <FiUpload size={11} style={{ color: '#10B981' }} />
+                        <span>Upload</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = async (ev) => {
+                              if (typeof ev.target?.result === 'string') {
+                                const saved = await saveGroupReferenceImage(getScopedRefKey(step.id), ev.target.result);
+                                handleUpdateStep(step.id, { referenceImageUrl: saved || ev.target.result });
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    {step.referenceImageUrl ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          padding: '6px',
+                          borderRadius: '6px',
+                          border: isDark ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid #A7F3D0',
+                          backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : '#ECFDF5',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          <img
+                            src={step.referenceImageUrl}
+                            alt="Reference"
+                            style={{
+                              width: '36px',
+                              height: '36px',
+                              borderRadius: '4px',
+                              objectFit: 'cover',
+                              flexShrink: 0,
+                              border: '1px solid rgba(255,255,255,0.1)',
+                            }}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#34D399' : '#065F46' }}>
+                              Reference Image Saved
+                            </div>
+                            <div style={{ fontSize: '0.6rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                              Stays saved on Clear Canvas until deleted
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await deleteGroupReferenceImage(getScopedRefKey(step.id));
+                            handleUpdateStep(step.id, { referenceImageUrl: '' });
+                          }}
+                          title="Delete reference image"
+                          style={{
+                            height: '24px',
+                            padding: '0 7px',
+                            borderRadius: '4px',
+                            border: '1px solid rgba(239, 68, 68, 0.35)',
+                            backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEF2F2',
+                            color: '#EF4444',
+                            fontSize: '0.625rem',
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <FiTrash2 size={11} />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                        Upload or paste a reference image — it will stay saved even after Clear Canvas until you delete it.
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Source 2: Upload */}
                 {step.sourceType === 'upload' && (
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'nowrap', minWidth: 0 }}>
@@ -1158,8 +1490,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                           height: '26px',
                           padding: '0 8px',
                           borderRadius: '4px',
-                          border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                          backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                          backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                           color: isDark ? '#F0F6FC' : '#0F172A',
                           fontSize: '0.625rem',
                           fontWeight: 500,
@@ -1280,9 +1612,9 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 fontSize: '0.5625rem',
                                 padding: '1px 5px',
                                 borderRadius: '8px',
-                                backgroundColor: isDark ? '#21262D' : '#F1F5F9',
+                                backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F1F5F9',
                                 color: isDark ? '#8B949E' : '#64748B',
-                                border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                               }}
                             >
                               {sourceImages.length} photo{sourceImages.length !== 1 ? 's' : ''}
@@ -1304,8 +1636,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 maxHeight: '170px',
                                 overflowY: 'auto',
                                 borderRadius: '5px',
-                                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                                backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+                                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                                backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
                                 boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
                                 padding: '4px',
                                 display: 'flex',
@@ -1341,7 +1673,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                         padding: isIndented ? '0 8px 0 18px' : '0 8px',
                                         borderRadius: '3px',
                                         border: 'none',
-                                        backgroundColor: isCurrent ? (isDark ? '#21262D' : '#E2E8F0') : 'transparent',
+                                        backgroundColor: isCurrent ? (isDark ? 'var(--bg-surface-hover)' : '#E2E8F0') : 'transparent',
                                         color: isCurrent ? (isDark ? '#F0F6FC' : '#0F172A') : (isDark ? '#C9D1D9' : '#334155'),
                                         fontSize: '0.65625rem',
                                         fontWeight: isCurrent ? 600 : 400,
@@ -1375,7 +1707,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                             padding: '5px 8px 3px 8px',
                                             marginTop: '3px',
                                             marginBottom: '1px',
-                                            borderTop: isDark ? '1px solid #21262D' : '1px solid #F1F5F9',
+                                            borderTop: isDark ? '1px solid var(--bg-surface-hover)' : '1px solid #F1F5F9',
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'space-between',
@@ -1393,7 +1725,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                               fontWeight: 600,
                                               padding: '1px 4px',
                                               borderRadius: '3px',
-                                              backgroundColor: isDark ? '#21262D' : '#F1F5F9',
+                                              backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F1F5F9',
                                               color: isDark ? '#8B949E' : '#64748B',
                                               textTransform: 'uppercase',
                                             }}
@@ -1473,7 +1805,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                           padding: '8px 10px',
                           borderRadius: '6px',
                           backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : '#F8FAFC',
-                          border: isDark ? '1px dashed #30363D' : '1px dashed #CBD5E1',
+                          border: isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1',
                           fontSize: '0.65625rem',
                           color: isDark ? '#8B949E' : '#64748B',
                           fontStyle: 'italic',
@@ -1530,7 +1862,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 borderRadius: '8px',
                                 border: isSelected
                                   ? (isDark ? '2px solid rgba(5, 150, 105, 0.95)' : '2px solid #059669')
-                                  : (isDark ? '1px dashed #30363D' : '1px dashed #CBD5E1'),
+                                  : (isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1'),
                                 opacity: isSelected ? 1 : 0.45,
                                 overflow: 'hidden',
                                 position: 'relative',
@@ -1538,7 +1870,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 cursor: 'pointer',
                                 backgroundColor: isSelected
                                   ? (isDark ? 'rgba(5, 150, 105, 0.08)' : 'rgba(5, 150, 105, 0.04)')
-                                  : (isDark ? '#0D1117' : '#F1F5F9'),
+                                  : (isDark ? 'var(--bg-main)' : '#F1F5F9'),
                                 boxShadow: isSelected
                                   ? (isDark ? '0 0 0 1px rgba(5, 150, 105, 0.3), 0 2px 8px rgba(5, 150, 105, 0.25)' : '0 0 0 1px rgba(5, 150, 105, 0.2), 0 2px 8px rgba(5, 150, 105, 0.2)')
                                   : 'none',

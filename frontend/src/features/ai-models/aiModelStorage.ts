@@ -208,3 +208,121 @@ export const saveAIProvider = (provider: AIProviderConfig): void => {
     console.warn('Failed to save AI provider:', err);
   }
 };
+
+// ─── Dynamic Custom Runware Models & Routing Persistence ─────────────────────
+
+export type RunwareModelPurpose = 'enhance' | 'upscale' | 'hero' | 'all';
+export type RunwareModelTaskType = 'auto' | 'imageInference' | 'upscale';
+
+export interface CustomRunwareModel {
+  id: string;
+  name: string;
+  purpose: RunwareModelPurpose;
+  taskType: RunwareModelTaskType;
+  createdAt: number;
+}
+
+export interface ModelRoutingPrefs {
+  copywriterModel: string;
+  imageEnhanceModel: string;
+  heroModel: string;
+}
+
+const STORAGE_KEY_CUSTOM_RUNWARE_MODELS = 'bave_custom_runware_models_v1';
+const STORAGE_KEY_MODEL_ROUTING = 'bave_model_routing_v1';
+const CUSTOM_RUNWARE_MODELS_EVENT = 'bave_custom_runware_models_updated';
+
+const DEFAULT_CUSTOM_RUNWARE_MODELS: CustomRunwareModel[] = [
+  {
+    id: 'topazlabs:wonder@3.5',
+    name: 'Topaz Labs Wonder 3.5',
+    purpose: 'upscale',
+    taskType: 'upscale',
+    createdAt: 1700000000000,
+  },
+];
+
+export const getCustomRunwareModels = (): CustomRunwareModel[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS);
+    if (!raw) {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(DEFAULT_CUSTOM_RUNWARE_MODELS));
+      return DEFAULT_CUSTOM_RUNWARE_MODELS;
+    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : DEFAULT_CUSTOM_RUNWARE_MODELS;
+  } catch {
+    return DEFAULT_CUSTOM_RUNWARE_MODELS;
+  }
+};
+
+export const addCustomRunwareModel = (model: Omit<CustomRunwareModel, 'createdAt'>): CustomRunwareModel[] => {
+  const cleanId = model.id.trim();
+  const cleanName = model.name.trim() || cleanId;
+  if (!cleanId) return getCustomRunwareModels();
+  const current = getCustomRunwareModels();
+  const filtered = current.filter((m) => m.id.toLowerCase() !== cleanId.toLowerCase());
+  const next: CustomRunwareModel[] = [
+    ...filtered,
+    {
+      id: cleanId,
+      name: cleanName,
+      purpose: model.purpose || 'all',
+      taskType: model.taskType || 'auto',
+      createdAt: Date.now(),
+    },
+  ];
+  try {
+    localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(next));
+    window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
+  } catch (err) {
+    console.warn('Failed to save custom Runware model:', err);
+  }
+  return next;
+};
+
+export const removeCustomRunwareModel = (id: string): CustomRunwareModel[] => {
+  const next = getCustomRunwareModels().filter((m) => m.id.toLowerCase() !== id.toLowerCase());
+  try {
+    localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(next));
+    window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
+  } catch (err) {
+    console.warn('Failed to remove custom Runware model:', err);
+  }
+  return next;
+};
+
+export const subscribeCustomRunwareModels = (listener: () => void): (() => void) => {
+  const handler = () => listener();
+  window.addEventListener(CUSTOM_RUNWARE_MODELS_EVENT, handler);
+  window.addEventListener('storage', handler);
+  return () => {
+    window.removeEventListener(CUSTOM_RUNWARE_MODELS_EVENT, handler);
+    window.removeEventListener('storage', handler);
+  };
+};
+
+export const getModelRoutingPrefs = (): ModelRoutingPrefs => {
+  const defaults: ModelRoutingPrefs = {
+    copywriterModel: 'gemini-flash-latest',
+    imageEnhanceModel: 'runware:100@1',
+    heroModel: 'chatgpt_browser',
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_MODEL_ROUTING);
+    if (!raw) return defaults;
+    return { ...defaults, ...JSON.parse(raw) };
+  } catch {
+    return defaults;
+  }
+};
+
+export const saveModelRoutingPrefs = (prefs: Partial<ModelRoutingPrefs>): ModelRoutingPrefs => {
+  const next = { ...getModelRoutingPrefs(), ...prefs };
+  try {
+    localStorage.setItem(STORAGE_KEY_MODEL_ROUTING, JSON.stringify(next));
+  } catch (err) {
+    console.warn('Failed to save model routing prefs:', err);
+  }
+  return next;
+};

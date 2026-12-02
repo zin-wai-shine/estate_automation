@@ -43,7 +43,8 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox } from '../facebook-import/aiModelUtils';
+import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
 import { runN8NWorkflow } from '../../services/n8nService';
 import { createBatchImageQueue, startImageQueue, focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, waitForBrowserTabsReady, startAutomation, stopAutomation, getAutomationStatus, fetchImageQueue } from '../browser-processing/browserAutomationService';
 import { resolvePromptForBrowserNode, getPersistedPromptKey } from '../browser-processing/browserPromptUtils';
@@ -2817,12 +2818,24 @@ export const CreateWorkflowView: React.FC = () => {
         }
 
         const isBoxDirectlyEnabled = box.enabled !== false;
+        const isEnhance =
+          (isEnhanceAIBox(box, cfg.connections) || isCollectImagesBox(box)) &&
+          !isWatermark &&
+          !isCropStudio &&
+          !isExternalBrowser &&
+          !isChromeProfileAIBox(box) &&
+          !isChromeTabGroupAIBox(box);
         const isStepActive = isExternalBrowser
           ? (isBoxDirectlyEnabled && hasRunnableBrowserTarget)
           : isBoxDirectlyEnabled;
 
         if (!isStepActive) {
           // Step is disabled: skip completely without showing loading or done badges
+          return true;
+        }
+
+        if (isEnhance && !isCollectImagesBox(box) && (box as any).autoRun === false) {
+          // Auto Run is OFF: leave node idle without fake green completion; user can run it manually
           return true;
         }
 
@@ -2836,6 +2849,8 @@ export const CreateWorkflowView: React.FC = () => {
             ? `✂️ Applying photo crop & frame preset [${box.title || 'Format'}]...`
             : isExternalBrowser
             ? `🌐 Coordinating External Browser & Image Queue [${box.title || 'External Browser'}]...`
+            : isEnhance
+            ? `🎨 Enhancing photos with [${box.title || 'Image Enhancer'}] (${box.model || 'runware:101@1'})...`
             : isTextFormat
             ? `📝 Formatting AI copy with [${box.title || 'Format Preset'}]...`
             : isN8N
@@ -2847,6 +2862,31 @@ export const CreateWorkflowView: React.FC = () => {
             : `⚡ Generating AI copy with [${box.title || 'AI Model'}] (${box.model || 'Gemini 2.5 Flash'})...`,
           { stepIndex: 4 }
         );
+
+        if (isEnhance) {
+          try {
+            await handleRegenerateBoxOutput(box.id);
+            updateBranchNodes(
+              [box.id],
+              [],
+              [box.id],
+              `✓ Enhanced photos with [${box.title || 'Image Enhancer'}]`
+            );
+            return true;
+          } catch (enhErr: any) {
+            const errMsg = enhErr?.message || `Failed enhancing photos in [${box.title || 'Image Enhancer'}]`;
+            safeSetExecutionState(myRunId, (prev) => ({
+              ...prev!,
+              activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== box.id),
+              failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), box.id])),
+              nodeErrors: { ...(prev?.nodeErrors || {}), [box.id]: errMsg },
+              hasError: true,
+              errorMessage: errMsg,
+              currentStepMessage: `❌ ${errMsg}`,
+            }));
+            return false;
+          }
+        }
 
         if (isExtensionAutofill) {
           const inConns = (cfg.connections || []).filter((c: any) => c.toNodeId === box.id);
@@ -4304,6 +4344,333 @@ export const CreateWorkflowView: React.FC = () => {
       workflowContextRef.current.listingCode = activeListingCode;
     }
 
+    if ((isEnhanceAIBox(box, cfg.connections) || isCollectImagesBox(box)) && !isWatermarkAIBox(box) && !isCropStudioBox(box) && !isExternalBrowserAIBox(box) && !isChromeTabGroupAIBox(box)) {
+      if (isCollectImagesBox(box)) {
+        const boxCfg: any = box;
+        const propImgs = (
+          (extractedImages && extractedImages.length > 0 ? extractedImages : null) ||
+          (ctx?.imageList && ctx.imageList.length > 0 ? ctx.imageList : [])
+        ).map((img: any, i: number) => ({
+          url: img.stored_url
+            ? (img.stored_url.startsWith('http') || img.stored_url.startsWith('data:')
+                ? img.stored_url
+                : `http://localhost:8085${img.stored_url}`)
+            : (img.url || img.source_url),
+          index: i + 1,
+          filename: img.filename || `Photo #${i + 1}`,
+        }));
+        const enhImgs = Object.entries(enhancedPhotos || {}).map(([k, u], i) => ({
+          url: String(u),
+          index: Number(k) || i + 1,
+          filename: `Enhanced #${i + 1}`,
+        }));
+        const steps = Array.isArray(boxCfg.attachmentSteps) ? boxCfg.attachmentSteps : [];
+        const useCondo = boxCfg.useCondoImages ?? true;
+        const connectedSources = inConns.map((c) => {
+          const fromId = c.fromNodeId;
+          if (fromId === 'get-images') {
+            return {
+              id: 'get-images',
+              title: 'Get Images (All Media)',
+              nodeType: 'get-images' as const,
+              images: propImgs,
+              count: propImgs.length,
+              description: `${propImgs.length} listing photos`,
+            };
+          }
+          const srcBox = (cfg.aiBoxes || []).find((b) => b.id === fromId);
+          let outImgs: Array<{ url: string; index?: number; filename?: string }> = [];
+          const rawOut = aiGeneratedOutputs[fromId] || ctx?.generatedOutputsMap?.[fromId];
+          if (rawOut && typeof rawOut === 'string' && rawOut.startsWith('{')) {
+            try {
+              const parsed = JSON.parse(rawOut);
+              if (parsed?.__type === 'enhanced_images' && parsed.images) {
+                outImgs = Object.entries(parsed.images).map(([k, u], i) => ({
+                  url: String(u),
+                  index: Number(k) || i + 1,
+                  filename: `${srcBox?.title || 'Output'} #${i + 1}`,
+                }));
+              }
+            } catch {}
+          }
+          if (outImgs.length === 0) {
+            const folderMapImgs = (window as any).__eaFolderImagesMap?.[fromId]?.images;
+            if (Array.isArray(folderMapImgs) && folderMapImgs.length > 0) {
+              outImgs = folderMapImgs.map((img: any, i: number) => ({
+                url: img.url || img.data_url || '',
+                index: i + 1,
+                filename: img.name || img.filename || `Folder #${i + 1}`,
+              })).filter((x: any) => x.url);
+            } else if (srcBox && Array.isArray((srcBox as any).condoImages)) {
+              outImgs = (srcBox as any).condoImages.map((img: any, i: number) => ({
+                url: typeof img === 'string' ? img : (img?.url || img?.data_url || img?.full_path || ''),
+                index: i + 1,
+                filename: img?.filename || `Folder #${i + 1}`,
+              })).filter((x: any) => x.url);
+            }
+          }
+          return {
+            id: fromId,
+            title: srcBox?.title || 'Connected Node',
+            nodeType: 'enhance' as const,
+            images: outImgs,
+            count: outImgs.length,
+            description: `${outImgs.length} output photos`,
+          };
+        });
+        const groupPhotos = useCondo
+          ? resolveAttachedPhotosFromSteps(steps, connectedSources, propImgs, enhImgs, projectName || ctx?.projName || '', true)
+          : [];
+        const finalInputs = groupPhotos;
+        if (finalInputs.length === 0) {
+          throw new Error('No collected photos found. Attach at least one photo group in Extra Settings first.');
+        }
+
+        const imagesMap: Record<number, string> = {};
+        finalInputs.forEach((p, idx) => {
+          if (p.url) imagesMap[idx + 1] = p.url;
+        });
+        const serialized = JSON.stringify({ __type: 'enhanced_images', images: imagesMap });
+        setAiGeneratedOutputs((prev) => ({ ...prev, [box.id]: serialized }));
+        if (workflowContextRef.current) {
+          workflowContextRef.current.generatedOutputsMap[box.id] = serialized;
+        }
+        return serialized;
+      }
+      // Check if connected upstream node is Collect Images or another Image Enhancer with its own images
+      let upstreamEnhancedImgs: any[] | null = null;
+      for (const c of inConns) {
+        const upBox = (cfg.aiBoxes || []).find((b) => b.id === c.fromNodeId);
+        if (upBox && isCollectImagesBox(upBox)) {
+          const collectCfg: any = upBox;
+          const cSteps = Array.isArray(collectCfg.attachmentSteps) ? collectCfg.attachmentSteps : [];
+          const cUseCondo = collectCfg.useCondoImages ?? true;
+          const cInConns = (cfg.connections || []).filter((cc) => cc.toNodeId === upBox.id);
+          const cPropImgs = (
+            (extractedImages && extractedImages.length > 0 ? extractedImages : null) ||
+            (ctx?.imageList && ctx.imageList.length > 0 ? ctx.imageList : [])
+          ).map((img: any, i: number) => ({
+            url: img.stored_url
+              ? (img.stored_url.startsWith('http') || img.stored_url.startsWith('data:')
+                  ? img.stored_url
+                  : `http://localhost:8085${img.stored_url}`)
+              : (img.url || img.source_url),
+            index: i + 1,
+            filename: img.filename || `Photo #${i + 1}`,
+          }));
+          const cEnhImgs = Object.entries(enhancedPhotos || {}).map(([k, u], i) => ({
+            url: String(u),
+            index: Number(k) || i + 1,
+            filename: `Enhanced #${i + 1}`,
+          }));
+          const cSources = cInConns.map((cc) => {
+            const fromId = cc.fromNodeId;
+            if (fromId === 'get-images') {
+              return { id: 'get-images', title: 'Get Images (All Media)', nodeType: 'get-images' as const, images: cPropImgs, count: cPropImgs.length, description: `${cPropImgs.length} listing photos` };
+            }
+            const srcBox = (cfg.aiBoxes || []).find((b) => b.id === fromId);
+            let outImgs: Array<{ url: string; index?: number; filename?: string }> = [];
+            const rawOut = aiGeneratedOutputs[fromId] || ctx?.generatedOutputsMap?.[fromId];
+            if (rawOut && typeof rawOut === 'string' && rawOut.startsWith('{')) {
+              try {
+                const parsed = JSON.parse(rawOut);
+                if (parsed?.__type === 'enhanced_images' && parsed.images) {
+                  outImgs = Object.entries(parsed.images).map(([k, u], i) => ({ url: String(u), index: Number(k) || i + 1, filename: `${srcBox?.title || 'Output'} #${i + 1}` }));
+                }
+              } catch {}
+            }
+            if (outImgs.length === 0) {
+              const folderMapImgs = (window as any).__eaFolderImagesMap?.[fromId]?.images;
+              if (Array.isArray(folderMapImgs) && folderMapImgs.length > 0) {
+                outImgs = folderMapImgs.map((img: any, i: number) => ({ url: img.url || img.data_url || '', index: i + 1, filename: img.name || img.filename || `Folder #${i + 1}` })).filter((x: any) => x.url);
+              }
+            }
+            return { id: fromId, title: srcBox?.title || 'Connected Node', nodeType: 'enhance' as const, images: outImgs, count: outImgs.length, description: `${outImgs.length} output photos` };
+          });
+          const cPhotos = cUseCondo
+            ? resolveAttachedPhotosFromSteps(cSteps, cSources, cPropImgs, cEnhImgs, projectName || ctx?.projName || '', true)
+            : [];
+          upstreamEnhancedImgs = cPhotos.map((p: any, idx: number) => ({
+            index: idx + 1,
+            stored_url: p.url,
+            source_url: p.url,
+          }));
+          break;
+        }
+        const upRaw = aiGeneratedOutputs[c.fromNodeId] || ctx?.generatedOutputsMap?.[c.fromNodeId];
+        if (upRaw && upRaw.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(upRaw);
+            if (parsed?.__type === 'enhanced_images' && parsed.images) {
+              const entries = Object.entries(parsed.images);
+              if (entries.length > 0) {
+                upstreamEnhancedImgs = entries.map(([k, u], idx) => ({
+                  index: Number(k) || idx + 1,
+                  stored_url: String(u),
+                  source_url: String(u),
+                }));
+                break;
+              }
+            }
+          } catch {}
+        }
+      }
+
+      const manualImgs = (cfg.trigger?.manualImages || []).map((m: any, i: number) => ({
+        index: i + 1,
+        stored_url: m.url,
+        source_url: m.url,
+      }));
+      const isManualMode = cfg.trigger?.sourceMode === 'manual';
+
+      const rawImgs =
+        upstreamEnhancedImgs ||
+        (isManualMode && manualImgs.length > 0 ? manualImgs : null) ||
+        (extractedImages && extractedImages.length > 0 ? extractedImages : null) ||
+        (ctx?.imageList && ctx.imageList.length > 0 ? ctx.imageList : null) ||
+        (manualImgs.length > 0 ? manualImgs : null);
+
+      if (!rawImgs || rawImgs.length === 0) {
+        throw new Error('No input photos found. Connect Get Images or add photos first.');
+      }
+
+      const provider = box.provider || 'runware_ai';
+      const model = box.model || 'runware:101@1';
+      let resolvedPromptText = (box.customPrompt || '').trim() || (box.templateText || '').trim();
+      if ((box as any).promptSourceMode === 'workflow') {
+        const connectedTextNode = inConns
+          .map((c) => c.fromNodeId)
+          .find((id) => {
+            if (id === 'get-content') return true;
+            const b = (cfg.aiBoxes || []).find((x) => x.id === id);
+            return b && (isTextAIBox(b, cfg.connections) || isTextFormatAIBox(b));
+          });
+        const savedPromptId = (box as any).connectedPromptNodeId || '';
+        const isSavedConnected =
+          savedPromptId &&
+          (savedPromptId === 'get-content' || inConns.some((c) => c.fromNodeId === savedPromptId));
+        const promptNodeId = (isSavedConnected ? savedPromptId : '') || connectedTextNode || '';
+        if (promptNodeId === 'get-content') {
+          const gcText = (extractedContent || ctx?.rawCaption || '').trim();
+          if (gcText) resolvedPromptText = gcText;
+        } else if (promptNodeId) {
+          const wfOut = (
+            aiGeneratedOutputs[promptNodeId] ||
+            ctx?.generatedOutputsMap?.[promptNodeId] ||
+            ''
+          ).trim();
+          const wfBox = (cfg.aiBoxes || []).find((x) => x.id === promptNodeId);
+          const wfFallback = (wfBox?.customPrompt || wfBox?.templateText || '').trim();
+          if (wfOut) {
+            resolvedPromptText = wfOut;
+          } else if (wfFallback) {
+            resolvedPromptText = wfFallback;
+          }
+        }
+      }
+      const ratioHint = (box as any).outputAspectRatio && (box as any).outputAspectRatio !== 'auto'
+        ? ` Output aspect ratio ${(box as any).outputAspectRatio}.`
+        : '';
+      const prompt = (resolvedPromptText || 'Real estate interior luxury enhancement, warm lighting, high detail, remove noise') + ratioHint;
+      const strength = typeof (box as any).strength === 'number' ? (box as any).strength : 0.25;
+
+      // Clear any stale output on this specific image-enhancer box before running
+      setAiGeneratedOutputs((prev) => {
+        if (!prev[box.id]) return prev;
+        const copy = { ...prev };
+        delete copy[box.id];
+        return copy;
+      });
+
+      const enhanceMode: 'single' | 'multi' = (box as any).enhanceMode === 'multi' ? 'multi' : 'single';
+      const enhancedUrls: string[] = [];
+      const nodeResultMap: Record<number, string> = {};
+
+      if (enhanceMode === 'multi') {
+        const allRawUrls = rawImgs
+          .map((img: any) =>
+            img.stored_url
+              ? (img.stored_url.startsWith('http') || img.stored_url.startsWith('data:')
+                  ? img.stored_url
+                  : `http://localhost:8085${img.stored_url}`)
+              : img.source_url
+          )
+          .filter(Boolean);
+
+        if (allRawUrls.length === 0) {
+          throw new Error('No valid input image URLs found for multi-image generation.');
+        }
+
+        const res = await fetch('/api/facebook-import/enhance-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image_url: allRawUrls[0],
+            image_urls: allRawUrls,
+            provider,
+            model,
+            prompt_id: box.templateId && box.templateId !== 'custom' ? box.templateId : undefined,
+            prompt_name: box.title || 'Image Enhancer',
+            prompt_instructions: prompt,
+            strength,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.status !== 'success' || !data.enhanced_url) {
+          throw new Error(data.message || data.error || 'Failed to generate image from multiple inputs');
+        }
+        enhancedUrls[0] = data.enhanced_url;
+        nodeResultMap[1] = data.enhanced_url;
+        setEnhancedPhotos((prev) => ({ ...prev, 1: data.enhanced_url }));
+        const serialized = JSON.stringify({ __type: 'enhanced_images', images: { 1: data.enhanced_url } });
+        setAiGeneratedOutputs((prev) => ({ ...prev, [box.id]: serialized }));
+        if (workflowContextRef.current) {
+          workflowContextRef.current.generatedOutputsMap[box.id] = serialized;
+        }
+        return serialized;
+      }
+
+      await Promise.all(
+        rawImgs.map(async (img: any, i: number) => {
+          const imgKey = i + 1;
+          const rawUrl = img.stored_url
+            ? (img.stored_url.startsWith('http') || img.stored_url.startsWith('data:')
+                ? img.stored_url
+                : `http://localhost:8085${img.stored_url}`)
+            : img.source_url;
+
+          if (!rawUrl) return;
+
+          const res = await fetch('/api/facebook-import/enhance-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              image_url: rawUrl,
+              provider,
+              model,
+              prompt_id: box.templateId && box.templateId !== 'custom' ? box.templateId : undefined,
+              prompt_name: box.title || 'Image Enhancer',
+              prompt_instructions: prompt,
+              strength,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.status !== 'success' || !data.enhanced_url) {
+            throw new Error(data.message || data.error || `Failed to enhance image #${imgKey}`);
+          }
+          enhancedUrls[i] = data.enhanced_url;
+          nodeResultMap[imgKey] = data.enhanced_url;
+          setEnhancedPhotos((prev) => ({ ...prev, [imgKey]: data.enhanced_url }));
+          const serialized = JSON.stringify({ __type: 'enhanced_images', images: { ...nodeResultMap } });
+          setAiGeneratedOutputs((prev) => ({ ...prev, [box.id]: serialized }));
+          if (workflowContextRef.current) {
+            workflowContextRef.current.generatedOutputsMap[box.id] = serialized;
+          }
+        })
+      );
+      return JSON.stringify({ __type: 'enhanced_images', images: nodeResultMap });
+    }
+
     if (isGoogleSheetBox(box)) {
       let postLink =
         ctx?.targetUrl ||
@@ -5037,12 +5404,19 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
-      setExecutionState((prev) => ({
-        ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
-        isRunning: true,
-        activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), nodeId])),
-        currentStepMessage: `Executing step [${targetBox.title || 'Node'}]...`,
-      }));
+      setExecutionState((prev) => {
+        const nextErrors = { ...(prev?.nodeErrors || {}) };
+        delete nextErrors[nodeId];
+        return {
+          ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+          isRunning: true,
+          activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), nodeId])),
+          completedNodeIds: (prev?.completedNodeIds || []).filter((id) => id !== nodeId),
+          failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== nodeId),
+          nodeErrors: nextErrors,
+          currentStepMessage: `Executing step [${targetBox.title || 'Node'}]...`,
+        };
+      });
 
       try {
         if (!isWatermarkAIBox(targetBox) && !isCropStudioBox(targetBox) && !isExternalBrowserAIBox(targetBox)) {
@@ -5061,16 +5435,22 @@ export const CreateWorkflowView: React.FC = () => {
         });
         setExecutionState((prev) => {
           const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
+          const nextErrors = { ...(prev?.nodeErrors || {}) };
+          delete nextErrors[nodeId];
           return {
             ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
             isRunning: remaining.length > 0,
             activeNodeIds: remaining,
+            failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== nodeId),
+            nodeErrors: nextErrors,
+            hasError: false,
             completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
             currentStepMessage: `✓ Finished running step [${targetBox.title || 'Node'}]`,
           };
         });
-      } catch (err) {
+      } catch (err: any) {
         console.warn('Error running single step:', err);
+        const errMsg = err?.message || `Failed running step [${targetBox.title || 'Node'}]`;
         setExecutionState((prev) => {
           const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
           return {
@@ -5078,8 +5458,10 @@ export const CreateWorkflowView: React.FC = () => {
             isRunning: remaining.length > 0,
             activeNodeIds: remaining,
             failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), nodeId])),
+            nodeErrors: { ...(prev?.nodeErrors || {}), [nodeId]: errMsg },
             hasError: true,
-            currentStepMessage: `❌ Failed running step [${targetBox.title || 'Node'}]`,
+            errorMessage: errMsg,
+            currentStepMessage: `❌ ${errMsg}`,
           };
         });
       }
@@ -5261,8 +5643,8 @@ export const CreateWorkflowView: React.FC = () => {
                 height: '32px',
                 padding: '0 12px',
                 borderRadius: '7px',
-                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                 color: 'var(--text-primary)',
                 fontSize: '0.75rem',
                 fontWeight: 600,
@@ -5284,8 +5666,8 @@ export const CreateWorkflowView: React.FC = () => {
                 height: '32px',
                 padding: '0 12px',
                 borderRadius: '7px',
-                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                 color: 'var(--text-primary)',
                 fontSize: '0.75rem',
                 fontWeight: 600,
@@ -5304,7 +5686,7 @@ export const CreateWorkflowView: React.FC = () => {
                 height: '32px',
                 padding: '0 12px',
                 borderRadius: '7px',
-                border: isDark ? '1px solid #30363D' : '1px solid #0F172A',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
                 backgroundColor: isDark ? '#2D333B' : '#0F172A',
                 color: '#FFFFFF',
                 fontSize: '0.75rem',
@@ -5333,7 +5715,7 @@ export const CreateWorkflowView: React.FC = () => {
             minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
             position: 'relative',
             overflow: 'hidden',
           }}
@@ -5750,8 +6132,8 @@ export const CreateWorkflowView: React.FC = () => {
                 width: '34px',
                 height: '34px',
                 borderRadius: '8px',
-                backgroundColor: isDark ? '#1C2128' : '#F1F5F9',
-                border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                 color: 'var(--text-secondary)',
                 display: 'flex',
                 alignItems: 'center',
@@ -5773,8 +6155,8 @@ export const CreateWorkflowView: React.FC = () => {
                     fontWeight: 600,
                     padding: '2px 8px',
                     borderRadius: '999px',
-                    backgroundColor: isDark ? '#1C2128' : '#F1F5F9',
-                    border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                     color: 'var(--text-secondary)',
                   }}
                 >
@@ -5913,8 +6295,8 @@ export const CreateWorkflowView: React.FC = () => {
               key={format.id}
               onClick={() => handleOpenCanvas(format)}
               style={{
-                backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-                border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                 borderRadius: '10px',
                 padding: '1rem 1.125rem',
                 display: 'flex',
@@ -5929,7 +6311,7 @@ export const CreateWorkflowView: React.FC = () => {
                 e.currentTarget.style.borderColor = isDark ? '#484F58' : '#CBD5E1';
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = isDark ? '#30363D' : '#E2E8F0';
+                e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
               }}
             >
               {/* Card Top: Title, Active Badge & Pin Button */}
@@ -5940,8 +6322,8 @@ export const CreateWorkflowView: React.FC = () => {
                       width: '32px',
                       height: '32px',
                       borderRadius: '7px',
-                      backgroundColor: isDark ? '#1C2128' : '#F8FAFC',
-                      border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                      backgroundColor: isDark ? 'var(--bg-surface)' : '#F8FAFC',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       color: isActive ? '#34D399' : 'var(--text-secondary)',
                       display: 'flex',
                       alignItems: 'center',
@@ -5972,7 +6354,7 @@ export const CreateWorkflowView: React.FC = () => {
                             fontSize: '0.9375rem',
                             fontWeight: 600,
                             color: 'var(--text-primary)',
-                            backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+                            backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
                             border: '1px solid #3B82F6',
                             borderRadius: '4px',
                             padding: '2px 6px',
@@ -6031,7 +6413,7 @@ export const CreateWorkflowView: React.FC = () => {
                       backgroundColor: cardMenuFormatId === format.id
                         ? (isDark ? '#2D333B' : '#F1F5F9')
                         : 'transparent',
-                      border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       color: 'var(--text-secondary)',
                       cursor: 'pointer',
                       transition: 'all 0.15s ease',
@@ -6050,8 +6432,8 @@ export const CreateWorkflowView: React.FC = () => {
                         minWidth: '160px',
                         padding: '4px',
                         borderRadius: '8px',
-                        backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-                        border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                        backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                        border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                         boxShadow: isDark
                           ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
                           : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
@@ -6184,7 +6566,7 @@ export const CreateWorkflowView: React.FC = () => {
                         style={{
                           height: '1px',
                           margin: '3px 4px',
-                          backgroundColor: isDark ? '#30363D' : '#E2E8F0',
+                          backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
                         }}
                       />
 
@@ -6297,7 +6679,7 @@ export const CreateWorkflowView: React.FC = () => {
                         style={{
                           height: '1px',
                           margin: '3px 4px',
-                          backgroundColor: isDark ? '#30363D' : '#E2E8F0',
+                          backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
                         }}
                       />
 
@@ -6403,8 +6785,8 @@ export const CreateWorkflowView: React.FC = () => {
                   fontWeight: 500,
                   padding: '1px 7px',
                   borderRadius: '999px',
-                  backgroundColor: isDark ? '#1C2128' : '#F1F5F9',
-                  border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                  backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                   color: isDark ? '#8B949E' : '#64748B',
                 }}
               >
@@ -6469,7 +6851,7 @@ export const CreateWorkflowView: React.FC = () => {
                             padding: '0 8px',
                             borderRadius: '6px',
                             border: isDark ? '1px solid #388BFD' : '1px solid #2563EB',
-                            backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+                            backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                             color: isDark ? '#E6EDF3' : '#0F172A',
                             fontSize: '0.8125rem',
                             fontWeight: 600,
@@ -6495,8 +6877,8 @@ export const CreateWorkflowView: React.FC = () => {
                           fontWeight: 500,
                           padding: '1px 7px',
                           borderRadius: '999px',
-                          backgroundColor: isDark ? '#1C2128' : '#F1F5F9',
-                          border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                           color: isDark ? '#8B949E' : '#64748B',
                         }}
                       >
@@ -6516,8 +6898,8 @@ export const CreateWorkflowView: React.FC = () => {
                           width: '26px',
                           height: '26px',
                           borderRadius: '6px',
-                          border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
-                          backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                           color: isDark ? '#8B949E' : '#64748B',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -6535,8 +6917,8 @@ export const CreateWorkflowView: React.FC = () => {
                           width: '26px',
                           height: '26px',
                           borderRadius: '6px',
-                          border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
-                          backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                           color: isDark ? '#8B949E' : '#64748B',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -6564,7 +6946,7 @@ export const CreateWorkflowView: React.FC = () => {
                       style={{
                         padding: '1rem',
                         borderRadius: '10px',
-                        border: isDark ? '1px dashed #30363D' : '1px dashed #CBD5E1',
+                        border: isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1',
                         backgroundColor: isDark ? 'rgba(22, 27, 34, 0.5)' : '#F8FAFC',
                         color: isDark ? '#8B949E' : '#64748B',
                         fontSize: '0.75rem',
@@ -7677,9 +8059,9 @@ export const CreateWorkflowView: React.FC = () => {
                   width: '100%',
                   height: '36px',
                   padding: '0 0.75rem',
-                  backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+                  backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
                   color: isDark ? '#E6EDF3' : '#0F172A',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                   borderRadius: '6px',
                   outline: 'none',
                   fontSize: '0.8125rem',
@@ -7688,7 +8070,7 @@ export const CreateWorkflowView: React.FC = () => {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', paddingTop: '0.5rem', borderTop: isDark ? '1px solid #21262D' : '1px solid #E2E8F0' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', paddingTop: '0.5rem', borderTop: isDark ? '1px solid var(--bg-surface-hover)' : '1px solid #E2E8F0' }}>
               <button
                 type="button"
                 onClick={() => setIsGroupModalOpen(false)}
@@ -7696,8 +8078,8 @@ export const CreateWorkflowView: React.FC = () => {
                   height: '32px',
                   padding: '0 0.75rem',
                   borderRadius: '6px',
-                  backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                  backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                   color: isDark ? '#E6EDF3' : '#0F172A',
                   fontSize: '0.75rem',
                   fontWeight: 500,
@@ -7714,8 +8096,8 @@ export const CreateWorkflowView: React.FC = () => {
                   height: '32px',
                   padding: '0 0.875rem',
                   borderRadius: '6px',
-                  backgroundColor: isDark ? '#21262D' : '#0F172A',
-                  border: isDark ? '1px solid #30363D' : '1px solid #0F172A',
+                  backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#0F172A',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
                   color: '#F0F6FC',
                   fontSize: '0.75rem',
                   fontWeight: 600,
@@ -7785,7 +8167,7 @@ export const CreateWorkflowView: React.FC = () => {
                 justifyContent: 'flex-end',
                 gap: '0.5rem',
                 paddingTop: '0.75rem',
-                borderTop: isDark ? '1px solid #21262D' : '1px solid #E2E8F0',
+                borderTop: isDark ? '1px solid var(--bg-surface-hover)' : '1px solid #E2E8F0',
               }}
             >
               <button
@@ -7795,8 +8177,8 @@ export const CreateWorkflowView: React.FC = () => {
                   height: '32px',
                   padding: '0 0.75rem',
                   borderRadius: '6px',
-                  backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                  backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                   color: isDark ? '#E6EDF3' : '#0F172A',
                   fontSize: '0.75rem',
                   fontWeight: 500,

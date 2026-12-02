@@ -6,8 +6,8 @@
   font-weight: 400;
 }
 
-/* Dark Mode Tokens (Matching GitHub / Canvas node theme from Image 1) */
-[data-theme='dark'], :root:not([data-theme='light']) {
+/* Dark Slate Mode Tokens (Image 1 theme) */
+[data-theme='dark'], :root:not([data-theme='light']):not([data-theme='charcoal']) {
   color-scheme: dark;
   --bg-main: #0D1117;
   --bg-secondary: #161B22;
@@ -35,6 +35,37 @@
 
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.5);
+}
+
+/* Dark Charcoal Mode Tokens (Image 2 two-tone neutral charcoal theme) */
+[data-theme='charcoal'] {
+  color-scheme: dark;
+  --bg-main: #17181B;
+  --bg-secondary: #202124;
+  --bg-surface: #202124;
+  --bg-surface-hover: #282A2E;
+  --border-color: #2C2E33;
+  --border-color-hover: #3C3E45;
+
+  --text-primary: #F3F4F6;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+
+  --accent-primary: #388BFD;
+  --accent-hover: #1F6FEB;
+  --accent-primary-alpha: rgba(56, 139, 253, 0.15);
+
+  --status-success: #22C55E;
+  --status-success-bg: rgba(34, 197, 94, 0.15);
+  --status-warning: #EAB308;
+  --status-warning-bg: rgba(234, 179, 8, 0.15);
+  --status-danger: #EF4444;
+  --status-danger-bg: rgba(239, 68, 68, 0.15);
+  --status-info: #38BDF8;
+  --status-info-bg: rgba(56, 189, 248, 0.12);
+
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.55);
 }
 
 #workflow-sidebar-pinned-footer:empty {

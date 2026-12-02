@@ -135,7 +135,7 @@ export const MacNotificationHost: React.FC = () => {
           width: '24px',
           height: '24px',
           borderRadius: '50%',
-          backgroundColor: isDark ? '#21262D' : '#FFFFFF',
+          backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#FFFFFF',
           border: isDark ? '1px solid rgba(255, 255, 255, 0.22)' : '1px solid rgba(0, 0, 0, 0.14)',
           boxShadow: isDark ? '0 3px 10px rgba(0, 0, 0, 0.45)' : '0 3px 10px rgba(0, 0, 0, 0.14)',
           display: 'flex',
@@ -148,12 +148,12 @@ export const MacNotificationHost: React.FC = () => {
           transition: 'all 0.15s ease',
         }}
         onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = isDark ? '#30363D' : '#F1F5F9';
+          e.currentTarget.style.backgroundColor = isDark ? 'var(--border-color)' : '#F1F5F9';
           e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A';
           e.currentTarget.style.transform = 'scale(1.06)';
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = isDark ? '#21262D' : '#FFFFFF';
+          e.currentTarget.style.backgroundColor = isDark ? 'var(--bg-surface-hover)' : '#FFFFFF';
           e.currentTarget.style.color = isDark ? '#C9D1D9' : '#475569';
           e.currentTarget.style.transform = 'scale(1)';
         }}

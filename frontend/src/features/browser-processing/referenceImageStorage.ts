@@ -314,3 +314,80 @@ export async function clearPersistedReferenceImage(boxId?: string): Promise<void
   } catch { }
 }
 
+const GROUP_REF_PREFIX = 'bolthaven_group_ref_';
+const GROUP_REF_DELETED_PREFIX = 'bolthaven_group_ref_deleted_';
+
+/**
+ * Persist a group's reference image in localStorage + IndexedDB so it survives
+ * Clear Canvas and page reloads until the user explicitly deletes it.
+ */
+export async function saveGroupReferenceImage(groupId: string, rawDataUrl: string): Promise<string> {
+  if (!groupId || !rawDataUrl) return '';
+  const storageKey = `${GROUP_REF_PREFIX}${groupId}`;
+  const deletedKey = `${GROUP_REF_DELETED_PREFIX}${groupId}`;
+
+  const optimized = rawDataUrl.startsWith('data:')
+    ? await optimizeReferenceImageDataUrl(rawDataUrl)
+    : rawDataUrl;
+
+  memoryCache[storageKey] = optimized;
+  try {
+    localStorage.removeItem(deletedKey);
+    localStorage.setItem(storageKey, optimized);
+  } catch { }
+
+  await idbSet(storageKey, optimized);
+  return optimized;
+}
+
+/**
+ * Load a persisted group reference image (returns '' if explicitly deleted).
+ */
+export async function loadGroupReferenceImage(groupId: string): Promise<string> {
+  if (!groupId) return '';
+  const storageKey = `${GROUP_REF_PREFIX}${groupId}`;
+  const deletedKey = `${GROUP_REF_DELETED_PREFIX}${groupId}`;
+
+  try {
+    if (localStorage.getItem(deletedKey) === 'true') return '';
+  } catch { }
+
+  if (memoryCache[storageKey]) return memoryCache[storageKey];
+
+  try {
+    const lsVal = localStorage.getItem(storageKey);
+    if (lsVal) {
+      memoryCache[storageKey] = lsVal;
+      return lsVal;
+    }
+  } catch { }
+
+  const idbVal = await idbGet(storageKey);
+  if (idbVal) {
+    memoryCache[storageKey] = idbVal;
+    try {
+      localStorage.setItem(storageKey, idbVal);
+    } catch { }
+    return idbVal;
+  }
+
+  return '';
+}
+
+/**
+ * Explicitly delete a group's persisted reference image when the user removes it.
+ */
+export async function deleteGroupReferenceImage(groupId: string): Promise<void> {
+  if (!groupId) return;
+  const storageKey = `${GROUP_REF_PREFIX}${groupId}`;
+  const deletedKey = `${GROUP_REF_DELETED_PREFIX}${groupId}`;
+
+  delete memoryCache[storageKey];
+  try {
+    localStorage.setItem(deletedKey, 'true');
+    localStorage.removeItem(storageKey);
+  } catch { }
+
+  await idbDelete(storageKey);
+}
+

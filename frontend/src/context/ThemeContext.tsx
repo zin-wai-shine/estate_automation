@@ -1,25 +1,31 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 
-export type ThemeMode = 'dark' | 'light' | 'system';
+export type ThemeMode = 'dark' | 'charcoal' | 'light' | 'system';
+export type ResolvedTheme = 'dark' | 'charcoal' | 'light';
 export type AccentColor = 'blue' | 'orange';
 
 interface ThemeContextType {
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
   actualTheme: 'dark' | 'light';
+  resolvedTheme: ResolvedTheme;
   accentColor: AccentColor;
   setAccentColor: (color: AccentColor) => void;
 }
 
-const resolveTheme = (mode: ThemeMode): 'dark' | 'light' => {
+const resolveThemeAttr = (mode: ThemeMode): ResolvedTheme => {
   if (mode === 'system') {
     if (typeof window !== 'undefined' && window.matchMedia) {
       return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
     return 'dark';
   }
+  if (mode === 'charcoal') return 'charcoal';
   return mode === 'light' ? 'light' : 'dark';
 };
+
+const toActualDarkLight = (resolved: ResolvedTheme): 'dark' | 'light' =>
+  resolved === 'light' ? 'light' : 'dark';
 
 const getSavedTheme = (): ThemeMode => {
   try {
@@ -39,12 +45,12 @@ const getSavedAccent = (): AccentColor => {
   }
 };
 
-const getInitialActualTheme = (): 'dark' | 'light' => {
+const getInitialResolvedTheme = (): ResolvedTheme => {
   if (typeof document !== 'undefined') {
     const attr = document.documentElement.getAttribute('data-theme');
-    if (attr === 'light' || attr === 'dark') return attr;
+    if (attr === 'light' || attr === 'dark' || attr === 'charcoal') return attr;
   }
-  return resolveTheme(getSavedTheme());
+  return resolveThemeAttr(getSavedTheme());
 };
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -52,14 +58,15 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<ThemeMode>(getSavedTheme);
   const [accentColor, setAccentColorState] = useState<AccentColor>(getSavedAccent);
-  const [actualTheme, setActualTheme] = useState<'dark' | 'light'>(getInitialActualTheme);
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(getInitialResolvedTheme);
+  const actualTheme = toActualDarkLight(resolvedTheme);
 
   // Synchronously ensure data-theme on root before browser paints
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const resolved = resolveTheme(theme);
+    const resolved = resolveThemeAttr(theme);
     root.setAttribute('data-theme', resolved);
-    setActualTheme(resolved);
+    setResolvedTheme(resolved);
     try {
       localStorage.setItem('estate_theme', theme);
     } catch {}
@@ -79,18 +86,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const listener = (e: MediaQueryListEvent) => {
-      const resolved = e.matches ? 'dark' : 'light';
+      const resolved: ResolvedTheme = e.matches ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', resolved);
-      setActualTheme(resolved);
+      setResolvedTheme(resolved);
     };
     mediaQuery.addEventListener('change', listener);
     return () => mediaQuery.removeEventListener('change', listener);
   }, [theme]);
 
   const setTheme = (newTheme: ThemeMode) => {
-    const resolved = resolveTheme(newTheme);
+    const resolved = resolveThemeAttr(newTheme);
     document.documentElement.setAttribute('data-theme', resolved);
-    setActualTheme(resolved);
+    setResolvedTheme(resolved);
     setThemeState(newTheme);
     try {
       localStorage.setItem('estate_theme', newTheme);
@@ -106,7 +113,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, actualTheme, accentColor, setAccentColor }}>
+    <ThemeContext.Provider value={{ theme, setTheme, actualTheme, resolvedTheme, accentColor, setAccentColor }}>
       {children}
     </ThemeContext.Provider>
   );

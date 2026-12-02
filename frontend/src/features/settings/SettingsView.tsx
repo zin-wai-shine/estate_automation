@@ -47,7 +47,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   initialSection,
 }) => {
   const { user, logout } = useAuth();
-  const { theme, setTheme, accentColor, setAccentColor } = useTheme();
+  const { theme, setTheme, actualTheme, accentColor, setAccentColor } = useTheme();
 
   const [activeSection, setActiveSection] = useState<SettingsSection>(() => {
     if (initialSection) return initialSection;
@@ -160,149 +160,253 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     logout();
   };
 
-  const sections: { id: SettingsSection; label: string; icon: React.ReactNode; badge?: React.ReactNode }[] = [
+  const sections: { id: SettingsSection; label: string; icon: React.ReactNode }[] = [
     {
       id: 'facebook',
       label: 'Facebook Session',
-      icon: <FiFacebook style={{ color: '#1877F2' }} />,
-      badge: (
-        <span
-          style={{
-            width: '8px',
-            height: '8px',
-            borderRadius: '50%',
-            backgroundColor: isFbConnected ? 'var(--status-success)' : '#F59E0B',
-            boxShadow: isFbConnected ? '0 0 6px rgba(16, 185, 129, 0.5)' : 'none',
-          }}
-        />
-      ),
+      icon: <FiFacebook />,
     },
     {
       id: 'strategy',
       label: 'Import Strategy',
-      icon: <FiSliders style={{ color: 'var(--accent-primary)' }} />,
+      icon: <FiSliders />,
     },
     {
       id: 'profile',
       label: 'Admin Account',
-      icon: <FiUser style={{ color: 'var(--accent-primary)' }} />,
+      icon: <FiUser />,
     },
     {
       id: 'system',
       label: 'Appearance & Health',
-      icon: <FiCpu style={{ color: '#F59E0B' }} />,
+      icon: <FiCpu />,
     },
     {
       id: 'ai_models',
       label: 'AI Models & History',
-      icon: <FiCpu style={{ color: '#3B82F6' }} />,
+      icon: <FiCpu />,
     },
     {
       id: 'shortcuts',
       label: 'Canvas Shortcuts',
-      icon: <FaKeyboard style={{ color: '#3B82F6' }} />,
+      icon: <FaKeyboard />,
     },
   ];
 
+  const isDark = actualTheme === 'dark';
+  const activeMeta = sections.find((s) => s.id === activeSection) || sections[0];
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%', maxWidth: '1000px', margin: '0 auto', boxSizing: 'border-box' }}>
-      {/* Top Header Section */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.375rem' }}>
-            <span style={{ fontSize: '0.6875rem', fontWeight: 700, padding: '0.2rem 0.6rem', borderRadius: '0.375rem', backgroundColor: 'var(--accent-primary-alpha)', color: 'var(--accent-primary)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              System Configuration
-            </span>
-          </div>
-          <h2 style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.01em' }}>
-            Settings & Preferences
-          </h2>
-          <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', marginTop: '0.25rem', margin: '0.25rem 0 0 0' }}>
-            Manage Facebook integration status, scraping provider strategy, theme appearance, and administrative settings.
-          </p>
-        </div>
-      </div>
-
-      {/* Alert Notification Banner */}
-      {statusMessage && (
-        <div
-          style={{
-            padding: '0.875rem 1.125rem',
-            borderRadius: '0.625rem',
-            backgroundColor:
-              statusType === 'success'
-                ? 'var(--status-success-bg)'
-                : statusType === 'warning'
-                ? 'var(--status-warning-bg)'
-                : 'var(--status-info-bg)',
-            color:
-              statusType === 'success'
-                ? 'var(--status-success)'
-                : statusType === 'warning'
-                ? 'var(--status-warning)'
-                : 'var(--status-info)',
-            fontSize: '0.8125rem',
-            fontWeight: 500,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.625rem',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)',
-          }}
-        >
-          {statusType === 'success' && <FiCheck style={{ fontSize: '1rem', flexShrink: 0 }} />}
-          {statusType === 'warning' && <FiAlertTriangle style={{ fontSize: '1rem', flexShrink: 0 }} />}
-          {statusType === 'info' && <FiLink style={{ fontSize: '1rem', flexShrink: 0 }} />}
-          <span>{statusMessage}</span>
-        </div>
-      )}
-
-      {/* Cool Simple Section Menu Bar */}
-      <div
+    <div
+      style={{
+        display: 'flex',
+        width: '100%',
+        height: 'calc(100vh - 96px)',
+        minHeight: '520px',
+        margin: 0,
+        borderRadius: '0.875rem',
+        border: '1px solid var(--border-color)',
+        backgroundColor: 'var(--bg-main)',
+        overflow: 'hidden',
+        boxSizing: 'border-box',
+        boxShadow: isDark ? '0 12px 32px rgba(0, 0, 0, 0.35)' : 'var(--shadow-sm)',
+      }}
+    >
+      {/* Left Navigation Panel (Lighter Charcoal Surface) */}
+      <aside
         style={{
+          width: '256px',
+          flexShrink: 0,
+          height: '100%',
+          overflowY: 'auto',
+          backgroundColor: 'var(--bg-secondary)',
+          borderRight: '1px solid var(--border-color)',
+          padding: '1.375rem 0.875rem',
           display: 'flex',
-          alignItems: 'center',
-          gap: '0.625rem',
-          padding: '0.25rem 0',
-          overflowX: 'auto',
+          flexDirection: 'column',
+          gap: '1.25rem',
+          boxSizing: 'border-box',
         }}
       >
-        {sections.map((sec) => {
-          const isActive = activeSection === sec.id;
-          return (
-            <button
-              key={sec.id}
-              type="button"
-              onClick={() => setActiveSection(sec.id)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.625rem',
-                padding: '0.625rem 1.125rem',
-                borderRadius: '0.625rem',
-                border: isActive ? '1px solid var(--accent-primary)' : '1px solid transparent',
-                backgroundColor: isActive ? 'var(--bg-surface)' : 'transparent',
-                color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
-                fontSize: '0.84375rem',
-                fontWeight: 500,
-                cursor: 'pointer',
-                transition: 'background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease',
-                whiteSpace: 'nowrap',
-                boxSizing: 'border-box',
-                boxShadow: 'none',
-                outline: 'none',
-              }}
-            >
-              <span style={{ fontSize: '1rem', display: 'flex', alignItems: 'center' }}>{sec.icon}</span>
-              <span>{sec.label}</span>
-              {sec.badge}
-            </button>
-          );
-        })}
-      </div>
+        <div style={{ padding: '0 0.5rem' }}>
+          <span
+            style={{
+              display: 'inline-block',
+              fontSize: '0.625rem',
+              fontWeight: 700,
+              padding: '0.18rem 0.5rem',
+              borderRadius: '0.3125rem',
+              backgroundColor: 'var(--accent-primary-alpha)',
+              color: 'var(--accent-primary)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.07em',
+              marginBottom: '0.5rem',
+            }}
+          >
+            System Configuration
+          </span>
+          <h2
+            style={{
+              fontSize: '1.0625rem',
+              fontWeight: 700,
+              color: 'var(--text-primary)',
+              margin: 0,
+              letterSpacing: '-0.01em',
+            }}
+          >
+            Settings & Preferences
+          </h2>
+          <p
+            style={{
+              fontSize: '0.75rem',
+              color: 'var(--text-muted)',
+              margin: '0.25rem 0 0 0',
+              lineHeight: 1.4,
+            }}
+          >
+            Integrations, AI routing, and workspace controls.
+          </p>
+        </div>
 
-      {/* Focused Active Section Content */}
-      <div style={{ width: '100%' }}>
+        <nav
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.25rem',
+          }}
+        >
+          {sections.map((sec) => {
+            const isActive = activeSection === sec.id;
+            const activeBg = isDark ? 'var(--accent-primary)' : 'var(--accent-primary-alpha)';
+            const activeBorder = isDark ? '1px solid var(--accent-primary)' : '1px solid var(--accent-primary)';
+            const activeTextColor = isDark ? '#FFFFFF' : 'var(--accent-primary)';
+
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => setActiveSection(sec.id)}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.625rem',
+                  padding: '0.5rem 0.625rem',
+                  borderRadius: '0.625rem',
+                  border: isActive ? activeBorder : '1px solid transparent',
+                  backgroundColor: isActive ? activeBg : 'transparent',
+                  color: isActive ? activeTextColor : 'var(--text-secondary)',
+                  fontSize: '0.8125rem',
+                  fontWeight: isActive ? 600 : 500,
+                  cursor: 'pointer',
+                  transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
+                  textAlign: 'left',
+                  boxSizing: 'border-box',
+                  outline: 'none',
+                }}
+                onMouseEnter={(e) => {
+                  if (!isActive) {
+                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)';
+                    e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
+                    e.currentTarget.style.color = 'var(--text-primary)';
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  if (!isActive) {
+                    e.currentTarget.style.backgroundColor = 'transparent';
+                    e.currentTarget.style.borderColor = 'transparent';
+                    e.currentTarget.style.color = 'var(--text-secondary)';
+                  }
+                }}
+              >
+                <span
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    fontSize: '1.05rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {sec.icon}
+                </span>
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {sec.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      {/* Right Result / Content Panel (Deeper Charcoal Surface) */}
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          height: '100%',
+          overflowY: 'auto',
+          backgroundColor: 'var(--bg-main)',
+          padding: '1.375rem 1.75rem',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '1.125rem',
+          boxSizing: 'border-box',
+        }}
+      >
+        {/* Active Section Header */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingBottom: '0.875rem',
+            borderBottom: '1px solid var(--border-color)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+            <span style={{ fontSize: '1.125rem', display: 'flex', alignItems: 'center' }}>{activeMeta.icon}</span>
+            <h3 style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+              {activeMeta.label}
+            </h3>
+          </div>
+        </div>
+
+        {/* Alert Notification Banner */}
+        {statusMessage && (
+          <div
+            style={{
+              padding: '0.875rem 1.125rem',
+              borderRadius: '0.625rem',
+              backgroundColor:
+                statusType === 'success'
+                  ? 'var(--status-success-bg)'
+                  : statusType === 'warning'
+                  ? 'var(--status-warning-bg)'
+                  : 'var(--status-info-bg)',
+              color:
+                statusType === 'success'
+                  ? 'var(--status-success)'
+                  : statusType === 'warning'
+                  ? 'var(--status-warning)'
+                  : 'var(--status-info)',
+              fontSize: '0.8125rem',
+              fontWeight: 500,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.625rem',
+              border: '1px solid var(--border-color)',
+              boxShadow: 'var(--shadow-sm)',
+            }}
+          >
+            {statusType === 'success' && <FiCheck style={{ fontSize: '1rem', flexShrink: 0 }} />}
+            {statusType === 'warning' && <FiAlertTriangle style={{ fontSize: '1rem', flexShrink: 0 }} />}
+            {statusType === 'info' && <FiLink style={{ fontSize: '1rem', flexShrink: 0 }} />}
+            <span>{statusMessage}</span>
+          </div>
+        )}
         {/* Section 1: Facebook Session */}
         {activeSection === 'facebook' && (
           <div
@@ -388,8 +492,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   <div
                     style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
                       gap: '0.625rem',
                     }}
                   >
@@ -399,7 +504,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       leftIcon={<FiFacebook />}
                       onClick={handleFacebookLogin}
                       disabled={isLoading}
-                      style={{ height: '38px', fontSize: '0.8125rem', width: '100%', justifyContent: 'center' }}
+                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
                     >
                       Re-Authenticate
                     </Button>
@@ -409,7 +514,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       leftIcon={<FiRepeat />}
                       onClick={handleSwitchAccount}
                       disabled={isLoading}
-                      style={{ height: '38px', fontSize: '0.8125rem', width: '100%', justifyContent: 'center' }}
+                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
                     >
                       Switch Account
                     </Button>
@@ -419,7 +524,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       leftIcon={<FiRefreshCw />}
                       onClick={handleTestConnection}
                       disabled={isLoading}
-                      style={{ height: '38px', fontSize: '0.8125rem', width: '100%', justifyContent: 'center' }}
+                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
                     >
                       Test Connection
                     </Button>
@@ -428,7 +533,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       size="sm"
                       leftIcon={<FiTrash2 />}
                       onClick={() => setShowDisconnectConfirm(true)}
-                      style={{ height: '38px', fontSize: '0.8125rem', width: '100%', justifyContent: 'center' }}
+                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
                     >
                       Disconnect
                     </Button>
@@ -582,7 +687,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 size="sm"
                 leftIcon={<FiLogOut />}
                 onClick={() => setShowLogoutConfirm(true)}
-                style={{ height: '38px', fontSize: '0.8125rem', padding: '0 1.25rem' }}
+                style={{ height: '36px', borderRadius: '0.5rem', fontSize: '0.8125rem', padding: '0 1rem' }}
               >
                 Log Out Session
               </Button>
@@ -620,45 +725,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
                     padding: '0.25rem',
                     borderRadius: '0.625rem',
                     backgroundColor: 'var(--bg-secondary)',
                     border: '1px solid var(--border-color)',
                     gap: '0.25rem',
-                    maxWidth: '420px',
+                    maxWidth: '580px',
                   }}
                 >
-                {(['dark', 'light', 'system'] as ThemeMode[]).map((mode) => {
-                  const isSelected = theme === mode;
+                {(
+                  [
+                    { id: 'dark', label: 'Dark Slate', left: '#161B22', right: '#0D1117', border: '#30363D' },
+                    { id: 'charcoal', label: 'Dark Charcoal', left: '#202124', right: '#17181B', border: '#2C2E33' },
+                    { id: 'light', label: 'Light', left: '#F8FAFC', right: '#FFFFFF', border: '#CBD5E1' },
+                    { id: 'system', label: 'System', left: '#161B22', right: '#FFFFFF', border: '#475569' },
+                  ] as { id: ThemeMode; label: string; left: string; right: string; border: string }[]
+                ).map((item) => {
+                  const isSelected = theme === item.id;
                   return (
                     <button
-                      key={mode}
+                      key={item.id}
                       type="button"
-                      onClick={() => setTheme(mode)}
+                      onClick={() => setTheme(item.id)}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        gap: '0.375rem',
-                        padding: '0.5rem 0.375rem',
+                        gap: '0.5rem',
+                        padding: '0 0.75rem',
                         height: '36px',
-                        borderRadius: '0.375rem',
-                        border: isSelected ? '1px solid var(--border-color)' : 'none',
-                        backgroundColor: isSelected ? 'var(--bg-surface)' : 'transparent',
-                        color: isSelected ? 'var(--text-primary)' : 'var(--text-muted)',
-                        fontSize: '0.78125rem',
+                        borderRadius: '0.5rem',
+                        border: isSelected ? '1px solid var(--accent-primary)' : '1px solid transparent',
+                        backgroundColor: isSelected ? 'var(--accent-primary)' : 'transparent',
+                        color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
+                        fontSize: '0.8125rem',
                         fontWeight: isSelected ? 600 : 500,
                         cursor: 'pointer',
-                        textTransform: 'capitalize',
                         transition: 'all 0.15s ease',
-                        boxShadow: isSelected ? 'var(--shadow-sm)' : 'none',
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      {mode === 'dark' && <FiMoon style={{ fontSize: '0.8125rem', color: isSelected ? 'var(--accent-primary)' : 'inherit' }} />}
-                      {mode === 'light' && <FiSun style={{ fontSize: '0.8125rem', color: isSelected ? '#F59E0B' : 'inherit' }} />}
-                      {mode === 'system' && <FiMonitor style={{ fontSize: '0.8125rem', color: isSelected ? 'var(--accent-primary)' : 'inherit' }} />}
-                      <span>{mode}</span>
+                      <span
+                        style={{
+                          width: '14px',
+                          height: '14px',
+                          borderRadius: '4px',
+                          border: `1px solid ${isSelected ? 'rgba(255,255,255,0.45)' : item.border}`,
+                          background: `linear-gradient(90deg, ${item.left} 50%, ${item.right} 50%)`,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>{item.label}</span>
                     </button>
                   );
                 })}
@@ -694,21 +812,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             alignItems: 'center',
                             justifyContent: 'center',
                             gap: '0.5rem',
-                            padding: '0.5rem 0.375rem',
+                            padding: '0 0.75rem',
                             height: '36px',
-                            borderRadius: '0.375rem',
-                            border: isSelected ? '1px solid var(--border-color)' : 'none',
-                            backgroundColor: isSelected ? 'var(--bg-surface)' : 'transparent',
-                            color: isSelected ? 'var(--text-primary)' : 'var(--text-muted)',
-                            fontSize: '0.78125rem',
+                            borderRadius: '0.5rem',
+                            border: isSelected ? '1px solid var(--accent-primary)' : '1px solid transparent',
+                            backgroundColor: isSelected ? 'var(--accent-primary)' : 'transparent',
+                            color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
+                            fontSize: '0.8125rem',
                             fontWeight: isSelected ? 600 : 500,
                             cursor: 'pointer',
                             textTransform: 'capitalize',
                             transition: 'all 0.15s ease',
-                            boxShadow: isSelected ? 'var(--shadow-sm)' : 'none',
                           }}
                         >
-                          <span style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: displayColor }} />
+                          <span
+                            style={{
+                              width: '12px',
+                              height: '12px',
+                              borderRadius: '50%',
+                              backgroundColor: isSelected ? '#FFFFFF' : displayColor,
+                              border: isSelected ? '2px solid rgba(255,255,255,0.5)' : 'none',
+                            }}
+                          />
                           <span>{colorMode}</span>
                         </button>
                       );
@@ -779,7 +904,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Section 6: Canvas Shortcuts */}
         {activeSection === 'shortcuts' && (
           <div style={{ width: '100%' }}>
-            <CanvasShortcutsManager isDark={theme === 'dark'} />
+            <CanvasShortcutsManager isDark={isDark} />
           </div>
         )}
       </div>

@@ -312,7 +312,7 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
             position: 'fixed',
             bottom: '24px',
             right: '24px',
-            backgroundColor: isDark ? '#1C2128' : '#1E293B',
+            backgroundColor: isDark ? 'var(--bg-surface)' : '#1E293B',
             color: '#FFFFFF',
             padding: '10px 18px',
             borderRadius: '8px',
@@ -322,7 +322,7 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            border: isDark ? '1px solid #30363D' : '1px solid #334155',
+            border: isDark ? '1px solid var(--border-color)' : '1px solid #334155',
           }}
         >
           <FiCheckCircle size={15} style={{ color: '#10B981' }} />

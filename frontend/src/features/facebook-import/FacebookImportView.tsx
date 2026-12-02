@@ -3845,7 +3845,7 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
                     padding: '1.25rem',
                     color: 'var(--text-secondary)',
                     fontSize: '0.8125rem',
-                    backgroundColor: isDark ? '#161B22' : 'var(--bg-main)',
+                    backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-main)',
                     border: isDark ? '1px dashed rgba(255, 255, 255, 0.12)' : '1px dashed var(--border-color)',
                     borderRadius: '12px',
                     textAlign: 'center',
@@ -3870,7 +3870,7 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
                       style={{
                         width: '100%',
                         boxSizing: 'border-box',
-                        backgroundColor: isDark ? '#161B22' : 'var(--bg-main)',
+                        backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-main)',
                         border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
                         borderRadius: '12px',
                         padding: '1rem',

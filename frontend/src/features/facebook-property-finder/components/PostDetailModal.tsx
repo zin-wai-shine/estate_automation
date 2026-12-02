@@ -135,9 +135,9 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
           width: '100%',
           maxWidth: '850px',
           maxHeight: '90vh',
-          backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+          backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
           borderRadius: '12px',
-          border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
           boxShadow: '0 20px 40px rgba(0, 0, 0, 0.5)',
           display: 'flex',
           flexDirection: 'column',
@@ -150,11 +150,11 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
         <div
           style={{
             padding: '1rem 1.25rem',
-            borderBottom: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            borderBottom: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
           }}
         >
           <div>
@@ -269,9 +269,9 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
                 borderRadius: '6px',
                 fontSize: '0.75rem',
                 fontWeight: 500,
-                backgroundColor: isDark ? '#21262D' : '#F1F5F9',
+                backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F1F5F9',
                 color: 'var(--text-primary)',
-                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                 cursor: isReanalyzing ? 'not-allowed' : 'pointer',
                 flexShrink: 0,
               }}
@@ -287,7 +287,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
               style={{
                 padding: '0.75rem 1rem',
                 borderRadius: '6px',
-                backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+                backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
                 borderLeft: '4px solid #3B82F6',
               }}
             >
@@ -308,28 +308,28 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
               gap: '10px',
             }}
           >
-            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? '#21262D' : '#F8FAFC', border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0' }}>
+            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F8FAFC', border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0' }}>
               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Listing Type</div>
               <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: '2px' }}>
                 {analysis?.listing_type || 'Unclear'}
               </div>
             </div>
 
-            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? '#21262D' : '#F8FAFC', border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0' }}>
+            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F8FAFC', border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0' }}>
               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Price</div>
               <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#10B981', marginTop: '2px' }}>
                 {analysis?.rental_price ? `฿${analysis.rental_price.toLocaleString()} / mo` : analysis?.sale_price ? `฿${analysis.sale_price.toLocaleString()}` : 'N/A'}
               </div>
             </div>
 
-            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? '#21262D' : '#F8FAFC', border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0' }}>
+            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F8FAFC', border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0' }}>
               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Room Size</div>
               <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: '2px' }}>
                 {analysis?.size_sqm ? `${analysis.size_sqm} sq.m` : 'N/A'}
               </div>
             </div>
 
-            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? '#21262D' : '#F8FAFC', border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0' }}>
+            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F8FAFC', border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0' }}>
               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Bedrooms / Floor</div>
               <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: '2px' }}>
                 {analysis?.bedrooms !== null && analysis?.bedrooms !== undefined ? (analysis.bedrooms === 0 ? 'Studio' : `${analysis.bedrooms} Bed`) : 'N/A'}
@@ -337,7 +337,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
               </div>
             </div>
 
-            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? '#21262D' : '#F8FAFC', border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0', gridColumn: 'span 2' }}>
+            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F8FAFC', border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0', gridColumn: 'span 2' }}>
               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Contact Information</div>
               <div style={{ fontSize: '0.8125rem', color: 'var(--text-primary)', marginTop: '2px' }}>
                 {analysis?.contact_info || 'Not explicitly provided'}
@@ -354,8 +354,8 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
               style={{
                 padding: '12px',
                 borderRadius: '8px',
-                backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
-                border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                 fontSize: '0.8125rem',
                 lineHeight: '1.6',
                 color: 'var(--text-primary)',
@@ -386,7 +386,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
                       aspectRatio: '4/3',
                       borderRadius: '6px',
                       overflow: 'hidden',
-                      border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                       display: 'block',
                     }}
                   >
@@ -407,8 +407,8 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
                 style={{
                   padding: '8px 12px',
                   borderRadius: '6px',
-                  backgroundColor: isDark ? '#0D1117' : '#F1F5F9',
-                  border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                  backgroundColor: isDark ? 'var(--bg-main)' : '#F1F5F9',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                   fontSize: '0.75rem',
                   color: 'var(--text-secondary)',
                   fontFamily: 'monospace',
@@ -425,11 +425,11 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
         <div
           style={{
             padding: '0.875rem 1.25rem',
-            borderTop: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            borderTop: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
           }}
         >
           <button
@@ -464,7 +464,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
               borderRadius: '6px',
               fontSize: '0.75rem',
               fontWeight: 500,
-              backgroundColor: isDark ? '#21262D' : '#E2E8F0',
+              backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#E2E8F0',
               color: 'var(--text-primary)',
               border: 'none',
               cursor: 'pointer',

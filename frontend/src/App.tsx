@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppLayout } from './components/layout/AppLayout';
 import { LoginPage } from './features/auth/LoginPage';
+import { PublicHomePage } from './features/public/PublicHomePage';
+import { PrivacyPolicyPage } from './features/public/PrivacyPolicyPage';
+import { TermsOfUsePage } from './features/public/TermsOfUsePage';
 import { DashboardView } from './features/dashboard/DashboardView';
 import { AddUrlView } from './features/addurl/AddUrlView';
 import { PropertyInboxView } from './features/inbox/PropertyInboxView';
@@ -104,9 +107,29 @@ const MainApp: React.FC = () => {
   const { isAuthenticated } = useAuth();
   const [properties, setProperties] = useState<Property[]>(initialProperties);
   const navigate = useNavigate();
+  const location = useLocation();
+
+  if (location.pathname === '/privacy-policy' || location.pathname === '/privacy') {
+    return <PrivacyPolicyPage />;
+  }
+
+  if (location.pathname === '/terms-of-use' || location.pathname === '/terms') {
+    return <TermsOfUsePage />;
+  }
+
+  if (location.pathname === '/home') {
+    return <PublicHomePage />;
+  }
 
   if (!isAuthenticated) {
+    if (location.pathname === '/') {
+      return <PublicHomePage />;
+    }
     return <LoginPage />;
+  }
+
+  if (location.pathname === '/login') {
+    return <Navigate to="/add-url" replace />;
   }
 
   const handleAddProperty = (sourceUrl: string, extractedData?: Partial<Property>) => {

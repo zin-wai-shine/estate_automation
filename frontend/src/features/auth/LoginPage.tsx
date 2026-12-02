@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
-import { FiLock, FiMail } from 'react-icons/fi';
+import { FiArrowLeft, FiLock, FiMail } from 'react-icons/fi';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -141,6 +142,20 @@ export const LoginPage: React.FC = () => {
           <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
             Default Admin Demo: <strong style={{ color: 'var(--text-secondary)' }}>admin@estate.com</strong> / <strong style={{ color: 'var(--text-secondary)' }}>Admin123!</strong>
           </p>
+          <div style={{ marginTop: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.75rem' }}>
+            <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: 'var(--text-secondary)', textDecoration: 'none' }}>
+              <FiArrowLeft size={12} />
+              <span>Home</span>
+            </Link>
+            <span style={{ color: 'var(--text-muted)' }}>&middot;</span>
+            <Link to="/privacy-policy" style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>
+              Privacy Policy
+            </Link>
+            <span style={{ color: 'var(--text-muted)' }}>&middot;</span>
+            <Link to="/terms-of-use" style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>
+              Terms of Use
+            </Link>
+          </div>
         </div>
       </div>
     </div>

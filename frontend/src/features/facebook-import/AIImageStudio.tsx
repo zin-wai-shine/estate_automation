@@ -1403,7 +1403,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        backgroundColor: isDark ? '#0D1117' : 'var(--bg-main)',
+        backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-main)',
         color: isDark ? '#E6EDF3' : 'var(--text-primary)',
         overflow: 'hidden',
         position: 'relative',
@@ -1429,7 +1429,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 110,
-            backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+            backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
             border: `1px solid ${brandColor}`,
             color: isDark ? '#FFFFFF' : 'var(--text-primary)',
             padding: '6px 14px',
@@ -1930,7 +1930,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
                                 style={{
                                   flex: 1,
                                   height: '24px',
-                                  backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+                                  backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                                   border: '1px solid #10B981',
                                   borderRadius: '4px',
                                   color: isDark ? '#FFFFFF' : 'var(--text-primary)',
@@ -2244,7 +2244,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
                   rows={7}
                   style={{
                     width: '100%',
-                    backgroundColor: isDark ? '#0D1117' : 'var(--bg-main)',
+                    backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-main)',
                     border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid var(--border-color)',
                     borderRadius: '8px',
                     color: isDark ? '#FFFFFF' : 'var(--text-primary)',
@@ -2671,7 +2671,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
                         </div>
                         <div
                           style={{
-                            backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+                            backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
                             border: isDark ? 'none' : '1px solid var(--border-color)',
                             borderRadius: '12px',
                             padding: '0.5rem 0.875rem',
@@ -2924,7 +2924,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
                         style={{
                           width: '100%',
                           maxWidth: '700px',
-                          backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+                          backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
                           border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid var(--border-color)',
                           borderRadius: '1.25rem',
                           padding: '1rem',
@@ -2979,7 +2979,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
                   </div>
                   <div
                     style={{
-                      backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+                      backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
                       border: isDark ? 'none' : '1px solid var(--border-color)',
                       borderRadius: '12px',
                       padding: '0.5rem 0.875rem',
@@ -3006,7 +3006,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
           <div
             style={{
               padding: '0.75rem 1.25rem 1.25rem 1.25rem',
-              backgroundColor: isDark ? '#0D1117' : 'var(--bg-main)',
+              backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-main)',
             }}
           >
             <div
@@ -3020,7 +3020,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
                 width: '100%',
                 maxWidth: '740px',
                 margin: '0 auto',
-                backgroundColor: isDark ? '#21262D' : '#F6F8FA',
+                backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F6F8FA',
                 border: isDraggingOver
                   ? `2px dashed ${brandColor}`
                   : isDark
@@ -3383,7 +3383,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
             style={{
               width: '240px',
               borderLeft: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
-              backgroundColor: isDark ? '#161B22' : 'var(--bg-secondary)',
+              backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-secondary)',
               display: 'flex',
               flexDirection: 'column',
               flexShrink: 0,

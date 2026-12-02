@@ -116,7 +116,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
               height: '32px',
               borderRadius: '8px',
               backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)',
-              border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+              border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
               color: 'var(--text-secondary)',
               display: 'flex',
               alignItems: 'center',
@@ -147,7 +147,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
                   fontWeight: 600,
                   color: 'var(--text-secondary)',
                   backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)',
-                  border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                   padding: '2px 8px',
                   borderRadius: '6px',
                   whiteSpace: 'nowrap',
@@ -180,7 +180,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
                 fontSize: '0.6875rem',
                 fontWeight: 600,
                 borderRadius: '6px',
-                border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                 backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)',
                 color: 'var(--text-secondary)',
                 cursor: 'pointer',
@@ -193,7 +193,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
-                e.currentTarget.style.borderColor = isDark ? '#30363D' : '#E2E8F0';
+                e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
                 e.currentTarget.style.color = 'var(--text-secondary)';
               }}
             >
@@ -213,7 +213,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
               width: '28px',
               height: '28px',
               borderRadius: '6px',
-              border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+              border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
               backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)',
               color: 'var(--text-secondary)',
               display: 'flex',
@@ -229,7 +229,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
-              e.currentTarget.style.borderColor = isDark ? '#30363D' : '#E2E8F0';
+              e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
               e.currentTarget.style.color = 'var(--text-secondary)';
             }}
           >
@@ -284,8 +284,8 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
                   paddingTop: '125%', // 4:5 portrait ratio standard for property listings
                   borderRadius: '8px',
                   overflow: 'hidden',
-                  backgroundColor: isDark ? '#0D1117' : '#F1F5F9',
-                  border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                  backgroundColor: isDark ? 'var(--bg-main)' : '#F1F5F9',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                   cursor: 'pointer',
                   transition: 'transform 0.18s ease, box-shadow 0.18s ease',
                   boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
@@ -477,7 +477,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
             fontSize: '0.6875rem',
             fontWeight: 600,
             borderRadius: '6px',
-            border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)',
             color: 'var(--text-primary)',
             cursor: filteredAssets.length === 0 ? 'not-allowed' : 'pointer',
@@ -492,7 +492,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
           }}
           onMouseLeave={(e) => {
             e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
-            e.currentTarget.style.borderColor = isDark ? '#30363D' : '#E2E8F0';
+            e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
           }}
         >
           <span>Open Fullscreen Gallery</span>

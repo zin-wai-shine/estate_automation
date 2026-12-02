@@ -149,9 +149,9 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
           width: '100%',
           maxWidth: results ? '760px' : '620px',
           maxHeight: '90vh',
-          backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+          backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
           borderRadius: '14px',
-          border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.65)',
           display: 'flex',
           flexDirection: 'column',
@@ -164,11 +164,11 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
         <div
           style={{
             padding: '1rem 1.25rem',
-            borderBottom: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            borderBottom: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -279,8 +279,8 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
                   maxWidth: '380px',
                   borderRadius: '8px',
                   padding: '12px 16px',
-                  backgroundColor: isDark ? '#0D1117' : '#F1F5F9',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                  backgroundColor: isDark ? 'var(--bg-main)' : '#F1F5F9',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '6px',
@@ -351,8 +351,8 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
                     key={res.post_id || idx}
                     style={{
                       borderRadius: '10px',
-                      border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
-                      backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                      backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
                       padding: '14px',
                       display: 'flex',
                       flexDirection: 'column',
@@ -474,8 +474,8 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
                         gap: '8px',
                         padding: '10px 12px',
                         borderRadius: '6px',
-                        backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-                        border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                        backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                        border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       }}
                     >
                       <div>
@@ -647,8 +647,8 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
                     width: '100%',
                     padding: '12px 14px',
                     borderRadius: '8px',
-                    border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                    backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                    backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                     color: 'var(--text-primary)',
                     fontSize: '0.875rem',
                     fontFamily: 'inherit',
@@ -689,8 +689,8 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
                 style={{
                   padding: '8px 12px',
                   borderRadius: '6px',
-                  backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
-                  border: isDark ? '1px solid #21262D' : '1px solid #E2E8F0',
+                  backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
+                  border: isDark ? '1px solid var(--bg-surface-hover)' : '1px solid #E2E8F0',
                   fontSize: '0.6875rem',
                   color: 'var(--text-secondary)',
                   display: 'flex',
@@ -711,12 +711,12 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
         <div
           style={{
             padding: '0.875rem 1.25rem',
-            borderTop: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            borderTop: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'flex-end',
             gap: '10px',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
           }}
         >
           {results ? (
@@ -732,7 +732,7 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
                   borderRadius: '6px',
                   fontSize: '0.8125rem',
                   fontWeight: 500,
-                  backgroundColor: isDark ? '#21262D' : '#E2E8F0',
+                  backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#E2E8F0',
                   color: 'var(--text-primary)',
                   border: 'none',
                   cursor: 'pointer',
@@ -773,7 +773,7 @@ export const ManualImportModal: React.FC<ManualImportModalProps> = ({
                   borderRadius: '6px',
                   fontSize: '0.8125rem',
                   fontWeight: 500,
-                  backgroundColor: isDark ? '#21262D' : '#E2E8F0',
+                  backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#E2E8F0',
                   color: 'var(--text-primary)',
                   border: 'none',
                   cursor: 'pointer',

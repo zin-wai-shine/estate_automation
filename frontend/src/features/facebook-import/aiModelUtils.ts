@@ -1,4 +1,5 @@
 import type { SelectGroup } from '../../components/ui/Select';
+import { getCustomRunwareModels } from '../ai-models/aiModelStorage';
 
 export const CONTENT_AI_MODEL_OPTIONS = [
   // Google Gemini Models (Active & Verified with Available Credits)
@@ -37,15 +38,23 @@ export const getAIModelDisplayName = (provider?: string, model?: string): string
   if (provider === 'watermark' || model === 'watermark') {
     return 'Watermark Stamp';
   }
+  if (model) {
+    const customMatch = getCustomRunwareModels().find((m) => m.id.toLowerCase() === model.toLowerCase());
+    if (customMatch) return customMatch.name;
+  }
   if (
     provider === 'runware_ai' ||
     model?.startsWith('runware:') ||
     model?.startsWith('civitai:') ||
+    model?.startsWith('topazlabs:') ||
     model?.startsWith('google:nano-banana') ||
     model?.includes('nano-banana') ||
-    model?.includes('nanobanana')
+    model?.includes('nanobanana') ||
+    model?.includes(':')
   ) {
     if (model === 'runware:upscale') return 'Runware Upscale & Restore';
+    if (model === 'topazlabs:wonder@3.5') return 'Topaz Labs Wonder 3.5';
+    if (model?.startsWith('topazlabs:')) return `Topaz ${model.replace('topazlabs:', '')}`;
     if (model === 'google:nano-banana@2.1' || model === 'runware:nano-banana' || model === 'nano-banana') return 'Nano Banana 2.1';
     if (model === 'google:nano-banana@2-lite') return 'Nano Banana 2 Lite';
     if (model === 'google:nano-banana@2') return 'Nano Banana 2';
@@ -98,13 +107,20 @@ export const isImageModel = (model?: string, provider?: string): boolean => {
   if (
     model?.startsWith('runware:') ||
     model?.startsWith('civitai:') ||
+    model?.startsWith('topazlabs:') ||
     model?.startsWith('google:nano-banana') ||
-    model?.includes('banana')
+    model?.includes('banana') ||
+    model?.includes(':')
   ) {
     return true;
   }
   if (model?.includes('image-2.5') || model?.includes('flux') || model?.includes('sdxl') || model?.includes('juggernaut')) return true;
   return false;
+};
+
+export const isCollectImagesBox = (box?: any): boolean => {
+  if (!box) return false;
+  return box.processType === 'collect_images';
 };
 
 /**
@@ -283,6 +299,7 @@ export const isTextAIBox = (
   if (isChromeProfileAIBox(box) || isChromeTabGroupAIBox(box)) return false;
   if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isFolderImagesBox(box)) return false;
   if (isWatermarkAIBox(box)) return false;
+  if (isCollectImagesBox(box)) return false;
   if (isTextFormatAIBox(box)) return false;
   if (isImageAIBox(box, connections)) return false;
   return true;
@@ -297,6 +314,7 @@ export const isImageAIBox = (
   connections: { fromNodeId: string; toNodeId: string }[] = []
 ): boolean => {
   if (!box) return false;
+  if (isCollectImagesBox(box)) return true;
   if (isCropStudioBox(box)) return true;
   if (isChromeProfileAIBox(box) || isChromeTabGroupAIBox(box)) return false;
   if (isN8NAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isFolderImagesBox(box)) return false;

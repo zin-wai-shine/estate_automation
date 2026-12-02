@@ -273,8 +273,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             whiteSpace: 'nowrap',
             pointerEvents: 'none',
             color: isDark ? '#F0F6FC' : '#0F172A',
-            backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-            border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             boxShadow: isDark ? '0 6px 18px rgba(0,0,0,0.5)' : '0 6px 18px rgba(0,0,0,0.12)',
           }}
         >

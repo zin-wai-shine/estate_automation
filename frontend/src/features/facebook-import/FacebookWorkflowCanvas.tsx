@@ -91,8 +91,15 @@ import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isFolderImagesBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isFolderImagesBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
 import { AIImageStudio } from './AIImageStudio';
+import { CollectImagesSidebox } from './CollectImagesSidebox';
+import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
+import {
+  getCustomRunwareModels,
+  subscribeCustomRunwareModels,
+  type CustomRunwareModel,
+} from '../ai-models/aiModelStorage';
 import { ExternalBrowserSidebar } from '../browser-processing/ExternalBrowserSidebar';
 import { getPersistedReferenceImage, isReferenceImageExplicitlyDeleted } from '../browser-processing/referenceImageStorage';
 import { FBHeroSettingsSidebox, extractCleanCondoNameFromAiText } from '../browser-processing/FBHeroSettingsSidebox';
@@ -108,6 +115,29 @@ import { getSavedCropFormats, type CropStudioFormat, formatImageWithCropFormatSl
 import { getStoredManagedPages, saveStoredManagedPage, DEFAULT_MANAGED_FB_PAGES, type ManagedPageMeta } from '../autopost/autoPostStorage';
 
 export { getAIModelDisplayName, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isTextFormatAIBox, isTextAIBox };
+
+const CollectImagesIcon: React.FC<{ size?: number; color?: string; style?: React.CSSProperties }> = ({
+  size = 24,
+  color = 'currentColor',
+  style,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke={color}
+    strokeWidth={2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={style}
+  >
+    <path d="M3 7v11a2 2 0 0 0 2 2h12" />
+    <rect x="6" y="3" width="15" height="14" rx="2" />
+    <circle cx="10.5" cy="7.5" r="1.25" />
+    <path d="M21 13.5l-3.5-3.5-5 5" />
+  </svg>
+);
 
 export interface CanvasPromptOption {
   id: string;
@@ -540,6 +570,7 @@ export const MODEL_OPTIONS = [
   { value: 'gpt-image-2.5-sunburst', label: 'OpenAI GPT Image 2.5 Sunburst' },
   { value: 'gpt-image-2.5-flare', label: 'OpenAI GPT Image 2.5 Flare' },
   { value: 'runware:upscale', label: 'Runware Upscale & Restore' },
+  { value: 'topazlabs:wonder@3.5', label: 'Runware Topaz Labs Wonder 3.5' },
   { value: 'runware:101@1', label: 'Runware FLUX.1 Schnell' },
   { value: 'runware:100@1', label: 'Runware SDXL Realism' },
   { value: 'civitai:133005@782002', label: 'Runware Juggernaut XL' },
@@ -555,6 +586,7 @@ export const RUNWARE_IMAGE_MODEL_OPTIONS = [
   { value: 'google:nano-banana@2.1', label: 'Runware AI · Nano Banana 2.1 (Google)' },
   { value: 'google:nano-banana@2-lite', label: 'Runware AI · Nano Banana 2 Lite' },
   { value: 'runware:upscale', label: 'Runware AI · Upscale & Restore' },
+  { value: 'topazlabs:wonder@3.5', label: 'Runware AI · Topaz Labs Wonder 3.5' },
 ];
 
 export const DEFAULT_FB_WORKFLOW_CONFIG: FacebookWorkflowConfig = {
@@ -2708,6 +2740,7 @@ export interface MergedNodeShapeProps {
   showBottomAddButton?: boolean;
   showTopAddButton?: boolean;
   softWhiteTopAddButton?: boolean;
+  softWhiteBottomAddButton?: boolean;
   onAddClick?: (e: React.MouseEvent) => void;
   onBottomAddClick?: (e: React.MouseEvent) => void;
   onTopAddClick?: (e: React.MouseEvent) => void;
@@ -2917,7 +2950,7 @@ const NodeActionButton: React.FC<{
     }}
     style={{
       ['--na-color' as any]: color,
-      ['--na-bg' as any]: isDark ? '#161B22' : '#FFFFFF',
+      ['--na-bg' as any]: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
       transitionDelay: `${delay}ms`,
     }}
   >
@@ -2948,8 +2981,8 @@ export const NodeExecutionBadge: React.FC<{
           width: '20px',
           height: '20px',
           borderRadius: '50%',
-          backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-          border: isDark ? '1.5px solid #30363D' : '1.5px solid #D0D7DE',
+          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+          border: isDark ? '1.5px solid var(--border-color)' : '1.5px solid #D0D7DE',
           color: isDark ? '#38BDF8' : '#0284C7',
           display: 'flex',
           alignItems: 'center',
@@ -2995,8 +3028,8 @@ export const NodeExecutionBadge: React.FC<{
           width: '20px',
           height: '20px',
           borderRadius: '50%',
-          backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-          border: isDark ? '1.5px solid #30363D' : '1.5px solid #D0D7DE',
+          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+          border: isDark ? '1.5px solid var(--border-color)' : '1.5px solid #D0D7DE',
           color: '#10B981',
           display: 'flex',
           alignItems: 'center',
@@ -3066,6 +3099,7 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
   showBottomAddButton = false,
   showTopAddButton = false,
   softWhiteTopAddButton = false,
+  softWhiteBottomAddButton = false,
   onAddClick,
   onBottomAddClick,
   onTopAddClick,
@@ -3078,7 +3112,7 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
   const isDark = actualTheme === 'dark';
   const nodeWidth = customWidth || 72;
   const nodeHeight = customHeight || 72;
-  const resolvedFillColor = fillColor || (isDark ? '#1C2128' : '#FFFFFF');
+  const resolvedFillColor = fillColor || (isDark ? 'var(--bg-surface)' : '#FFFFFF');
   const [hoveredSocket, setHoveredSocket] = useState<'input' | 'output' | null>(null);
 
   const isReceptiveInput = Boolean(highlightInput);
@@ -3121,7 +3155,7 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
           width: `${nodeWidth}px`,
           height: `${nodeHeight}px`,
           overflow: 'visible',
-          filter: isDark ? 'drop-shadow(0 4px 14px rgba(0, 0, 0, 0.45))' : 'drop-shadow(0 2px 8px rgba(0, 0, 0, 0.08))',
+          filter: isDark ? 'drop-shadow(0 1px 4px rgba(0, 0, 0, 0.18))' : 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.05))',
         }}
         viewBox={`0 0 ${nodeWidth} ${nodeHeight}`}
       >
@@ -3184,7 +3218,7 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
             />
             <polygon
               points={`${nodeWidth / 2 - 4},-1 ${nodeWidth / 2},3 ${nodeWidth / 2 + 4},-1`}
-              fill={isDark ? '#1C2128' : '#FFFFFF'}
+              fill={isDark ? 'var(--bg-surface)' : '#FFFFFF'}
             />
           </g>
         )}
@@ -3204,7 +3238,7 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
             />
             <polygon
               points={`${nodeWidth / 2 - 4},${nodeHeight + 1} ${nodeWidth / 2},${nodeHeight - 3} ${nodeWidth / 2 + 4},${nodeHeight + 1}`}
-              fill={isDark ? '#1C2128' : '#FFFFFF'}
+              fill={isDark ? 'var(--bg-surface)' : '#FFFFFF'}
             />
           </g>
         )}
@@ -3236,7 +3270,7 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
             />
             <polygon
               points="-1,32 3,36 -1,40"
-              fill={isDark ? '#1C2128' : '#FFFFFF'}
+              fill={isDark ? 'var(--bg-surface)' : '#FFFFFF'}
             />
           </g>
         )}
@@ -3488,8 +3522,8 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
             width: '22px',
             height: '22px',
             borderRadius: '6px',
-            border: isDark ? '1.5px solid #4B5563' : '1.5px solid #94A3B8',
-            backgroundColor: isDark ? '#1F2937' : '#FFFFFF',
+            border: softWhiteBottomAddButton ? '1.5px solid rgba(245, 158, 11, 0.45)' : (isDark ? '1.5px solid #4B5563' : '1.5px solid #94A3B8'),
+            backgroundColor: softWhiteBottomAddButton ? 'rgba(245, 158, 11, 0.16)' : (isDark ? '#1F2937' : '#FFFFFF'),
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -3501,18 +3535,23 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
             transition: 'all 0.15s ease',
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.borderColor = isDark ? '#C084FC' : '#7C3AED';
-            e.currentTarget.style.backgroundColor = isDark ? '#2D1F3F' : '#F5F3FF';
+            if (softWhiteBottomAddButton) {
+              e.currentTarget.style.borderColor = 'rgba(251, 191, 36, 0.75)';
+              e.currentTarget.style.backgroundColor = 'rgba(245, 158, 11, 0.28)';
+            } else {
+              e.currentTarget.style.borderColor = isDark ? '#C084FC' : '#7C3AED';
+              e.currentTarget.style.backgroundColor = isDark ? '#2D1F3F' : '#F5F3FF';
+            }
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.borderColor = isDark ? '#4B5563' : '#94A3B8';
-            e.currentTarget.style.backgroundColor = isDark ? '#1F2937' : '#FFFFFF';
+            e.currentTarget.style.borderColor = softWhiteBottomAddButton ? 'rgba(245, 158, 11, 0.45)' : (isDark ? '#4B5563' : '#94A3B8');
+            e.currentTarget.style.backgroundColor = softWhiteBottomAddButton ? 'rgba(245, 158, 11, 0.16)' : (isDark ? '#1F2937' : '#FFFFFF');
           }}
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
             <path
               d="M 6 2 L 6 10 M 2 6 L 10 6"
-              stroke={isDark ? '#9CA3AF' : '#64748B'}
+              stroke={softWhiteBottomAddButton ? '#FCD34D' : (isDark ? '#9CA3AF' : '#64748B')}
               strokeWidth="1.75"
               strokeLinecap="round"
             />
@@ -4356,6 +4395,11 @@ export const FacebookWorkflowCanvas = forwardRef<
       return 'idle';
     }
 
+    // Active running node always takes priority over prior completed/error status
+    if (executionState?.activeNodeIds?.includes(nodeId)) {
+      return 'running';
+    }
+
     // When workflow execution has an error, only explicitly completed nodes show success
     if (executionState?.hasError && nodeId !== 'trigger') {
       if (executionState.completedNodeIds?.includes(nodeId)) return 'success';
@@ -4703,6 +4747,10 @@ export const FacebookWorkflowCanvas = forwardRef<
   });
   const [loadingFolderBoxIds, setLoadingFolderBoxIds] = useState<Record<string, boolean>>({});
 
+  useEffect(() => {
+    (window as any).__eaFolderImagesMap = folderImagesMap;
+  }, [folderImagesMap]);
+
   const resolveFolderBoxName = (box: any): string => {
     const mode = box?.folderNameSourceMode || 'connected';
     if (mode === 'manual') {
@@ -5028,6 +5076,42 @@ export const FacebookWorkflowCanvas = forwardRef<
       window.removeEventListener('mouseup', handleUp);
     };
   }, [isDraggingShortcutsWindow]);
+
+  const [isQuickAddModalOpen, setIsQuickAddModalOpen] = useState(false);
+  const [quickAddSearchQuery, setQuickAddSearchQuery] = useState('');
+  const [quickAddSelectedIndex, setQuickAddSelectedIndex] = useState(0);
+  const [quickAddWindowPos, setQuickAddWindowPos] = useState<{ x: number; y: number }>(() => ({
+    x: typeof window !== 'undefined' ? Math.max(24, Math.round((window.innerWidth - 440) / 2)) : 120,
+    y: typeof window !== 'undefined' ? Math.max(32, Math.round((window.innerHeight - 620) / 2)) : 60,
+  }));
+  const [isDraggingQuickAddWindow, setIsDraggingQuickAddWindow] = useState(false);
+  const quickAddDragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const quickAddSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isDraggingQuickAddWindow) return;
+    const handleMove = (e: MouseEvent) => {
+      setQuickAddWindowPos({
+        x: Math.max(8, Math.min(window.innerWidth - 200, e.clientX - quickAddDragOffsetRef.current.x)),
+        y: Math.max(8, Math.min(window.innerHeight - 120, e.clientY - quickAddDragOffsetRef.current.y)),
+      });
+    };
+    const handleUp = () => setIsDraggingQuickAddWindow(false);
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [isDraggingQuickAddWindow]);
+
+  useEffect(() => {
+    if (isQuickAddModalOpen) {
+      setTimeout(() => {
+        quickAddSearchInputRef.current?.focus();
+      }, 20);
+    }
+  }, [isQuickAddModalOpen]);
   const [simulationStep, setSimulationStep] = useState<number>(-1);
   const [simulationMessage, setSimulationMessage] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -5305,8 +5389,123 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [isRegeneratingAI, setIsRegeneratingAI] = useState(false);
   const [regeneratingBoxId, setRegeneratingBoxId] = useState<string | null>(null);
   const [showFBHeroSettingsSidebox, setShowFBHeroSettingsSidebox] = useState<boolean>(false);
+  const [customRunwareModels, setCustomRunwareModels] = useState<CustomRunwareModel[]>(() => getCustomRunwareModels());
+
+  useEffect(() => {
+    return subscribeCustomRunwareModels(() => {
+      setCustomRunwareModels(getCustomRunwareModels());
+    });
+  }, []);
   const [showGoogleSheetSettingsSidebox, setShowGoogleSheetSettingsSidebox] = useState<boolean>(false);
   const [showPhotoCropSettingsSidebox, setShowPhotoCropSettingsSidebox] = useState<boolean>(false);
+  const [cropStudioChildTilesMap, setCropStudioChildTilesMap] = useState<Record<string, Array<{ url: string; label: string }>>>({});
+
+  // Compute cropped/sliced preview tiles for all child format presets whenever a parent Crop Studio node is opened
+  useEffect(() => {
+    const modalBox = activeModalNode?.type === 'ai-box'
+      ? (config.aiBoxes || []).find((b) => b.id === activeModalNode.boxId)
+      : undefined;
+    if (!modalBox || !isCropStudioBox(modalBox)) return;
+
+    let cancelled = false;
+    const parentId = modalBox.id;
+    const incomingConns = (config.connections || []).filter((c) => c.toNodeId === parentId);
+    const childFormatBoxes = (config.aiBoxes || []).filter(
+      (b) =>
+        isWatermarkAIBox(b) &&
+        (config.connections || []).some(
+          (c) => (c.fromNodeId === parentId && c.toNodeId === b.id) || (c.fromNodeId === b.id && c.toNodeId === parentId)
+        )
+    );
+    if (childFormatBoxes.length === 0) return;
+
+    const parseImgs = (nodeId: string): Array<{ url: string; label: string }> => {
+      const raw = aiGeneratedOutputs?.[nodeId];
+      if (raw && typeof raw === 'string' && raw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed?.__type === 'enhanced_images' && parsed.images) {
+            return Object.entries(parsed.images).map(([k, u], i) => ({
+              url: String(u),
+              label: `#${Number(k) || i + 1}`,
+            }));
+          }
+        } catch {}
+      }
+      return [];
+    };
+
+    const receivedGroups: Array<{ id: string; images: Array<{ url: string; label: string }> }> = [];
+    for (const conn of incomingConns) {
+      const fromId = conn.fromNodeId;
+      if (fromId === 'get-images') {
+        const imgs = effectiveImages.map((img: any, i: number) => ({
+          url: img.stored_url
+            ? (img.stored_url.startsWith('http') ? img.stored_url : `http://localhost:8085${img.stored_url}`)
+            : (img.url || img.source_url),
+          label: `Photo #${i + 1}`,
+        })).filter((x: any) => x.url);
+        receivedGroups.push({ id: 'get-images', images: imgs });
+        continue;
+      }
+      const srcBox: any = (config.aiBoxes || []).find((b) => b.id === fromId);
+      if (!srcBox || isTextAIBox(srcBox, config.connections) || isTextFormatAIBox(srcBox)) continue;
+      if (isFolderImagesBox(srcBox)) {
+        receivedGroups.push({
+          id: fromId,
+          images: (folderImagesMap[fromId]?.images || []).map((fImg, i) => ({ url: fImg.url, label: fImg.name || `Folder #${i + 1}` })),
+        });
+      } else if (isExternalBrowserAIBox(srcBox) || isChromeProfileAIBox(srcBox)) {
+        (config.aiBoxes || []).filter((b) => isChromeTabGroupAIBox(b)).forEach((tg) => {
+          receivedGroups.push({ id: tg.id, images: parseImgs(tg.id) });
+        });
+      } else {
+        receivedGroups.push({ id: fromId, images: parseImgs(fromId) });
+      }
+    }
+
+    const savedCropFormats = getSavedCropFormats();
+    const resolveFmt = (child: any) =>
+      savedCropFormats.find((f) => f.id === child.cropFormatId || f.id === child.templateId) ||
+      savedCropFormats.find((f) => child.templateText && f.name.toLowerCase() === String(child.templateText).toLowerCase()) ||
+      savedCropFormats.find((f) => child.title && f.name && String(child.title).toLowerCase().includes(f.name.toLowerCase())) ||
+      savedCropFormats[0];
+
+    const run = async () => {
+      const nextMap: Record<string, Array<{ url: string; label: string }>> = {};
+      for (const child of childFormatBoxes) {
+        const fmt = resolveFmt(child);
+        if (!fmt) continue;
+        const matchedGrp =
+          child.imageSource && child.imageSource.startsWith('node:')
+            ? receivedGroups.find((g) => g.id === child.imageSource!.replace('node:', ''))
+            : receivedGroups[0];
+        const srcImgs = matchedGrp?.images || [];
+        if (srcImgs.length === 0) continue;
+        const tiles: Array<{ url: string; label: string }> = [];
+        for (const im of srcImgs) {
+          try {
+            const slices = await formatImageWithCropFormatSlices(im.url, fmt);
+            if (slices && slices.length > 0) {
+              slices.forEach((sl) => tiles.push({ url: sl.url, label: sl.label }));
+            } else {
+              tiles.push({ url: im.url, label: im.label });
+            }
+          } catch {
+            tiles.push({ url: im.url, label: im.label });
+          }
+        }
+        nextMap[child.id] = tiles;
+      }
+      if (!cancelled && Object.keys(nextMap).length > 0) {
+        setCropStudioChildTilesMap((prev) => ({ ...prev, ...nextMap }));
+      }
+    };
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeModalNode, config.aiBoxes, config.connections, aiGeneratedOutputs, effectiveImages, folderImagesMap]);
   const [showCombineMediaSidebox, setShowCombineMediaSidebox] = useState<boolean>(false);
   const [combineMediaSideboxFormatFilter, setCombineMediaSideboxFormatFilter] = useState<string>('all');
   const [showGoogleSheetDataViewer, setShowGoogleSheetDataViewer] = useState<boolean>(false);
@@ -5556,8 +5755,15 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Lightbox & image compiled preview
   const [lightboxImageIndex, setLightboxImageIndex] = useState<number | null>(null);
   const [lightboxGalleryType, setLightboxGalleryType] = useState<'raw' | 'compiled' | 'custom'>('compiled');
-  const [customLightboxGallery, setCustomLightboxGallery] = useState<{ finalUrl: string; isWatermarked?: boolean; isEnhanced?: boolean; label?: string }[] | null>(null);
+  const [customLightboxGallery, setCustomLightboxGallery] = useState<{ finalUrl: string; originalUrl?: string; isWatermarked?: boolean; isEnhanced?: boolean; label?: string }[] | null>(null);
+  const [lightboxCompareMode, setLightboxCompareMode] = useState<'single' | 'split'>('single');
   const [zoomScale, setZoomScale] = useState<number>(1);
+  const [lightboxPan, setLightboxPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isDraggingLightbox, setIsDraggingLightbox] = useState<boolean>(false);
+  const [lightboxContextMenu, setLightboxContextMenu] = useState<{ x: number; y: number; url: string } | null>(null);
+  const [lightboxToast, setLightboxToast] = useState<string | null>(null);
+  const lightboxDragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const lightboxImageContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Output & Combine Copy / Media states
   const [outputSelectedCopyKey, setOutputSelectedCopyKey] = useState<string>('primary');
@@ -6679,6 +6885,78 @@ export const FacebookWorkflowCanvas = forwardRef<
     return nodes;
   }, [effectiveImages, images, allEnhancedPhotos, heroImage, folderImagesMap, config.aiBoxes, config.connections, config.getImages]);
 
+  const getConnectedWorkflowSourcesForCollectBox = useCallback(
+    (collectBoxId: string): WorkflowImageSource[] => {
+      const connectedFromIds = Array.from(
+        new Set(
+          (config.connections || [])
+            .filter((c) => c.toNodeId === collectBoxId)
+            .map((c) => c.fromNodeId)
+        )
+      );
+      const result: WorkflowImageSource[] = [];
+      for (const fromId of connectedFromIds) {
+        if (fromId === 'get-images') {
+          const gi = computedWorkflowImageNodes.find((n) => n.id === 'get-images');
+          if (gi) result.push(gi);
+          continue;
+        }
+        const srcBox = (config.aiBoxes || []).find((b) => b.id === fromId);
+        if (!srcBox) continue;
+
+        let boxOutputImgs: Array<{ url: string; index?: number; filename?: string }> = [];
+        const rawOut = aiGeneratedOutputs?.[fromId];
+        if (rawOut && typeof rawOut === 'string' && rawOut.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(rawOut);
+            if (parsed?.__type === 'enhanced_images' && parsed.images) {
+              boxOutputImgs = Object.entries(parsed.images).map(([k, u], i) => ({
+                url: String(u),
+                index: Number(k) || i + 1,
+                filename: `${srcBox.title || 'Output'} #${i + 1}`,
+              }));
+            }
+          } catch {}
+        }
+
+        if (isFolderImagesBox(srcBox)) {
+          const folderNode = computedWorkflowImageNodes.find((n) => n.id === fromId);
+          const imgs = folderNode?.images || boxOutputImgs;
+          result.push({
+            id: fromId,
+            title: srcBox.title || 'Folder Images',
+            nodeType: 'folder-images',
+            images: imgs,
+            count: imgs.length,
+            description: `${imgs.length} folder photo${imgs.length !== 1 ? 's' : ''}`,
+          });
+        } else if (isEnhanceAIBox(srcBox, config.connections)) {
+          result.push({
+            id: fromId,
+            title: srcBox.title || 'Image Enhancer',
+            nodeType: 'enhance',
+            images: boxOutputImgs,
+            count: boxOutputImgs.length,
+            description: `${boxOutputImgs.length} output photo${boxOutputImgs.length !== 1 ? 's' : ''}`,
+          });
+        } else {
+          const existing = computedWorkflowImageNodes.find((n) => n.id === fromId);
+          const imgs = boxOutputImgs.length > 0 ? boxOutputImgs : (existing?.images || []);
+          result.push({
+            id: fromId,
+            title: srcBox.title || existing?.title || 'Connected Node',
+            nodeType: existing?.nodeType || 'enhance',
+            images: imgs,
+            count: imgs.length,
+            description: `${imgs.length} output photo${imgs.length !== 1 ? 's' : ''}`,
+          });
+        }
+      }
+      return result;
+    },
+    [config.connections, config.aiBoxes, computedWorkflowImageNodes, aiGeneratedOutputs]
+  );
+
   const handleOpenLightbox = (
     indexOrUrl: number | string,
     galleryType: 'raw' | 'compiled' | 'custom' = 'compiled',
@@ -7748,9 +8026,43 @@ export const FacebookWorkflowCanvas = forwardRef<
       );
     }
 
-    // AI Format boxes only connect with AI Model container above it; never to Combine Box, output, or destinations
+    // Collect Images Box can receive from any image-producing node, and connect out to image/processing/destination nodes
+    if (toBox && isCollectImagesBox(toBox)) {
+      if (fromId === 'get-images' || isSourceCombine) return true;
+      if (!fromBox) return false;
+      return Boolean(
+        isFolderImagesBox(fromBox) ||
+        isEnhanceAIBox(fromBox, config.connections || []) ||
+        isCollectImagesBox(fromBox) ||
+        isWatermarkAIBox(fromBox) ||
+        isCropStudioBox(fromBox) ||
+        isExternalBrowserAIBox(fromBox) ||
+        isChromeTabGroupAIBox(fromBox)
+      );
+    }
+    if (fromBox && isCollectImagesBox(fromBox)) {
+      if (isTargetCombine || toId === 'output') return true;
+      const isTargetDest = getNormalizedDestinations(config).some((d) => d.id === toId);
+      if (isTargetDest) return true;
+      if (!toBox) return false;
+      return Boolean(
+        isEnhanceAIBox(toBox, config.connections || []) ||
+        isCollectImagesBox(toBox) ||
+        isWatermarkAIBox(toBox) ||
+        isCropStudioBox(toBox) ||
+        isExternalBrowserAIBox(toBox) ||
+        isChromeTabGroupAIBox(toBox) ||
+        isExtensionAutofillBox(toBox)
+      );
+    }
+
+    // AI Format boxes connect with AI Model container above it, or Image Enhancer nodes (as prompt source)
     if (fromBox && isTextFormatAIBox(fromBox)) {
-      return Boolean(toBox && isTextAIBox(toBox, config.connections));
+      return Boolean(
+        toBox &&
+          (isTextAIBox(toBox, config.connections) ||
+            (isEnhanceAIBox(toBox, config.connections) && !isCollectImagesBox(toBox)))
+      );
     }
     if (toBox && isTextFormatAIBox(toBox)) {
       return Boolean(fromBox && isTextAIBox(fromBox, config.connections));
@@ -7845,8 +8157,13 @@ export const FacebookWorkflowCanvas = forwardRef<
         return true;
       }
 
-      // A) Text AI Model Box -> Text Format Preset Box (1-to-many fanout)
-      if (sourceBox && isTextAIBox(sourceBox, conns) && targetBox && isTextFormatAIBox(targetBox)) {
+      // A) Text AI Model Box -> Text Format Preset Box or Image Enhancer (prompt source)
+      if (
+        sourceBox &&
+        isTextAIBox(sourceBox, conns) &&
+        targetBox &&
+        (isTextFormatAIBox(targetBox) || (isEnhanceAIBox(targetBox, conns) && !isCollectImagesBox(targetBox)))
+      ) {
         const alreadyConnected = conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
         return !alreadyConnected;
       }
@@ -7942,7 +8259,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     model:
                       b.model?.startsWith('runware:') ||
                         b.model?.startsWith('google:nano-banana') ||
-                        b.model?.startsWith('civitai:')
+                        b.model?.startsWith('civitai:') ||
+                        b.model?.startsWith('topazlabs:')
                         ? b.model
                         : 'google:nano-banana@2.1',
                   };
@@ -8063,7 +8381,8 @@ export const FacebookWorkflowCanvas = forwardRef<
               model:
                 b.model?.startsWith('runware:') ||
                   b.model?.startsWith('google:nano-banana') ||
-                  b.model?.startsWith('civitai:')
+                  b.model?.startsWith('civitai:') ||
+                  b.model?.startsWith('topazlabs:')
                   ? b.model
                   : 'google:nano-banana@2.1',
             };
@@ -8621,18 +8940,6 @@ export const FacebookWorkflowCanvas = forwardRef<
   };
 
   const handleEnableDestination = () => {
-    const hasCombine = (config.combineBoxes || []).some((b) => b && b.enabled !== false);
-    const isOutputActive = !hasCombine && config.outputNode?.enabled !== false;
-    const updatedConns = autoConnectWorkflow(
-      config.aiBoxes,
-      config.connections,
-      config.getContent.enabled,
-      config.getImages.enabled,
-      true,
-      isOutputActive,
-      getNormalizedDestinations(config),
-      config.combineBoxes || []
-    );
     updateConfig({
       ...config,
       destination: {
@@ -8641,7 +8948,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         x: config.destination?.x || 740,
         y: config.destination?.y || 248,
       },
-      connections: updatedConns,
+      connections: config.connections || [],
     });
     setDeletedBoxes((prev) => prev.filter((d) => d.box.id !== 'destination'));
   };
@@ -9188,9 +9495,9 @@ export const FacebookWorkflowCanvas = forwardRef<
   };
 
   // ── Combine Box handlers ─────────────────────────────────────────────────
-  const handleAddCombineBox = (fromNodeId: string): string => {
+  const handleAddCombineBox = (fromNodeId?: string): string => {
     const id = `combine-box-${Date.now()}`;
-    const coords = getSmartNextNodeCoords(fromNodeId, config);
+    const coords = getSmartNextNodeCoords(fromNodeId || 'get-content', config);
 
     const newBox: CombineBoxConfig = {
       id,
@@ -9200,14 +9507,17 @@ export const FacebookWorkflowCanvas = forwardRef<
       y: coords.y,
     };
 
-    const newConn: WorkflowWireConnection = {
-      id: `conn-${fromNodeId}-${id}`,
-      fromNodeId,
-      toNodeId: id,
-    };
-
     const nextCombineBoxes = [...(config.combineBoxes || []), newBox];
-    const nextConns = [...(config.connections || []), newConn];
+    const nextConns = fromNodeId
+      ? [
+          ...(config.connections || []),
+          {
+            id: `conn-${fromNodeId}-${id}`,
+            fromNodeId,
+            toNodeId: id,
+          },
+        ]
+      : (config.connections || []);
     const nextConfig: FacebookWorkflowConfig = {
       ...config,
       combineBoxes: nextCombineBoxes,
@@ -9583,6 +9893,50 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+  // Add Dynamic Collect Images Box (with smart reorderable AttachmentGroupsManager + Reference Image)
+  const handleAddCollectImagesBox = (_sourceId?: string): string => {
+    const collectBoxes = config.aiBoxes.filter((b) => isCollectImagesBox(b));
+    const newCount = collectBoxes.length + 1;
+    const newId = `ai-box-collect-${Date.now()}`;
+    const fromId = _sourceId || 'get-images';
+    const coords = getSmartNextNodeCoords(fromId, config);
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: newCount === 1 ? 'Collect Images' : `Collect Images #${newCount}`,
+      processType: 'collect_images' as any,
+      templateId: 'custom',
+      templateText: '',
+      customPrompt: '',
+      enabled: true,
+      x: coords.x,
+      y: coords.y,
+      useCondoImages: true,
+      attachmentSteps: [
+        {
+          id: `group-${Date.now()}`,
+          title: 'Group 1',
+          sourceType: 'upload',
+          count: 1,
+          folderName: '',
+          enabled: true,
+        },
+      ],
+    } as any;
+
+    const newConn: WorkflowWireConnection = {
+      id: `conn-${fromId}-${newId}`,
+      fromNodeId: fromId,
+      toNodeId: newId,
+    };
+
+    const nextBoxes = [...config.aiBoxes, newBox];
+    const nextConns = _sourceId ? [...(config.connections || []), newConn] : (config.connections || []);
+    updateConfig({ ...config, aiBoxes: nextBoxes, connections: nextConns });
+    setSelectedBoxId(newId);
+    setShowFBHeroSettingsSidebox(true);
+    return newId;
+  };
+
   const handleAddAIBoxConnectedFromContent = (_templateOverride?: CanvasPromptOption): string => {
     return handleAddTextAIBox('get-content');
   };
@@ -9599,7 +9953,8 @@ export const FacebookWorkflowCanvas = forwardRef<
     const enhanceBoxes = config.aiBoxes.filter((b) => isEnhanceAIBox(b));
     const newCount = enhanceBoxes.length + 1;
     const newId = `ai-box-${Date.now()}`;
-    const coords = getSmartNextNodeCoords(_sourceId || 'get-images', config);
+    const fromId = _sourceId || 'get-images';
+    const coords = getSmartNextNodeCoords(fromId, config);
     const newBox: DynamicAIBoxConfig = {
       id: newId,
       title: `Image Enhancer #${newCount}`,
@@ -9625,15 +9980,17 @@ export const FacebookWorkflowCanvas = forwardRef<
     };
 
     let nextConns = [...(config.connections || [])].filter((c) => c.fromNodeId !== 'trigger');
-    if (!nextConns.some((c) => c.fromNodeId === 'get-images' && c.toNodeId === newId)) {
+    if (!nextConns.some((c) => c.fromNodeId === fromId && c.toNodeId === newId)) {
       nextConns.push({
-        id: `conn-images-${newId}`,
-        fromNodeId: 'get-images',
+        id: `conn-${fromId}-${newId}`,
+        fromNodeId: fromId,
         toNodeId: newId,
       });
     }
 
-    nextConns = autoConnectImagePipeline(nextBoxes, nextConns, config.getContent.enabled, true);
+    if (!_sourceId) {
+      nextConns = autoConnectImagePipeline(nextBoxes, nextConns, config.getContent.enabled, true);
+    }
     const nextConfig = {
       ...config,
       getImages: updatedGetImages,
@@ -9704,7 +10061,6 @@ export const FacebookWorkflowCanvas = forwardRef<
       }
     }
 
-    nextConns = autoConnectImagePipeline(nextBoxes, nextConns, config.getContent.enabled, true);
     const nextConfig = sanitizeAndResolveCollisions({
       ...config,
       getImages: updatedGetImages,
@@ -10198,10 +10554,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     } catch { }
 
     const newBoxes = config.aiBoxes.filter((b) => b.id !== id);
-    const unassociatedConnections = (config.connections || []).filter(
+    const newConnections = (config.connections || []).filter(
       (c) => c.fromNodeId !== id && c.toNodeId !== id
     );
-    const newConnections = autoConnectImagePipeline(newBoxes, unassociatedConnections);
     const newConfig: FacebookWorkflowConfig = {
       ...config,
       aiBoxes: newBoxes,
@@ -10799,6 +11154,12 @@ export const FacebookWorkflowCanvas = forwardRef<
           setIsKeyboardShortcutsModalOpen(false);
           return;
         }
+        if (isQuickAddModalOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setIsQuickAddModalOpen(false);
+          return;
+        }
         if (contextMenu !== null || canvasContextMenu !== null) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -10842,6 +11203,28 @@ export const FacebookWorkflowCanvas = forwardRef<
         return;
       }
 
+      const target = e.target as HTMLElement | null;
+      const isTypingInInput = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable ||
+            target.closest?.('input, textarea, select, [contenteditable="true"]'))
+      );
+      if (isTypingInInput) {
+        return;
+      }
+
+      if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setQuickAddSearchQuery('');
+        setQuickAddSelectedIndex(0);
+        setIsQuickAddModalOpen((prev) => !prev);
+        return;
+      }
+
       const toggleExtraShortcut = canvasShortcuts.find((s) => s.id === 'toggle_extra_settings');
       if (toggleExtraShortcut && matchesShortcutEvent(e, toggleExtraShortcut) && activeModalNode?.type === 'ai-box') {
         const modalBox = config.aiBoxes.find((b) => b.id === activeModalNode.boxId);
@@ -10876,6 +11259,9 @@ export const FacebookWorkflowCanvas = forwardRef<
             isTextFormatAIBox(modalBox) ||
             isChromeTabGroupAIBox(modalBox) ||
             isExternalBrowserAIBox(modalBox) ||
+            isEnhanceAIBox(modalBox, config.connections) ||
+            isImageAIBox(modalBox, config.connections) ||
+            isCollectImagesBox(modalBox) ||
             modalBox.title?.toLowerCase().includes('hero') ||
             modalBox.title?.toLowerCase().includes('fb');
           if (hasHeroSidebox) {
@@ -11103,11 +11489,10 @@ export const FacebookWorkflowCanvas = forwardRef<
       x: box.x + 30,
     };
     const nextBoxes = [...config.aiBoxes, duplicated];
-    const nextConns = autoConnectImagePipeline(nextBoxes, config.connections);
     const nextConfig: FacebookWorkflowConfig = {
       ...config,
       aiBoxes: nextBoxes,
-      connections: nextConns,
+      connections: config.connections || [],
     };
     updateConfig(nextConfig);
     setSelectedBoxId(newId);
@@ -11985,7 +12370,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           height: '100%',
           flex: 1,
           minHeight: 0,
-          backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+          backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
           backgroundImage: isDark
             ? 'radial-gradient(circle, rgba(255, 255, 255, 0.08) 1.2px, transparent 1.2px)'
             : 'radial-gradient(circle, rgba(0, 0, 0, 0.12) 1.2px, transparent 1.2px)',
@@ -11995,7 +12380,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           overflow: 'hidden',
           cursor: isPanning ? 'grabbing' : isSelecting ? 'crosshair' : 'default',
           userSelect: 'none',
-          boxShadow: isDark ? 'inset 0 0 40px rgba(0, 0, 0, 0.8)' : 'inset 0 0 20px rgba(0, 0, 0, 0.03)',
+          boxShadow: 'none',
         }}
       >
 
@@ -12086,7 +12471,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   <div
                     style={{
                       height: '1px',
-                      backgroundColor: isDark ? '#30363D' : '#E2E8F0',
+                      backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
                       margin: '3px 4px',
                     }}
                   />
@@ -12187,7 +12572,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   style={{
                     height: '1px',
                     margin: '2px 6px',
-                    backgroundColor: isDark ? '#30363D' : '#E2E8F0',
+                    backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
                   }}
                 />
               </>
@@ -12964,7 +13349,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       <circle
                         r={isXHovered ? 12 : 10}
                         fill="#F85149"
-                        stroke={isDark ? '#161B22' : '#FFFFFF'}
+                        stroke={isDark ? 'var(--bg-secondary)' : '#FFFFFF'}
                         strokeWidth="2"
                         pointerEvents="none"
                         style={{
@@ -13094,7 +13479,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       <circle
                         r={isXHovered ? 12 : 10}
                         fill="#F85149"
-                        stroke={isDark ? '#161B22' : '#FFFFFF'}
+                        stroke={isDark ? 'var(--bg-secondary)' : '#FFFFFF'}
                         strokeWidth="2"
                         pointerEvents="none"
                         style={{
@@ -13157,10 +13542,11 @@ export const FacebookWorkflowCanvas = forwardRef<
               // Never render outgoing wires from format presets to combine boxes, output, or destinations!
               const isToExtensionAutofill = Boolean(toBox && isExtensionAutofillBox(toBox));
               const isToFolderImages = Boolean(toBox && isFolderImagesBox(toBox));
+              const isToEnhance = Boolean(toBox && isEnhanceAIBox(toBox, config.connections) && !isCollectImagesBox(toBox));
               const hasCentralTextAI = config.aiBoxes.some((b) => isTextAIBox(b, config.connections) && !isTextFormatAIBox(b));
               if (fromBox && isTextFormatAIBox(fromBox) && hasCentralTextAI) {
                 const isVerticalToAi = Boolean(toBox && isTextAIBox(toBox, config.connections));
-                if (!isVerticalToAi && !isToExtensionAutofill && !isToFolderImages) return null;
+                if (!isVerticalToAi && !isToExtensionAutofill && !isToFolderImages && !isToEnhance) return null;
               }
 
               const hasCentralCropStudio = config.aiBoxes.some((b) => isCropStudioBox(b));
@@ -13202,8 +13588,14 @@ export const FacebookWorkflowCanvas = forwardRef<
               } else if (isAIToFormatWire && fromBox && toBox) {
                 const aiBox = isTextAIBox(fromBox, config.connections) ? fromBox : toBox;
                 const formatBox = isTextFormatAIBox(toBox) ? toBox : fromBox;
-                fromPos = { x: aiBox.x + 108, y: aiBox.y - 38 };
-                toPos = { x: formatBox.x + 36, y: formatBox.y + 71 };
+                const isFormatBelow = (formatBox.y ?? 0) >= (aiBox.y ?? 0);
+                if (isFormatBelow) {
+                  fromPos = { x: aiBox.x + 108, y: aiBox.y + 72 + 27 };
+                  toPos = { x: formatBox.x + 36, y: formatBox.y + 1 };
+                } else {
+                  fromPos = { x: aiBox.x + 108, y: aiBox.y - 38 };
+                  toPos = { x: formatBox.x + 36, y: formatBox.y + 71 };
+                }
               } else if (isCropToFormatWire && fromBox && toBox) {
                 const cropBox = isCropStudioBox(fromBox) ? fromBox : toBox;
                 const formatBox = isWatermarkAIBox(toBox) ? toBox : fromBox;
@@ -13359,7 +13751,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       <circle
                         r={isXHovered ? 12 : 10}
                         fill="#F85149"
-                        stroke={isDark ? "#161B22" : "#FFFFFF"}
+                        stroke={isDark ? "var(--bg-secondary)" : "#FFFFFF"}
                         strokeWidth="2"
                         pointerEvents="none"
                         style={{
@@ -13570,7 +13962,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   strokeColor={
                     activeModalNode?.type === 'trigger' || selectedNodeIds.has('trigger')
                       ? PRIMARY_NODE_COLOR
-                      : (isDark ? '#30363D' : '#D0D7DE')
+                      : (isDark ? 'var(--border-color)' : '#D0D7DE')
                   }
                   strokeWidth={activeModalNode?.type === 'trigger' || selectedNodeIds.has('trigger') ? 2.25 : 1.75}
                   socketDotColor={
@@ -13748,7 +14140,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       ? PRIMARY_NODE_COLOR
                       : isContentReceptive
                         ? RECEPTIVE_COLOR
-                        : (isDark ? '#30363D' : '#D0D7DE')
+                        : (isDark ? 'var(--border-color)' : '#D0D7DE')
                   }
                   strokeWidth={activeModalNode?.type === 'get-content' || selectedNodeIds.has('get-content') ? 2.25 : 1.75}
                   socketDotColor={
@@ -13951,7 +14343,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       ? PRIMARY_NODE_COLOR
                       : isImagesReceptive
                         ? RECEPTIVE_COLOR
-                        : (isDark ? '#30363D' : '#D0D7DE')
+                        : (isDark ? 'var(--border-color)' : '#D0D7DE')
                   }
                   strokeWidth={activeModalNode?.type === 'get-images' || selectedNodeIds.has('get-images') ? 2.25 : 1.75}
                   socketDotColor={
@@ -14127,7 +14519,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   ? PRIMARY_NODE_COLOR
                   : isBoxReceptive
                     ? RECEPTIVE_COLOR
-                    : (isDark ? '#30363D' : '#D0D7DE');
+                    : (isDark ? 'var(--border-color)' : '#D0D7DE');
             const strokeDasharray = !isEffectiveEnabled ? '5, 4' : 'none';
             const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill;
             const isBoxInputConnected = (config.connections || []).some((c) => c.toNodeId === box.id);
@@ -14150,23 +14542,75 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isCropStudio = isCropStudioBox(box);
             const isTextFormat = isTextFormatAIBox(box);
             const centralCropStudioBox = config.aiBoxes.find((b) => isCropStudioBox(b));
+            const parentCropStudioBox = isWatermark
+              ? config.aiBoxes.find(
+                  (b) =>
+                    isCropStudioBox(b) &&
+                    (config.connections || []).some(
+                      (c) =>
+                        (c.fromNodeId === box.id && c.toNodeId === b.id) ||
+                        (c.fromNodeId === b.id && c.toNodeId === box.id)
+                    )
+                ) || centralCropStudioBox
+              : undefined;
             const hasCentralCropStudio = Boolean(centralCropStudioBox);
             const isAttachedCropFormat = hasCentralCropStudio && isWatermark;
-            const attachedCropFormats = config.aiBoxes.filter((b) => isWatermarkAIBox(b));
+            const attachedCropFormats = isCropStudio
+              ? config.aiBoxes.filter(
+                  (b) =>
+                    isWatermarkAIBox(b) &&
+                    (config.connections || []).some(
+                      (c) =>
+                        (c.fromNodeId === b.id && c.toNodeId === box.id) ||
+                        (c.fromNodeId === box.id && c.toNodeId === b.id)
+                    )
+                )
+              : [];
             const hasAttachedCropFormats = attachedCropFormats.length > 0;
-            const cropHasSpaceAbove = centralCropStudioBox
-              ? checkCropHasSpaceAbove(centralCropStudioBox, config.aiBoxes, config.connections || [])
+            const cropHasSpaceAbove = isCropStudio
+              ? checkCropHasSpaceAbove(box, config.aiBoxes, config.connections || [])
               : true;
-            // Always determine side based on actual attached presets if they exist, or available space if none yet
-            const cropFormatsAreBelow = hasAttachedCropFormats && centralCropStudioBox
-              ? attachedCropFormats.some((b) => (b.y ?? 0) >= (centralCropStudioBox.y ?? 0))
+            // Always determine side based on actual attached presets for this Crop Studio box, or available space if none yet
+            const hasCropFormatsAbove = hasAttachedCropFormats
+              ? attachedCropFormats.some((b) => (b.y ?? 0) < (box.y ?? 0))
+              : cropHasSpaceAbove;
+            const hasCropFormatsBelow = hasAttachedCropFormats
+              ? attachedCropFormats.some((b) => (b.y ?? 0) >= (box.y ?? 0))
               : !cropHasSpaceAbove;
-            const isThisFormatBelow = centralCropStudioBox
-              ? (box.y ?? 0) >= (centralCropStudioBox.y ?? 0)
+            const cropFormatsAreBelow = hasCropFormatsBelow && !hasCropFormatsAbove;
+            const isThisFormatBelow = parentCropStudioBox
+              ? (box.y ?? 0) >= (parentCropStudioBox.y ?? 0)
               : cropFormatsAreBelow;
             const textAIBoxes = config.aiBoxes.filter((b) => isTextAIBox(b, config.connections));
             const textAIIndex = textAIBoxes.findIndex((b) => b.id === box.id);
             const isTextAI = textAIIndex !== -1 && !isTextFormat && !isCropStudio;
+            const attachedTextFormats = isTextAI
+              ? config.aiBoxes.filter(
+                  (b) =>
+                    isTextFormatAIBox(b) &&
+                    (config.connections || []).some(
+                      (c) =>
+                        (c.fromNodeId === b.id && c.toNodeId === box.id) ||
+                        (c.fromNodeId === box.id && c.toNodeId === b.id)
+                    )
+                )
+              : [];
+            const hasTextFormatsAbove = attachedTextFormats.some((b) => (b.y ?? 0) < (box.y ?? 0));
+            const hasTextFormatsBelow = attachedTextFormats.some((b) => (b.y ?? 0) >= (box.y ?? 0));
+            const showAITopAdd = attachedTextFormats.length === 0 ? true : hasTextFormatsAbove;
+            const showAIBottomAdd = hasTextFormatsBelow;
+            const parentTextAIBox = isTextFormat
+              ? config.aiBoxes.find(
+                  (b) =>
+                    isTextAIBox(b, config.connections) &&
+                    (config.connections || []).some(
+                      (c) =>
+                        (c.fromNodeId === box.id && c.toNodeId === b.id) ||
+                        (c.fromNodeId === b.id && c.toNodeId === box.id)
+                    )
+                )
+              : undefined;
+            const isThisTextFormatBelow = parentTextAIBox ? (box.y ?? 0) >= (parentTextAIBox.y ?? 0) : false;
             const isWideNode = isExternalBrowser || isTextAI || isCropStudio;
             const nodeWidth = isWideNode ? 216 : CIRCLE_SIZE;
 
@@ -14210,7 +14654,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   top: `${box.y}px`,
                   width: `${nodeWidth}px`,
                   height: `${CIRCLE_SIZE}px`,
-                  ['--ring' as any]: isBoxReceptive ? RECEPTIVE_COLOR : (isDark ? '#30363D' : '#D0D7DE'),
+                  ['--ring' as any]: isBoxReceptive ? RECEPTIVE_COLOR : (isDark ? 'var(--border-color)' : '#D0D7DE'),
                   ['--receptive-color' as any]: RECEPTIVE_COLOR,
                   opacity: isEffectiveEnabled ? 1 : 0.52,
                   filter: isEffectiveEnabled ? 'none' : 'grayscale(0.65)',
@@ -14224,8 +14668,8 @@ export const FacebookWorkflowCanvas = forwardRef<
               >
                 <MergedNodeShape
                   sockets={isChromeProfile ? 'none' : isChromeTabGroup ? 'right' : isExtensionAutofill ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
-                  hasTopSocket={isChromeProfile || isChromeTabGroup || (isAttachedCropFormat && isThisFormatBelow)}
-                  hasBottomSocket={isTextFormat || (isAttachedCropFormat && !isThisFormatBelow)}
+                  hasTopSocket={isChromeProfile || isChromeTabGroup || (isAttachedCropFormat && isThisFormatBelow) || (isTextFormat && isThisTextFormatBelow)}
+                  hasBottomSocket={(isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)}
                   width={nodeWidth}
                   height={CIRCLE_SIZE}
                   strokeColor={strokeColor}
@@ -14239,9 +14683,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                   hasReceiver={boxHasReceiver}
                   hasSource={boxHasSource && !isExtensionAutofill}
                   showAddButton={!isChromeProfile && !isChromeTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill}
-                  showTopAddButton={isTextAI || (isCropStudio && !cropFormatsAreBelow)}
-                  softWhiteTopAddButton={isCropStudio}
-                  showBottomAddButton={isExternalBrowser || (isCropStudio && cropFormatsAreBelow)}
+                  showTopAddButton={(isTextAI && showAITopAdd) || (isCropStudio && hasCropFormatsAbove)}
+                  softWhiteTopAddButton={isCropStudio || (isTextAI && attachedTextFormats.length > 0)}
+                  showBottomAddButton={isExternalBrowser || (isTextAI && showAIBottomAdd) || (isCropStudio && hasCropFormatsBelow)}
+                  softWhiteBottomAddButton={isCropStudio || (isTextAI && attachedTextFormats.length > 0)}
                   onAddClick={(e) => {
                     e.stopPropagation();
                     setDragWire(null);
@@ -14251,14 +14696,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                       handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'AI Processor');
                     }
                   }}
-                  onTopAddClick={isTextAI ? (e) => {
+                  onTopAddClick={(isTextAI && showAITopAdd) ? (e) => {
                     e.stopPropagation();
                     handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'AI Model', 'ai-format');
-                  } : (isCropStudio && !cropFormatsAreBelow) ? (e) => {
+                  } : (isCropStudio && hasCropFormatsAbove) ? (e) => {
                     e.stopPropagation();
                     handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'Photo Format & Crop', 'crop-format');
                   } : undefined}
-                  onBottomAddClick={(isCropStudio && cropFormatsAreBelow) ? (e) => {
+                  onBottomAddClick={(isTextAI && showAIBottomAdd) ? (e) => {
+                    e.stopPropagation();
+                    handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'AI Model', 'ai-format');
+                  } : (isCropStudio && hasCropFormatsBelow) ? (e) => {
                     e.stopPropagation();
                     handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'Photo Format & Crop', 'crop-format');
                   } : undefined}
@@ -14491,6 +14939,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FaChrome style={{ fontSize: '32px', color: isEffectiveEnabled ? (isDark ? '#38BDF8' : '#0284C7') : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isChromeTabGroup ? (
                     <FiLayers style={{ fontSize: '28px', color: isEffectiveEnabled ? '#06B6D4' : '#8B949E', transition: 'color 0.2s ease' }} />
+                  ) : isCollectImagesBox(box) ? (
+                    <CollectImagesIcon size={28} color={isEffectiveEnabled ? '#10B981' : '#8B949E'} style={{ transition: 'color 0.2s ease' }} />
                   ) : isEnhance ? (
                     <FiImage style={{ fontSize: '28px', color: isEffectiveEnabled ? '#EC4899' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isTextFormatAIBox(box) ? (
@@ -14518,8 +14968,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                   <div
                     style={{
                       position: 'absolute',
-                      top: (isTextFormat || (isAttachedCropFormat && !isThisFormatBelow)) ? 'auto' : isExternalBrowser ? `${CIRCLE_SIZE + 24}px` : `${CIRCLE_SIZE + 8}px`,
-                      bottom: (isTextFormat || (isAttachedCropFormat && !isThisFormatBelow)) ? `${CIRCLE_SIZE + 8}px` : 'auto',
+                      top: ((isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)) ? 'auto' : isExternalBrowser ? `${CIRCLE_SIZE + 24}px` : `${CIRCLE_SIZE + 8}px`,
+                      bottom: ((isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)) ? `${CIRCLE_SIZE + 8}px` : 'auto',
                       left: '50%',
                       transform: 'translateX(-50%)',
                       width: 'max-content',
@@ -14838,7 +15288,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 ? '#F59E0B'
                 : isCbReceptive
                   ? RECEPTIVE_COLOR
-                  : (isDark ? '#30363D' : '#D0D7DE');
+                  : (isDark ? 'var(--border-color)' : '#D0D7DE');
             return (
               <div
                 key={`node-combine-${cb.id}`}
@@ -14872,7 +15322,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   top: `${cb.y}px`,
                   width: `${CIRCLE_SIZE}px`,
                   height: `${CIRCLE_SIZE}px`,
-                  ['--ring' as any]: isCbReceptive ? RECEPTIVE_COLOR : cbIsSelected ? '#F59E0B' : isDark ? '#30363D' : '#D0D7DE',
+                  ['--ring' as any]: isCbReceptive ? RECEPTIVE_COLOR : cbIsSelected ? '#F59E0B' : isDark ? 'var(--border-color)' : '#D0D7DE',
                   ['--receptive-color' as any]: RECEPTIVE_COLOR,
                   zIndex: cbIsSelected ? 30 : isCbReceptive ? 35 : hoveredNodeId === cb.id ? 25 : 15,
                   cursor: isCbReceptive ? 'crosshair' : 'pointer',
@@ -15055,7 +15505,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         ? '#0EA5E9'
                         : '#8B5CF6'
                 : isDark
-                  ? '#30363D'
+                  ? 'var(--border-color)'
                   : '#D0D7DE';
 
             return (
@@ -15096,7 +15546,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     : isDestRunning
                       ? '#0284C7'
                       : isDark
-                        ? '#30363D'
+                        ? 'var(--border-color)'
                         : '#D0D7DE',
                   ['--receptive-color' as any]: RECEPTIVE_COLOR,
                   opacity: isEffectiveEnabled ? 1 : 0.6,
@@ -15167,7 +15617,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             pointerEvents: 'none',
                             userSelect: 'none',
                             borderRadius: '50%',
-                            backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+                            backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                           }}
                         >
                           {pageAvatar ? (
@@ -15179,7 +15629,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 height: '48px',
                                 borderRadius: '50%',
                                 objectFit: 'cover',
-                                backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+                                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                               }}
                             />
                           ) : (
@@ -15188,7 +15638,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 width: '48px',
                                 height: '48px',
                                 borderRadius: '50%',
-                                backgroundColor: isDark ? '#1C2128' : '#EFF6FF',
+                                backgroundColor: isDark ? 'var(--bg-surface)' : '#EFF6FF',
                                 color: platColor,
                                 display: 'flex',
                                 alignItems: 'center',
@@ -15293,7 +15743,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             height: '18px',
                             borderRadius: '50%',
                             backgroundColor: '#0284C7',
-                            border: isDark ? '2px solid #161B22' : '2px solid #FFFFFF',
+                            border: isDark ? '2px solid var(--bg-secondary)' : '2px solid #FFFFFF',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -15378,7 +15828,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   width: '240px',
                   borderRadius: '10px',
                   backgroundColor: isDarkTheme ? '#1A1F26' : '#FFFFFF',
-                  border: isDarkTheme ? '1px solid #30363D' : '1px solid #E2E8F0',
+                  border: isDarkTheme ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                   boxShadow: isDarkTheme
                     ? '0 12px 30px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.06)'
                     : '0 10px 25px rgba(0,0,0,0.12), 0 0 0 1px rgba(0,0,0,0.05)',
@@ -15391,7 +15841,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 onClick={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.15rem 0.25rem 0.35rem', borderBottom: isDarkTheme ? '1px solid #30363D' : '1px solid #E2E8F0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.15rem 0.25rem 0.35rem', borderBottom: isDarkTheme ? '1px solid var(--border-color)' : '1px solid #E2E8F0' }}>
                   <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     Connect Next Step
                   </span>
@@ -15496,7 +15946,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     style={{
                       marginLeft: '0.5rem',
                       paddingLeft: '0.55rem',
-                      borderLeft: `2px solid ${isDarkTheme ? '#30363D' : '#CBD5E1'}`,
+                      borderLeft: `2px solid ${isDarkTheme ? 'var(--border-color)' : '#CBD5E1'}`,
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '0.35rem',
@@ -15515,8 +15965,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                         justifyContent: 'space-between',
                         padding: '0.35rem 0.45rem',
                         borderRadius: '4px',
-                        border: isDarkTheme ? '1px solid #30363D' : '1px solid #E2E8F0',
-                        backgroundColor: isDarkTheme ? '#161B22' : '#FFFFFF',
+                        border: isDarkTheme ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                        backgroundColor: isDarkTheme ? 'var(--bg-secondary)' : '#FFFFFF',
                         cursor: 'pointer',
                       }}
                     >
@@ -15540,8 +15990,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                         justifyContent: 'space-between',
                         padding: '0.35rem 0.45rem',
                         borderRadius: '4px',
-                        border: isDarkTheme ? '1px solid #30363D' : '1px solid #E2E8F0',
-                        backgroundColor: isDarkTheme ? '#161B22' : '#FFFFFF',
+                        border: isDarkTheme ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                        backgroundColor: isDarkTheme ? 'var(--bg-secondary)' : '#FFFFFF',
                         cursor: 'pointer',
                       }}
                     >
@@ -15565,8 +16015,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                         justifyContent: 'space-between',
                         padding: '0.35rem 0.45rem',
                         borderRadius: '4px',
-                        border: isDarkTheme ? '1px solid #30363D' : '1px solid #E2E8F0',
-                        backgroundColor: isDarkTheme ? '#161B22' : '#FFFFFF',
+                        border: isDarkTheme ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                        backgroundColor: isDarkTheme ? 'var(--bg-secondary)' : '#FFFFFF',
                         cursor: 'pointer',
                       }}
                     >
@@ -15635,7 +16085,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       gap: '0.45rem',
                       padding: '0.45rem 0.5rem',
                       borderRadius: '6px',
-                      border: isDarkTheme ? '1px dashed #30363D' : '1px dashed #CBD5E1',
+                      border: isDarkTheme ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1',
                       backgroundColor: 'transparent',
                       color: 'var(--text-secondary)',
                       cursor: 'pointer',
@@ -15648,7 +16098,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       e.currentTarget.style.color = '#8B5CF6';
                     }}
                     onMouseLeave={(e) => {
-                      e.currentTarget.style.borderColor = isDarkTheme ? '#30363D' : '#CBD5E1';
+                      e.currentTarget.style.borderColor = isDarkTheme ? 'var(--border-color)' : '#CBD5E1';
                       e.currentTarget.style.color = 'var(--text-secondary)';
                     }}
                   >
@@ -17168,8 +17618,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </div>
                   )}
 
-                  {/* 1b. FB Hero / Enhance IMG Settings */}
-                  {showFBHeroSettingsSidebox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && (
+                  {/* 1b. FB Hero / Browser Settings */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox)) && (
                     <FBHeroSettingsSidebox
                       embedded
                       key={currentModalAIBox.id}
@@ -17540,6 +17990,469 @@ export const FacebookWorkflowCanvas = forwardRef<
                         </div>
                       </div>
                     </div>
+                  )}
+
+                  {/* 1d. Image Enhancer Extra Settings (Runware Model, Strength, Enhancement Prompt) */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isCollectImagesBox(currentModalAIBox) && isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isWatermarkAIBox(currentModalAIBox) && !isCropStudioBox(currentModalAIBox) && (
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                        position: 'relative',
+                        overflow: 'hidden',
+                        boxSizing: 'border-box',
+                      }}
+                    >
+                      {/* Header */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.625rem',
+                          padding: '0 1.125rem',
+                          height: '62px',
+                          minHeight: '62px',
+                          maxHeight: '62px',
+                          boxSizing: 'border-box',
+                          backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                          borderBottom: '1px solid var(--border-color)',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: '30px',
+                            height: '30px',
+                            borderRadius: '8px',
+                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)',
+                            color: 'var(--text-primary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <FiSliders size={15} />
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            Extra Settings
+                          </div>
+                          <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            Configure Runware model &amp; enhancement parameters
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Scrollable Settings Body */}
+                      <div style={{ flex: 1, overflowY: 'auto', padding: '1rem 1.125rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                        {/* Node Status Toggle Row */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '0 0 12px 0',
+                            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                              Node Status
+                            </div>
+                            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {currentModalAIBox.enabled !== false
+                                ? 'Executing during workflow run'
+                                : 'Node is bypassed (will skip during workflow run)'}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                            <span
+                              style={{
+                                fontSize: '0.75rem',
+                                fontWeight: 600,
+                                color: currentModalAIBox.enabled !== false ? '#10B981' : 'var(--text-muted)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: '6px',
+                                  height: '6px',
+                                  borderRadius: '50%',
+                                  backgroundColor: currentModalAIBox.enabled !== false ? '#10B981' : '#6B7280',
+                                }}
+                              />
+                              <span>{currentModalAIBox.enabled !== false ? 'Active' : 'Disabled'}</span>
+                            </span>
+                            <ToggleSwitch
+                              checked={currentModalAIBox.enabled !== false}
+                              onChange={() => handleToggleAIBox(currentModalAIBox.id)}
+                              activeColor="#10B981"
+                              size="md"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Auto Run Switch Row */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '0 0 12px 0',
+                            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                              Auto Run
+                            </div>
+                            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {(currentModalAIBox as any).autoRun !== false
+                                ? 'Automatically enhances photos on workflow run'
+                                : 'Manual only (click Run button to enhance)'}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                            <span
+                              style={{
+                                fontSize: '0.75rem',
+                                fontWeight: 600,
+                                color: (currentModalAIBox as any).autoRun !== false ? 'var(--accent-primary, #3B82F6)' : 'var(--text-muted)',
+                              }}
+                            >
+                              {(currentModalAIBox as any).autoRun !== false ? 'Auto' : 'Manual'}
+                            </span>
+                            <ToggleSwitch
+                              checked={(currentModalAIBox as any).autoRun !== false}
+                              onChange={() => {
+                                const currentAuto = (currentModalAIBox as any).autoRun !== false;
+                                handleUpdateAIBox(currentModalAIBox.id, { autoRun: !currentAuto } as any);
+                              }}
+                              activeColor="#326EE6"
+                              size="md"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Generation Mode: Image -> Image (1 -> 1) vs Images -> Image (Multi -> 1) */}
+                        {(() => {
+                          const curMode: 'single' | 'multi' = (currentModalAIBox as any).enhanceMode === 'multi' ? 'multi' : 'single';
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                              <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                Generation Mode
+                              </label>
+                              <Select
+                                width="100%"
+                                height="36px"
+                                isSearchable={false}
+                                value={curMode}
+                                onChange={(val) => {
+                                  handleUpdateAIBox(currentModalAIBox.id, {
+                                    enhanceMode: val === 'multi' ? 'multi' : 'single',
+                                  } as any);
+                                }}
+                                options={[
+                                  { value: 'single', label: 'Image → Image (1 → 1)' },
+                                  { value: 'multi', label: 'Images → Image (Multi → 1)' },
+                                ]}
+                              />
+                              <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                                {curMode === 'multi'
+                                  ? 'Sends all input images together to generate 1 combined output image (use Nano Banana / OpenAI / reference models).'
+                                  : 'Edits each input image individually (1 input → 1 output per photo).'}
+                              </span>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Runware AI Model Selector */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                            AI Model (Runware)
+                          </label>
+                          <Select
+                            width="100%"
+                            height="36px"
+                            value={currentModalAIBox.model || 'runware:101@1'}
+                            onChange={(val) => {
+                              handleUpdateAIBox(currentModalAIBox.id, {
+                                provider: 'runware_ai',
+                                model: val,
+                              });
+                            }}
+                            options={[
+                              {
+                                label: 'Built-in Runware Models',
+                                options: [
+                                  { value: 'runware:101@1', label: 'FLUX.1 Schnell (Fastest)' },
+                                  { value: 'runware:100@1', label: 'SDXL Realism' },
+                                  { value: 'runware:102@1', label: 'FLUX.1 Dev (High Detail)' },
+                                  { value: 'civitai:133005@782002', label: 'Juggernaut XL' },
+                                  { value: 'google:nano-banana@2.1', label: 'Nano Banana 2.1 (Google)' },
+                                  { value: 'google:nano-banana@2-lite', label: 'Nano Banana 2 Lite' },
+                                  { value: 'runware:upscale', label: 'Upscale & Restore (2x)' },
+                                ],
+                              },
+                              ...(customRunwareModels.length > 0
+                                ? [
+                                    {
+                                      label: 'Custom Runware Models',
+                                      options: customRunwareModels.map((cm) => ({
+                                        value: cm.id,
+                                        label: `${cm.name} (${cm.id})`,
+                                      })),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
+                        </div>
+
+                        {/* Enhancement Strength */}
+                        {(() => {
+                          const curModel = (currentModalAIBox.model || '').toLowerCase();
+                          const isUpscaleModel = curModel.includes('upscale') || curModel.startsWith('topazlabs:');
+                          const curStrength = typeof (currentModalAIBox as any).strength === 'number' ? (currentModalAIBox as any).strength : 0.25;
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', opacity: isUpscaleModel ? 0.55 : 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                  Enhancement Strength
+                                </label>
+                                <span style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: 'var(--accent-primary)', fontWeight: 600 }}>
+                                  {isUpscaleModel ? 'Auto (2x Upscale)' : curStrength.toFixed(2)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={0.4}
+                                step={0.05}
+                                disabled={isUpscaleModel}
+                                value={curStrength}
+                                onChange={(e) => handleUpdateAIBox(currentModalAIBox.id, { strength: parseFloat(e.target.value) } as any)}
+                                style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
+                              />
+                              <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                                {isUpscaleModel
+                                  ? 'Upscale models preserve 100% of the original geometry automatically.'
+                                  : 'Lower values (0.15–0.25) preserve room layout while boosting lighting and clarity.'}
+                              </span>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Output Aspect Ratio */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                            Output Aspect Ratio
+                          </label>
+                          <Select
+                            width="100%"
+                            height="36px"
+                            isSearchable={false}
+                            value={(currentModalAIBox as any).outputAspectRatio || 'auto'}
+                            onChange={(val) => {
+                              handleUpdateAIBox(currentModalAIBox.id, { outputAspectRatio: val } as any);
+                            }}
+                            options={[
+                              { value: 'auto', label: 'Auto (From Prompt / Original)' },
+                              { value: '4:5', label: '4:5 Portrait (1080×1350 / IG & FB)' },
+                              { value: '1:1', label: '1:1 Square (1024×1024)' },
+                              { value: '9:16', label: '9:16 Vertical (TikTok / Reels)' },
+                              { value: '16:9', label: '16:9 Landscape' },
+                              { value: '3:4', label: '3:4 Portrait' },
+                            ]}
+                          />
+                        </div>
+
+                        {/* Prompt Source: Prompt Template vs Connected Workflow */}
+                        {(() => {
+                          const promptSourceMode: 'template' | 'workflow' =
+                            (currentModalAIBox as any).promptSourceMode === 'workflow' ? 'workflow' : 'template';
+
+                          const connectedFromIds = new Set(
+                            (config.connections || [])
+                              .filter((c) => c.toNodeId === currentModalAIBox.id)
+                              .map((c) => c.fromNodeId)
+                          );
+
+                          const textWorkflowNodes = (config.aiBoxes || []).filter(
+                            (b) =>
+                              b.id !== currentModalAIBox.id &&
+                              (isTextAIBox(b, config.connections) || isTextFormatAIBox(b))
+                          );
+
+                          const connectedTextNodes = textWorkflowNodes.filter((b) => connectedFromIds.has(b.id));
+
+                          const workflowPromptOptions = [
+                            ...(connectedTextNodes.length > 0
+                              ? [
+                                  {
+                                    label: 'Connected Text Outputs',
+                                    options: connectedTextNodes.map((b) => ({
+                                      value: b.id,
+                                      label: b.title || 'AI Node',
+                                    })),
+                                  },
+                                ]
+                              : []),
+                            ...(connectedFromIds.has('get-content')
+                              ? [
+                                  {
+                                    label: 'Trigger Content',
+                                    options: [{ value: 'get-content', label: 'Get Content' }],
+                                  },
+                                ]
+                              : []),
+                          ];
+
+                          const savedPromptId = (currentModalAIBox as any).connectedPromptNodeId || '';
+                          const isSavedConnected =
+                            savedPromptId === 'get-content'
+                              ? connectedFromIds.has('get-content')
+                              : connectedTextNodes.some((b) => b.id === savedPromptId);
+
+                          const selectedWorkflowPromptId = isSavedConnected
+                            ? savedPromptId
+                            : (connectedTextNodes[0]?.id || (connectedFromIds.has('get-content') ? 'get-content' : ''));
+
+                          const selectedWorkflowText = !selectedWorkflowPromptId
+                            ? ''
+                            : selectedWorkflowPromptId === 'get-content'
+                            ? extractedContent
+                            : (aiGeneratedOutputs?.[selectedWorkflowPromptId] ||
+                                (config.aiBoxes || []).find((b) => b.id === selectedWorkflowPromptId)?.templateText ||
+                                '');
+
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                  Prompt Source
+                                </label>
+                                <div
+                                  style={{
+                                    display: 'inline-flex',
+                                    padding: '2px',
+                                    borderRadius: '6px',
+                                    backgroundColor: isDark ? 'var(--bg-main)' : '#F1F5F9',
+                                    border: '1px solid var(--border-color)',
+                                    gap: '2px',
+                                  }}
+                                >
+                                  {(['template', 'workflow'] as const).map((m) => (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateAIBox(currentModalAIBox.id, {
+                                          promptSourceMode: m,
+                                          ...(m === 'workflow' && selectedWorkflowPromptId && !(currentModalAIBox as any).connectedPromptNodeId
+                                            ? { connectedPromptNodeId: selectedWorkflowPromptId }
+                                            : {}),
+                                        } as any)
+                                      }
+                                      style={{
+                                        padding: '3px 9px',
+                                        borderRadius: '5px',
+                                        border: 'none',
+                                        backgroundColor: promptSourceMode === m ? '#326EE6' : 'transparent',
+                                        color: promptSourceMode === m ? '#FFFFFF' : 'var(--text-muted)',
+                                        fontSize: '0.6875rem',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      {m === 'template' ? 'Template' : 'Workflow'}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {promptSourceMode === 'template' ? (
+                                <Select
+                                  width="100%"
+                                  height="36px"
+                                  value={currentModalAIBox.templateId || 'custom'}
+                                  onChange={(val) => {
+                                    if (val === 'custom') {
+                                      handleUpdateAIBox(currentModalAIBox.id, { templateId: 'custom' });
+                                    } else {
+                                      const picked: any = availablePrompts.find((p) => String(p.id) === String(val));
+                                      const tplText = picked?.templateText || picked?.prompt_text || picked?.template_text || '';
+                                      handleUpdateAIBox(currentModalAIBox.id, {
+                                        templateId: val,
+                                        templateText: tplText,
+                                        customPrompt: tplText,
+                                      });
+                                    }
+                                  }}
+                                  options={[
+                                    { value: 'custom', label: 'Custom Prompt (Manual)' },
+                                    ...availablePrompts.map((p) => ({
+                                      value: String(p.id),
+                                      label: p.name,
+                                    })),
+                                  ]}
+                                />
+                              ) : (
+                                <>
+                                  <Select
+                                    width="100%"
+                                    height="36px"
+                                    value={selectedWorkflowPromptId}
+                                    onChange={(val) => {
+                                      handleUpdateAIBox(currentModalAIBox.id, {
+                                        promptSourceMode: 'workflow',
+                                        connectedPromptNodeId: val,
+                                      } as any);
+                                    }}
+                                    options={
+                                      workflowPromptOptions.length > 0
+                                        ? workflowPromptOptions
+                                        : [{ value: '', label: 'Connect a Text AI / Format node first' }]
+                                    }
+                                  />
+                                  <span style={{ fontSize: '0.6875rem', color: selectedWorkflowText ? '#10B981' : 'var(--text-muted)', lineHeight: 1.35 }}>
+                                    {selectedWorkflowText
+                                      ? `✓ Ready (${selectedWorkflowText.length} chars from workflow node)`
+                                      : 'Uses the generated output from the selected workflow node when run.'}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 1e. Collect Images Settings (Reference Layout, AttachmentGroupsManager, Prompt, Runware Model) */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && isCollectImagesBox(currentModalAIBox) && (
+                    <CollectImagesSidebox
+                      isDark={isDark}
+                      boxConfig={effectiveBoxConfig}
+                      onUpdateBoxConfig={(updated) => {
+                        const { enabled: _ignoreEnabled, ...rest } = (updated || {}) as any;
+                        handleUpdateAIBox(currentModalAIBox.id, rest);
+                      }}
+                      onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                      availablePrompts={availablePrompts as any}
+                      upstreamPrompts={effectiveUpstreamPrompts}
+                      workflowImageSources={getConnectedWorkflowSourcesForCollectBox(currentModalAIBox.id)}
+                      propertyImages={effectiveBrowserImages}
+                      enhancedImages={formattedEnhancedImages}
+                      condoName={condoName}
+                    />
                   )}
 
                   {/* 2. Google Sheet Settings */}
@@ -18011,6 +18924,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {isAIBox && currentModalAIBox && (() => {
                       if (isGoogleSheetBox(currentModalAIBox)) return <SiGooglesheets size={18} color="#0F9D58" />;
                       if (isFolderImagesBox(currentModalAIBox)) return <FiFolder size={18} color="#F59E0B" />;
+                      if (isCollectImagesBox(currentModalAIBox)) return <CollectImagesIcon size={18} color="#10B981" />;
                       const isWatermark = isWatermarkAIBox(currentModalAIBox);
                       const isEnhance = (isEnhanceAIBox(currentModalAIBox) || isImageAIBox(currentModalAIBox, config.connections)) && !isWatermark;
                       const isFormat = isTextFormatAIBox(currentModalAIBox);
@@ -18211,6 +19125,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                   {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && (
                     isChromeTabGroupAIBox(currentModalAIBox) ||
                     isExternalBrowserAIBox(currentModalAIBox) ||
+                    isEnhanceAIBox(currentModalAIBox, config.connections) ||
+                    isImageAIBox(currentModalAIBox, config.connections) ||
+                    isCollectImagesBox(currentModalAIBox) ||
                     currentModalAIBox.title?.toLowerCase().includes('hero') ||
                     currentModalAIBox.title?.toLowerCase().includes('fb')
                   ) && (
@@ -21289,6 +22206,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                       isTextFormatAIBox(currentModalAIBox) ||
                       isChromeTabGroupAIBox(currentModalAIBox) ||
                       isExternalBrowserAIBox(currentModalAIBox) ||
+                      isEnhanceAIBox(currentModalAIBox, config.connections) ||
+                      isCollectImagesBox(currentModalAIBox) ||
                       currentModalAIBox.title?.toLowerCase().includes('hero') ||
                       currentModalAIBox.title?.toLowerCase().includes('fb')
                     ) && (
@@ -23539,6 +24458,484 @@ export const FacebookWorkflowCanvas = forwardRef<
                           </div>
                         );
                       })()
+                    ) : isCollectImagesBox(currentModalAIBox) ? (
+                      /* COLLECT IMAGES OUTPUT SIDEBAR (Directly shows selected & collected images) */
+                      (() => {
+                        const boxCfg: any = currentModalAIBox;
+                        const isNodeFailed = Boolean(executionState?.failedNodeIds?.includes(currentModalAIBox.id));
+                        const steps = Array.isArray(boxCfg.attachmentSteps) ? boxCfg.attachmentSteps : [];
+                        const useCondo = boxCfg.useCondoImages ?? true;
+                        const connectedSources = getConnectedWorkflowSourcesForCollectBox(currentModalAIBox.id);
+                        const resolvedGroupPhotos = useCondo
+                          ? resolveAttachedPhotosFromSteps(
+                              steps,
+                              connectedSources,
+                              effectiveBrowserImages,
+                              formattedEnhancedImages,
+                              condoName,
+                              true
+                            )
+                          : [];
+
+                        const allCollectedPhotos: { url: string; label: string }[] = resolvedGroupPhotos.map(
+                          (p: any, i: number) => ({
+                            url: p.url,
+                            label: p.filename || `Photo #${i + 1}`,
+                          })
+                        );
+
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+                            {isNodeFailed && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  gap: '0.5rem',
+                                  padding: '0.625rem 0.75rem',
+                                  borderRadius: '8px',
+                                  backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEF2F2',
+                                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                                  color: isDark ? '#FCA5A5' : '#DC2626',
+                                  fontSize: '0.71875rem',
+                                }}
+                              >
+                                <FiAlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px', color: '#EF4444' }} />
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontWeight: 700 }}>Collect Images Failed</div>
+                                  <div style={{ fontSize: '0.6875rem', marginTop: '2px' }}>
+                                    {executionState?.nodeErrors?.[currentModalAIBox.id] || executionState?.errorMessage || 'Attach at least one photo group first.'}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.625rem',
+                                padding: '0.875rem',
+                                borderRadius: '10px',
+                                backgroundColor: isDark ? 'var(--bg-secondary)' : '#F8FAFC',
+                                border: '1px solid var(--border-color)',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                  Collected Output ({allCollectedPhotos.length})
+                                </span>
+                                <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#10B981' }}>
+                                  {allCollectedPhotos.length} Photo(s)
+                                </span>
+                              </div>
+
+                              {allCollectedPhotos.length > 0 ? (
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.45rem' }}>
+                                  {allCollectedPhotos.map((item, idx) => (
+                                    <div
+                                      key={idx}
+                                      onClick={() => {
+                                        setLightboxCompareMode('single');
+                                        handleOpenLightbox(
+                                          idx,
+                                          'custom',
+                                          allCollectedPhotos.map((p, i) => ({
+                                            finalUrl: p.url,
+                                            label: p.label || `Collected #${i + 1}`,
+                                          }))
+                                        );
+                                      }}
+                                      title="Click to view full size"
+                                      style={{
+                                        position: 'relative',
+                                        aspectRatio: '1 / 1',
+                                        borderRadius: '6px',
+                                        overflow: 'hidden',
+                                        border: '1px solid var(--border-color)',
+                                        backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      <img src={item.url} alt={item.label} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                                      <span
+                                        style={{
+                                          position: 'absolute',
+                                          bottom: '3px',
+                                          left: '3px',
+                                          padding: '1px 5px',
+                                          borderRadius: '4px',
+                                          backgroundColor: 'rgba(0, 0, 0, 0.72)',
+                                          color: '#FFFFFF',
+                                          fontSize: '0.625rem',
+                                          fontWeight: 700,
+                                        }}
+                                      >
+                                        #{idx + 1}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div
+                                  style={{
+                                    padding: '1rem',
+                                    borderRadius: '6px',
+                                    border: '1px dashed var(--border-color)',
+                                    textAlign: 'center',
+                                    fontSize: '0.6875rem',
+                                    color: 'var(--text-muted)',
+                                  }}
+                                >
+                                  Open <strong>Extra Settings</strong> (top-left icon) to add or reorder photo groups (Folder, Upload, Workflow, or Reference Image).
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : isEnhanceAIBox(currentModalAIBox, config.connections) && !isWatermarkAIBox(currentModalAIBox) && !isCropStudioBox(currentModalAIBox) ? (
+                      /* IMAGE ENHANCER RESULT SIDEBAR (Strictly isolated per-node results) */
+                      (() => {
+                        const selectedModelId = currentModalAIBox.model || 'runware:101@1';
+                        const modelLabel = getAIModelDisplayName('runware_ai', selectedModelId);
+                        const isNodeFailed = Boolean(executionState?.failedNodeIds?.includes(currentModalAIBox.id));
+
+                        // Parse strictly this node's own enhanced images from aiGeneratedOutputs[box.id]
+                        let enhancedList: { url: string; index: number; filename: string }[] = [];
+                        const rawNodeOut = aiGeneratedOutputs?.[currentModalAIBox.id];
+                        if (rawNodeOut && rawNodeOut.startsWith('{')) {
+                          try {
+                            const parsed = JSON.parse(rawNodeOut);
+                            if (parsed?.__type === 'enhanced_images' && parsed.images) {
+                              enhancedList = Object.entries(parsed.images).map(([k, u], idx) => ({
+                                url: String(u),
+                                index: Number(k) || idx + 1,
+                                filename: `Enhanced Photo #${Number(k) || idx + 1}`,
+                              }));
+                            }
+                          } catch {}
+                        }
+
+                        // Resolve this node's upstream image input photos (never fall back to Get Images when Collect Images is empty)
+                        const upstreamConn = (config.connections || []).find((c) => {
+                          if (c.toNodeId !== currentModalAIBox.id) return false;
+                          if (c.fromNodeId === 'get-images') return true;
+                          const b = config.aiBoxes.find((x) => x.id === c.fromNodeId);
+                          return Boolean(b && !isTextAIBox(b, config.connections) && !isTextFormatAIBox(b));
+                        });
+                        const upstreamBox = upstreamConn ? config.aiBoxes.find((b) => b.id === upstreamConn.fromNodeId) : undefined;
+                        let nodeInputImages: any[] = upstreamConn?.fromNodeId === 'get-images' || !upstreamBox ? effectiveBrowserImages : [];
+                        if (upstreamBox) {
+                          if (isCollectImagesBox(upstreamBox)) {
+                            const collectCfg: any = upstreamBox;
+                            const cSteps = Array.isArray(collectCfg.attachmentSteps) ? collectCfg.attachmentSteps : [];
+                            const cUseCondo = collectCfg.useCondoImages ?? true;
+                            const cSources = getConnectedWorkflowSourcesForCollectBox(upstreamBox.id);
+                            const cPhotos = cUseCondo
+                              ? resolveAttachedPhotosFromSteps(
+                                  cSteps,
+                                  cSources,
+                                  effectiveBrowserImages,
+                                  formattedEnhancedImages,
+                                  condoName,
+                                  true
+                                )
+                              : [];
+                            nodeInputImages = cPhotos.map((p: any, idx: number) => ({
+                              url: p.url,
+                              stored_url: p.url,
+                              source_url: p.url,
+                              index: idx + 1,
+                            }));
+                          } else {
+                            const upRaw = aiGeneratedOutputs?.[upstreamBox.id];
+                            if (upRaw && upRaw.startsWith('{')) {
+                              try {
+                                const parsedUp = JSON.parse(upRaw);
+                                if (parsedUp?.__type === 'enhanced_images' && parsedUp.images) {
+                                  nodeInputImages = Object.entries(parsedUp.images).map(([k, u], idx) => ({
+                                    url: String(u),
+                                    stored_url: String(u),
+                                    source_url: String(u),
+                                    index: Number(k) || idx + 1,
+                                  }));
+                                }
+                              } catch {}
+                            }
+                          }
+                        }
+
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+                            {/* Selected Configuration Summary */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.5rem',
+                                padding: '0.75rem 0.875rem',
+                                borderRadius: '8px',
+                                backgroundColor: isDark ? 'var(--bg-secondary)' : '#F8FAFC',
+                                border: '1px solid var(--border-color)',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>AI Model</span>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600 }}>{modelLabel}</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Model ID</span>
+                                <code style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{selectedModelId}</code>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Input Photos</span>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600 }}>{nodeInputImages.length} attached</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Generation Mode</span>
+                                <span style={{ fontSize: '0.75rem', color: (currentModalAIBox as any).enhanceMode === 'multi' ? '#10B981' : 'var(--accent-primary, #3B82F6)', fontWeight: 600 }}>
+                                  {(currentModalAIBox as any).enhanceMode === 'multi' ? 'Images → Image (Multi → 1)' : 'Image → Image (1 → 1)'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Connected Input Photos Box (from Get Images / upstream node) */}
+                            {(() => {
+                              const sourceLabel = upstreamConn?.fromNodeId === 'get-images'
+                                ? 'Get Images'
+                                : (upstreamBox?.title || 'Get Images');
+                              return (
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '0.5rem',
+                                    padding: '0.75rem',
+                                    borderRadius: '8px',
+                                    border: '1px solid var(--border-color)',
+                                    backgroundColor: isDark ? 'var(--bg-secondary)' : '#F8FAFC',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                                      <FiImage size={13} style={{ color: '#10B981' }} />
+                                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                        {sourceLabel}
+                                      </span>
+                                    </div>
+                                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                                      {nodeInputImages.length} {nodeInputImages.length === 1 ? 'Photo' : 'Photos'}
+                                    </span>
+                                  </div>
+
+                                  {nodeInputImages.length > 0 ? (
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.45rem' }}>
+                                      {nodeInputImages.map((img: any, idx: number) => {
+                                        const src = img.stored_url
+                                          ? (img.stored_url.startsWith('http') || img.stored_url.startsWith('data:')
+                                              ? img.stored_url
+                                              : `http://localhost:8085${img.stored_url}`)
+                                          : (img.url || img.source_url);
+                                        return (
+                                          <div
+                                            key={idx}
+                                            onClick={() => {
+                                              const gallery = nodeInputImages.map((im: any, i: number) => {
+                                                const origSrc = im.stored_url
+                                                  ? (im.stored_url.startsWith('http') || im.stored_url.startsWith('data:')
+                                                      ? im.stored_url
+                                                      : `http://localhost:8085${im.stored_url}`)
+                                                  : (im.url || im.source_url);
+                                                const enhMatch = enhancedList[i] as any;
+                                                const enhUrl = enhMatch ? (enhMatch.url || enhMatch.enhancedUrl || enhMatch.originalUrl) : undefined;
+                                                return {
+                                                  finalUrl: origSrc,
+                                                  originalUrl: enhUrl ? origSrc : undefined,
+                                                  label: `Input #${i + 1}`,
+                                                };
+                                              });
+                                              setLightboxCompareMode('single');
+                                              handleOpenLightbox(idx, 'custom', gallery);
+                                            }}
+                                            title="Click to view full size"
+                                            style={{
+                                              position: 'relative',
+                                              aspectRatio: '1 / 1',
+                                              borderRadius: '6px',
+                                              overflow: 'hidden',
+                                              border: '1px solid var(--border-color)',
+                                              backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
+                                              cursor: 'pointer',
+                                            }}
+                                          >
+                                            <img
+                                              src={src}
+                                              alt={`Input #${idx + 1}`}
+                                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                            />
+                                            <span
+                                              style={{
+                                                position: 'absolute',
+                                                bottom: '3px',
+                                                left: '3px',
+                                                padding: '1px 5px',
+                                                borderRadius: '4px',
+                                                backgroundColor: 'rgba(0, 0, 0, 0.7)',
+                                                color: '#FFFFFF',
+                                                fontSize: '0.625rem',
+                                                fontWeight: 700,
+                                              }}
+                                            >
+                                              #{idx + 1}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : (
+                                    <div
+                                      style={{
+                                        padding: '0.75rem',
+                                        borderRadius: '6px',
+                                        border: '1px dashed var(--border-color)',
+                                        textAlign: 'center',
+                                        fontSize: '0.6875rem',
+                                        color: 'var(--text-muted)',
+                                      }}
+                                    >
+                                      Connect <strong>Get Images</strong> or run extraction to load input photos.
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
+                            {isNodeFailed && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  gap: '0.5rem',
+                                  padding: '0.625rem 0.75rem',
+                                  borderRadius: '8px',
+                                  backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEF2F2',
+                                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                                  color: isDark ? '#FCA5A5' : '#DC2626',
+                                  fontSize: '0.71875rem',
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                <FiAlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px', color: '#EF4444' }} />
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ fontWeight: 700 }}>Enhancement Failed</div>
+                                  <div style={{ fontSize: '0.6875rem', marginTop: '2px', wordBreak: 'break-word' }}>
+                                    {executionState?.nodeErrors?.[currentModalAIBox.id] ||
+                                      executionState?.errorMessage ||
+                                      'Check your Runware model ID or API key and try running again.'}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {enhancedList.length > 0 ? (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '0.5rem',
+                                  padding: '0.75rem',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border-color)',
+                                  backgroundColor: isDark ? 'var(--bg-secondary)' : '#F8FAFC',
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                    Enhanced Photos ({enhancedList.length})
+                                  </span>
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
+                                  {enhancedList.map((img: any, idx: number) => {
+                                    const imgSrc = img.url || img.enhancedUrl || img.originalUrl;
+                                    return (
+                                      <div
+                                        key={idx}
+                                        onClick={() => {
+                                          const gallery = enhancedList.map((im: any, i: number) => {
+                                            const enhUrl = im.url || im.enhancedUrl || im.originalUrl;
+                                            const rawMatch: any = nodeInputImages[i];
+                                            const origUrl = rawMatch
+                                              ? (rawMatch.stored_url
+                                                  ? (rawMatch.stored_url.startsWith('http') || rawMatch.stored_url.startsWith('data:')
+                                                      ? rawMatch.stored_url
+                                                      : `http://localhost:8085${rawMatch.stored_url}`)
+                                                  : (rawMatch.url || rawMatch.source_url))
+                                              : undefined;
+                                            return {
+                                              finalUrl: enhUrl,
+                                              originalUrl: origUrl,
+                                              isEnhanced: true,
+                                              label: `Enhanced #${i + 1}`,
+                                            };
+                                          });
+                                          setLightboxCompareMode('single');
+                                          handleOpenLightbox(idx, 'custom', gallery);
+                                        }}
+                                        title="Click to view full size & compare with original"
+                                        style={{
+                                          position: 'relative',
+                                          aspectRatio: '1 / 1',
+                                          borderRadius: '6px',
+                                          overflow: 'hidden',
+                                          border: '1px solid var(--border-color)',
+                                          backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        <img
+                                          src={imgSrc}
+                                          alt={`Enhanced #${idx + 1}`}
+                                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                        />
+                                        <span
+                                          style={{
+                                            position: 'absolute',
+                                            bottom: '3px',
+                                            left: '3px',
+                                            padding: '1px 5px',
+                                            borderRadius: '4px',
+                                            backgroundColor: 'rgba(0, 0, 0, 0.7)',
+                                            color: '#FFFFFF',
+                                            fontSize: '0.625rem',
+                                            fontWeight: 700,
+                                          }}
+                                        >
+                                          #{idx + 1}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ) : (
+                              <div
+                                style={{
+                                  padding: '1.75rem 1rem',
+                                  borderRadius: '8px',
+                                  border: '1px dashed var(--border-color)',
+                                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : '#F8FAFC',
+                                  textAlign: 'center',
+                                  fontSize: '0.75rem',
+                                  color: 'var(--text-muted)',
+                                }}
+                              >
+                                No enhanced images yet. Open <strong>Extra Settings</strong> (top-left panel icon) to pick a Runware model and click <strong>Run</strong>.
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()
                     ) : (
                       /* MAIN AI PROCESSOR BOX SIDEBAR ("AI Model" / "Prompt Generator") */
                       (() => {
@@ -23947,7 +25344,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     gap: '6px',
                   }}
                 >
-                  {(!isAIBox || (currentModalAIBox && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
+                  {(!isAIBox || (currentModalAIBox && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -24146,6 +25543,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     enhancedPhotos={allEnhancedPhotos}
                     watermarkedPhotos={watermarkedPhotos}
                     heroImage={heroImage}
+                    aiGeneratedOutputs={aiGeneratedOutputs}
                     listingCode={executionState?.listingCode || previewSampleCode}
                   />
                 )}
@@ -24309,6 +25707,265 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </div>
                   )}
 
+                  {isCropStudioBox(currentModalAIBox) ? (
+                    (() => {
+                      const parentId = currentModalAIBox.id;
+                      const incomingConns = (config.connections || []).filter((c) => c.toNodeId === parentId);
+                      const childFormatBoxes = (config.aiBoxes || []).filter(
+                        (b) =>
+                          isWatermarkAIBox(b) &&
+                          (config.connections || []).some(
+                            (c) => (c.fromNodeId === parentId && c.toNodeId === b.id) || (c.fromNodeId === b.id && c.toNodeId === parentId)
+                          )
+                      );
+
+                      const parseBoxImgs = (nodeId: string): Array<{ url: string; label: string }> => {
+                        const raw = aiGeneratedOutputs?.[nodeId];
+                        if (raw && typeof raw === 'string' && raw.startsWith('{')) {
+                          try {
+                            const parsed = JSON.parse(raw);
+                            if (parsed?.__type === 'enhanced_images' && parsed.images) {
+                              return Object.entries(parsed.images).map(([k, u], i) => ({
+                                url: String(u),
+                                label: `#${Number(k) || i + 1}`,
+                              }));
+                            }
+                          } catch {}
+                        }
+                        return [];
+                      };
+
+                      // 1. Received Images from connected upstream nodes
+                      const receivedGroups: Array<{ id: string; title: string; images: Array<{ url: string; label: string }> }> = [];
+                      for (const conn of incomingConns) {
+                        const fromId = conn.fromNodeId;
+                        if (fromId === 'get-images') {
+                          const imgs = effectiveImages.map((img: any, i: number) => ({
+                            url: img.stored_url
+                              ? (img.stored_url.startsWith('http') ? img.stored_url : `http://localhost:8085${img.stored_url}`)
+                              : (img.url || img.source_url),
+                            label: `Photo #${i + 1}`,
+                          })).filter((x: any) => x.url);
+                          receivedGroups.push({ id: 'get-images', title: 'Get Images', images: imgs });
+                          continue;
+                        }
+                        const srcBox: any = (config.aiBoxes || []).find((b) => b.id === fromId);
+                        if (!srcBox || isTextAIBox(srcBox, config.connections) || isTextFormatAIBox(srcBox)) continue;
+                        if (isFolderImagesBox(srcBox)) {
+                          const imgs = (folderImagesMap[fromId]?.images || []).map((fImg, i) => ({
+                            url: fImg.url,
+                            label: fImg.name || `Folder #${i + 1}`,
+                          }));
+                          receivedGroups.push({ id: fromId, title: srcBox.title || 'Folder Images', images: imgs });
+                        } else if (isExternalBrowserAIBox(srcBox) || isChromeProfileAIBox(srcBox)) {
+                          const tabGroups = (config.aiBoxes || []).filter((b) => isChromeTabGroupAIBox(b));
+                          tabGroups.forEach((tg) => {
+                            receivedGroups.push({
+                              id: tg.id,
+                              title: tg.title || tg.browserGroupName || 'Tab Group',
+                              images: parseBoxImgs(tg.id),
+                            });
+                          });
+                        } else {
+                          receivedGroups.push({
+                            id: fromId,
+                            title: srcBox.title || 'Connected Images',
+                            images: parseBoxImgs(fromId),
+                          });
+                        }
+                      }
+
+                      const totalReceived = receivedGroups.reduce((acc, g) => acc + g.images.length, 0);
+                      const savedCropFormats = getSavedCropFormats();
+
+                      const resolveChildFormat = (child: any) =>
+                        savedCropFormats.find((f) => f.id === child.cropFormatId || f.id === child.templateId) ||
+                        savedCropFormats.find((f) => child.templateText && f.name.toLowerCase() === String(child.templateText).toLowerCase()) ||
+                        savedCropFormats.find((f) => child.title && f.name && String(child.title).toLowerCase().includes(f.name.toLowerCase())) ||
+                        savedCropFormats[0];
+
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                          {/* Received Input Images Section */}
+                          <div
+                            style={{
+                              padding: '0.875rem',
+                              borderRadius: '10px',
+                              border: '1px solid var(--border-color)',
+                              backgroundColor: isDark ? 'var(--bg-secondary)' : '#F8FAFC',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.625rem',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                Received Images
+                              </span>
+                              <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#10B981' }}>
+                                {totalReceived} Photo(s)
+                              </span>
+                            </div>
+
+                            {receivedGroups.length > 0 ? (
+                              receivedGroups.map((grp) => (
+                                <div key={grp.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                                    <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>{grp.title}</span>
+                                    <span>{grp.images.length} photo(s)</span>
+                                  </div>
+                                  {grp.images.length > 0 ? (
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem' }}>
+                                      {grp.images.map((im, idx) => (
+                                        <div
+                                          key={idx}
+                                          onClick={() => {
+                                            setLightboxCompareMode('single');
+                                            handleOpenLightbox(idx, 'custom', grp.images.map((x, i) => ({ finalUrl: x.url, label: `${grp.title} #${i + 1}` })));
+                                          }}
+                                          style={{
+                                            position: 'relative',
+                                            aspectRatio: '1 / 1',
+                                            borderRadius: '6px',
+                                            overflow: 'hidden',
+                                            border: '1px solid var(--border-color)',
+                                            cursor: 'pointer',
+                                          }}
+                                        >
+                                          <img src={im.url} alt={im.label} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                                          <span style={{ position: 'absolute', bottom: '3px', left: '3px', padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: '0.625rem', fontWeight: 700 }}>
+                                            #{idx + 1}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                      Waiting for output from {grp.title}...
+                                    </div>
+                                  )}
+                                </div>
+                              ))
+                            ) : (
+                              <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', textAlign: 'center', padding: '0.5rem' }}>
+                                Connect an image node (e.g. Body Images, Collect Images) to this box.
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Child Format Outputs Grouped by Child */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                Child Format Outputs ({childFormatBoxes.length} Groups)
+                              </span>
+                            </div>
+
+                            {childFormatBoxes.length > 0 ? (
+                              childFormatBoxes.map((child) => {
+                                const fmt = resolveChildFormat(child);
+                                const cachedTiles =
+                                  cropStudioChildTilesMap[child.id] ||
+                                  (window as any).__eaCropChildOutputs?.[child.id] ||
+                                  [];
+                                const childOutImgs = cachedTiles.length > 0 ? cachedTiles : parseBoxImgs(child.id);
+                                const matchedGroup =
+                                  child.imageSource && child.imageSource.startsWith('node:')
+                                    ? receivedGroups.find((g) => g.id === child.imageSource!.replace('node:', ''))
+                                    : receivedGroups[0];
+                                const displayImgs = childOutImgs.length > 0 ? childOutImgs : (matchedGroup?.images || []);
+                                const isFromProcessed = childOutImgs.length > 0;
+
+                                return (
+                                  <div
+                                    key={child.id}
+                                    style={{
+                                      padding: '0.75rem',
+                                      borderRadius: '10px',
+                                      border: '1px solid var(--border-color)',
+                                      backgroundColor: isDark ? 'var(--bg-secondary)' : '#F8FAFC',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '0.55rem',
+                                    }}
+                                  >
+                                    <div
+                                      onClick={() => setActiveModalNode({ type: 'ai-box', boxId: child.id })}
+                                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}
+                                      title="Click to open this format preset"
+                                    >
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                                        <span
+                                          style={{
+                                            padding: '2px 7px',
+                                            borderRadius: '5px',
+                                            backgroundColor: 'rgba(139, 92, 246, 0.16)',
+                                            color: '#A78BFA',
+                                            fontSize: '0.6875rem',
+                                            fontWeight: 700,
+                                            flexShrink: 0,
+                                          }}
+                                        >
+                                          {fmt?.aspect || 'Crop'}
+                                        </span>
+                                        <div style={{ minWidth: 0 }}>
+                                          <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {(child.title || 'Format Preset').replace(/^Format:\s*/i, '')}
+                                          </div>
+                                          <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                                            {fmt ? `${fmt.targetWidth} × ${fmt.targetHeight} px` : (child.subtitle || 'Format Preset')}
+                                            {matchedGroup ? ` · ${matchedGroup.title}` : ''}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isFromProcessed ? '#10B981' : 'var(--text-muted)', flexShrink: 0 }}>
+                                        {displayImgs.length} {displayImgs.length === 1 ? 'Photo' : 'Photos'}
+                                      </span>
+                                    </div>
+
+                                    {displayImgs.length > 0 ? (
+                                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem' }}>
+                                        {displayImgs.map((im, idx) => (
+                                          <div
+                                            key={idx}
+                                            onClick={() => {
+                                              setLightboxCompareMode('single');
+                                              handleOpenLightbox(idx, 'custom', displayImgs.map((x, i) => ({ finalUrl: x.url, label: `${child.title || 'Format'} #${i + 1}` })));
+                                            }}
+                                            style={{
+                                              position: 'relative',
+                                              aspectRatio: '1 / 1',
+                                              borderRadius: '6px',
+                                              overflow: 'hidden',
+                                              border: '1px solid var(--border-color)',
+                                              cursor: 'pointer',
+                                            }}
+                                          >
+                                            <img src={im.url} alt={im.label} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                                            <span style={{ position: 'absolute', bottom: '3px', left: '3px', padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: '0.625rem', fontWeight: 700 }}>
+                                              #{idx + 1}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                        No output photos yet — click Run to process this format group.
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            ) : (
+                              <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', textAlign: 'center', padding: '0.75rem', border: '1px dashed var(--border-color)', borderRadius: '8px' }}>
+                                No child format presets connected yet. Click the yellow <strong>+</strong> button to add one.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
                   <WatermarkNodeModal
                     key={effectiveTargetFormatBox.id}
                     box={effectiveTargetFormatBox}
@@ -24350,6 +26007,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     watermarkedPhotos={watermarkedPhotos}
                     enhancedPhotos={allEnhancedPhotos}
                     heroImage={heroImage}
+                    aiGeneratedOutputs={aiGeneratedOutputs}
                     workflowBoxes={config.aiBoxes}
                     connections={config.connections}
                     onOpenLightbox={handleOpenLightbox}
@@ -24357,6 +26015,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     onOpenSettingsSidebox={() => setShowPhotoCropSettingsSidebox((prev) => !prev)}
                     isSettingsSideboxOpen={showPhotoCropSettingsSidebox}
                   />
+                  )}
                 </div>
 
                 {/* Bottom Pinned Footer: True Footer Container (Outside Scroll Area) */}
@@ -27024,6 +28683,63 @@ export const FacebookWorkflowCanvas = forwardRef<
                         </div>
                         <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                           Chrome / ChatGPT profile &amp; multi-tab auto-processing
+                        </div>
+                      </div>
+                      <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
+                    </button>
+                  )}
+
+                  {/* Collect Images (Reference Layout + Condo Photo Groups + Prompt) */}
+                  {(isImages || isFromEnhance || isFromFolderImages || isContent || isCombine || !fromNodeId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newId = handleAddCollectImagesBox(fromNodeId);
+                        setConnectDrawerNode(null);
+                        setActiveModalNode({ type: 'ai-box', boxId: newId });
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        padding: '0.55rem 0.65rem',
+                        borderRadius: '7px',
+                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                        backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        transition: 'all 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = '#10B981';
+                        e.currentTarget.style.backgroundColor = isDark ? '#0B2922' : '#ECFDF5';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
+                        e.currentTarget.style.backgroundColor = isDark ? '#25282B' : '#F8FAFC';
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '6px',
+                          backgroundColor: '#10B981',
+                          color: '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <CollectImagesIcon size={15} color="#FFFFFF" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.71875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                          + Collect Images
+                        </div>
+                        <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                          Collect Reference Layout, Condo Photo Groups &amp; Prompt
                         </div>
                       </div>
                       <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
@@ -30836,8 +32552,60 @@ export const FacebookWorkflowCanvas = forwardRef<
               animation: 'fadeIn 0.15s ease',
             }}
             onClick={() => {
+              if (lightboxContextMenu) {
+                setLightboxContextMenu(null);
+                return;
+              }
+              if (isDraggingLightbox) return;
               setLightboxImageIndex(null);
               setCustomLightboxGallery(null);
+              setZoomScale(1);
+              setLightboxPan({ x: 0, y: 0 });
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const delta = e.deltaY;
+              if (!delta) return;
+              const zoomFactor = Math.exp(-delta * (e.metaKey || e.ctrlKey ? 0.004 : 0.0025));
+              const oldScale = zoomScale;
+              const newScale = Math.min(5, Math.max(1, oldScale * zoomFactor));
+              if (Math.abs(newScale - oldScale) < 0.0001) return;
+
+              if (newScale <= 1) {
+                setZoomScale(newScale);
+                setLightboxPan({ x: 0, y: 0 });
+                return;
+              }
+
+              const rect = lightboxImageContainerRef.current?.getBoundingClientRect();
+              if (rect) {
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                const dx = e.clientX - cx;
+                const dy = e.clientY - cy;
+                const ratio = newScale / oldScale;
+                setLightboxPan((prev) => ({
+                  x: dx - (dx - prev.x) * ratio,
+                  y: dy - (dy - prev.y) * ratio,
+                }));
+              }
+              setZoomScale(newScale);
+            }}
+            onMouseMove={(e) => {
+              if (!isDraggingLightbox || !lightboxDragStartRef.current) return;
+              const dx = e.clientX - lightboxDragStartRef.current.x;
+              const dy = e.clientY - lightboxDragStartRef.current.y;
+              setLightboxPan({
+                x: lightboxDragStartRef.current.panX + dx,
+                y: lightboxDragStartRef.current.panY + dy,
+              });
+            }}
+            onMouseUp={() => {
+              if (isDraggingLightbox) {
+                setTimeout(() => setIsDraggingLightbox(false), 0);
+                lightboxDragStartRef.current = null;
+              }
             }}
           >
             {/* Top-Left: Image Counter Pill & Enhanced / Watermarked Badges */}
@@ -30908,6 +32676,29 @@ export const FacebookWorkflowCanvas = forwardRef<
                 >
                   Watermarked
                 </span>
+              )}
+
+              {(activeImg as any).originalUrl && (activeImg as any).originalUrl !== activeImgUrl && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxCompareMode((m) => (m === 'split' ? 'single' : 'split'))}
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    color: '#FFFFFF',
+                    backgroundColor: lightboxCompareMode === 'split' ? 'var(--accent-primary, #3B82F6)' : 'rgba(255, 255, 255, 0.14)',
+                    backdropFilter: 'blur(6px)',
+                    padding: '4px 12px',
+                    borderRadius: '16px',
+                    border: lightboxCompareMode === 'split' ? '1px solid var(--accent-primary, #3B82F6)' : '1px solid rgba(255, 255, 255, 0.22)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <span>{lightboxCompareMode === 'split' ? 'Side-by-Side Compare: ON' : 'Compare Original vs Enhanced'}</span>
+                </button>
               )}
             </div>
 
@@ -31031,39 +32822,140 @@ export const FacebookWorkflowCanvas = forwardRef<
 
             {/* Center Main Image Canvas */}
             <div
+              ref={lightboxImageContainerRef}
               style={{
                 position: 'relative',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                maxWidth: '85vw',
+                maxWidth: lightboxCompareMode === 'split' && (activeImg as any).originalUrl ? '92vw' : '85vw',
                 maxHeight: '78vh',
                 overflow: 'visible',
+                cursor: zoomScale > 1 ? (isDraggingLightbox ? 'grabbing' : 'grab') : 'default',
               }}
               onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => {
+                if (zoomScale <= 1 || e.button !== 0) return;
+                e.preventDefault();
+                setIsDraggingLightbox(true);
+                lightboxDragStartRef.current = {
+                  x: e.clientX,
+                  y: e.clientY,
+                  panX: lightboxPan.x,
+                  panY: lightboxPan.y,
+                };
+              }}
             >
-              <img
-                src={activeImgUrl}
-                alt={`Photo ${activeIdx + 1}`}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const srcUrl = (activeImg as any)?.source_url;
-                  if (srcUrl && !e.currentTarget.src.includes('/proxy-image')) {
-                    e.currentTarget.src = `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(srcUrl)}`;
-                  }
-                }}
-                style={{
-                  maxWidth: '85vw',
-                  maxHeight: '78vh',
-                  objectFit: 'contain',
-                  borderRadius: '16px',
-                  boxShadow: '0 20px 60px rgba(0, 0, 0, 0.85)',
-                  transform: `scale(${zoomScale})`,
-                  transition: 'transform 0.12s ease-out',
-                  display: 'block',
-                }}
-                draggable={false}
-              />
+              {lightboxCompareMode === 'split' && (activeImg as any).originalUrl ? (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '16px',
+                    maxWidth: '92vw',
+                    maxHeight: '78vh',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                    <span
+                      style={{
+                        padding: '3px 10px',
+                        borderRadius: '12px',
+                        backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                        color: '#FFFFFF',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Original
+                    </span>
+                    <img
+                      src={(activeImg as any).originalUrl}
+                      alt={`Original ${activeIdx + 1}`}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setLightboxContextMenu({ x: e.clientX, y: e.clientY, url: (activeImg as any).originalUrl });
+                      }}
+                      style={{
+                        maxWidth: '44vw',
+                        maxHeight: '72vh',
+                        objectFit: 'contain',
+                        borderRadius: '12px',
+                        boxShadow: '0 20px 60px rgba(0, 0, 0, 0.85)',
+                        transform: `translate3d(${lightboxPan.x}px, ${lightboxPan.y}px, 0) scale(${zoomScale})`,
+                        transition: isDraggingLightbox ? 'none' : 'transform 0.08s ease-out',
+                        display: 'block',
+                      }}
+                      draggable={false}
+                    />
+                  </div>
+                  <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                    <span
+                      style={{
+                        padding: '3px 10px',
+                        borderRadius: '12px',
+                        backgroundColor: 'rgba(16, 185, 129, 0.25)',
+                        border: '1px solid rgba(16, 185, 129, 0.45)',
+                        color: '#6EE7B7',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Enhanced
+                    </span>
+                    <img
+                      src={activeImgUrl}
+                      alt={`Enhanced ${activeIdx + 1}`}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setLightboxContextMenu({ x: e.clientX, y: e.clientY, url: activeImgUrl });
+                      }}
+                      style={{
+                        maxWidth: '44vw',
+                        maxHeight: '72vh',
+                        objectFit: 'contain',
+                        borderRadius: '12px',
+                        boxShadow: '0 20px 60px rgba(0, 0, 0, 0.85)',
+                        transform: `translate3d(${lightboxPan.x}px, ${lightboxPan.y}px, 0) scale(${zoomScale})`,
+                        transition: isDraggingLightbox ? 'none' : 'transform 0.08s ease-out',
+                        display: 'block',
+                      }}
+                      draggable={false}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <img
+                  src={activeImgUrl}
+                  alt={`Photo ${activeIdx + 1}`}
+                  referrerPolicy="no-referrer"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setLightboxContextMenu({ x: e.clientX, y: e.clientY, url: activeImgUrl });
+                  }}
+                  onError={(e) => {
+                    const srcUrl = (activeImg as any)?.source_url;
+                    if (srcUrl && !e.currentTarget.src.includes('/proxy-image')) {
+                      e.currentTarget.src = `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(srcUrl)}`;
+                    }
+                  }}
+                  style={{
+                    maxWidth: '85vw',
+                    maxHeight: '78vh',
+                    objectFit: 'contain',
+                    borderRadius: '16px',
+                    boxShadow: '0 20px 60px rgba(0, 0, 0, 0.85)',
+                    transform: `translate3d(${lightboxPan.x}px, ${lightboxPan.y}px, 0) scale(${zoomScale})`,
+                    transition: isDraggingLightbox ? 'none' : 'transform 0.08s ease-out',
+                    display: 'block',
+                  }}
+                  draggable={false}
+                />
+              )}
             </div>
 
             {/* Bottom Controls Area (Floating Pill + Hint text) */}
@@ -31090,7 +32982,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   letterSpacing: '0.3px',
                 }}
               >
-                Scroll to zoom · Arrow keys · ESC to close
+                Cmd + Scroll or Scroll to zoom at cursor · Drag to pan · Arrow keys · ESC to close
               </span>
 
               {/* Floating Toolbar Pill */}
@@ -31110,7 +33002,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                 {/* Zoom Out */}
                 <button
                   type="button"
-                  onClick={() => setZoomScale((s) => Math.max(s - 0.25, 0.5))}
+                  onClick={() => {
+                    setZoomScale((s) => {
+                      const next = Math.max(s - 0.25, 1);
+                      if (next <= 1) setLightboxPan({ x: 0, y: 0 });
+                      return next;
+                    });
+                  }}
                   title="Zoom Out (-)"
                   aria-label="Zoom Out"
                   style={{
@@ -31135,7 +33033,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                 {/* Percentage / Reset Button */}
                 <button
                   type="button"
-                  onClick={() => setZoomScale(1)}
+                  onClick={() => {
+                    setZoomScale(1);
+                    setLightboxPan({ x: 0, y: 0 });
+                  }}
                   title="Reset Zoom (0)"
                   style={{
                     backgroundColor: 'transparent',
@@ -31207,6 +33108,229 @@ export const FacebookWorkflowCanvas = forwardRef<
                 </button>
               </div>
             </div>
+
+            {/* Right-Click Browser-Style Image Context Menu */}
+            {lightboxContextMenu && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.preventDefault()}
+                style={{
+                  position: 'fixed',
+                  top: Math.min(lightboxContextMenu.y, window.innerHeight - 190),
+                  left: Math.min(lightboxContextMenu.x, window.innerWidth - 230),
+                  minWidth: '215px',
+                  backgroundColor: 'rgba(32, 33, 36, 0.96)',
+                  backdropFilter: 'blur(14px)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  borderRadius: '10px',
+                  padding: '5px',
+                  boxShadow: '0 14px 40px rgba(0, 0, 0, 0.7)',
+                  zIndex: 1000000,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px',
+                }}
+              >
+                {[
+                  {
+                    label: 'Save Image As...',
+                    onClick: async () => {
+                      const targetUrl = lightboxContextMenu.url;
+                      setLightboxContextMenu(null);
+                      const sameOriginUrl = targetUrl.startsWith('http://localhost:8085/storage/')
+                        ? targetUrl.replace('http://localhost:8085', '')
+                        : targetUrl.startsWith('http://127.0.0.1:8085/storage/')
+                        ? targetUrl.replace('http://127.0.0.1:8085', '')
+                        : targetUrl;
+
+                      const fetchImageBlob = async (url: string): Promise<Blob> => {
+                        try {
+                          const res = await fetch(url);
+                          if (res.ok) return await res.blob();
+                        } catch {}
+                        // Fallback via canvas for cross-origin images
+                        const img = new Image();
+                        img.crossOrigin = 'anonymous';
+                        await new Promise<void>((resolve, reject) => {
+                          img.onload = () => resolve();
+                          img.onerror = () => reject(new Error('load failed'));
+                          img.src = url;
+                        });
+                        const canvas = document.createElement('canvas');
+                        canvas.width = img.naturalWidth || img.width;
+                        canvas.height = img.naturalHeight || img.height;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) throw new Error('no ctx');
+                        ctx.drawImage(img, 0, 0);
+                        const pngBlob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+                        if (!pngBlob) throw new Error('no blob');
+                        return pngBlob;
+                      };
+
+                      try {
+                        const blob = await fetchImageBlob(sameOriginUrl);
+                        const ext = blob.type.includes('jpeg') || blob.type.includes('jpg') ? 'jpg' : 'png';
+                        const suggestedName = `image_${activeIdx + 1}.${ext}`;
+
+                        if (typeof (window as any).showSaveFilePicker === 'function') {
+                          const handle = await (window as any).showSaveFilePicker({
+                            suggestedName,
+                            types: [
+                              {
+                                description: 'Image',
+                                accept: {
+                                  'image/png': ['.png'],
+                                  'image/jpeg': ['.jpg', '.jpeg'],
+                                },
+                              },
+                            ],
+                          });
+                          const writable = await handle.createWritable();
+                          await writable.write(blob);
+                          await writable.close();
+                          setLightboxToast('Image saved');
+                          setTimeout(() => setLightboxToast(null), 2000);
+                          return;
+                        }
+
+                        const objUrl = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = objUrl;
+                        a.download = suggestedName;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(objUrl);
+                      } catch (err: any) {
+                        if (err?.name === 'AbortError') return;
+                        setLightboxToast('Could not save image');
+                        setTimeout(() => setLightboxToast(null), 2000);
+                      }
+                    },
+                  },
+                  {
+                    label: 'Copy Image',
+                    onClick: async () => {
+                      const targetUrl = lightboxContextMenu.url;
+                      const sameOriginUrl = targetUrl.startsWith('http://localhost:8085/storage/')
+                        ? targetUrl.replace('http://localhost:8085', '')
+                        : targetUrl.startsWith('http://127.0.0.1:8085/storage/')
+                        ? targetUrl.replace('http://127.0.0.1:8085', '')
+                        : targetUrl;
+                      setLightboxContextMenu(null);
+
+                      const toPngBlob = async (): Promise<Blob> => {
+                        let blob: Blob | null = null;
+                        try {
+                          const r = await fetch(sameOriginUrl);
+                          if (r.ok) blob = await r.blob();
+                        } catch {}
+                        if (!blob && /^https?:\/\//i.test(sameOriginUrl)) {
+                          try {
+                            const r2 = await fetch(`http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(targetUrl)}`);
+                            if (r2.ok) blob = await r2.blob();
+                          } catch {}
+                        }
+
+                        const imgUrl = blob ? URL.createObjectURL(blob) : sameOriginUrl;
+                        try {
+                          const img = new Image();
+                          if (!blob) img.crossOrigin = 'anonymous';
+                          await new Promise<void>((resolve, reject) => {
+                            img.onload = () => resolve();
+                            img.onerror = () => reject(new Error('Image load failed'));
+                            img.src = imgUrl;
+                          });
+                          const canvas = document.createElement('canvas');
+                          canvas.width = img.naturalWidth || img.width;
+                          canvas.height = img.naturalHeight || img.height;
+                          const ctx = canvas.getContext('2d');
+                          if (!ctx) throw new Error('Canvas context unavailable');
+                          ctx.drawImage(img, 0, 0);
+                          const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+                          if (!pngBlob) throw new Error('PNG conversion failed');
+                          return pngBlob;
+                        } finally {
+                          if (blob) URL.revokeObjectURL(imgUrl);
+                        }
+                      };
+
+                      try {
+                        // Pass Promise<Blob> synchronously inside user gesture so Electron/Chromium keeps clipboard activation
+                        await navigator.clipboard.write([
+                          new ClipboardItem({ 'image/png': toPngBlob() }),
+                        ]);
+                        setLightboxToast('Image copied to clipboard');
+                        setTimeout(() => setLightboxToast(null), 2000);
+                      } catch (err) {
+                        console.warn('Copy image failed:', err);
+                        setLightboxToast('Could not copy image to clipboard');
+                        setTimeout(() => setLightboxToast(null), 2000);
+                      }
+                    },
+                  },
+                  {
+                    label: 'Copy Image Address',
+                    onClick: async () => {
+                      const targetUrl = lightboxContextMenu.url;
+                      setLightboxContextMenu(null);
+                      try {
+                        await navigator.clipboard.writeText(targetUrl);
+                        setLightboxToast('Image address copied');
+                        setTimeout(() => setLightboxToast(null), 2000);
+                      } catch {}
+                    },
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={item.onClick}
+                    style={{
+                      width: '100%',
+                      padding: '7px 12px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: 'transparent',
+                      color: '#F3F4F6',
+                      fontSize: '0.8125rem',
+                      fontWeight: 500,
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = 'rgba(56, 139, 253, 0.25)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {lightboxToast && (
+              <div
+                style={{
+                  position: 'fixed',
+                  top: '24px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  padding: '6px 14px',
+                  borderRadius: '16px',
+                  backgroundColor: 'rgba(16, 185, 129, 0.92)',
+                  color: '#FFFFFF',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  zIndex: 1000001,
+                  boxShadow: '0 6px 20px rgba(0,0,0,0.45)',
+                }}
+              >
+                {lightboxToast}
+              </div>
+            )}
           </div>,
           document.body
         );
@@ -31421,8 +33545,8 @@ export const FacebookWorkflowCanvas = forwardRef<
             overflow: 'hidden',
             zIndex: 100020,
             borderRadius: '14px',
-            backgroundColor: isDark ? '#141518' : '#FFFFFF',
-            border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+            backgroundColor: 'var(--bg-main)',
+            border: '1px solid var(--border-color)',
             boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
             display: 'flex',
             flexDirection: 'column',
@@ -31447,8 +33571,8 @@ export const FacebookWorkflowCanvas = forwardRef<
               alignItems: 'center',
               justifyContent: 'space-between',
               padding: '10px 14px',
-              backgroundColor: isDark ? '#1B1D22' : '#F8FAFC',
-              borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+              backgroundColor: 'var(--bg-secondary)',
+              borderBottom: '1px solid var(--border-color)',
               cursor: isDraggingShortcutsWindow ? 'grabbing' : 'grab',
               userSelect: 'none',
               flexShrink: 0,
@@ -31495,6 +33619,410 @@ export const FacebookWorkflowCanvas = forwardRef<
           </div>
         </div>
       )}
+
+      {/* Quick Add Node Floating Draggable Fixed-Height Popup (Shift + Space) */}
+      {isQuickAddModalOpen && (() => {
+        const quickAddItems = [
+          {
+            id: 'connect-ai',
+            title: '+ Connect AI',
+            subtitle: 'Format text with Gemini or OpenAI models',
+            accent: '#8B5CF6',
+            iconBg: 'linear-gradient(135deg, #8B5CF6, #6D28D9)',
+            icon: <FiCpu size={14} />,
+            onSelect: () => {
+              const newId = handleAddAIBoxConnectedFromContent();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'image-enhancer',
+            title: '+ Image Enhancer',
+            subtitle: 'AI HDR lighting, clarity & color restoration',
+            accent: '#EC4899',
+            iconBg: '#EC4899',
+            icon: <FiImage size={14} />,
+            onSelect: () => {
+              const newId = handleAddAIBoxConnectedFromImages();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'external-browser',
+            title: '+ External Browser',
+            subtitle: 'Chrome / ChatGPT profile & multi-tab auto-processing',
+            accent: '#06B6D4',
+            iconBg: '#06B6D4',
+            icon: <FiMonitor size={14} />,
+            onSelect: () => {
+              const newId = handleAddExternalBrowserNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'collect-images',
+            title: '+ Collect Images',
+            subtitle: 'Collect Reference Layout, Condo Photo Groups & Prompt',
+            accent: '#10B981',
+            iconBg: '#10B981',
+            icon: <CollectImagesIcon size={15} color="#FFFFFF" />,
+            onSelect: () => {
+              const newId = handleAddCollectImagesBox();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'crop-studio',
+            title: '+ Crop & Format Preset',
+            subtitle: 'Apply saved aspect ratio and agency logo',
+            accent: '#8B5CF6',
+            iconBg: '#8B5CF6',
+            icon: <FiScissors size={14} />,
+            onSelect: () => {
+              const newId = handleAddCropStudioNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'combine-box',
+            title: '+ Combine Box',
+            subtitle: 'Merge content, images & AI results into one view',
+            accent: '#F59E0B',
+            iconBg: 'linear-gradient(135deg, #F59E0B, #D97706)',
+            icon: <FiGitMerge size={14} />,
+            onSelect: () => {
+              handleAddCombineBox();
+            },
+          },
+          {
+            id: 'extension-autofill',
+            title: '+ Extension Autofill',
+            subtitle: 'Join selected inputs & push to Meta / TikTok Browser Extension',
+            accent: '#3B82F6',
+            iconBg: 'linear-gradient(135deg, #3B82F6, #2563EB)',
+            icon: <FiSend size={14} />,
+            onSelect: () => {
+              const newId = handleAddExtensionAutofillNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'folder-images',
+            title: '+ Folder Images',
+            subtitle: 'Get images from local folder by name (Manual connect)',
+            accent: '#F59E0B',
+            iconBg: 'linear-gradient(135deg, #F59E0B, #D97706)',
+            icon: <FiFolder size={14} />,
+            onSelect: () => {
+              const newId = handleAddFolderImagesNode();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'n8n-automation',
+            title: '+ n8n Automation',
+            subtitle: 'Execute n8n webhook pipelines & workflows',
+            accent: '#FF6D5A',
+            iconBg: 'linear-gradient(135deg, #FF6D5A, #E03E2D)',
+            icon: <FiServer size={14} />,
+            onSelect: () => {
+              const newId = handleAddN8NNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'google-sheet',
+            title: '+ Google Sheet',
+            subtitle: 'Sync AI structured listing rows to Google Sheets',
+            accent: '#0F9D58',
+            iconBg: '#0F9D58',
+            icon: <SiGooglesheets size={14} />,
+            onSelect: () => {
+              const newId = handleAddGoogleSheetNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+        ];
+
+        const q = quickAddSearchQuery.trim().toLowerCase();
+        const filteredQuickAddItems = q
+          ? quickAddItems.filter(
+              (item) =>
+                item.title.toLowerCase().includes(q) ||
+                item.subtitle.toLowerCase().includes(q)
+            )
+          : quickAddItems;
+
+        const safeSelectedIdx =
+          filteredQuickAddItems.length > 0
+            ? Math.min(quickAddSelectedIndex, filteredQuickAddItems.length - 1)
+            : -1;
+
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              left: `${quickAddWindowPos.x}px`,
+              top: `${quickAddWindowPos.y}px`,
+              width: '440px',
+              maxWidth: '92vw',
+              height: '620px',
+              maxHeight: '88vh',
+              zIndex: 100025,
+              borderRadius: '14px',
+              backgroundColor: 'var(--bg-main)',
+              border: '1px solid var(--border-color)',
+              boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {/* Draggable Header */}
+            <div
+              onMouseDown={(e) => {
+                const rect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+                quickAddDragOffsetRef.current = {
+                  x: e.clientX - rect.left,
+                  y: e.clientY - rect.top,
+                };
+                setIsDraggingQuickAddWindow(true);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                backgroundColor: 'var(--bg-secondary)',
+                borderBottom: '1px solid var(--border-color)',
+                cursor: isDraggingQuickAddWindow ? 'grabbing' : 'grab',
+                userSelect: 'none',
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FiPlus size={15} style={{ color: '#10B981' }} />
+                <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Add Node
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.625rem',
+                    fontWeight: 600,
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: 'var(--bg-surface-hover)',
+                    border: '1px solid var(--border-color)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  ⇧ Space
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuickAddModalOpen(false)}
+                title="Close (Esc)"
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  color: 'var(--text-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <FiX size={16} />
+              </button>
+            </div>
+
+            {/* Scrollable Fixed-Height Node List */}
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              {filteredQuickAddItems.length > 0 ? (
+                filteredQuickAddItems.map((item, idx) => {
+                  const isHighlighted = idx === safeSelectedIdx;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseEnter={() => setQuickAddSelectedIndex(idx)}
+                      onClick={() => {
+                        item.onSelect();
+                        setIsQuickAddModalOpen(false);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.625rem',
+                        padding: '0.55rem 0.65rem',
+                        borderRadius: '8px',
+                        border: isHighlighted
+                          ? `1px solid ${item.accent}`
+                          : '1px solid var(--border-color)',
+                        backgroundColor: isHighlighted
+                          ? 'var(--bg-surface-hover)'
+                          : 'var(--bg-secondary)',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        transition: 'border-color 0.12s ease, background-color 0.12s ease',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '6px',
+                          background: item.iconBg,
+                          color: '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {item.icon}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {item.title}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '0.625rem',
+                            color: 'var(--text-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.subtitle}
+                        </div>
+                      </div>
+                      <FiArrowRight size={13} style={{ color: isHighlighted ? item.accent : 'var(--text-muted)', flexShrink: 0 }} />
+                    </button>
+                  );
+                })
+              ) : (
+                <div
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '0.75rem',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  No matching node found for &ldquo;{quickAddSearchQuery}&rdquo;
+                </div>
+              )}
+            </div>
+
+            {/* Pinned Search Input at Base of Box */}
+            <div
+              style={{
+                padding: '10px 12px',
+                backgroundColor: 'var(--bg-secondary)',
+                borderTop: '1px solid var(--border-color)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                flexShrink: 0,
+              }}
+            >
+              <FiSearch size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+              <input
+                ref={quickAddSearchInputRef}
+                type="text"
+                placeholder="Search node to add..."
+                value={quickAddSearchQuery}
+                onChange={(e) => {
+                  setQuickAddSearchQuery(e.target.value);
+                  setQuickAddSelectedIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsQuickAddModalOpen(false);
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setQuickAddSelectedIndex((prev) =>
+                      filteredQuickAddItems.length > 0 ? (prev + 1) % filteredQuickAddItems.length : 0
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setQuickAddSelectedIndex((prev) =>
+                      filteredQuickAddItems.length > 0
+                        ? (prev - 1 + filteredQuickAddItems.length) % filteredQuickAddItems.length
+                        : 0
+                    );
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (safeSelectedIdx >= 0 && filteredQuickAddItems[safeSelectedIdx]) {
+                      filteredQuickAddItems[safeSelectedIdx].onSelect();
+                      setIsQuickAddModalOpen(false);
+                    }
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  height: '32px',
+                  padding: '0 8px',
+                  borderRadius: '6px',
+                  border: '1px solid var(--border-color)',
+                  backgroundColor: 'var(--bg-main)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.75rem',
+                  outline: 'none',
+                  minWidth: 0,
+                }}
+              />
+              {quickAddSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAddSearchQuery('');
+                    setQuickAddSelectedIndex(0);
+                    quickAddSearchInputRef.current?.focus();
+                  }}
+                  style={{
+                    width: '24px',
+                    height: '24px',
+                    borderRadius: '5px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <FiX size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 });

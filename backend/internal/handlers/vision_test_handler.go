@@ -28,14 +28,15 @@ type VisionTestActionRequest struct {
 }
 
 type VisionTestEnhanceRequest struct {
-	TestRunID          string  `json:"test_run_id"`
-	ImageURL           string  `json:"image_url"`
-	PromptID           string  `json:"prompt_id"`
-	PromptName         string  `json:"prompt_name"`
-	PromptInstructions string  `json:"prompt_instructions"`
-	Provider           string  `json:"provider"`
-	Model              string  `json:"model"`
-	Strength           float64 `json:"strength"`
+	TestRunID          string   `json:"test_run_id"`
+	ImageURL           string   `json:"image_url"`
+	ImageURLs          []string `json:"image_urls"`
+	PromptID           string   `json:"prompt_id"`
+	PromptName         string   `json:"prompt_name"`
+	PromptInstructions string   `json:"prompt_instructions"`
+	Provider           string   `json:"provider"`
+	Model              string   `json:"model"`
+	Strength           float64  `json:"strength"`
 }
 
 // TestFacebookNavigation handles POST /api/facebook/test/navigation
@@ -332,11 +333,14 @@ func AnalyzeSingleImage(c *fiber.Ctx) error {
 func EnhanceVisionImage(c *fiber.Ctx) error {
 	startTime := time.Now()
 	var req VisionTestEnhanceRequest
-	if err := c.BodyParser(&req); err != nil || req.ImageURL == "" {
+	if err := c.BodyParser(&req); err != nil || (req.ImageURL == "" && len(req.ImageURLs) == 0) {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
 			"status":  "error",
 			"message": "ImageURL is required for enhancement",
 		})
+	}
+	if req.ImageURL == "" && len(req.ImageURLs) > 0 {
+		req.ImageURL = req.ImageURLs[0]
 	}
 
 	testRunID := req.TestRunID
@@ -353,7 +357,7 @@ func EnhanceVisionImage(c *fiber.Ctx) error {
 	outFilePath := filepath.Join(enhancedDir, cleanName)
 
 	var modelUsed string
-	if req.Provider == "runware" || req.Provider == "runware_ai" || strings.HasPrefix(req.Model, "runware:") || strings.HasPrefix(req.Model, "civitai:") || strings.HasPrefix(req.Model, "google:nano-banana") || strings.Contains(strings.ToLower(req.Model), "nano-banana") || strings.Contains(strings.ToLower(req.Model), "nanobanana") {
+	if req.Provider == "runware" || req.Provider == "runware_ai" || services.IsRunwareModelID(req.Model) {
 		runwareSvc := services.NewRunwareService()
 		if runwareSvc.APIKey == "" {
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
@@ -366,7 +370,12 @@ func EnhanceVisionImage(c *fiber.Ctx) error {
 			modelToUse = runwareSvc.Model
 		}
 		modelUsed = modelToUse
-		_, err := runwareSvc.EnhanceImageWithRunware(c.Context(), req.ImageURL, req.PromptInstructions, req.Strength, modelToUse, outFilePath)
+		var err error
+		if len(req.ImageURLs) > 1 {
+			_, err = runwareSvc.EnhanceImagesWithRunware(c.Context(), req.ImageURLs, req.PromptInstructions, req.Strength, modelToUse, outFilePath)
+		} else {
+			_, err = runwareSvc.EnhanceImageWithRunware(c.Context(), req.ImageURL, req.PromptInstructions, req.Strength, modelToUse, outFilePath)
+		}
 		if err != nil {
 			fmt.Printf("[ENHANCE_HANDLER] Runware API enhancement failed: %v\n", err)
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{

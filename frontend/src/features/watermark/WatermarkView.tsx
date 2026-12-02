@@ -2339,8 +2339,8 @@ export const WatermarkView: React.FC = () => {
             height: '32px',
             padding: '0 12px',
             borderRadius: '8px',
-            backgroundColor: isDark ? '#21262D' : '#F1F5F9',
-            border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+            backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#F1F5F9',
+            border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
             color: 'var(--text-primary)',
             fontSize: '0.8125rem',
             fontWeight: 600,
@@ -2348,10 +2348,10 @@ export const WatermarkView: React.FC = () => {
             transition: 'all 0.15s ease',
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = isDark ? '#30363D' : '#E2E8F0';
+            e.currentTarget.style.backgroundColor = isDark ? 'var(--border-color)' : '#E2E8F0';
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = isDark ? '#21262D' : '#F1F5F9';
+            e.currentTarget.style.backgroundColor = isDark ? 'var(--bg-surface-hover)' : '#F1F5F9';
           }}
           title="Back to Formats List"
         >
@@ -2378,9 +2378,9 @@ export const WatermarkView: React.FC = () => {
               fontSize: '0.9375rem',
               fontWeight: 700,
               color: 'var(--text-primary)',
-              backgroundColor: isEditingHeaderTitle ? (isDark ? '#21262D' : '#F1F5F9') : 'transparent',
+              backgroundColor: isEditingHeaderTitle ? (isDark ? 'var(--bg-surface-hover)' : '#F1F5F9') : 'transparent',
               border: isEditingHeaderTitle
-                ? (isDark ? '1px solid #30363D' : '1px solid #CBD5E1')
+                ? (isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1')
                 : '1px solid transparent',
               borderRadius: '6px',
               padding: '2px 6px',
@@ -2450,7 +2450,7 @@ export const WatermarkView: React.FC = () => {
               fontSize: '0.8125rem',
               fontWeight: 600,
               borderRadius: '7px',
-              border: isDark ? '1px solid #30363D' : '1px solid #0F172A',
+              border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
               backgroundColor: isDark ? '#2D333B' : '#0F172A',
               color: '#FFFFFF',
               cursor: 'pointer',
@@ -3164,8 +3164,8 @@ export const WatermarkView: React.FC = () => {
                     onClick={() => handleUseFormatAndOpenStudio(fmt)}
                     style={{
                       borderRadius: '10px',
-                      backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-                      border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                      backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       padding: '1rem 1.125rem',
                       display: 'flex',
                       flexDirection: 'column',
@@ -3180,7 +3180,7 @@ export const WatermarkView: React.FC = () => {
                       e.currentTarget.style.borderColor = isDark ? '#484F58' : '#CBD5E1';
                     }}
                     onMouseLeave={(e) => {
-                      e.currentTarget.style.borderColor = isDark ? '#30363D' : '#E2E8F0';
+                      e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
                     }}
                   >
                     {/* Top: Icon + Format Name + Three-dot Menu */}
@@ -3191,8 +3191,8 @@ export const WatermarkView: React.FC = () => {
                             width: '32px',
                             height: '32px',
                             borderRadius: '7px',
-                            backgroundColor: isDark ? '#1C2128' : '#F8FAFC',
-                            border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                            backgroundColor: isDark ? 'var(--bg-surface)' : '#F8FAFC',
+                            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                             color: 'var(--text-secondary)',
                             display: 'flex',
                             alignItems: 'center',
@@ -3244,7 +3244,7 @@ export const WatermarkView: React.FC = () => {
                             backgroundColor: cardMenuFormatId === fmt.id
                               ? (isDark ? '#2D333B' : '#F1F5F9')
                               : 'transparent',
-                            border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                             color: 'var(--text-secondary)',
                             cursor: 'pointer',
                             transition: 'all 0.15s ease',
@@ -3263,8 +3263,8 @@ export const WatermarkView: React.FC = () => {
                               minWidth: '150px',
                               padding: '4px',
                               borderRadius: '8px',
-                              backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
-                              border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                              backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                              border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                               boxShadow: isDark
                                 ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
                                 : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
@@ -3340,7 +3340,7 @@ export const WatermarkView: React.FC = () => {
                               style={{
                                 height: '1px',
                                 margin: '3px 4px',
-                                backgroundColor: isDark ? '#30363D' : '#E2E8F0',
+                                backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
                               }}
                             />
 
@@ -3423,7 +3423,7 @@ export const WatermarkView: React.FC = () => {
                 width: '36px',
                 height: '36px',
                 borderRadius: '50%',
-                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                 backgroundColor: isDark ? 'rgba(28, 33, 40, 0.88)' : 'rgba(255, 255, 255, 0.92)',
                 backdropFilter: 'blur(12px)',
                 WebkitBackdropFilter: 'blur(12px)',
@@ -3442,7 +3442,7 @@ export const WatermarkView: React.FC = () => {
                   height: '36px',
                   padding: '0 12px',
                   borderRadius: '18px',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                   backgroundColor: isDark ? 'rgba(28, 33, 40, 0.88)' : 'rgba(255, 255, 255, 0.92)',
                   backdropFilter: 'blur(12px)',
                   WebkitBackdropFilter: 'blur(12px)',
@@ -3504,7 +3504,7 @@ export const WatermarkView: React.FC = () => {
                   padding: '0 14px',
                   borderRadius: '18px',
                   backgroundColor: isDark ? 'rgba(28, 33, 40, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                   backdropFilter: 'blur(12px)',
                   WebkitBackdropFilter: 'blur(12px)',
                   maxWidth: 'calc(100% - 320px)',
@@ -3692,7 +3692,7 @@ export const WatermarkView: React.FC = () => {
                       fontSize: '0.8125rem',
                       fontWeight: 600,
                       borderRadius: '8px',
-                      border: isDark ? '1px solid #30363D' : '1px solid #0F172A',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
                       background: isDark ? '#2D333B' : '#0F172A',
                       color: '#FFFFFF',
                       cursor: 'pointer',
@@ -4599,8 +4599,8 @@ export const WatermarkView: React.FC = () => {
             minWidth: '360px',
             maxWidth: '420px',
             height: '100%',
-            backgroundColor: isDark ? '#161B22' : '#FFFFFF',
-            borderLeft: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+            borderLeft: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             borderTop: 'none',
             borderRight: 'none',
             borderBottom: 'none',
@@ -4824,7 +4824,7 @@ export const WatermarkView: React.FC = () => {
                       fontWeight: 600,
                       padding: '2px 8px',
                       borderRadius: '4px',
-                      backgroundColor: activePresetId === 'original' ? (isDark ? '#30363D' : '#0F172A') : (isDark ? 'rgba(255,255,255,0.08)' : 'var(--bg-main)'),
+                      backgroundColor: activePresetId === 'original' ? (isDark ? 'var(--border-color)' : '#0F172A') : (isDark ? 'rgba(255,255,255,0.08)' : 'var(--bg-main)'),
                       color: activePresetId === 'original' ? '#FFFFFF' : 'var(--text-secondary)',
                     }}
                   >
@@ -5036,7 +5036,7 @@ export const WatermarkView: React.FC = () => {
                       height: '34px',
                       padding: '0 12px',
                       borderRadius: '7px',
-                      border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                       backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
                       color: 'var(--text-primary)',
                       fontSize: '0.75rem',
@@ -6178,7 +6178,7 @@ export const WatermarkView: React.FC = () => {
                       height: '34px',
                       padding: '0 12px',
                       borderRadius: '7px',
-                      border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                       backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
                       color: 'var(--text-primary)',
                       fontSize: '0.75rem',
@@ -6440,7 +6440,7 @@ export const WatermarkView: React.FC = () => {
                 padding: '10px 12px',
                 borderRadius: '8px',
                 backgroundColor: 'transparent',
-                border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                 boxShadow: 'none',
                 transition: 'all 0.2s ease',
               }}
@@ -7082,7 +7082,7 @@ export const WatermarkView: React.FC = () => {
             </div>
 
             {/* 3. Layout & Placement (Clean & Intuitive) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '14px', borderTop: isDark ? '1px solid #21262D' : '1px solid #E2E8F0' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '14px', borderTop: isDark ? '1px solid var(--bg-surface-hover)' : '1px solid #E2E8F0' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                   Layout & Position
@@ -7535,8 +7535,8 @@ export const WatermarkView: React.FC = () => {
           <div
             style={{
               padding: '0.75rem 1rem',
-              borderTop: isDark ? '1px solid #30363D' : '1px solid var(--border-color)',
-              backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+              borderTop: isDark ? '1px solid var(--border-color)' : '1px solid var(--border-color)',
+              backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
               display: 'flex',
               alignItems: 'center',
               gap: '0.5rem',
@@ -7552,8 +7552,8 @@ export const WatermarkView: React.FC = () => {
                 height: '34px',
                 padding: '0 0.75rem',
                 borderRadius: '7px',
-                border: isDark ? '1px solid #30363D' : '1px solid var(--border-color)',
-                backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid var(--border-color)',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                 color: isDark ? '#E6EDF3' : 'var(--text-primary)',
                 fontSize: '0.75rem',
                 fontWeight: 600,
@@ -7581,8 +7581,8 @@ export const WatermarkView: React.FC = () => {
                   height: '34px',
                   padding: '0 0.75rem',
                   borderRadius: '7px',
-                  border: isDark ? '1px solid #30363D' : '1px solid #0F172A',
-                  backgroundColor: isDark ? '#21262D' : '#0F172A',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
+                  backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#0F172A',
                   color: '#F0F6FC',
                   fontSize: '0.75rem',
                   fontWeight: 600,
@@ -9359,7 +9359,7 @@ export const WatermarkView: React.FC = () => {
                       gap: '6px',
                       padding: '7px 14px',
                       borderRadius: '8px',
-                      border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                      border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                       backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
                       color: 'var(--text-primary)',
                       fontSize: '0.75rem',

@@ -6,6 +6,11 @@ import { useTheme } from '../../context/ThemeContext';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { getAIModelDisplayName, isImagePrompt } from './aiModelUtils';
 import {
+  getCustomRunwareModels,
+  subscribeCustomRunwareModels,
+  type CustomRunwareModel,
+} from '../ai-models/aiModelStorage';
+import {
   FiArrowUp,
   FiCopy,
   FiCheck,
@@ -66,10 +71,17 @@ export const ModelSelectorMenu: React.FC<{
   const { actualTheme } = useTheme();
   const isDark = actualTheme === 'dark';
   const [isOpen, setIsOpen] = useState(false);
+  const [customRunwareModels, setCustomRunwareModels] = useState<CustomRunwareModel[]>(() => getCustomRunwareModels());
   const menuRef = useRef<HTMLDivElement>(null);
   const isGoogle = provider === 'google_ai';
   const isLaoZhang = provider === 'laozhang_ai';
   const isRunware = provider === 'runware_ai';
+
+  useEffect(() => {
+    return subscribeCustomRunwareModels(() => {
+      setCustomRunwareModels(getCustomRunwareModels());
+    });
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -96,7 +108,7 @@ export const ModelSelectorMenu: React.FC<{
           gap: '0.625rem',
           height: '36px',
           padding: '0 12px 0 10px',
-          backgroundColor: isDark ? '#1C2128' : '#FFFFFF',
+          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
           border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid rgba(0, 0, 0, 0.12)',
           color: isDark ? '#FFFFFF' : 'var(--text-primary)',
           fontSize: '0.8125rem',
@@ -112,7 +124,7 @@ export const ModelSelectorMenu: React.FC<{
           e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.2)';
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = isDark ? '#1C2128' : '#FFFFFF';
+          e.currentTarget.style.backgroundColor = isDark ? 'var(--bg-surface)' : '#FFFFFF';
           e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.12)';
         }}
       >
@@ -153,7 +165,7 @@ export const ModelSelectorMenu: React.FC<{
             right: align === 'right' ? 0 : 'auto',
             transform: align === 'center' ? 'translateX(-50%)' : 'none',
             width: '260px',
-            backgroundColor: isDark ? '#1C2128' : 'var(--bg-surface)',
+            backgroundColor: isDark ? 'var(--bg-surface)' : 'var(--bg-surface)',
             border: '1px solid var(--border-color)',
             borderRadius: '8px',
             boxShadow: isDark ? '0 8px 24px rgba(0,0,0,0.5)' : '0 8px 24px rgba(0,0,0,0.1)',
@@ -528,6 +540,52 @@ export const ModelSelectorMenu: React.FC<{
                   <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>2x resolution enhancement</span>
                 </div>
               </button>
+
+              {/* Dynamic Custom Runware Models */}
+              {customRunwareModels.map((cm) => {
+                const isSelectedCustom = isRunware && model === cm.id;
+                return (
+                  <button
+                    key={cm.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectModel('runware_ai', cm.id);
+                      setIsOpen(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '6px 8px',
+                      borderRadius: '4px',
+                      border: 'none',
+                      backgroundColor: isSelectedCustom ? (isDark ? 'rgba(16, 185, 129, 0.18)' : 'rgba(16, 185, 129, 0.12)') : 'transparent',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 400,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!isSelectedCustom) {
+                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'var(--bg-surface-hover)';
+                      }
+                    }}
+                    onMouseLeave={(e) => {
+                      if (!isSelectedCustom) {
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                      }
+                    }}
+                  >
+                    <RunwareIcon size={13} color="#10B981" />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+                      <span style={{ fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cm.name}</span>
+                      <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{cm.id}</span>
+                    </div>
+                  </button>
+                );
+              })}
 
               {/* FLUX.1 Schnell */}
               <button
@@ -1388,7 +1446,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        backgroundColor: isDark ? '#0D1117' : 'var(--bg-main)',
+        backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-main)',
         color: isDark ? '#E6EDF3' : 'var(--text-primary)',
         overflow: 'hidden',
         position: 'relative',
@@ -1403,7 +1461,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 110,
-            backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+            backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
             border: `1px solid ${brandColor}`,
             color: isDark ? '#FFFFFF' : 'var(--text-primary)',
             padding: '6px 14px',
@@ -1436,7 +1494,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
               width: '44px',
               minWidth: '44px',
               borderRight: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid var(--border-color)',
-              backgroundColor: isDark ? '#161B22' : 'var(--bg-secondary)',
+              backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-secondary)',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
@@ -1545,7 +1603,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
               width: '260px',
               minWidth: '260px',
               borderRight: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid var(--border-color)',
-              backgroundColor: isDark ? '#161B22' : 'var(--bg-secondary)',
+              backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-secondary)',
               display: 'flex',
               flexDirection: 'column',
               height: '100%',
@@ -1638,7 +1696,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                     border: activeSidebarTab === 'chats'
                       ? (isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(0, 0, 0, 0.08)')
                       : '1px solid transparent',
-                    backgroundColor: activeSidebarTab === 'chats' ? (isDark ? '#21262D' : '#FFFFFF') : 'transparent',
+                    backgroundColor: activeSidebarTab === 'chats' ? (isDark ? 'var(--bg-surface-hover)' : '#FFFFFF') : 'transparent',
                     color: activeSidebarTab === 'chats' ? (isDark ? '#FFFFFF' : 'var(--text-primary)') : 'var(--text-muted)',
                     fontSize: '0.8125rem',
                     fontWeight: 500,
@@ -1664,7 +1722,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                     border: activeSidebarTab === 'settings'
                       ? (isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(0, 0, 0, 0.08)')
                       : '1px solid transparent',
-                    backgroundColor: activeSidebarTab === 'settings' ? (isDark ? '#21262D' : '#FFFFFF') : 'transparent',
+                    backgroundColor: activeSidebarTab === 'settings' ? (isDark ? 'var(--bg-surface-hover)' : '#FFFFFF') : 'transparent',
                     color: activeSidebarTab === 'settings' ? (isDark ? '#FFFFFF' : 'var(--text-primary)') : 'var(--text-muted)',
                     fontSize: '0.8125rem',
                     fontWeight: 500,
@@ -1737,7 +1795,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                               padding: '0 8px 0 10px',
                               borderRadius: '8px',
                               backgroundColor: isActive
-                                ? (isDark ? '#21262D' : 'rgba(0, 0, 0, 0.08)')
+                                ? (isDark ? 'var(--bg-surface-hover)' : 'rgba(0, 0, 0, 0.08)')
                                 : 'transparent',
                               color: isActive
                                 ? (isDark ? '#ECECEC' : 'var(--text-primary)')
@@ -1779,7 +1837,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                                   style={{
                                     flex: 1,
                                     height: '24px',
-                                    backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+                                    backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                                     border: '1px solid #3B82F6',
                                     borderRadius: '4px',
                                     color: isDark ? '#FFFFFF' : 'var(--text-primary)',
@@ -1916,7 +1974,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                                           top: '24px',
                                           zIndex: 100,
                                           width: '130px',
-                                          backgroundColor: isDark ? '#21262D' : '#FFFFFF',
+                                          backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#FFFFFF',
                                           border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)',
                                           borderRadius: '8px',
                                           padding: '4px',
@@ -2033,7 +2091,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                     style={{
                       width: '100%',
                       height: '32px',
-                      backgroundColor: isDark ? '#0D1117' : 'var(--bg-surface)',
+                      backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-surface)',
                       border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)',
                       borderRadius: '4px',
                       padding: '0 0.5rem',
@@ -2142,7 +2200,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                       width: '100%',
                       flex: 1,
                       minHeight: '150px',
-                      backgroundColor: isDark ? '#0D1117' : 'var(--bg-surface)',
+                      backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-surface)',
                       border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)',
                       borderRadius: '4px',
                       padding: '0.5rem',
@@ -2190,7 +2248,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
             display: 'flex',
             flexDirection: 'column',
             minWidth: 0,
-            backgroundColor: isDark ? '#0D1117' : 'var(--bg-main)',
+            backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-main)',
             height: '100%',
             position: 'relative',
           }}
@@ -2424,7 +2482,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                       <div
                         style={{
                           width: '100%',
-                          backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+                          backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
                           border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)',
                           borderRadius: '1.25rem',
                           padding: '1rem 1.25rem',
@@ -2756,7 +2814,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                   <div
                     style={{
                       width: '100%',
-                      backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+                      backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
                       border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)',
                       borderRadius: '1.25rem',
                       padding: '1.125rem 1.25rem',
@@ -2977,7 +3035,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                 </div>
                 <div
                   style={{
-                    backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+                    backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
                     border: isDark ? 'none' : '1px solid var(--border-color)',
                     borderRadius: '12px',
                     padding: '0.5rem 0.875rem',
@@ -2999,7 +3057,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
           <div
             style={{
               padding: '0.75rem 1.25rem 1.25rem 1.25rem',
-              backgroundColor: isDark ? '#0D1117' : 'var(--bg-main)',
+              backgroundColor: isDark ? 'var(--bg-main)' : 'var(--bg-main)',
             }}
           >
             <div
@@ -3007,7 +3065,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                 width: (isSettingsOpen || showRawDataModal) ? '98%' : '75%',
                 minWidth: '320px',
                 margin: '0 auto',
-                backgroundColor: isDark ? '#161B22' : 'var(--bg-surface)',
+                backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
                 border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)',
                 borderRadius: '1.125rem',
                 padding: '0.625rem 0.875rem',
@@ -3289,7 +3347,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                           width: '320px',
                           maxHeight: '280px',
                           overflowY: 'auto',
-                          backgroundColor: isDark ? '#1C2128' : 'var(--bg-surface)',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : 'var(--bg-surface)',
                           border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)',
                           borderRadius: '10px',
                           boxShadow: isDark ? '0 8px 30px rgba(0, 0, 0, 0.6)' : '0 8px 24px rgba(0, 0, 0, 0.12)',
@@ -3454,7 +3512,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
               minWidth: '340px',
               maxWidth: '520px',
               borderLeft: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid var(--border-color)',
-              backgroundColor: isDark ? '#161B22' : 'var(--bg-secondary)',
+              backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-secondary)',
               display: 'flex',
               flexDirection: 'column',
               height: '100%',

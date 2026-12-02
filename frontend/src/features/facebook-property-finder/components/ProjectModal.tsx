@@ -216,9 +216,9 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           width: '100%',
           maxWidth: '700px',
           maxHeight: '90vh',
-          backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+          backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
           borderRadius: '12px',
-          border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
           boxShadow: '0 20px 40px rgba(0, 0, 0, 0.5)',
           display: 'flex',
           flexDirection: 'column',
@@ -231,11 +231,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         <div
           style={{
             padding: '1rem 1.25rem',
-            borderBottom: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            borderBottom: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -259,7 +259,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
           {/* Quick Presets Picker */}
           {!project && (
-            <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: isDark ? '#0D1117' : '#F8FAFC', border: isDark ? '1px solid #30363D' : '1px solid #E2E8F0' }}>
+            <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC', border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0' }}>
               <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
                 ⚡ Quick Pre-Fill From Example Condos
               </div>
@@ -436,12 +436,12 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         <div
           style={{
             padding: '0.875rem 1.25rem',
-            borderTop: isDark ? '1px solid #30363D' : '1px solid #E2E8F0',
+            borderTop: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'flex-end',
             gap: '8px',
-            backgroundColor: isDark ? '#0D1117' : '#F8FAFC',
+            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
           }}
         >
           <button
@@ -452,7 +452,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               borderRadius: '6px',
               fontSize: '0.75rem',
               fontWeight: 500,
-              backgroundColor: isDark ? '#21262D' : '#E2E8F0',
+              backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#E2E8F0',
               color: 'var(--text-primary)',
               border: 'none',
               cursor: 'pointer',
@@ -499,8 +499,8 @@ const inputStyle = (isDark: boolean): React.CSSProperties => ({
   width: '100%',
   padding: '6px 10px',
   borderRadius: '6px',
-  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-  backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+  backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
   color: 'var(--text-primary)',
   fontSize: '0.8125rem',
   boxSizing: 'border-box',
@@ -510,8 +510,8 @@ const textareaStyle = (isDark: boolean): React.CSSProperties => ({
   width: '100%',
   padding: '6px 10px',
   borderRadius: '6px',
-  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-  backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+  backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
   color: 'var(--text-primary)',
   fontSize: '0.8125rem',
   fontFamily: 'inherit',
@@ -522,8 +522,8 @@ const textareaStyle = (isDark: boolean): React.CSSProperties => ({
 const presetBtnStyle = (isDark: boolean): React.CSSProperties => ({
   padding: '4px 8px',
   borderRadius: '4px',
-  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-  backgroundColor: isDark ? '#21262D' : '#FFFFFF',
+  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+  backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#FFFFFF',
   color: 'var(--text-primary)',
   fontSize: '0.6875rem',
   cursor: 'pointer',

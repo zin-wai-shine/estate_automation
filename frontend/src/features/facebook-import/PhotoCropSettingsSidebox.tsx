@@ -33,6 +33,7 @@ export interface PhotoCropSettingsSideboxProps {
   connections?: WorkflowWireConnection[];
   enhancedPhotos?: Record<number, string>;
   watermarkedPhotos?: Record<number, string>;
+  aiGeneratedOutputs?: Record<string, string>;
   listingCode?: string;
   heroImage?: { url: string; fileName?: string; condoName?: string } | null;
   embedded?: boolean;
@@ -49,6 +50,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
   connections = [],
   enhancedPhotos = {},
   watermarkedPhotos = {},
+  aiGeneratedOutputs = {},
   listingCode: _listingCode,
   heroImage,
   embedded = false,
@@ -515,6 +517,29 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
     return null;
   }, [isTargetHero, selectedSourceNode, heroNode, effectiveHeroImage, listingCode]);
 
+  const parseNodeOutputImages = (nodeId: string) => {
+    const raw = aiGeneratedOutputs?.[nodeId];
+    if (!raw || typeof raw !== 'string' || !raw.startsWith('{')) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.__type === 'enhanced_images' && parsed.images) {
+        return Object.entries(parsed.images).map(([k, u], idx) => {
+          const num = Number(k) || idx + 1;
+          return {
+            id: `node-${nodeId}-${num}`,
+            index: num,
+            displayNumber: idx + 1,
+            url: String(u),
+            source: 'enhance' as const,
+            label: `Photo #${idx + 1}`,
+            isEnhanced: true,
+          };
+        });
+      }
+    } catch {}
+    return [];
+  };
+
   // Source list calculation
   const currentSourceList = useMemo(() => {
     const rawList: Array<{
@@ -526,6 +551,25 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
       label: string;
       isEnhanced?: boolean;
     }> = [];
+
+    if (imageSource && imageSource.startsWith('node:')) {
+      const targetId = imageSource.replace('node:', '');
+      const nodeOut = parseNodeOutputImages(targetId);
+      if (nodeOut.length > 0) {
+        return nodeOut;
+      }
+      const targetBox = (workflowBoxes || []).find((b: any) => b.id === targetId);
+      if (targetBox && (targetBox.processType === 'folder_images' || targetBox.id?.includes('folder-images'))) {
+        return images.map((img, idx) => ({
+          id: `folder-${idx + 1}`,
+          index: idx + 1,
+          displayNumber: idx + 1,
+          url: (img as any).url || img.source_url,
+          source: 'get_images' as const,
+          label: `Photo #${idx + 1}`,
+        }));
+      }
+    }
 
     if (imageSource === 'upload' && box.uploadedImages && box.uploadedImages.length > 0) {
       return box.uploadedImages.map((img: any, idx: number) => ({
@@ -661,7 +705,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
     }
 
     return rawList;
-  }, [isHeroCropNode, imageSource, isUpstreamEnhance, images, enhancedPhotos, effectiveHeroImage, heroLabel, watermarkedPhotos, box.imageSource]);
+  }, [isHeroCropNode, imageSource, isUpstreamEnhance, images, enhancedPhotos, effectiveHeroImage, heroLabel, watermarkedPhotos, box.imageSource, aiGeneratedOutputs, workflowBoxes]);
 
   const [selectedIndices, setSelectedIndices] = useState<number[]>(() => {
     if (Array.isArray(box.selectedImageIndices) && box.selectedImageIndices.length > 0) {
@@ -694,7 +738,100 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
     }));
   }, [savedFormats]);
 
+  const connectedUpstreamSources = useMemo<SelectOption[]>(() => {
+    const opts: SelectOption[] = [];
+    const directUpIds = (connections || []).filter((c) => c.toNodeId === box.id).map((c) => c.fromNodeId);
+    const cropParentIds = directUpIds.filter((pid) =>
+      (workflowBoxes || []).some(
+        (b: any) =>
+          b.id === pid &&
+          (b.processType === 'crop_studio' || b.model === 'crop_studio' || b.id?.includes('crop-studio'))
+      )
+    );
+    const cropUpIds = (connections || [])
+      .filter((c) => cropParentIds.includes(c.toNodeId))
+      .map((c) => c.fromNodeId);
+
+    const seen = new Set<string>();
+    const orderedIds = [...directUpIds, ...cropUpIds].filter((id) => {
+      if (cropParentIds.includes(id) || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+
+    for (const srcId of orderedIds) {
+      if (srcId === 'get-images') {
+        opts.push({
+          value: 'get_images',
+          label: `Get Images (${images.length} ${images.length === 1 ? 'Photo' : 'Photos'})`,
+        });
+        continue;
+      }
+      const srcBox: any = (workflowBoxes || []).find((b: any) => b.id === srcId);
+      if (!srcBox) continue;
+      if (srcBox.processType === 'text_format' || srcBox.processType === 'text_ai') continue;
+
+      if (isRunnerBox(srcBox)) {
+        // Expand External Browser / Chrome Profile into its child Tab Group nodes
+        const tabGroups = (workflowBoxes || []).filter(
+          (b: any) => b.processType === 'chrome_tab_group' || b.id?.includes('tabgroup') || b.id?.includes('tab-group')
+        );
+        tabGroups.forEach((tg: any) => {
+          const title = (tg.title || tg.browserGroupName || 'Tab Group').trim();
+          const tgOut = parseNodeOutputImages(tg.id);
+          const count = tgOut.length;
+          opts.push({
+            value: `node:${tg.id}`,
+            label: count > 0 ? `${title} (${count} ${count === 1 ? 'Photo' : 'Photos'})` : title,
+          });
+        });
+        continue;
+      }
+
+      if (srcBox.processType === 'folder_images' || srcBox.id?.includes('folder-images')) {
+        const title = (srcBox.title || 'Folder Images').trim();
+        opts.push({
+          value: `node:${srcBox.id}`,
+          label: `${title} (${images.length} ${images.length === 1 ? 'Photo' : 'Photos'})`,
+        });
+        continue;
+      }
+
+      const nodeImgs = parseNodeOutputImages(srcBox.id);
+      const title = (srcBox.title || 'Connected Images').trim();
+      opts.push({
+        value: `node:${srcBox.id}`,
+        label: `${title} (${nodeImgs.length} ${nodeImgs.length === 1 ? 'Photo' : 'Photos'})`,
+      });
+    }
+
+    return opts;
+  }, [connections, box.id, workflowBoxes, images, aiGeneratedOutputs]);
+
+  const isSingleConnectedSource =
+    connectedUpstreamSources.length === 1 && !(box.uploadedImages && box.uploadedImages.length > 0);
+
+  useEffect(() => {
+    if (isSingleConnectedSource && connectedUpstreamSources[0]?.value) {
+      const onlyVal = String(connectedUpstreamSources[0].value);
+      if (imageSource !== onlyVal) {
+        setImageSource(onlyVal);
+        onUpdateBox(box.id, { imageSource: onlyVal });
+      }
+    }
+  }, [isSingleConnectedSource, connectedUpstreamSources, imageSource, box.id]);
+
   const sourceOptions = useMemo<SelectOption[]>(() => {
+    if (connectedUpstreamSources.length > 0) {
+      const opts = [...connectedUpstreamSources];
+      if (box.uploadedImages && box.uploadedImages.length > 0) {
+        opts.push({
+          value: 'upload',
+          label: `Uploaded Files (${box.uploadedImages.length} ${box.uploadedImages.length === 1 ? 'Photo' : 'Photos'})`,
+        });
+      }
+      return opts;
+    }
     const opts: SelectOption[] = [];
     const directUpIds = new Set(
       (connections || []).filter((c) => c.toNodeId === box.id).map((c) => c.fromNodeId)
@@ -1351,19 +1488,21 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
             </span>
           </div>
 
-          {/* 1. Image Source Dropdown */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-              Choose Image Source
-            </label>
-            <Select
-              options={sourceOptions}
-              value={resolvedImageSource}
-              onChange={(val) => handleSourceChange(val as any)}
-              height="36px"
-              placeholder="Select image source..."
-            />
-          </div>
+          {/* 1. Image Source Dropdown (hidden when only 1 upstream image source is directly connected) */}
+          {!isSingleConnectedSource && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Choose Image Source
+              </label>
+              <Select
+                options={sourceOptions}
+                value={resolvedImageSource}
+                onChange={(val) => handleSourceChange(val as any)}
+                height="36px"
+                placeholder="Select image source..."
+              />
+            </div>
+          )}
 
           {/* Empty state when upstream node has no photos yet */}
           {currentSourceList.length === 0 && (
@@ -1375,7 +1514,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                 justifyContent: 'center',
                 padding: '16px 12px',
                 borderRadius: '8px',
-                border: isDark ? '1px dashed #30363D' : '1px dashed #E2E8F0',
+                border: isDark ? '1px dashed var(--border-color)' : '1px dashed #E2E8F0',
                 backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)',
                 gap: '6px',
                 marginTop: '4px',
@@ -1571,7 +1710,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                 padding: '2px 8px',
                 borderRadius: '10px',
                 backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                 color: 'var(--text-secondary)',
               }}
             >
@@ -1600,8 +1739,8 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                   padding: '0 10px',
                   fontSize: '0.75rem',
                   borderRadius: '6px',
-                  border: isDark ? '1px solid #30363D' : '1px solid #CBD5E1',
-                  backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                  backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                   color: 'var(--text-primary)',
                   outline: 'none',
                 }}

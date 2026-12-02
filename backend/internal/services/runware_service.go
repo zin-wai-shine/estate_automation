@@ -52,11 +52,31 @@ type RunwareTaskInference struct {
 	Steps           int            `json:"steps,omitempty"`
 }
 
+// IsRunwareModelID returns true if the given model ID is a Runware AIR identifier
+// (e.g. "runware:100@1", "topazlabs:wonder@3.5", "bfl:2@1", "civitai:...", "google:nano-banana@...").
+func IsRunwareModelID(model string) bool {
+	m := strings.TrimSpace(strings.ToLower(model))
+	if m == "" {
+		return false
+	}
+	if m == "upscale" || strings.Contains(m, "nano-banana") || strings.Contains(m, "nanobanana") {
+		return true
+	}
+	// Any Runware AIR model ID uses the "provider:id" or "provider:id@version" syntax
+	return strings.Contains(m, ":")
+}
+
+type RunwareUpscaleInputs struct {
+	Image string `json:"image"`
+}
+
 type RunwareTaskUpscale struct {
-	TaskType      string `json:"taskType"`
-	TaskUUID      string `json:"taskUUID"`
-	InputImage    string `json:"inputImage"`
-	UpscaleFactor int    `json:"upscaleFactor"`
+	TaskType      string                `json:"taskType"`
+	TaskUUID      string                `json:"taskUUID"`
+	Model         string                `json:"model,omitempty"`
+	InputImage    string                `json:"inputImage,omitempty"`
+	Inputs        *RunwareUpscaleInputs `json:"inputs,omitempty"`
+	UpscaleFactor int                   `json:"upscaleFactor"`
 }
 
 // sanitizeRunwarePrompt separates positive and negative instructions, strips out excessive text,
@@ -92,15 +112,47 @@ func sanitizeRunwarePrompt(rawPrompt string) (positive string, negative string) 
 
 	posPart = strings.TrimRight(posPart, "-\n\r\t :")
 
-	// Runware requires positivePrompt <= 3000 chars. We clamp to 2800 at a clean word boundary.
-	if len(posPart) > 2800 {
-		cutoff := 2800
-		lastSpace := strings.LastIndex(posPart[:cutoff], " ")
-		if lastSpace > 2000 {
-			posPart = strings.TrimSpace(posPart[:lastSpace])
-		} else {
-			posPart = strings.TrimSpace(posPart[:cutoff])
+	// Compact decorative markdown dividers & excessive blank lines so long structured prompts fit cleanly
+	lines := strings.Split(posPart, "\n")
+	compactLines := make([]string, 0, len(lines))
+	prevEmpty := false
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if t == "---" || t == "***" || t == "===" {
+			continue
 		}
+		if t == "" {
+			if prevEmpty {
+				continue
+			}
+			prevEmpty = true
+			compactLines = append(compactLines, "")
+		} else {
+			prevEmpty = false
+			compactLines = append(compactLines, t)
+		}
+	}
+	posPart = strings.TrimSpace(strings.Join(compactLines, "\n"))
+
+	// Runware requires positivePrompt <= 3000 chars.
+	// If still over 2850 chars, keep both the head (layout rules) and the tail (title & info text sections)
+	// so exact text-in-image instructions at the end are NEVER lost!
+	if len(posPart) > 2850 {
+		headBudget := 1300
+		tailBudget := 1500
+		head := posPart[:headBudget]
+		if sp := strings.LastIndex(head, "\n"); sp > 900 {
+			head = head[:sp]
+		} else if sp := strings.LastIndex(head, " "); sp > 900 {
+			head = head[:sp]
+		}
+		tail := posPart[len(posPart)-tailBudget:]
+		if sp := strings.Index(tail, "\n"); sp >= 0 && sp < 300 {
+			tail = tail[sp+1:]
+		} else if sp := strings.Index(tail, " "); sp >= 0 && sp < 100 {
+			tail = tail[sp+1:]
+		}
+		posPart = strings.TrimSpace(head) + "\n\n" + strings.TrimSpace(tail)
 	}
 
 	if len(posPart) < 2 {
@@ -282,6 +334,47 @@ func calculateNanoBananaDimensions(origW, origH int) (int, int) {
 	return bestW, bestH
 }
 
+// detectPromptTargetDimensions checks if the prompt explicitly requests an aspect ratio or resolution
+// (e.g. "4:5", "1080x1350", "1:1", "9:16", "16:9", "3:4", "4:3") and returns Runware-compatible dimensions.
+func detectPromptTargetDimensions(prompt string, isReferenceEdit bool) (int, int, bool) {
+	lower := strings.ToLower(prompt)
+	compact := strings.ReplaceAll(lower, " ", "")
+	if strings.Contains(compact, "4:5") || strings.Contains(compact, "4/5") || strings.Contains(compact, "4x5") || strings.Contains(compact, "1080x1350") {
+		if isReferenceEdit {
+			return 928, 1152, true
+		}
+		return 896, 1120, true
+	}
+	if strings.Contains(compact, "9:16") || strings.Contains(compact, "1080x1920") {
+		if isReferenceEdit {
+			return 768, 1376, true
+		}
+		return 768, 1344, true
+	}
+	if strings.Contains(compact, "16:9") || strings.Contains(compact, "1920x1080") {
+		if isReferenceEdit {
+			return 1376, 768, true
+		}
+		return 1344, 768, true
+	}
+	if strings.Contains(compact, "1:1") || strings.Contains(compact, "1080x1080") || strings.Contains(compact, "1024x1024") {
+		return 1024, 1024, true
+	}
+	if strings.Contains(compact, "3:4") {
+		if isReferenceEdit {
+			return 896, 1200, true
+		}
+		return 896, 1152, true
+	}
+	if strings.Contains(compact, "4:3") {
+		if isReferenceEdit {
+			return 1200, 896, true
+		}
+		return 1152, 896, true
+	}
+	return 0, 0, false
+}
+
 type RunwareResponseItem struct {
 	TaskType       string `json:"taskType"`
 	TaskUUID       string `json:"taskUUID"`
@@ -339,8 +432,16 @@ func NewRunwareService() *RunwareService {
 
 // EnhanceImageWithRunware performs image-to-image photo enhancement or upscaling via Runware REST API
 func (s *RunwareService) EnhanceImageWithRunware(ctx context.Context, inputImageURL string, customPrompt string, strength float64, modelOverride string, outFilePath string) (string, error) {
+	return s.EnhanceImagesWithRunware(ctx, []string{inputImageURL}, customPrompt, strength, modelOverride, outFilePath)
+}
+
+// EnhanceImagesWithRunware performs 1-to-1 or multi-image-to-1 generation via Runware REST API
+func (s *RunwareService) EnhanceImagesWithRunware(ctx context.Context, inputImageURLs []string, customPrompt string, strength float64, modelOverride string, outFilePath string) (string, error) {
 	if s.APIKey == "" {
 		return "", fmt.Errorf("RUNWARE_API_KEY is not configured on the server")
+	}
+	if len(inputImageURLs) == 0 {
+		return "", fmt.Errorf("at least one input image is required")
 	}
 
 	model := s.Model
@@ -358,30 +459,67 @@ func (s *RunwareService) EnhanceImageWithRunware(ctx context.Context, inputImage
 		}
 	}
 
-	// 1. Prepare Base64 Data URI from local storage or URL so Runware cloud servers can access it directly
-	dataURI, origW, origH, err := loadImageAsDataURI(inputImageURL)
-	if err != nil {
-		return "", fmt.Errorf("failed to load input image: %w", err)
+	// 1. Prepare Base64 Data URIs from local storage or URLs so Runware cloud servers can access them directly
+	dataURIs := make([]string, 0, len(inputImageURLs))
+	var origW, origH int
+	for idx, u := range inputImageURLs {
+		trimmed := strings.TrimSpace(u)
+		if trimmed == "" {
+			continue
+		}
+		dURI, w, h, err := loadImageAsDataURI(trimmed)
+		if err != nil {
+			if idx == 0 {
+				return "", fmt.Errorf("failed to load input image: %w", err)
+			}
+			continue
+		}
+		if idx == 0 {
+			origW, origH = w, h
+		}
+		dataURIs = append(dataURIs, dURI)
 	}
+	if len(dataURIs) == 0 {
+		return "", fmt.Errorf("failed to load any input images")
+	}
+	dataURI := dataURIs[0]
 
 	var taskPayload interface{}
 
-	// 2. Determine if user selected Upscaling or Image-to-Image Inference
-	isUpscale := model == "runware:upscale" || model == "upscale" || strings.Contains(strings.ToLower(model), "upscale")
+	// 2. Determine if user selected Upscaling (including Topaz Labs Wonder) or Image-to-Image Inference
+	isTopaz := strings.HasPrefix(strings.ToLower(model), "topazlabs:")
+	isUpscale := model == "runware:upscale" || model == "upscale" || strings.Contains(strings.ToLower(model), "upscale") || isTopaz
 	if isUpscale {
-		taskPayload = RunwareTaskUpscale{
-			TaskType:      "upscale",
-			TaskUUID:      uuid.New().String(),
-			InputImage:    dataURI,
-			UpscaleFactor: 2,
+		if isTopaz {
+			taskPayload = RunwareTaskUpscale{
+				TaskType:      "upscale",
+				TaskUUID:      uuid.New().String(),
+				Model:         model,
+				Inputs:        &RunwareUpscaleInputs{Image: dataURI},
+				UpscaleFactor: 2,
+			}
+		} else {
+			taskPayload = RunwareTaskUpscale{
+				TaskType:      "upscale",
+				TaskUUID:      uuid.New().String(),
+				InputImage:    dataURI,
+				UpscaleFactor: 2,
+			}
 		}
 	} else {
-		isNanoBanana := strings.HasPrefix(model, "google:nano-banana") ||
-			strings.Contains(strings.ToLower(model), "nano-banana") ||
-			strings.Contains(strings.ToLower(model), "nanobanana")
+		lowerModel := strings.ToLower(model)
+		isReferenceEditModel := strings.HasPrefix(lowerModel, "google:nano-banana") ||
+			strings.Contains(lowerModel, "nano-banana") ||
+			strings.Contains(lowerModel, "nanobanana") ||
+			strings.HasPrefix(lowerModel, "bytedance:") ||
+			strings.HasPrefix(lowerModel, "bfl:3@") ||
+			strings.HasPrefix(lowerModel, "bfl:4@") ||
+			strings.HasPrefix(lowerModel, "openai:")
 
 		var calcW, calcH int
-		if isNanoBanana {
+		if reqW, reqH, ok := detectPromptTargetDimensions(customPrompt, isReferenceEditModel); ok {
+			calcW, calcH = reqW, reqH
+		} else if isReferenceEditModel {
 			calcW, calcH = calculateNanoBananaDimensions(origW, origH)
 		} else {
 			calcW, calcH = calculateRunwareDimensions(origW, origH)
@@ -397,7 +535,7 @@ func (s *RunwareService) EnhanceImageWithRunware(ctx context.Context, inputImage
 			NumberResults: 1,
 		}
 
-		if isNanoBanana {
+		if isReferenceEditModel {
 			// Google Nano Banana (e.g. google:nano-banana@2.1) does NOT support the 'strength', 'seedImage', or 'inputImage' parameters.
 			// Passing 'strength' causes Runware error (unsupportedParameter): Unsupported use of 'strength' parameter.
 			// Instead, input images must be provided in inputs.referenceImages, and negative constraints must be provided
@@ -418,10 +556,11 @@ func (s *RunwareService) EnhanceImageWithRunware(ctx context.Context, inputImage
 
 			inferenceTask.PositivePrompt = positivePrompt
 			inferenceTask.Inputs = &RunwareInputs{
-				ReferenceImages: []string{dataURI},
+				ReferenceImages: dataURIs,
 			}
-			inferenceTask.ReferenceImages = []string{dataURI}
-			// Note: Strength remains nil, SeedImage and InputImage remain empty, NegativePrompt remains empty
+			fmt.Printf("[RUNWARE_ENHANCE] model=%s refs=%d size=%dx%d prompt_len=%d\n", model, len(dataURIs), calcW, calcH, len(positivePrompt))
+			// Note: Do NOT set top-level ReferenceImages here; newer Runware models (e.g. openai:*, bytedance:*)
+			// only accept inputs.referenceImages and reject the deprecated top-level referenceImages field.
 		} else {
 			// Standard diffusion photo enhancement (SD, SDXL, FLUX img2img)
 			if strength <= 0 {
@@ -487,8 +626,45 @@ func (s *RunwareService) EnhanceImageWithRunware(ctx context.Context, inputImage
 
 	if len(runwareResp.Errors) > 0 {
 		firstErr := runwareResp.Errors[0]
+		// If a third-party Runware AIR model rejects strength/seedImage/inputImage, retry using inputs.referenceImages
+		errCodeLower := strings.ToLower(firstErr.Code)
+		errMsgLower := strings.ToLower(firstErr.Message)
+		if (firstErr.Code == "unsupportedParameter" && !strings.Contains(errMsgLower, "referenceimages")) ||
+			firstErr.Code == "unsupportedArchitectureStrength" ||
+			strings.Contains(errCodeLower, "strength") ||
+			strings.Contains(errMsgLower, "'strength'") {
+			if it, ok := taskPayload.(RunwareTaskInference); ok {
+				it.Strength = nil
+				it.SeedImage = ""
+				it.InputImage = ""
+				it.NegativePrompt = ""
+				it.ReferenceImages = nil
+				it.Inputs = &RunwareInputs{ReferenceImages: []string{dataURI}}
+				it.TaskUUID = uuid.New().String()
+				taskPayload = it
+				retryPayload := []interface{}{
+					RunwareTaskAuth{TaskType: "authentication", APIKey: s.APIKey},
+					it,
+				}
+				if rBytes, mErr := json.Marshal(retryPayload); mErr == nil {
+					if rReq, rErr := http.NewRequestWithContext(ctx, "POST", "https://api.runware.ai/v1", bytes.NewBuffer(rBytes)); rErr == nil {
+						rReq.Header.Set("Content-Type", "application/json")
+						rReq.Header.Set("Authorization", "Bearer "+s.APIKey)
+						if rResp, doErr := s.Client.Do(rReq); doErr == nil {
+							defer rResp.Body.Close()
+							if rb, readErr := io.ReadAll(rResp.Body); readErr == nil {
+								var retryRunwareResp RunwareResponse
+								if decErr := json.Unmarshal(rb, &retryRunwareResp); decErr == nil {
+									runwareResp = retryRunwareResp
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 		// If Runware rejects dimensions, automatically retry with the best discrete supported dimensions or 1024x1024
-		if firstErr.Code == "unsupportedDimensions" {
+		if len(runwareResp.Errors) > 0 && runwareResp.Errors[0].Code == "unsupportedDimensions" {
 			retryW, retryH := calculateNanoBananaDimensions(origW, origH)
 			if it, ok := taskPayload.(RunwareTaskInference); ok {
 				if it.Width == retryW && it.Height == retryH {
