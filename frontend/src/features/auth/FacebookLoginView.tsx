@@ -332,11 +332,11 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
             >
               <FiLock style={{ color: step === 4 ? '#10B981' : 'var(--text-muted)', fontSize: '0.75rem' }} />
               <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
-                {loginMode === 'meta_oauth' ? 'https://www.facebook.com/v19.0/dialog/oauth' : 'https://www.facebook.com/login'}
+                https://www.facebook.com/login
               </span>
             </div>
 
-            {/* Mode Switcher Tabs */}
+            {/* Mode Badge */}
             <div style={{ display: 'flex', gap: '0.375rem' }}>
               <button
                 type="button"
@@ -347,47 +347,12 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
                   padding: '0.25rem 0.5rem',
                   borderRadius: '0.25rem',
                   border: 'none',
-                  backgroundColor: loginMode === 'browser' ? '#1877F2' : 'transparent',
-                  color: loginMode === 'browser' ? '#FFF' : 'var(--text-muted)',
+                  backgroundColor: '#1877F2',
+                  color: '#FFF',
                   cursor: 'pointer',
-                  transition: 'all 0.15s ease',
                 }}
               >
                 External Browser
-              </button>
-              <button
-                type="button"
-                onClick={() => setLoginMode('form')}
-                style={{
-                  fontSize: '0.6875rem',
-                  fontWeight: 600,
-                  padding: '0.25rem 0.5rem',
-                  borderRadius: '0.25rem',
-                  border: 'none',
-                  backgroundColor: loginMode === 'form' ? '#1877F2' : 'transparent',
-                  color: loginMode === 'form' ? '#FFF' : 'var(--text-muted)',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                Direct Form
-              </button>
-              <button
-                type="button"
-                onClick={() => setLoginMode('meta_oauth')}
-                style={{
-                  fontSize: '0.6875rem',
-                  fontWeight: 600,
-                  padding: '0.25rem 0.5rem',
-                  borderRadius: '0.25rem',
-                  border: 'none',
-                  backgroundColor: loginMode === 'meta_oauth' ? '#1877F2' : 'transparent',
-                  color: loginMode === 'meta_oauth' ? '#FFF' : 'var(--text-muted)',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                Meta OAuth
               </button>
             </div>
           </div>
@@ -785,38 +750,9 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
                     >
                       Open in New Tab
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<FiMonitor />}
-                      onClick={() => setIsBrowserModalOpen(true)}
-                      style={{ flex: 1, justifyContent: 'center', fontSize: '0.75rem' }}
-                    >
-                      In-App Stream
-                    </Button>
                   </div>
                 </div>
 
-                <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem', width: '100%' }}>
-                  <p style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', margin: 0 }}>
-                    Prefer entering email & password here?{' '}
-                    <button
-                      type="button"
-                      onClick={() => setLoginMode('form')}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: 'var(--accent-primary)',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        padding: 0,
-                        fontSize: '0.71875rem',
-                      }}
-                    >
-                      Switch to Direct Form
-                    </button>
-                  </p>
-                </div>
               </div>
             )}
           </div>

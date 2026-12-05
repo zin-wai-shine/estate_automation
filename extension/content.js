@@ -468,27 +468,23 @@
         return `remove-btns-${removeBtns.length}-vs-loaded-${loadedThumbs.length}`;
       }
 
-      // Detect dark/skeleton placeholder squares in the attachment strip (no loaded <img>/<canvas> yet)
-      const tileCandidates = Array.from(composer.querySelectorAll(
-        '[data-testid*="attachment" i], [data-testid*="file-tile" i], [class*="attachment" i], [class*="thumbnail" i], div[class*="rounded"]'
-      ));
-      for (const card of tileCandidates) {
-        if (card.closest('button, nav, header, [data-message-author-role]')) continue;
-        if (card.querySelector('#prompt-textarea, .ProseMirror, textarea, button[data-testid="send-button"]')) continue;
-        const r = card.getBoundingClientRect();
-        // Attachment thumbnails in ChatGPT are ~48px–220px squares/cards
-        if (r.width < 48 || r.width > 220 || r.height < 48 || r.height > 220) continue;
-        const hasLoadedMedia = Boolean(
-          Array.from(card.querySelectorAll('img')).some((im) => im.complete && im.naturalWidth > 0) ||
-          card.querySelector('canvas') ||
-          (card.style?.backgroundImage || '').includes('blob:') ||
-          (card.style?.backgroundImage || '').includes('data:')
-        );
-        if (!hasLoadedMedia) {
-          // Confirm it looks like a tile (either has a remove/cancel button, spinner, or is a leaf-ish box with dark/muted bg)
-          const hasButton = Boolean(card.querySelector('button'));
-          const cls = (typeof card.className === 'string' ? card.className : '').toLowerCase();
-          if (hasButton || cls.includes('overflow-hidden') || cls.includes('group') || cls.includes('relative')) {
+      // Detect dark/skeleton placeholder squares in the attachment strip (only when expected images aren't all loaded yet)
+      if (expectedCount === 0 || loadedThumbs.length < expectedCount) {
+        const tileCandidates = Array.from(composer.querySelectorAll(
+          '[data-testid*="attachment" i], [data-testid*="file-tile" i], [class*="attachment-tile" i], [class*="file-tile" i]'
+        ));
+        for (const card of tileCandidates) {
+          if (card.closest('button, nav, header, [data-message-author-role]')) continue;
+          if (card.querySelector('#prompt-textarea, .ProseMirror, textarea, button[data-testid="send-button"]')) continue;
+          const r = card.getBoundingClientRect();
+          if (r.width < 48 || r.width > 220 || r.height < 48 || r.height > 220) continue;
+          const hasLoadedMedia = Boolean(
+            Array.from(card.querySelectorAll('img')).some((im) => im.complete && im.naturalWidth > 0) ||
+            card.querySelector('canvas') ||
+            (card.style?.backgroundImage || '').includes('blob:') ||
+            (card.style?.backgroundImage || '').includes('data:')
+          );
+          if (!hasLoadedMedia) {
             return 'placeholder-tile';
           }
         }
@@ -517,7 +513,7 @@
           console.log('[BOLTHAVEN] ✓ Attachment upload fully complete (all thumbnails loaded & composer ready)!');
           return true;
         }
-        await new Promise((r) => setTimeout(r, 350));
+        await new Promise((r) => setTimeout(r, 150));
       } else {
         cleanStreak = 0;
         await new Promise((r) => setTimeout(r, 300));
@@ -696,7 +692,7 @@
     if (lightboxDownloadBtn) {
       console.log('[BOLTHAVEN] Found topbar lightbox download button, clicking...');
       clickElementSafely(lightboxDownloadBtn);
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 150));
       // Now check if the dropdown menu appeared: "Download image" vs "Download 2 images in this series"
       const singleOption = Array.from(document.querySelectorAll('[role="menuitem"], [role="menu"] button, div[class*="popover"] button, div[class*="menu"] button, button')).find((b) => {
         const txt = (b.textContent || '').trim().toLowerCase();
@@ -715,7 +711,7 @@
     if (directBtn) {
       console.log('[BOLTHAVEN] Clicking direct native download button on card...');
       clickElementSafely(directBtn);
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 150));
       // Check if clicking this opened a series dropdown ("Download image" vs "Download 2 images in this series")
       const singleOption = Array.from(document.querySelectorAll('[role="menuitem"], [role="menu"] button, div[class*="popover"] button, div[class*="menu"] button, button')).find((b) => {
         const txt = (b.textContent || '').trim().toLowerCase();
@@ -806,7 +802,7 @@
       if (copyImgBtn) {
         console.log('[BOLTHAVEN] 📋 Found "Copy image" button on assistant turn, triggering copy...');
         clickElementSafely(copyImgBtn);
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 150));
         return true;
       }
     }
@@ -1581,26 +1577,33 @@
       );
       if (explicit && !explicit.disabled) return explicit;
 
-      // 2. Button with text "Files" (present in "Work with ChatGPT" mode)
+      // 2. Button with explicit Attach / Plus / Files label (strictly never audio/mic/send/stop!)
       const buttons = Array.from(root.querySelectorAll('button:not(:disabled)'));
       for (const b of buttons) {
+        if (isAudioOrSpeechButton(b) || isStopButton(b)) continue;
         const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+        const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+        const title = (b.getAttribute('title') || '').toLowerCase();
         const text = (b.textContent || '').trim().toLowerCase();
-        if (aria.includes('send') || aria.includes('voice') || aria.includes('mic') || aria.includes('dictate') || text.includes('send')) {
+        if (aria.includes('send') || aria.includes('submit') || text.includes('send')) {
           continue;
         }
-        if (text === 'files' || aria.includes('files') || aria.includes('upload') || aria.includes('attach')) {
+        if (
+          text === 'files' ||
+          text === '+' ||
+          aria.includes('files') ||
+          aria.includes('upload') ||
+          aria.includes('attach') ||
+          aria.includes('plus') ||
+          aria.includes('add photo') ||
+          aria.includes('add file') ||
+          tid.includes('attach') ||
+          tid.includes('upload') ||
+          tid.includes('plus') ||
+          title.includes('attach') ||
+          title.includes('upload')
+        ) {
           return b;
-        }
-        const svg = b.querySelector('svg');
-        if (svg) {
-          const svgHtml = svg.innerHTML || '';
-          if (svgHtml.includes('line') || svgHtml.includes('path') || svgHtml.includes('polygon')) {
-            const rect = b.getBoundingClientRect();
-            if (rect.width >= 16 && rect.height >= 16 && rect.width <= 60 && rect.height <= 60) {
-              return b;
-            }
-          }
         }
       }
     }
@@ -1623,6 +1626,7 @@
       for (const btn of candidates) {
         if (seen.has(btn)) continue;
         if (btn.disabled) continue;
+        if (isAudioOrSpeechButton(btn) || isStopButton(btn)) continue;
 
         const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
         const testid = (btn.getAttribute('data-testid') || '').toLowerCase();
@@ -1762,13 +1766,13 @@
       console.log(`[BOLTHAVEN] Pruning attachments (attempt ${attempts}, count: ${getAttachedImagesCount(composer)}, maxExpected: ${maxExpected})...`);
       const removeBtns = findAttachmentRemoveButtons(composer);
       if (removeBtns.length === 0) {
-        // Try clicking on thumbnail cards directly
+        // Only inspect explicit attachment/file-tile cards (never generic div:has(> img) which can contain toolbar buttons)
         const cards = composer.querySelectorAll(
-          '[data-testid*="attachment" i], [data-testid*="file-tile" i], [class*="attachment" i], [class*="file-tile" i], [class*="thumbnail" i], div:has(> img)'
+          '[data-testid*="attachment" i], [data-testid*="file-tile" i], [class*="attachment-tile" i], [class*="file-tile" i]'
         );
         for (const c of cards) {
-          const btn = c.querySelector('button, [role="button"], svg');
-          if (btn) clickElementRobustly(btn);
+          const btn = c.querySelector('button, [role="button"]');
+          if (btn && !isAudioOrSpeechButton(btn) && !isStopButton(btn)) clickElementRobustly(btn);
         }
       } else {
         const toRemove = removeBtns.length - maxExpected;
@@ -1799,24 +1803,28 @@
       } catch (e) {}
     });
 
-    // 1b. Hover over all attachment cards to reveal any hover-only remove buttons
-    try {
-      const cards = composer.querySelectorAll('[data-testid*="attachment" i], [data-testid*="file-tile" i], [class*="file-tile" i], div[class*="relative"]:has(img)');
-      cards.forEach((card) => {
-        card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-        card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      });
-    } catch (e) {}
+    // 1b. Only hover & click remove buttons if attachments actually exist in the composer
+    if (getAttachedImagesCount(composer) > 0) {
+      try {
+        const cards = composer.querySelectorAll('[data-testid*="attachment" i], [data-testid*="file-tile" i], [class*="file-tile" i], div[class*="relative"]:has(img)');
+        cards.forEach((card) => {
+          card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+          card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        });
+      } catch (e) {}
 
-    // 2. Click all attachment remove buttons with robust pointer/mouse sequence
-    for (let loop = 0; loop < 5; loop++) {
-      const removeBtns = findAttachmentRemoveButtons(composer);
-      if (removeBtns.length === 0) break;
-      for (const btn of removeBtns) {
-        clickElementRobustly(btn);
-        await new Promise((r) => setTimeout(r, 100));
+      // 2. Click all attachment remove buttons with robust pointer/mouse sequence
+      for (let loop = 0; loop < 5; loop++) {
+        const removeBtns = findAttachmentRemoveButtons(composer);
+        if (removeBtns.length === 0) break;
+        for (const btn of removeBtns) {
+          if (!isAudioOrSpeechButton(btn) && !isStopButton(btn)) {
+            clickElementRobustly(btn);
+            await new Promise((r) => setTimeout(r, 100));
+          }
+        }
+        await new Promise((r) => setTimeout(r, 150));
       }
-      await new Promise((r) => setTimeout(r, 150));
     }
 
     // 3. Clear prompt area text cleanly without destroying the ProseMirror <p> element
@@ -1860,10 +1868,14 @@
       } catch (e) {}
     }
 
-    // 5. Final check of remove buttons
-    const remainingBtns = findAttachmentRemoveButtons(composer);
-    for (const btn of remainingBtns) {
-      clickElementRobustly(btn);
+    // 5. Final check of remove buttons (only if attachments are actually present)
+    if (getAttachedImagesCount(promptArea) > 0) {
+      const remainingBtns = findAttachmentRemoveButtons(composer);
+      for (const btn of remainingBtns) {
+        if (!isAudioOrSpeechButton(btn) && !isStopButton(btn)) {
+          clickElementRobustly(btn);
+        }
+      }
     }
 
     await new Promise((r) => setTimeout(r, 250));
@@ -2615,15 +2627,17 @@
     const promptArea = inputEl || findPromptInput();
     const composer = getComposerContainer(promptArea) || document.querySelector('form');
 
-    // Dismiss any text/pill chips in composer (excluding image attachment)
+    // Dismiss any text/pill chips in composer (strictly never toolbar, attach, send, stop, or audio/mic buttons!)
     if (composer) {
       const dismissBtns = Array.from(composer.querySelectorAll('button')).filter((b) => {
-        const chip = b.closest('[class*="pill" i], [class*="chip" i], [class*="badge" i], div[class*="rounded"]');
+        if (isAudioOrSpeechButton(b) || isStopButton(b)) return false;
+        const chip = b.closest('[class*="pill" i], [class*="chip" i], [class*="badge" i]');
         if (!chip) return false;
         if (chip.querySelector('img, canvas')) return false; // strictly preserve image!
         const aria = (b.getAttribute('aria-label') || '').toLowerCase();
         const text = (b.textContent || '').trim().toLowerCase();
-        return aria.includes('remove') || aria.includes('close') || aria.includes('dismiss') || text.includes('✕') || Boolean(b.querySelector('svg'));
+        if (aria.includes('send') || aria.includes('attach') || aria.includes('plus') || aria.includes('model')) return false;
+        return aria.includes('remove') || aria.includes('close') || aria.includes('dismiss') || text === '✕' || text === '×';
       });
       for (const btn of dismissBtns) {
         try { btn.click(); } catch (e) {}
@@ -2947,7 +2961,7 @@
     // 0. CLEAN INPUT AT FIRST TIME: Clean out any leftover attachments and residual text from previous runs once
     console.log(`[BOLTHAVEN] Step 0: Cleaning chat input at first time for Image #${job.original_position || 1}...`);
     await cleanComposerInputCompletely(input);
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 150));
 
     // 1. Fetch and attach strictly single image
     const localPath = job.source_file_path || '';
@@ -2997,7 +3011,7 @@
     if (curAttached > 1) {
       console.warn(`[BOLTHAVEN] ⚠️ Multiple images (${curAttached}) detected in composer! Re-cleaning and attaching only image #${job.original_position || 1}...`);
       await cleanComposerInputCompletely(input);
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 150));
       await attachImageFileToComposer(input, file, 1, 1, job.image_data_url || (primaryUrl.startsWith('data:') ? primaryUrl : null));
       await waitForAttachmentUploadComplete(composerEl, 15000);
     }
@@ -3122,7 +3136,7 @@
 
     // Set the prompt text (async version waits for MAIN world injection to settle)
     await setPromptTextAsync(input, promptText || 'Analyze property details and formulate facebook ad prompt', 4000);
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 150));
 
     if (activeJobAborted) throw new Error('Stage 1 aborted by user');
 
@@ -3262,7 +3276,7 @@
     console.log('[BOLTHAVEN] Resetting composer: thoroughly purging any leftover text, chips, and attachments...');
     await purgeComposerCleanly(input);
     await pruneExcessAttachments(input, 0);
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 150));
 
     // Verify composer is clean
     if (getAttachedImagesCount(input) > 0) {
@@ -3432,7 +3446,7 @@
     const promptText = (extractedPrompt || 'Generate a hero real estate listing image based on condo unit context and reference styling. Maintain realistic architectural aesthetics, high dynamic range, and authentic materials.').trim();
     console.log(`[BOLTHAVEN] Stage 2: Setting prompt text (${promptText.length} chars)...`);
     await insertPromptCleanly(liveInput, promptText);
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 150));
 
     if (activeJobAborted) throw new Error('Stage 2 aborted by user');
 
@@ -3663,7 +3677,7 @@
       (async () => {
         try {
           startNewChatSmoothly();
-          await new Promise((r) => setTimeout(r, 400));
+          await new Promise((r) => setTimeout(r, 150));
           const input = findPromptInput();
           if (input) {
             await pruneExcessAttachments(input, 0);
@@ -3897,7 +3911,7 @@
           }
           if (!heroImg) {
             for (let retry = 0; retry < 10; retry++) {
-              await new Promise((r) => setTimeout(r, 400));
+              await new Promise((r) => setTimeout(r, 150));
               heroImg = findGeneratedHeroImage(new Set(), sentUserTurnEl) || findGeneratedHeroImage(new Set(), null);
               if (heroImg) break;
             }

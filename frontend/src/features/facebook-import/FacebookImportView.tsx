@@ -9,6 +9,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Modal, useScrollLock } from '../../components/ui/Modal';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import { useTheme } from '../../context/ThemeContext';
+import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import {
   FiDownload,
   FiExternalLink,
@@ -2581,6 +2582,8 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
     if (previewImageIndex === null) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && isEditableEventTarget(e)) return;
       if (e.key === 'Escape') {
         setPreviewImageIndex(null);
       } else if (e.key === 'ArrowLeft') {

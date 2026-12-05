@@ -25,6 +25,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const queueSelectWrap = document.getElementById('queue-select-wrap');
   const queueSelect = document.getElementById('queue-select');
+  const queueBatchBar = document.getElementById('queue-batch-bar');
+  const queueBatchCount = document.getElementById('queue-batch-count');
+  const queueBatchTitle = document.getElementById('queue-batch-title');
+  const queuePrevBtn = document.getElementById('queue-prev-btn');
+  const queueNextBtn = document.getElementById('queue-next-btn');
+  const markDoneBtn = document.getElementById('mark-done-btn');
   const platformBadge = document.getElementById('platform-badge');
   const imageGrid = document.getElementById('image-grid');
   const imgPrevBtn = document.getElementById('img-prev-btn');
@@ -39,6 +45,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const tiktokHashtagsWrap = document.getElementById('tiktok-hashtags-wrap');
   const descLabelText = document.getElementById('desc-label-text');
   const batchSizeSelect = document.getElementById('batch-size-select');
+  const uploadModeSelect = document.getElementById('upload-mode-select');
   const batchProgressText = document.getElementById('batch-progress-text');
   const resetBatchBtn = document.getElementById('reset-batch-btn');
 
@@ -52,6 +59,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const fillBtnIcon = document.getElementById('fill-btn-icon');
   const fillBtnSpinner = document.getElementById('fill-btn-spinner');
   const fillBtnLabel = document.getElementById('fill-btn-label');
+  const stopFillBtn = document.getElementById('stop-fill-btn');
 
   let isFilling = false;
   function setFillLoading(loading, label) {
@@ -59,7 +67,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (fillBtnIcon) fillBtnIcon.style.display = loading ? 'none' : '';
     if (fillBtnSpinner) fillBtnSpinner.style.display = loading ? 'inline-block' : 'none';
     if (label !== undefined && fillBtnLabel) fillBtnLabel.textContent = label;
-    if (loading && fillBtn) fillBtn.disabled = true;
+    if (fillBtn) fillBtn.disabled = loading;
+    if (stopFillBtn) stopFillBtn.style.display = loading ? 'inline-flex' : 'none';
+    if (pullSiteBtn) pullSiteBtn.style.display = loading ? 'none' : '';
   }
 
   // Worker tabs elements
@@ -83,7 +93,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     'bolthavenBatchSize',
     'bolthavenSidebarOpen',
     'bolthavenBatchProgress',
+    'bolthavenFillingState',
+    'bolthavenUploadMode',
   ]);
+  if (uploadModeSelect && stored.bolthavenUploadMode) {
+    uploadModeSelect.value = stored.bolthavenUploadMode === 'parallel' ? 'parallel' : 'serial';
+  }
+  if (stored.bolthavenFillingState?.active && Date.now() - (stored.bolthavenFillingState.startedAt || 0) < 180000) {
+    setFillLoading(true, stored.bolthavenFillingState.label || 'Filling...');
+  }
   if (stored.bolthavenBatchProgress && typeof stored.bolthavenBatchProgress === 'object') {
     batchProgressMap = stored.bolthavenBatchProgress;
   }
@@ -212,6 +230,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateBatchSummary();
   });
 
+  uploadModeSelect?.addEventListener('change', async () => {
+    await chrome.storage.local.set({
+      bolthavenUploadMode: uploadModeSelect.value === 'parallel' ? 'parallel' : 'serial',
+    });
+  });
+
   function parseHashtagsInput(str) {
     return String(str || '')
       .split(/[\s,;]+/)
@@ -293,10 +317,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (batchStart >= total) {
       batchStart = total;
-      batchProgressText.textContent = `All ${total}/${total} uploaded ✓`;
+      batchProgressText.textContent = `All ${total}/${total} filled · Refill anytime`;
       if (fillBtn && !isFilling) {
-        fillBtn.disabled = true;
-        if (fillBtnLabel) fillBtnLabel.textContent = 'All Batches Done ✓';
+        fillBtn.disabled = false;
+        if (fillBtnLabel) fillBtnLabel.textContent = 'Refill Page';
       }
       return;
     }
@@ -308,7 +332,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     batchProgressText.textContent = `Batch ${currentBatch}/${totalBatches} (#${batchStart + 1}–${end})`;
     if (fillBtn && !isFilling) {
       fillBtn.disabled = false;
-      if (fillBtnLabel && fillBtnLabel.textContent.startsWith('All Batches')) {
+      if (fillBtnLabel && (fillBtnLabel.textContent.startsWith('All Batches') || fillBtnLabel.textContent === 'Refill Page')) {
         fillBtnLabel.textContent = 'Fill Active Page';
       }
     }
@@ -428,12 +452,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function getFilteredDispatchList() {
+    return selectedBoxId
+      ? dispatchItems.filter((x) => (x.boxId || x.id) === selectedBoxId)
+      : dispatchItems;
+  }
+
   function renderQueueSelector(filteredList) {
     const list = Array.isArray(filteredList)
       ? filteredList
-      : (selectedBoxId
-          ? dispatchItems.filter((x) => (x.boxId || x.id) === selectedBoxId)
-          : dispatchItems);
+      : getFilteredDispatchList();
+
+    if ((!activeItem || !list.some((x) => x.id === activeItem.id)) && list.length > 0) {
+      activeItem = list[0];
+      batchStart = getSavedBatchStart(activeItem);
+    } else if (list.length === 0) {
+      activeItem = null;
+    }
 
     if (list.length > 1) {
       queueSelectWrap.style.display = 'block';
@@ -441,7 +476,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       list.forEach((item, idx) => {
         const opt = document.createElement('option');
         opt.value = item.id;
-        opt.textContent = `${item.boxLabel || item.boxId || 'Post'} (${(item.images || []).length} photos)`;
+        const posLabel = typeof item.batchIndex === 'number' ? `#${item.batchIndex + 1}` : `#${idx + 1}`;
+        const subLabel = item.listingCode || item.boxLabel || item.boxId || 'Post';
+        opt.textContent = `${posLabel} · ${subLabel} (${(item.images || []).length} photos)`;
         if (activeItem && activeItem.id === item.id) opt.selected = true;
         else if (!activeItem && idx === 0) opt.selected = true;
         queueSelect.appendChild(opt);
@@ -450,21 +487,63 @@ document.addEventListener('DOMContentLoaded', async () => {
       queueSelectWrap.style.display = 'none';
     }
 
-    if ((!activeItem || !list.some((x) => x.id === activeItem.id)) && list.length > 0) {
-      activeItem = list[0];
-      batchStart = activeItem.nextBatchStart || 0;
-    } else if (list.length === 0) {
-      activeItem = null;
+    if (queueBatchBar) {
+      const hasBatchItems = list.length > 1 || Boolean(activeItem?.batchItemId);
+      queueBatchBar.style.display = list.length > 0 && hasBatchItems ? 'flex' : 'none';
+      if (list.length > 0 && activeItem) {
+        const currentIdx = Math.max(0, list.findIndex((x) => x.id === activeItem.id));
+        if (queueBatchCount) queueBatchCount.textContent = `${currentIdx + 1} / ${list.length}`;
+        if (queueBatchTitle) {
+          queueBatchTitle.textContent =
+            activeItem.listingCode || activeItem.title || activeItem.boxLabel || activeItem.boxId || 'Post';
+        }
+        if (queuePrevBtn) queuePrevBtn.disabled = list.length <= 1;
+        if (queueNextBtn) queueNextBtn.disabled = list.length <= 1;
+      }
     }
+
     renderActiveItem();
   }
+
+  function selectQueueRelative(delta) {
+    const list = getFilteredDispatchList();
+    if (list.length <= 1) return;
+    const curIdx = Math.max(0, list.findIndex((x) => x.id === activeItem?.id));
+    const nextIdx = (curIdx + delta + list.length) % list.length;
+    activeItem = list[nextIdx];
+    batchStart = getSavedBatchStart(activeItem);
+    renderQueueSelector(list);
+  }
+
+  queuePrevBtn?.addEventListener('click', () => selectQueueRelative(-1));
+  queueNextBtn?.addEventListener('click', () => selectQueueRelative(1));
+
+  markDoneBtn?.addEventListener('click', () => {
+    if (!activeItem?.id) return;
+    const doneItem = activeItem;
+    chrome.runtime.sendMessage(
+      {
+        action: 'MARK_DISPATCH_DONE',
+        dispatchId: doneItem.id,
+        boxId: doneItem.boxId || '',
+        batchItemId: doneItem.batchItemId || '',
+        via: 'popup_manual_done',
+      },
+      () => {
+        dispatchItems = dispatchItems.filter((x) => x.id !== doneItem.id);
+        activeItem = null;
+        populateBoxSelector();
+        renderQueueSelector();
+      }
+    );
+  });
 
   queueSelect?.addEventListener('change', () => {
     const found = dispatchItems.find((x) => x.id === queueSelect.value);
     if (found) {
       activeItem = found;
-      batchStart = found.nextBatchStart || 0;
-      renderActiveItem();
+      batchStart = getSavedBatchStart(found);
+      renderQueueSelector();
     }
   });
 
@@ -500,7 +579,13 @@ document.addEventListener('DOMContentLoaded', async () => {
           const matching = selectedBoxId
             ? dispatchItems.filter((x) => (x.boxId || x.id) === selectedBoxId)
             : dispatchItems;
-          const nextItem = matching.find(hasItemContent) || matching[0] || dispatchItems.find(hasItemContent) || dispatchItems[0] || null;
+          const nextItem =
+            (prevItem ? matching.find((x) => x.id === prevItem.id) : null) ||
+            matching.find(hasItemContent) ||
+            matching[0] ||
+            dispatchItems.find(hasItemContent) ||
+            dispatchItems[0] ||
+            null;
           const isSameUnchangedItem =
             prevItem &&
             nextItem &&
@@ -525,6 +610,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     );
   }
+
+  chrome.storage.onChanged?.addListener((changes, areaName) => {
+    if (areaName !== 'local') return;
+    if (changes.bolthavenFillingState) {
+      const fState = changes.bolthavenFillingState.newValue;
+      if (fState?.active) {
+        setFillLoading(true, fState.label || 'Filling...');
+      } else if (isFilling) {
+        setFillLoading(false);
+        updateBatchSummary();
+      }
+    }
+    if (changes.bolthavenDispatchItems) {
+      const nextRaw = Array.isArray(changes.bolthavenDispatchItems.newValue)
+        ? changes.bolthavenDispatchItems.newValue
+        : [];
+      const currentKey = activeItem?.id || '';
+      dispatchItems = nextRaw;
+      populateBoxSelector();
+      if (currentKey && !dispatchItems.some((x) => x.id === currentKey)) {
+        activeItem = null;
+      }
+      renderQueueSelector();
+    }
+  });
 
   syncDispatchBtn?.addEventListener('click', () => syncDispatchQueue(false));
 
@@ -583,8 +693,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     let batchImages = [];
     if (selectedImages.length > 0) {
       if (batchStart >= selectedImages.length) {
-        updateBatchSummary();
-        return;
+        batchStart = 0;
+        saveBatchProgress(activeItem, 0);
       }
       batchImages = selectedImages.slice(batchStart, batchStart + batchSize);
     }
@@ -598,7 +708,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     setFillLoading(
       true,
       batchImages.length > 0
-        ? `Uploading ${batchImages.length} photo(s)...`
+        ? `Filling ${batchImages.length} photo(s)...`
         : 'Filling text...'
     );
 
@@ -606,7 +716,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       {
         action: 'FILL_ACTIVE_TAB',
         payload: {
+          dispatchId: activeItem?.id || '',
+          boxId: activeItem?.boxId || '',
+          batchItemId: activeItem?.batchItemId || '',
           platform: effectivePlatform,
+          uploadMode: uploadModeSelect?.value === 'parallel' ? 'parallel' : 'serial',
           title: titleVal,
           description: descVal,
           hashtags: hashtagsVal,
@@ -622,8 +736,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             saveBatchProgress(activeItem, batchStart);
             updateBatchSummary();
             if (batchStart >= selectedImages.length) {
-              fillBtn.disabled = true;
-              fillBtnLabel.textContent = 'All Batches Done ✓';
+              fillBtn.disabled = false;
+              fillBtnLabel.textContent = 'Refill Page';
             } else {
               fillBtn.disabled = false;
               fillBtnLabel.textContent = `Batch Filled ✓ (Next: #${batchStart + 1})`;
@@ -635,21 +749,28 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
           } else {
             fillBtn.disabled = false;
-            fillBtnLabel.textContent = 'Filled ✓';
-            setTimeout(() => {
-              if (!isFilling) fillBtnLabel.textContent = 'Fill Active Page';
-            }, 2500);
+            fillBtnLabel.textContent = 'Refill Page';
           }
         } else {
           fillBtn.disabled = false;
           const errMsg = res?.error || lastErr || 'Fill Failed';
-          fillBtnLabel.textContent = `Error: ${errMsg.slice(0, 24)}`;
+          fillBtnLabel.textContent = errMsg.toLowerCase().includes('stopped') ? 'Stopped' : `Error: ${errMsg.slice(0, 22)}`;
           setTimeout(() => {
-            if (!isFilling) fillBtnLabel.textContent = 'Fill Active Page';
-          }, 2500);
+            if (!isFilling) updateBatchSummary();
+          }, 1800);
         }
       }
     );
+  });
+
+  stopFillBtn?.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ action: 'STOP_FILL_ACTIVE_TAB' }, () => {
+      setFillLoading(false);
+      if (fillBtnLabel) fillBtnLabel.textContent = 'Stopped';
+      setTimeout(() => {
+        if (!isFilling) updateBatchSummary();
+      }, 1500);
+    });
   });
 
   // Initial render & auto-sync on popup open
@@ -746,4 +867,101 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }, 1000);
   });
+
+  // Custom dark dropdown menus replacing native OS <select> popups
+  (function enhanceSidebarSelects() {
+    let activeMenu = null;
+    const closeAllMenus = () => {
+      if (activeMenu) {
+        activeMenu.classList.remove('open');
+        activeMenu = null;
+      }
+    };
+
+    document.addEventListener('mousedown', (e) => {
+      if (activeMenu && !activeMenu.contains(e.target) && !e.target.closest('.custom-dd-trigger')) {
+        closeAllMenus();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeAllMenus();
+    });
+
+    document.querySelectorAll('select.sidebar-select').forEach((sel) => {
+      const wrapper = sel.closest('.select-wrapper');
+      if (!wrapper) return;
+
+      sel.style.display = 'none';
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'custom-dd-trigger';
+      trigger.title = sel.title || '';
+      wrapper.insertBefore(trigger, sel);
+
+      const menu = document.createElement('div');
+      menu.className = 'custom-dd-menu';
+      document.body.appendChild(menu);
+
+      const syncFromSelect = () => {
+        const selectedOpt = sel.options[sel.selectedIndex] || sel.options[0];
+        trigger.textContent = selectedOpt ? selectedOpt.textContent : 'Select...';
+        menu.innerHTML = '';
+        Array.from(sel.options).forEach((opt) => {
+          const itemBtn = document.createElement('button');
+          itemBtn.type = 'button';
+          itemBtn.className = 'custom-dd-option' + (opt.value === sel.value ? ' selected' : '');
+          const lbl = document.createElement('span');
+          lbl.className = 'custom-dd-option-label';
+          lbl.textContent = opt.textContent;
+          itemBtn.appendChild(lbl);
+          if (opt.value === sel.value) {
+            const check = document.createElement('span');
+            check.textContent = '✓';
+            check.style.color = '#3FB950';
+            check.style.fontSize = '11px';
+            check.style.flexShrink = '0';
+            itemBtn.appendChild(check);
+          }
+          itemBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (sel.value !== opt.value) {
+              sel.value = opt.value;
+              sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            syncFromSelect();
+            closeAllMenus();
+          });
+          menu.appendChild(itemBtn);
+        });
+      };
+
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const wasOpen = menu.classList.contains('open');
+        closeAllMenus();
+        if (wasOpen) return;
+
+        syncFromSelect();
+        const rect = wrapper.getBoundingClientRect();
+        const menuW = Math.min(240, Math.max(170, rect.width + 24));
+        menu.style.width = `${menuW}px`;
+        menu.style.left = `${Math.min(window.innerWidth - menuW - 8, Math.max(8, rect.left))}px`;
+        menu.classList.add('open');
+        activeMenu = menu;
+
+        const menuH = menu.offsetHeight || 160;
+        const spaceBelow = window.innerHeight - rect.bottom - 8;
+        if (spaceBelow < menuH && rect.top > menuH + 8) {
+          menu.style.top = `${Math.max(8, rect.top - menuH - 4)}px`;
+        } else {
+          menu.style.top = `${Math.min(window.innerHeight - menuH - 8, rect.bottom + 4)}px`;
+        }
+      });
+
+      const obs = new MutationObserver(syncFromSelect);
+      obs.observe(sel, { childList: true, subtree: true, attributes: true });
+      sel.addEventListener('change', syncFromSelect);
+      syncFromSelect();
+    });
+  })();
 });

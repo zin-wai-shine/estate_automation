@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import {
   FiX,
   FiChevronLeft,
@@ -85,6 +86,8 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && isEditableEventTarget(e)) return;
       if (e.key === 'Escape') {
         onClose();
       } else if (e.key === 'ArrowLeft') {

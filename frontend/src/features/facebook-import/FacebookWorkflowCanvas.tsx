@@ -81,17 +81,33 @@ import { CanvasShortcutsManager } from '../workflow/CanvasShortcutsManager';
 import {
   CANVAS_SHORTCUTS_UPDATED_EVENT,
   formatShortcutKey,
+  isEditableEventTarget,
   loadCanvasShortcuts,
   matchesShortcutEvent,
   type CanvasShortcutItem,
 } from '../workflow/canvasShortcuts';
-import { SiGooglegemini, SiGooglesheets } from 'react-icons/si';
+import { SiGooglegemini, SiGooglesheets, SiLine } from 'react-icons/si';
 import { HiSparkles } from 'react-icons/hi2';
 import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isFolderImagesBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isFolderImagesBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
+import {
+  listLineProfiles,
+  testLineConnection,
+  pushToLine,
+  uploadLineMediaFile,
+  listLineLogs,
+  prepareImageForLinePayload,
+  type LineEnvInfo,
+  type LineProfile,
+  type LinePushResult,
+  type LineSendLog,
+  type LineTestResult,
+} from '../../services/lineService';
+import { LineSendSidebox } from './LineSendSidebox';
+import { resolveLinePayloadForBox, type LineMessageMode } from './lineSendUtils';
 import { AIImageStudio } from './AIImageStudio';
 import { CollectImagesSidebox } from './CollectImagesSidebox';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
@@ -400,6 +416,20 @@ export interface DynamicAIBoxConfig {
   autoRun?: boolean;
   enableAutoRun?: boolean;
   uploadedImages?: any[];
+  // LINE Messaging API Send Node Integration
+  lineProfileId?: number;
+  lineProfileKey?: string;
+  lineOverrideGroupId?: string;
+  lineMessageMode?: LineMessageMode;
+  lineIncludeText?: boolean;
+  lineIncludeImages?: boolean;
+  lineTextSourceIds?: string[];
+  lineTextSourceId?: string;
+  lineImageSourceIds?: string[];
+  lineImageSourceId?: string;
+  lineAutoSend?: boolean;
+  lineCustomText?: string;
+  lineExtraImages?: Array<{ url: string; label?: string }>;
 }
 
 export interface WorkflowWireConnection {
@@ -2006,7 +2036,12 @@ export const stripLargeBase64FromWorkflowConfig = (
   return {
     ...conf,
     aiBoxes: (conf.aiBoxes || []).map((b) => {
-      let nextBox = b;
+      let nextBox: any = b;
+      // Never persist sensitive raw LINE tokens inside workflow_config.json or localStorage
+      if (nextBox.lineOverrideToken || nextBox.channelAccessToken) {
+        const { lineOverrideToken: _omit1, channelAccessToken: _omit2, ...restTok } = nextBox;
+        nextBox = restTok;
+      }
       if (nextBox.referenceImage && nextBox.referenceImage.length > 80000) {
         const { referenceImage: _omitRef, ...rest } = nextBox;
         nextBox = rest as DynamicAIBoxConfig;
@@ -3682,12 +3717,30 @@ export interface FacebookWorkflowCanvasProps {
   onUpdateBoxOutput?: (boxId: string, outputText: string) => void;
   onRegenerateBoxOutput?: (boxId: string) => Promise<string | void>;
   onRevertGoogleSheetRow?: (boxId: string) => Promise<boolean>;
+  onSendLineNode?: (
+    boxId: string,
+    options?: {
+      isTest?: boolean;
+      transientToken?: string;
+      overrideGroupId?: string;
+      resolvedPayload?: ReturnType<typeof resolveLinePayloadForBox>;
+    }
+  ) => Promise<LinePushResult | void>;
+  lineLastResults?: Record<string, LinePushResult>;
   onContinueWorkflow?: (fromBoxId?: string) => void;
   onRunFromStep?: (nodeId: string) => void;
   onOpenRunModal?: (mode?: 'paste' | 'manual') => void;
   onOpenClearModal?: () => void;
   onReorderImages?: (reorderedImages: any[]) => void;
   onClearManualData?: (type?: 'all' | 'content' | 'images') => void;
+  sourceUrl?: string;
+  activeBatchItem?: {
+    id: string;
+    index: number;
+    listingCode?: string;
+    sourceUrl?: string;
+    extensionStatus?: string;
+  } | null;
 }
 
 /**
@@ -3882,12 +3935,16 @@ export const FacebookWorkflowCanvas = forwardRef<
     onUpdateBoxOutput: _onUpdateBoxOutput,
     onRegenerateBoxOutput,
     onRevertGoogleSheetRow,
+    onSendLineNode,
+    lineLastResults = {},
     onContinueWorkflow: _onContinueWorkflow,
     onRunFromStep,
     onOpenRunModal,
     onOpenClearModal,
     onReorderImages,
     onClearManualData,
+    sourceUrl = '',
+    activeBatchItem = null,
   },
   ref
 ) {
@@ -5398,6 +5455,58 @@ export const FacebookWorkflowCanvas = forwardRef<
   }, []);
   const [showGoogleSheetSettingsSidebox, setShowGoogleSheetSettingsSidebox] = useState<boolean>(false);
   const [showPhotoCropSettingsSidebox, setShowPhotoCropSettingsSidebox] = useState<boolean>(false);
+  const [lineProfiles, setLineProfiles] = useState<LineProfile[]>([]);
+  const [lineEnvInfo, setLineEnvInfo] = useState<LineEnvInfo | null>(null);
+  const [lineProfilesLoading, setLineProfilesLoading] = useState<boolean>(false);
+  const [lineTransientTokens, setLineTransientTokens] = useState<Record<string, string>>({});
+  const [lineSendingBoxId, setLineSendingBoxId] = useState<string | null>(null);
+  const [lineTestingBoxId, setLineTestingBoxId] = useState<string | null>(null);
+  const [lineLocalResults, setLineLocalResults] = useState<Record<string, LinePushResult>>({});
+  const [lineTestResults, setLineTestResults] = useState<Record<string, LineTestResult>>({});
+  const [lineBoxLogs, setLineBoxLogs] = useState<Record<string, LineSendLog[]>>({});
+  const [lineExtraImageDraft, setLineExtraImageDraft] = useState<string>('');
+  const [lineUploadingMedia, setLineUploadingMedia] = useState<boolean>(false);
+
+  const loadLineProfilesState = useCallback(async () => {
+    setLineProfilesLoading(true);
+    try {
+      const data = await listLineProfiles();
+      setLineProfiles(Array.isArray(data?.profiles) ? data.profiles : []);
+      setLineEnvInfo(data?.env || null);
+    } catch (_) {
+    } finally {
+      setLineProfilesLoading(false);
+    }
+  }, []);
+
+  const loadLineLogsForNode = useCallback(async (nodeId: string) => {
+    if (!nodeId) return;
+    try {
+      const data = await listLineLogs(nodeId, 12);
+      setLineBoxLogs((prev) => ({ ...prev, [nodeId]: Array.isArray(data?.logs) ? data.logs : [] }));
+    } catch (_) {}
+  }, []);
+
+  useEffect(() => {
+    const modalBox =
+      activeModalNode?.type === 'ai-box'
+        ? (config.aiBoxes || []).find((b) => b.id === activeModalNode.boxId)
+        : null;
+    const hasLineNode = (config.aiBoxes || []).some((b) => isLineSendBox(b));
+    if (hasLineNode || (modalBox && isLineSendBox(modalBox))) {
+      loadLineProfilesState();
+    }
+  }, [config.aiBoxes, activeModalNode?.type, (activeModalNode as any)?.boxId, loadLineProfilesState]);
+
+  useEffect(() => {
+    const modalBox =
+      activeModalNode?.type === 'ai-box'
+        ? (config.aiBoxes || []).find((b) => b.id === activeModalNode.boxId)
+        : null;
+    if (modalBox && isLineSendBox(modalBox)) {
+      loadLineLogsForNode(modalBox.id);
+    }
+  }, [activeModalNode?.type, (activeModalNode as any)?.boxId, config.aiBoxes, loadLineLogsForNode]);
   const [cropStudioChildTilesMap, setCropStudioChildTilesMap] = useState<Record<string, Array<{ url: string; label: string }>>>({});
 
   // Compute cropped/sliced preview tiles for all child format presets whenever a parent Crop Studio node is opened
@@ -6609,7 +6718,12 @@ export const FacebookWorkflowCanvas = forwardRef<
           resolvedHashtags.length > 0 ||
           resolvedImgUrls.length > 0;
         if (!hasAnyPayload) {
-          fetch(`http://127.0.0.1:9224/dispatch-post?id=${encodeURIComponent(`ext_${box.id}`)}`, { method: 'DELETE' }).catch(() => {});
+          if (!activeBatchItem) {
+            fetch(`http://127.0.0.1:9224/dispatch-post?id=${encodeURIComponent(`ext_${box.id}`)}`, { method: 'DELETE' }).catch(() => {});
+          }
+          return;
+        }
+        if (activeBatchItem?.extensionStatus === 'done') {
           return;
         }
 
@@ -6617,7 +6731,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            id: `ext_${box.id}`,
+            id: activeBatchItem ? `ext_${box.id}_${activeBatchItem.id}` : `ext_${box.id}`,
             boxId: (box as any).extensionBoxId || box.id,
             boxLabel: box.title || 'Extension Autofill',
             profileKey: (box as any).extensionProfileKey || '',
@@ -6632,6 +6746,14 @@ export const FacebookWorkflowCanvas = forwardRef<
               selected: true,
             })),
             batchSize: Number((box as any).extensionBatchSize) || 5,
+            ...(activeBatchItem
+              ? {
+                  batchItemId: activeBatchItem.id,
+                  batchIndex: activeBatchItem.index,
+                  listingCode: activeBatchItem.listingCode || '',
+                  sourceUrl: activeBatchItem.sourceUrl || sourceUrl || '',
+                }
+              : {}),
           }),
         }).catch(() => {});
       });
@@ -7563,6 +7685,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Comprehensive Escape Key Listener to dismiss any active drawer, modal, or popover
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         if (viewingPromptTemplate) {
           e.stopImmediatePropagation();
@@ -7999,11 +8122,11 @@ export const FacebookWorkflowCanvas = forwardRef<
     const fromBox = config.aiBoxes.find((b) => b.id === fromId);
     const toBox = config.aiBoxes.find((b) => b.id === toId);
 
-    // Extension Autofill Box is a terminal hub: any upstream node can join into it, nothing connects out of it
-    if (fromBox && isExtensionAutofillBox(fromBox)) {
+    // Extension Autofill & LINE Send Boxes are terminal hubs: any upstream node can join into them, nothing connects out of them
+    if (fromBox && (isExtensionAutofillBox(fromBox) || isLineSendBox(fromBox))) {
       return false;
     }
-    if (toBox && isExtensionAutofillBox(toBox)) {
+    if (toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox))) {
       return true;
     }
 
@@ -8020,6 +8143,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isWatermarkAIBox(toBox) ||
         isCropStudioBox(toBox) ||
         isExtensionAutofillBox(toBox) ||
+        isLineSendBox(toBox) ||
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
         isEnhanceAIBox(toBox, config.connections || [])
@@ -8052,7 +8176,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         isCropStudioBox(toBox) ||
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
-        isExtensionAutofillBox(toBox)
+        isExtensionAutofillBox(toBox) ||
+        isLineSendBox(toBox)
       );
     }
 
@@ -8238,7 +8363,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             let updatedBoxes = config.aiBoxes;
             if (sourceId === 'get-content') {
               updatedBoxes = config.aiBoxes.map((b) => {
-                if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b)) {
+                if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b)) {
                   const isImg = isImageModel(b.model, b.provider) || b.processType === 'image_enhance';
                   return {
                     ...b,
@@ -8251,7 +8376,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               });
             } else if (sourceId === 'get-images') {
               updatedBoxes = config.aiBoxes.map((b) => {
-                if (b.id === destId) {
+                if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b)) {
                   return {
                     ...b,
                     processType: 'image_enhance',
@@ -8360,7 +8485,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       let updatedBoxes = config.aiBoxes;
       if (sourceId === 'get-content') {
         updatedBoxes = config.aiBoxes.map((b) => {
-          if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b)) {
+          if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b)) {
             const isImg = isImageModel(b.model, b.provider) || b.processType === 'image_enhance';
             return {
               ...b,
@@ -8373,7 +8498,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         });
       } else if (sourceId === 'get-images') {
         updatedBoxes = config.aiBoxes.map((b) => {
-          if (b.id === destId) {
+          if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b)) {
             return {
               ...b,
               processType: 'image_enhance',
@@ -10282,6 +10407,54 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+  // Add Dynamic LINE Messaging API Push Send Node
+  const handleAddLineSendNodeConnectedFrom = (
+    fromNodeId?: string,
+    options?: { coords?: { x: number; y: number }; anchorNodeId?: string }
+  ): string => {
+    const lineBoxes = config.aiBoxes.filter((b) => isLineSendBox(b));
+    const newCount = lineBoxes.length + 1;
+    const newId = `ai-box-line-send-${Date.now()}`;
+    const coords = options?.coords || getSmartNextNodeCoords(fromNodeId || options?.anchorNodeId, config);
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: newCount === 1 ? 'LINE Send' : `LINE Send #${newCount}`,
+      subtitle: 'LINE Push API',
+      processType: 'line_send',
+      provider: 'line_send',
+      model: 'line-messaging-v2',
+      templateId: '',
+      templateText: '',
+      customPrompt: '',
+      enabled: true,
+      lineMessageMode: 'text_and_images',
+      lineIncludeText: true,
+      lineIncludeImages: true,
+      lineAutoSend: true,
+      x: coords.x,
+      y: coords.y,
+    };
+
+    const nextBoxes = [...config.aiBoxes, newBox];
+    const nextConns = [...(config.connections || [])];
+    if (fromNodeId) {
+      nextConns.push({
+        id: `wire-${fromNodeId}-${newId}-${Date.now()}`,
+        fromNodeId,
+        toNodeId: newId,
+      });
+    }
+
+    updateConfig({
+      ...config,
+      aiBoxes: nextBoxes,
+      connections: nextConns,
+    });
+    setSelectedBoxId(newId);
+    return newId;
+  };
+
   // Add Dynamic Google Sheet Sync Node
   const handleAddGoogleSheetNodeConnectedFrom = (fromNodeId?: string): string => {
     const sheetBoxes = config.aiBoxes.filter((b) => isGoogleSheetBox(b));
@@ -10515,6 +10688,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (isTextFormatAIBox(b)) return <FiFileText style={{ fontSize: `${size}px`, color: '#6366F1' }} />;
     if (isN8NAIBox(b)) return <FiServer style={{ fontSize: `${size}px`, color: '#FF6D5A' }} />;
     if (isExtensionAutofillBox(b)) return <FiSend style={{ fontSize: `${size}px`, color: '#3B82F6' }} />;
+    if (isLineSendBox(b)) return <SiLine style={{ fontSize: `${size}px`, color: '#06C755' }} />;
     if (isFolderImagesBox(b)) return <FiFolder style={{ fontSize: `${size}px`, color: '#F59E0B' }} />;
     if (isGoogleSheetBox(b)) return <SiGooglesheets style={{ fontSize: `${size}px`, color: '#0F9D58' }} />;
     return <FiMessageSquare style={{ fontSize: `${size}px`, color: '#8B5CF6' }} />;
@@ -11014,7 +11188,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     const pastedAiBoxes: DynamicAIBoxConfig[] = clip.aiBoxes.map((box, idx) => {
       const prefix = isExtensionAutofillBox(box)
         ? 'ai-box-extension-autofill'
-        : isFolderImagesBox(box)
+        : isLineSendBox(box)
+          ? 'ai-box-line-send'
+          : isFolderImagesBox(box)
           ? 'ai-box-folder-images'
           : isGoogleSheetBox(box)
             ? 'ai-box-google-sheet'
@@ -11103,6 +11279,11 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Keyboard shortcut listener for multi-selection deletion & cross-canvas copy/paste
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Never intercept or fire configured keyboard shortcuts while the user is typing in any input/editable control
+      if (isEditableEventTarget(e)) {
+        return;
+      }
+
       const closeAllShortcut = canvasShortcuts.find((s) => s.id === 'close_all_panels');
       if (closeAllShortcut && matchesShortcutEvent(e, closeAllShortcut)) {
         // Close one layer at a time, from topmost modal/overlay down to base inspector/sidebox
@@ -11110,6 +11291,12 @@ export const FacebookWorkflowCanvas = forwardRef<
           e.preventDefault();
           e.stopImmediatePropagation();
           setLightboxImageIndex(null);
+          return;
+        }
+        if (showGetImagesOrderModal) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setShowGetImagesOrderModal(false);
           return;
         }
         if (deleteConfirmTarget !== null) {
@@ -11203,19 +11390,6 @@ export const FacebookWorkflowCanvas = forwardRef<
         return;
       }
 
-      const target = e.target as HTMLElement | null;
-      const isTypingInInput = Boolean(
-        target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' ||
-            target.isContentEditable ||
-            target.closest?.('input, textarea, select, [contenteditable="true"]'))
-      );
-      if (isTypingInInput) {
-        return;
-      }
-
       if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
         e.preventDefault();
         e.stopPropagation();
@@ -11255,6 +11429,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           }
           const hasHeroSidebox =
             isExtensionAutofillBox(modalBox) ||
+            isLineSendBox(modalBox) ||
             isFolderImagesBox(modalBox) ||
             isTextFormatAIBox(modalBox) ||
             isChromeTabGroupAIBox(modalBox) ||
@@ -11281,19 +11456,44 @@ export const FacebookWorkflowCanvas = forwardRef<
         }
       }
 
-      const activeElement = document.activeElement;
-      const isInput =
-        activeElement instanceof HTMLInputElement ||
-        activeElement instanceof HTMLTextAreaElement ||
-        activeElement?.getAttribute('contenteditable') === 'true' ||
-        Boolean(activeElement?.closest('input, textarea, [contenteditable="true"]'));
-      if (isInput) return;
-
       const openShortcutsShortcut = canvasShortcuts.find((s) => s.id === 'open_keyboard_shortcuts');
       if (openShortcutsShortcut && matchesShortcutEvent(e, openShortcutsShortcut)) {
         e.preventDefault();
         setIsKeyboardShortcutsModalOpen((prev) => !prev);
         return;
+      }
+
+      const openOrderShortcut = canvasShortcuts.find((s) => s.id === 'open_image_order');
+      if (openOrderShortcut && matchesShortcutEvent(e, openOrderShortcut)) {
+        if (isKeyboardShortcutsModalOpen || isQuickAddModalOpen || lightboxImageIndex !== null) {
+          return;
+        }
+        const activeAiBox =
+          activeModalNode?.type === 'ai-box'
+            ? config.aiBoxes.find((b) => b.id === activeModalNode.boxId)
+            : null;
+        if (
+          activeAiBox &&
+          (isExternalBrowserAIBox(activeAiBox) ||
+            isChromeProfileAIBox(activeAiBox) ||
+            isChromeTabGroupAIBox(activeAiBox))
+        ) {
+          const handledByExtSidebar = !window.dispatchEvent(
+            new CustomEvent('ea_toggle_external_browser_order', {
+              cancelable: true,
+              detail: { boxId: activeAiBox.id },
+            })
+          );
+          if (handledByExtSidebar) {
+            e.preventDefault();
+            return;
+          }
+        }
+        if (rawExtractedImages.length > 1 && onReorderImages) {
+          e.preventDefault();
+          setShowGetImagesOrderModal((prev) => !prev);
+          return;
+        }
       }
 
       const runShortcut = canvasShortcuts.find((s) => s.id === 'run_workflow');
@@ -11460,6 +11660,10 @@ export const FacebookWorkflowCanvas = forwardRef<
     showResetLayoutConfirmModal,
     isAddFromTriggerOpen,
     isKeyboardShortcutsModalOpen,
+    isQuickAddModalOpen,
+    showGetImagesOrderModal,
+    rawExtractedImages.length,
+    onReorderImages,
     contextMenu,
     canvasContextMenu,
     showLiveBrowserBox,
@@ -12919,6 +13123,46 @@ export const FacebookWorkflowCanvas = forwardRef<
                 {formatShortcutKey(canvasShortcuts.find((s) => s.id === 'add_folder_images')?.key || 'mod+f')}
               </span>
             </button>
+            <button
+              type="button"
+              className="ea-soft-menu-item"
+              onClick={() => {
+                let targetCoords: { x: number; y: number } | undefined;
+                if (canvasRef.current && canvasContextMenu) {
+                  const rect = canvasRef.current.getBoundingClientRect();
+                  targetCoords = {
+                    x: Math.round((canvasContextMenu.x - rect.left - config.panOffset.x) / config.zoom - 36),
+                    y: Math.round((canvasContextMenu.y - rect.top - config.panOffset.y) / config.zoom - 36),
+                  };
+                }
+                handleAddLineSendNodeConnectedFrom(undefined, { coords: targetCoords });
+                setCanvasContextMenu(null);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '7px',
+                width: '100%',
+                padding: '7px 10px',
+                borderRadius: '7px',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: isDark ? '#E2E8F0' : '#0F172A',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                <SiLine size={13} style={{ color: '#06C755' }} />
+                <span>LINE Send</span>
+              </span>
+              <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                Push API
+              </span>
+            </button>
           </div>
         )}
 
@@ -13540,7 +13784,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
               // 1. Format presets are vertically attached above AI Model only;
               // Never render outgoing wires from format presets to combine boxes, output, or destinations!
-              const isToExtensionAutofill = Boolean(toBox && isExtensionAutofillBox(toBox));
+              const isToExtensionAutofill = Boolean(toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox)));
               const isToFolderImages = Boolean(toBox && isFolderImagesBox(toBox));
               const isToEnhance = Boolean(toBox && isEnhanceAIBox(toBox, config.connections) && !isCollectImagesBox(toBox));
               const hasCentralTextAI = config.aiBoxes.some((b) => isTextAIBox(b, config.connections) && !isTextFormatAIBox(b));
@@ -14501,9 +14745,10 @@ export const FacebookWorkflowCanvas = forwardRef<
               (selectedBoxId === box.id && (selectedNodeIds.size === 0 || selectedNodeIds.has(box.id)));
             const isWatermark = isWatermarkAIBox(box);
             const isExtensionAutofill = isExtensionAutofillBox(box);
-            const isImageNode = !isExtensionAutofill && (isImageAIBox(box, config.connections) || isWatermark);
-            const isGoogle = !isImageNode && !isExtensionAutofill && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
-            const isLaoZhang = !isImageNode && box.provider === 'laozhang_ai';
+            const isLineSend = isLineSendBox(box);
+            const isImageNode = !isExtensionAutofill && !isLineSend && (isImageAIBox(box, config.connections) || isWatermark);
+            const isGoogle = !isImageNode && !isExtensionAutofill && !isLineSend && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
+            const isLaoZhang = !isImageNode && !isLineSend && box.provider === 'laozhang_ai';
             const isRunware = isImageNode && !isWatermark;
             const themeColor = PRIMARY_NODE_COLOR;
             const isBoxReceptive = Boolean(
@@ -14521,7 +14766,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     ? RECEPTIVE_COLOR
                     : (isDark ? 'var(--border-color)' : '#D0D7DE');
             const strokeDasharray = !isEffectiveEnabled ? '5, 4' : 'none';
-            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill;
+            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill && !isLineSend;
             const isBoxInputConnected = (config.connections || []).some((c) => c.toNodeId === box.id);
             const isBoxOutputConnected = (config.connections || []).some((c) => c.fromNodeId === box.id);
             const boxHasReceiver = isEffectiveEnabled && (
@@ -14667,7 +14912,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 }}
               >
                 <MergedNodeShape
-                  sockets={isChromeProfile ? 'none' : isChromeTabGroup ? 'right' : isExtensionAutofill ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
+                  sockets={isChromeProfile ? 'none' : isChromeTabGroup ? 'right' : (isExtensionAutofill || isLineSend) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
                   hasTopSocket={isChromeProfile || isChromeTabGroup || (isAttachedCropFormat && isThisFormatBelow) || (isTextFormat && isThisTextFormatBelow)}
                   hasBottomSocket={(isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)}
                   width={nodeWidth}
@@ -14681,8 +14926,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                   highlightInput={isBoxReceptive}
                   highlightOutput={dragWire?.fromType === 'input' && isValidConnection(box.id, dragWire.fromNodeId)}
                   hasReceiver={boxHasReceiver}
-                  hasSource={boxHasSource && !isExtensionAutofill}
-                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill}
+                  hasSource={boxHasSource && !isExtensionAutofill && !isLineSend}
+                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill && !isLineSend}
                   showTopAddButton={(isTextAI && showAITopAdd) || (isCropStudio && hasCropFormatsAbove)}
                   softWhiteTopAddButton={isCropStudio || (isTextAI && attachedTextFormats.length > 0)}
                   showBottomAddButton={isExternalBrowser || (isTextAI && showAIBottomAdd) || (isCropStudio && hasCropFormatsBelow)}
@@ -14949,6 +15194,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FiServer style={{ fontSize: '28px', color: isEffectiveEnabled ? '#FF6D5A' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isExtensionAutofillBox(box) ? (
                     <FiSend style={{ fontSize: '28px', color: isEffectiveEnabled ? '#3B82F6' : '#8B949E', transition: 'color 0.2s ease' }} />
+                  ) : isLineSendBox(box) ? (
+                    <SiLine style={{ fontSize: '28px', color: isEffectiveEnabled ? '#06C755' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isFolderImagesBox(box) ? (
                     <FiFolder style={{ fontSize: '28px', color: isEffectiveEnabled ? '#F59E0B' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isGoogleSheetBox(box) ? (
@@ -15181,7 +15428,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                               ? 'Format Preset'
                               : isExtensionAutofillBox(box)
                                 ? ((box as any).extensionBoxId ? `Extension · ${(box as any).extensionBoxId}` : 'Meta & TikTok Extension')
-                                : isTextAIBox(box, config.connections)
+                                : isLineSendBox(box)
+                                  ? (() => {
+                                      const ovGrp = String((box as any).lineOverrideGroupId || '').trim();
+                                      if (ovGrp) return `LINE · ${ovGrp.slice(0, 6)}...${ovGrp.slice(-4)}`;
+                                      const selProf = Number((box as any).lineProfileId || 0) > 0
+                                        ? lineProfiles.find((p) => p.id === Number((box as any).lineProfileId))
+                                        : lineProfiles.find((p) => p.is_default) || lineProfiles[0];
+                                      return selProf ? `LINE · ${selProf.profile_name}` : 'LINE Messaging Push';
+                                    })()
+                                  : isTextAIBox(box, config.connections)
                                   ? 'AI Model'
                                   : 'Copywriter'}
                       </span>
@@ -17088,6 +17344,59 @@ export const FacebookWorkflowCanvas = forwardRef<
                     );
                   })()}
 
+                  {/* 1a-line. LINE Send Settings Panel */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && isLineSendBox(currentModalAIBox) && (
+                    <LineSendSidebox
+                      isDark={isDark}
+                      boxConfig={currentModalAIBox}
+                      workflowConfig={config}
+                      onUpdateBoxConfig={(updated) => handleUpdateAIBox(currentModalAIBox.id, updated as any)}
+                      onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                      profiles={lineProfiles}
+                      envInfo={lineEnvInfo}
+                      profilesLoading={lineProfilesLoading}
+                      onReloadProfiles={loadLineProfilesState}
+                      transientOverrideToken={lineTransientTokens[currentModalAIBox.id] || ''}
+                      onChangeTransientOverrideToken={(val) =>
+                        setLineTransientTokens((prev) => ({ ...prev, [currentModalAIBox.id]: val }))
+                      }
+                      onTestConnection={async () => {
+                        setLineTestingBoxId(currentModalAIBox.id);
+                        try {
+                          const ovGrp = String((currentModalAIBox as any).lineOverrideGroupId || '').trim();
+                          const ovTok = (lineTransientTokens[currentModalAIBox.id] || '').trim();
+                          const res = await testLineConnection({
+                            profile_id: Number((currentModalAIBox as any).lineProfileId || 0) || undefined,
+                            profile_key: (currentModalAIBox as any).lineProfileKey || undefined,
+                            override_group_id: ovGrp || undefined,
+                            override_channel_access_token: ovTok || undefined,
+                          });
+                          setLineTestResults((prev) => ({ ...prev, [currentModalAIBox.id]: res }));
+                          await loadLineProfilesState();
+                        } catch (err: any) {
+                          setLineTestResults((prev) => ({
+                            ...prev,
+                            [currentModalAIBox.id]: {
+                              success: false,
+                              http_status: 400,
+                              profile_name: '',
+                              token_source: '',
+                              token_hint: '',
+                              target_group_id: '',
+                              group_verified: false,
+                              error: err?.message || 'Verification failed',
+                              timestamp: new Date().toISOString(),
+                            },
+                          }));
+                        } finally {
+                          setLineTestingBoxId(null);
+                        }
+                      }}
+                      isTestingConnection={lineTestingBoxId === currentModalAIBox.id}
+                      lastTestResult={lineTestResults[currentModalAIBox.id] || null}
+                    />
+                  )}
+
                   {/* 1a. Extension Autofill Settings Panel */}
                   {showFBHeroSettingsSidebox && currentModalAIBox && isExtensionAutofillBox(currentModalAIBox) && (
                     <div
@@ -17619,7 +17928,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   )}
 
                   {/* 1b. FB Hero / Browser Settings */}
-                  {showFBHeroSettingsSidebox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox)) && (
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox)) && (
                     <FBHeroSettingsSidebox
                       embedded
                       key={currentModalAIBox.id}
@@ -18905,8 +19214,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                               ? 'rgba(245, 158, 11, 0.12)'
                               : isOutput
                                 ? 'rgba(16, 185, 129, 0.12)'
-                                : currentModalAIBox && isGoogleSheetBox(currentModalAIBox)
-                                  ? 'rgba(15, 157, 88, 0.15)'
+                                : currentModalAIBox && isLineSendBox(currentModalAIBox)
+                                  ? 'rgba(6, 199, 85, 0.14)'
+                                  : currentModalAIBox && isGoogleSheetBox(currentModalAIBox)
+                                    ? 'rgba(15, 157, 88, 0.15)'
                                   : currentModalAIBox?.provider === 'google_ai'
                                     ? 'rgba(96, 165, 250, 0.15)'
                                     : 'rgba(16, 185, 129, 0.15)',
@@ -18922,6 +19233,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {isCombine && <FiGitMerge size={18} color="#F59E0B" />}
                     {isOutput && <FiCheckCircle size={18} color="#10B981" />}
                     {isAIBox && currentModalAIBox && (() => {
+                      if (isLineSendBox(currentModalAIBox)) return <SiLine size={18} color="#06C755" />;
                       if (isGoogleSheetBox(currentModalAIBox)) return <SiGooglesheets size={18} color="#0F9D58" />;
                       if (isFolderImagesBox(currentModalAIBox)) return <FiFolder size={18} color="#F59E0B" />;
                       if (isCollectImagesBox(currentModalAIBox)) return <CollectImagesIcon size={18} color="#10B981" />;
@@ -19042,8 +19354,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {/* Extension Autofill / Folder Images Sidebar Toggle */}
-                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
+                  {/* Extension Autofill / LINE Send / Folder Images Sidebar Toggle */}
+                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isLineSendBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -19052,8 +19364,20 @@ export const FacebookWorkflowCanvas = forwardRef<
                         setShowGoogleSheetSettingsSidebox(false);
                         setShowFBHeroSettingsSidebox((prev) => !prev);
                       }}
-                      title={isFolderImagesBox(currentModalAIBox) ? 'Folder Images Settings' : 'Extension Autofill Settings'}
-                      aria-label={isFolderImagesBox(currentModalAIBox) ? 'Folder Images Settings' : 'Extension Autofill Settings'}
+                      title={
+                        isLineSendBox(currentModalAIBox)
+                          ? 'LINE Account & Source Settings'
+                          : isFolderImagesBox(currentModalAIBox)
+                          ? 'Folder Images Settings'
+                          : 'Extension Autofill Settings'
+                      }
+                      aria-label={
+                        isLineSendBox(currentModalAIBox)
+                          ? 'LINE Account & Source Settings'
+                          : isFolderImagesBox(currentModalAIBox)
+                          ? 'Folder Images Settings'
+                          : 'Extension Autofill Settings'
+                      }
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -19122,7 +19446,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && (
+                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && (
                     isChromeTabGroupAIBox(currentModalAIBox) ||
                     isExternalBrowserAIBox(currentModalAIBox) ||
                     isEnhanceAIBox(currentModalAIBox, config.connections) ||
@@ -19663,6 +19987,31 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 >
                                   {config.trigger?.manualImages?.length || 0} Photos
                                 </span>
+                                {(config.trigger?.manualImages?.length || 0) > 1 && onReorderImages && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowGetImagesOrderModal(true)}
+                                    title={`Adjust images order (${formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_image_order')?.key || 'j')})`}
+                                    style={{
+                                      height: '24px',
+                                      padding: '0 8px',
+                                      fontSize: '0.6875rem',
+                                      fontWeight: 500,
+                                      borderRadius: '5px',
+                                      border: '1px solid rgba(59, 130, 246, 0.35)',
+                                      backgroundColor: 'rgba(59, 130, 246, 0.12)',
+                                      color: '#60A5FA',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      cursor: 'pointer',
+                                      whiteSpace: 'nowrap',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <span>⇅ Order</span>
+                                  </button>
+                                )}
                                 {(config.trigger?.manualImages?.length || 0) > 0 && (
                                   <button
                                     type="button"
@@ -20602,6 +20951,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             <button
                               type="button"
                               onClick={() => setShowGetImagesOrderModal(true)}
+                              title={`Adjust images order (${formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_image_order')?.key || 'j')})`}
                               style={{
                                 height: '24px',
                                 padding: '0 8px',
@@ -20623,31 +20973,6 @@ export const FacebookWorkflowCanvas = forwardRef<
                             </button>
                           )}
                         </div>
-
-                        <ImageOrderModal
-                          isOpen={showGetImagesOrderModal}
-                          isDark={isDark}
-                          title="Adjust Extracted Images Order"
-                          subtitle="Drag photos to reorder. Updates all connected downstream nodes."
-                          images={rawExtractedImages.map((img, i) => ({
-                            key: img.index ?? i,
-                            url: img.finalUrl,
-                            fallbackUrl:
-                              img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:')
-                                ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
-                                : undefined,
-                            label: (img as any).filename || `Photo #${i + 1}`,
-                            originalNumber: i + 1,
-                            originalIndex: i,
-                          }))}
-                          onClose={() => setShowGetImagesOrderModal(false)}
-                          onSave={(reordered) => {
-                            const nextImgs = reordered
-                              .map((item) => rawExtractedImages[item.originalIndex])
-                              .filter(Boolean);
-                            onReorderImages?.(nextImgs);
-                          }}
-                        />
 
                         {rawExtractedImages.length > 0 ? (
                           <div
@@ -22202,6 +22527,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {!(
                       isGoogleSheetBox(currentModalAIBox) ||
                       isExtensionAutofillBox(currentModalAIBox) ||
+                      isLineSendBox(currentModalAIBox) ||
                       isFolderImagesBox(currentModalAIBox) ||
                       isTextFormatAIBox(currentModalAIBox) ||
                       isChromeTabGroupAIBox(currentModalAIBox) ||
@@ -22284,7 +22610,599 @@ export const FacebookWorkflowCanvas = forwardRef<
                       </div>
                     )}
 
-                    {isExtensionAutofillBox(currentModalAIBox) ? (
+                    {isLineSendBox(currentModalAIBox) ? (() => {
+                      const linePayload = resolveLinePayloadForBox({
+                        box: currentModalAIBox,
+                        config,
+                        aiGeneratedOutputs,
+                        rawContent,
+                        primaryCopy: aiGeneratedCopy,
+                        images: effectiveImages || images,
+                        enhancedPhotos: allEnhancedPhotos,
+                        watermarkedPhotos,
+                        heroImage,
+                        folderImagesMap,
+                        combineMediaAssets,
+                      });
+                      const selProfId = Number((currentModalAIBox as any).lineProfileId || 0);
+                      const matchedProf =
+                        (selProfId > 0 ? lineProfiles.find((p) => p.id === selProfId) : null) ||
+                        lineProfiles.find((p) => p.is_default) ||
+                        lineProfiles[0] ||
+                        null;
+                      const overrideGrp = String((currentModalAIBox as any).lineOverrideGroupId || '').trim();
+                      const effectiveGroupId = overrideGrp || matchedProf?.group_id || lineEnvInfo?.env_group_id || 'C77eb31e448df16b9ff58e2f433c4fe25';
+                      const transientTok = (lineTransientTokens[currentModalAIBox.id] || '').trim();
+                      const tokenSourceBadge = transientTok
+                        ? 'Session Override'
+                        : matchedProf?.token_source === 'profile'
+                        ? `Profile (${matchedProf.token_hint})`
+                        : matchedProf?.token_source === 'env' || lineEnvInfo?.has_env_token
+                        ? `Env (${matchedProf?.token_hint || lineEnvInfo?.env_token_hint || 'configured'})`
+                        : 'Token Missing';
+                      const hasEffectiveToken = Boolean(transientTok || matchedProf?.has_token || lineEnvInfo?.has_env_token);
+                      const lastResult = lineLocalResults[currentModalAIBox.id] || lineLastResults[currentModalAIBox.id] || null;
+                      const logs = lineBoxLogs[currentModalAIBox.id] || [];
+                      const isSending = lineSendingBoxId === currentModalAIBox.id;
+
+                      const executeDirectLineSend = async (isTestPush: boolean) => {
+                        setLineSendingBoxId(currentModalAIBox.id);
+                        try {
+                          let res: LinePushResult | undefined;
+                          if (onSendLineNode) {
+                            const r = await onSendLineNode(currentModalAIBox.id, {
+                              isTest: isTestPush,
+                              transientToken: transientTok || undefined,
+                              overrideGroupId: overrideGrp || undefined,
+                              resolvedPayload: linePayload,
+                            });
+                            if (r) res = r;
+                          } else {
+                            const preparedImgs = await Promise.all(
+                              linePayload.pushImages.map((img) => prepareImageForLinePayload(img.url))
+                            );
+                            res = await pushToLine({
+                              profile_id: selProfId > 0 ? selProfId : undefined,
+                              profile_key: (currentModalAIBox as any).lineProfileKey || undefined,
+                              node_id: currentModalAIBox.id,
+                              node_title: currentModalAIBox.title || 'LINE Send',
+                              override_group_id: overrideGrp || undefined,
+                              override_channel_access_token: transientTok || undefined,
+                              text: isTestPush && !linePayload.resolvedText
+                                ? `BoltHaven LINE Test (${matchedProf?.profile_name || 'Default'})`
+                                : linePayload.resolvedText,
+                              images: preparedImgs.filter(Boolean),
+                              include_text: isTestPush ? true : linePayload.includeText,
+                              include_images: linePayload.includeImages,
+                            });
+                          }
+                          if (res) {
+                            setLineLocalResults((prev) => ({ ...prev, [currentModalAIBox.id]: res! }));
+                            await loadLineLogsForNode(currentModalAIBox.id);
+                            triggerMacNotification(
+                              res.success ? 'LINE Message Sent' : 'LINE Push Failed',
+                              res.success
+                                ? `Delivered ${res.message_count} message(s) to ${res.target_group_id} (HTTP ${res.http_status})`
+                                : res.error || `HTTP ${res.http_status}`,
+                              res.success ? 'success' : 'danger'
+                            );
+                          }
+                        } catch (err: any) {
+                          const errRes: LinePushResult = {
+                            success: false,
+                            http_status: 400,
+                            target_group_id: effectiveGroupId,
+                            message_count: 0,
+                            error: err?.message || 'LINE Push request failed',
+                            timestamp: new Date().toISOString(),
+                          };
+                          setLineLocalResults((prev) => ({ ...prev, [currentModalAIBox.id]: errRes }));
+                          triggerMacNotification('LINE Push Failed', errRes.error || 'Request failed', 'danger');
+                        } finally {
+                          setLineSendingBoxId(null);
+                        }
+                      };
+
+                      const handleUploadExtraLineImage = async (file: File) => {
+                        setLineUploadingMedia(true);
+                        try {
+                          const uploaded = await uploadLineMediaFile(file, false);
+                          const existing = Array.isArray((currentModalAIBox as any).lineExtraImages)
+                            ? (currentModalAIBox as any).lineExtraImages
+                            : [];
+                          handleUpdateAIBox(currentModalAIBox.id, {
+                            lineExtraImages: [...existing, { url: uploaded.url, label: file.name }],
+                          } as any);
+                        } catch (err: any) {
+                          triggerMacNotification('Media Upload Failed', err?.message || 'Could not upload image', 'danger');
+                        } finally {
+                          setLineUploadingMedia(false);
+                        }
+                      };
+
+                      const handleAttachExtraImageUrl = () => {
+                        const raw = lineExtraImageDraft.trim();
+                        if (!raw) return;
+                        const existing = Array.isArray((currentModalAIBox as any).lineExtraImages)
+                          ? (currentModalAIBox as any).lineExtraImages
+                          : [];
+                        const isCanva = raw.toLowerCase().includes('canva');
+                        handleUpdateAIBox(currentModalAIBox.id, {
+                          lineExtraImages: [...existing, { url: raw, label: isCanva ? 'Canva Export / Asset' : 'Manual HTTPS URL' }],
+                        } as any);
+                        setLineExtraImageDraft('');
+                      };
+
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                          {/* Target Account & Group Card with Quick Switching */}
+                          <div
+                            style={{
+                              padding: '0.75rem 0.85rem',
+                              borderRadius: '8px',
+                              backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                              border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #E2E8F0',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.55rem',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                              <span style={{ fontSize: '0.78125rem', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                <SiLine size={14} color="#06C755" />
+                                <span>Target Account &amp; Group</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setShowFBHeroSettingsSidebox(true)}
+                                style={{
+                                  height: '32px',
+                                  padding: '0 11px',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 500,
+                                  color: isDark ? '#ECEEF0' : 'var(--text-primary)',
+                                  backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                                  border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                  borderRadius: '7px',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                }}
+                              >
+                                Switch / Add Profile
+                              </button>
+                            </div>
+
+                            <Select
+                              options={[
+                                { value: '0', label: matchedProf ? `Default · ${matchedProf.profile_name}` : 'Active Default Profile' },
+                                ...lineProfiles.map((p) => ({
+                                  value: String(p.id),
+                                  label: `${p.profile_name} · ${p.group_id}`,
+                                })),
+                              ]}
+                              value={String(selProfId || 0)}
+                              onChange={(val) => {
+                                const idNum = Number(val);
+                                const picked = lineProfiles.find((p) => p.id === idNum);
+                                handleUpdateAIBox(currentModalAIBox.id, {
+                                  lineProfileId: idNum > 0 ? idNum : undefined,
+                                  lineProfileKey: picked?.profile_key || undefined,
+                                } as any);
+                              }}
+                              height="40px"
+                            />
+
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '0.72rem', flexWrap: 'wrap' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                Group: <code style={{ color: 'var(--text-primary)' }}>{effectiveGroupId}</code>
+                                {overrideGrp ? ' (Override)' : ''}
+                              </span>
+                              <span
+                                style={{
+                                  fontWeight: 600,
+                                  padding: '2px 8px',
+                                  borderRadius: '5px',
+                                  backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                                  border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                  color: isDark ? '#B4B8BE' : '#475569',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: '6px',
+                                    height: '6px',
+                                    borderRadius: '50%',
+                                    backgroundColor: hasEffectiveToken ? '#10B981' : '#EF4444',
+                                  }}
+                                />
+                                <span>{tokenSourceBadge}</span>
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Joined Inputs Chips */}
+                          <div style={{ paddingBottom: '10px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
+                            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
+                              Joined Upstream Inputs ({linePayload.joinedConnections.length})
+                            </div>
+                            {linePayload.joinedConnections.length === 0 ? (
+                              <div style={{ fontSize: '0.78125rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                Connect text boxes (e.g. BoltHaven-FB Content) and/or image boxes (Crop Format, Combine Box, Folder Images) into this node, or attach a Canva / HTTPS image below.
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                {linePayload.nodeOptions.map((opt) => (
+                                  <span
+                                    key={opt.value}
+                                    style={{
+                                      fontSize: '0.72rem',
+                                      fontWeight: 500,
+                                      padding: '3px 8px',
+                                      borderRadius: '6px',
+                                      backgroundColor: isDark ? '#25282B' : '#F1F5F9',
+                                      border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
+                                      color: 'var(--text-primary)',
+                                    }}
+                                  >
+                                    {opt.label}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Resolved Text Preview */}
+                          {linePayload.includeText && (
+                            <div style={{ paddingBottom: '12px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                                  Text Message Payload
+                                </span>
+                                <span style={{ fontSize: '0.7rem', color: linePayload.resolvedText.length > 5000 ? '#F59E0B' : 'var(--text-muted)' }}>
+                                  {linePayload.resolvedText.length} / 5000 chars
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: '0.8125rem',
+                                  color: linePayload.resolvedText ? 'var(--text-primary)' : 'var(--text-muted)',
+                                  maxHeight: '130px',
+                                  overflowY: 'auto',
+                                  whiteSpace: 'pre-wrap',
+                                  lineHeight: 1.5,
+                                  padding: '0.65rem 0.75rem',
+                                  borderRadius: '8px',
+                                  backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                  border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid var(--border-color)',
+                                }}
+                              >
+                                {linePayload.resolvedText || 'No upstream text resolved yet — run upstream AI/Content nodes or type an optional custom message in Settings.'}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Resolved Image / Canva Assets */}
+                          {linePayload.includeImages && (
+                            <div style={{ paddingBottom: '12px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', gap: '8px' }}>
+                                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                                  Image Messages ({linePayload.pushImages.length}
+                                  {linePayload.droppedImageCount > 0 ? ` of ${linePayload.resolvedImages.length} · max 5 msgs/push` : ''})
+                                </span>
+                                <label
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                    height: '30px',
+                                    padding: '0 10px',
+                                    borderRadius: '7px',
+                                    border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
+                                    backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 500,
+                                    color: 'var(--text-primary)',
+                                    cursor: lineUploadingMedia ? 'wait' : 'pointer',
+                                  }}
+                                >
+                                  <FiUpload size={12} />
+                                  <span>{lineUploadingMedia ? 'Uploading...' : 'Upload Image'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    style={{ display: 'none' }}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) handleUploadExtraLineImage(f);
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </div>
+
+                              {/* Quick Attach Canva / HTTPS Image URL */}
+                              <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                                <input
+                                  type="url"
+                                  value={lineExtraImageDraft}
+                                  onChange={(e) => setLineExtraImageDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleAttachExtraImageUrl();
+                                    }
+                                  }}
+                                  placeholder="Attach HTTPS or Canva export image URL..."
+                                  style={{
+                                    flex: 1,
+                                    height: '38px',
+                                    padding: '0 0.875rem',
+                                    borderRadius: '8px',
+                                    border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
+                                    backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                    color: 'var(--text-primary)',
+                                    fontSize: '0.8125rem',
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleAttachExtraImageUrl}
+                                  style={{
+                                    height: '38px',
+                                    padding: '0 14px',
+                                    borderRadius: '8px',
+                                    border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
+                                    backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                                    color: 'var(--text-primary)',
+                                    fontSize: '0.8125rem',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Add
+                                </button>
+                              </div>
+
+                              {linePayload.resolvedImages.length > 0 ? (
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                                    gap: '8px',
+                                    padding: '8px',
+                                    borderRadius: '8px',
+                                    backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                    border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid var(--border-color)',
+                                    maxHeight: '260px',
+                                    overflowY: 'auto',
+                                  }}
+                                >
+                                  {linePayload.resolvedImages.map((img, i) => {
+                                    const inBatch = i < linePayload.pushImages.length;
+                                    const isExtra = Array.isArray((currentModalAIBox as any).lineExtraImages) &&
+                                      (currentModalAIBox as any).lineExtraImages.some((ex: any) => ex?.url === img.url);
+                                    return (
+                                      <div
+                                        key={`${img.url}-${i}`}
+                                        onClick={() =>
+                                          handleOpenLightbox(
+                                            i,
+                                            'custom',
+                                            linePayload.resolvedImages.map((item, idx) => ({
+                                              finalUrl: item.url,
+                                              label: `${item.sourceLabel} (#${idx + 1})`,
+                                            }))
+                                          )
+                                        }
+                                        style={{
+                                          position: 'relative',
+                                          aspectRatio: '1 / 1',
+                                          borderRadius: '7px',
+                                          overflow: 'hidden',
+                                          border: inBatch ? (isDark ? '1px solid rgba(255,255,255,0.22)' : '1px solid var(--accent-primary)') : (isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid var(--border-color)'),
+                                          opacity: inBatch ? 1 : 0.45,
+                                          cursor: 'pointer',
+                                          backgroundColor: isDark ? '#1D1F22' : '#F1F5F9',
+                                        }}
+                                        title={`${img.sourceLabel}\n${img.isHttpsReady ? 'Public HTTPS ready' : 'Server will host to HTTPS before push'}`}
+                                      >
+                                        <img
+                                          src={img.url}
+                                          alt={`LINE media ${i + 1}`}
+                                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                        />
+                                        <span
+                                          style={{
+                                            position: 'absolute',
+                                            bottom: '3px',
+                                            left: '3px',
+                                            fontSize: '0.6rem',
+                                            fontWeight: 700,
+                                            padding: '1px 5px',
+                                            borderRadius: '4px',
+                                            backgroundColor: 'rgba(0,0,0,0.75)',
+                                            color: '#FFFFFF',
+                                          }}
+                                        >
+                                          #{i + 1} {img.isHttpsReady ? 'HTTPS' : 'Host'}
+                                        </span>
+                                        {isExtra && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              const nextExtras = ((currentModalAIBox as any).lineExtraImages || []).filter(
+                                                (ex: any) => ex?.url !== img.url
+                                              );
+                                              handleUpdateAIBox(currentModalAIBox.id, { lineExtraImages: nextExtras } as any);
+                                            }}
+                                            style={{
+                                              position: 'absolute',
+                                              top: '3px',
+                                              right: '3px',
+                                              width: '18px',
+                                              height: '18px',
+                                              borderRadius: '50%',
+                                              border: 'none',
+                                              backgroundColor: 'rgba(0,0,0,0.75)',
+                                              color: '#FFFFFF',
+                                              fontSize: '10px',
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'center',
+                                              cursor: 'pointer',
+                                            }}
+                                            title="Remove attached image"
+                                          >
+                                            ×
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                  No images resolved yet. Wire an image node or attach an HTTPS/Canva image above.
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Push Actions Bar */}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                              Payload: <strong style={{ color: 'var(--text-primary)' }}>{linePayload.plannedMessageCount} / 5</strong> LINE messages
+                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <button
+                                type="button"
+                                disabled={isSending || !hasEffectiveToken}
+                                onClick={() => executeDirectLineSend(true)}
+                                style={{
+                                  height: '38px',
+                                  padding: '0 14px',
+                                  borderRadius: '8px',
+                                  border: isDark ? '1px solid rgba(255,255,255,0.12)' : '1px solid #CBD5E1',
+                                  backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.84375rem',
+                                  fontWeight: 600,
+                                  cursor: isSending || !hasEffectiveToken ? 'not-allowed' : 'pointer',
+                                  opacity: !hasEffectiveToken ? 0.55 : 1,
+                                }}
+                                title="Send quick test text message to verify group delivery"
+                              >
+                                Send Test
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSending || !hasEffectiveToken || linePayload.plannedMessageCount === 0}
+                                onClick={() => executeDirectLineSend(false)}
+                                style={{
+                                  height: '38px',
+                                  padding: '0 20px',
+                                  borderRadius: '8px',
+                                  border: 'none',
+                                  backgroundColor: '#06C755',
+                                  color: '#FFFFFF',
+                                  fontSize: '0.84375rem',
+                                  fontWeight: 600,
+                                  cursor: isSending || !hasEffectiveToken || linePayload.plannedMessageCount === 0 ? 'not-allowed' : 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '7px',
+                                  opacity: isSending || !hasEffectiveToken || linePayload.plannedMessageCount === 0 ? 0.6 : 1,
+                                }}
+                              >
+                                <FiSend size={13} />
+                                <span>{isSending ? 'Sending...' : 'Send to LINE'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Latest Result Banner & Recent Push Logs */}
+                          {lastResult && (
+                            <div
+                              style={{
+                                padding: '0.65rem 0.75rem',
+                                borderRadius: '8px',
+                                border: lastResult.success ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)',
+                                backgroundColor: lastResult.success ? 'var(--status-success-bg)' : 'var(--status-danger-bg)',
+                                fontSize: '0.75rem',
+                                lineHeight: 1.45,
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, color: lastResult.success ? '#10B981' : '#EF4444' }}>
+                                {lastResult.success
+                                  ? `✓ Delivered ${lastResult.message_count} message(s) · HTTP ${lastResult.http_status}`
+                                  : `✗ Failed · HTTP ${lastResult.http_status || 400}: ${lastResult.error}`}
+                              </div>
+                              {lastResult.line_request_id && (
+                                <div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>
+                                  Request ID: <code>{lastResult.line_request_id}</code> · Target: <code>{lastResult.target_group_id}</code>
+                                </div>
+                              )}
+                              {lastResult.resolved_image_urls && lastResult.resolved_image_urls.length > 0 && (
+                                <div style={{ color: 'var(--text-muted)', marginTop: '4px', wordBreak: 'break-all' }}>
+                                  Sent HTTPS Images: {lastResult.resolved_image_urls.join(', ')}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {logs.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                                Recent Push Logs ({logs.length})
+                              </div>
+                              <div
+                                style={{
+                                  maxHeight: '140px',
+                                  overflowY: 'auto',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '4px',
+                                }}
+                              >
+                                {logs.map((lg) => (
+                                  <div
+                                    key={lg.id}
+                                    style={{
+                                      padding: '6px 8px',
+                                      borderRadius: '6px',
+                                      backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                                      border: isDark ? '1px solid rgba(255,255,255,0.06)' : '1px solid #E2E8F0',
+                                      fontSize: '0.7rem',
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      gap: '8px',
+                                    }}
+                                  >
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontWeight: 600, color: lg.status === 'success' ? '#10B981' : '#EF4444' }}>
+                                        HTTP {lg.http_status} · {lg.profile_name || 'Default'} ({lg.target_group_id.slice(0, 8)}...)
+                                      </div>
+                                      <div style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                        {lg.error_message || lg.text_preview || `${lg.message_count} message(s)`}
+                                      </div>
+                                    </div>
+                                    <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>
+                                      {new Date(lg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })() : isExtensionAutofillBox(currentModalAIBox) ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                         {/* Joined Upstream Inputs (Boxless, Hairline Divided) */}
                         {(() => {
@@ -22523,7 +23441,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({
-                                  id: `ext_${currentModalAIBox.id}`,
+                                  id: activeBatchItem
+                                    ? `ext_${currentModalAIBox.id}_${activeBatchItem.id}`
+                                    : `ext_${currentModalAIBox.id}`,
                                   boxId: (currentModalAIBox as any).extensionBoxId || currentModalAIBox.id,
                                   boxLabel: currentModalAIBox.title || 'Extension Autofill',
                                   profileKey: (currentModalAIBox as any).extensionProfileKey || '',
@@ -22533,6 +23453,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   hashtags: extPlatform === 'meta' ? [] : resolvedHashtags,
                                   images: previewImgs,
                                   batchSize: Number((currentModalAIBox as any).extensionBatchSize) || 5,
+                                  ...(activeBatchItem
+                                    ? {
+                                        batchItemId: activeBatchItem.id,
+                                        batchIndex: activeBatchItem.index,
+                                        listingCode: activeBatchItem.listingCode || '',
+                                        sourceUrl: activeBatchItem.sourceUrl || sourceUrl || '',
+                                      }
+                                    : {}),
                                 }),
                               });
                               setCopiedPromptId(`ext-sync-${currentModalAIBox.id}`);
@@ -22567,6 +23495,56 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     {(currentModalAIBox as any).extensionBoxId || 'Box-1'}
                                   </span>
                                 </div>
+
+                                {sourceUrl && (
+                                  <div style={{ paddingBottom: '12px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '5px' }}>
+                                      <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
+                                        Extracted Link
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          try {
+                                            navigator.clipboard.writeText(sourceUrl);
+                                          } catch {}
+                                        }}
+                                        style={{
+                                          border: 'none',
+                                          background: 'transparent',
+                                          color: '#60A5FA',
+                                          fontSize: '0.7rem',
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                          padding: '0 4px',
+                                        }}
+                                      >
+                                        Copy
+                                      </button>
+                                    </div>
+                                    <a
+                                      href={sourceUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title={sourceUrl}
+                                      style={{
+                                        display: 'block',
+                                        fontSize: '0.76rem',
+                                        color: isDark ? '#93C5FD' : '#2563EB',
+                                        textDecoration: 'none',
+                                        padding: '0.5rem 0.7rem',
+                                        borderRadius: '8px',
+                                        backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {sourceUrl}
+                                    </a>
+                                  </div>
+                                )}
 
                                 {extPlatform !== 'meta' && resolvedTitle && (
                                   <div style={{ paddingBottom: '12px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
@@ -25326,7 +26304,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               </div>
 
               {/* Bottom Pinned Footer: Render when node has a Run button (direct or via ExternalBrowserSidebar portal) */}
-              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
+              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
                 <div
                   id="workflow-sidebar-pinned-footer"
                   style={{
@@ -28120,15 +29098,16 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isCrop = isWatermarkAIBox(box);
             const isExtBrowser = isExternalBrowserAIBox(box);
             const isExtAutofill = isExtensionAutofillBox(box);
-            const isEnh = isEnhanceAIBox(box, config.connections || []) && !isExtBrowser && !isExtAutofill;
+            const isLine = isLineSendBox(box);
+            const isEnh = isEnhanceAIBox(box, config.connections || []) && !isExtBrowser && !isExtAutofill && !isLine;
             const isTxtAI = isTextAIBox(box, config.connections);
             const isTxtFmt = isTextFormatAIBox(box);
             pushValidCandidate({
               id: box.id,
               title: box.title || 'AI Processor',
-              subtitle: isExtAutofill ? 'Meta & TikTok Extension' : isExtBrowser ? 'Chrome / ChatGPT auto' : isCrop ? 'Format & watermark' : isEnh ? 'Photo enhancement' : isTxtAI ? 'AI Engine (Text Model)' : isTxtFmt ? 'Text Format Preset' : 'Text / copywriting',
-              icon: isExtAutofill ? FiSend : isExtBrowser ? FiMonitor : isCrop ? FiScissors : isEnh ? FiCpu : isTxtFmt ? FiFileText : FiCpu,
-              color: isExtAutofill ? '#3B82F6' : isExtBrowser ? '#06B6D4' : isCrop ? '#8B5CF6' : isEnh ? '#EC4899' : isTxtFmt ? '#6366F1' : '#3B82F6',
+              subtitle: isLine ? 'LINE Messaging API Push' : isExtAutofill ? 'Meta & TikTok Extension' : isExtBrowser ? 'Chrome / ChatGPT auto' : isCrop ? 'Format & watermark' : isEnh ? 'Photo enhancement' : isTxtAI ? 'AI Engine (Text Model)' : isTxtFmt ? 'Text Format Preset' : 'Text / copywriting',
+              icon: isLine ? SiLine : isExtAutofill ? FiSend : isExtBrowser ? FiMonitor : isCrop ? FiScissors : isEnh ? FiCpu : isTxtFmt ? FiFileText : FiCpu,
+              color: isLine ? '#06C755' : isExtAutofill ? '#3B82F6' : isExtBrowser ? '#06B6D4' : isCrop ? '#8B5CF6' : isEnh ? '#EC4899' : isTxtFmt ? '#6366F1' : '#3B82F6',
             });
           }
         });
@@ -28971,6 +29950,61 @@ export const FacebookWorkflowCanvas = forwardRef<
                       </div>
                       <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                         Join selected inputs & push to Meta / TikTok Browser Extension
+                      </div>
+                    </div>
+                    <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
+                  </button>
+
+                  {/* LINE Send Node */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newLineId = handleAddLineSendNodeConnectedFrom(fromNodeId, { anchorNodeId: fromNodeId });
+                      setConnectDrawerNode(null);
+                      setActiveModalNode({ type: 'ai-box', boxId: newLineId });
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.55rem 0.65rem',
+                      borderRadius: '7px',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                      backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'all 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = '#06C755';
+                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(6, 199, 85, 0.14)' : '#ECFDF5';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
+                      e.currentTarget.style.backgroundColor = isDark ? '#25282B' : '#F8FAFC';
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '6px',
+                        background: 'linear-gradient(135deg, #06C755, #059669)',
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <SiLine size={14} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.71875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                        + LINE Send
+                      </div>
+                      <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                        Send text &amp; HTTPS/Canva images to LINE Group via Messaging API
                       </div>
                     </div>
                     <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
@@ -30978,6 +32012,68 @@ export const FacebookWorkflowCanvas = forwardRef<
               </button>
             </div>
 
+            {/* Option: LINE Send */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color)',
+                backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    background: 'linear-gradient(135deg, #06C755, #059669)',
+                    color: '#FFFFFF',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <SiLine size={15} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    LINE Send
+                  </div>
+                  <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.3 }}>
+                    Push upstream text &amp; HTTPS/Canva images to a LINE group
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const newId = handleAddLineSendNodeConnectedFrom();
+                  setIsAddFromTriggerOpen(false);
+                  setActiveModalNode({ type: 'ai-box', boxId: newId });
+                }}
+                style={{
+                  padding: '5px 10px',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: '#06C755',
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+              >
+                <FiPlus size={13} /> Add
+              </button>
+            </div>
+
             {/* Option 6: External Browser (Chrome / ChatGPT) */}
             <div
               style={{
@@ -32524,6 +33620,34 @@ export const FacebookWorkflowCanvas = forwardRef<
         );
       })()}
 
+      {/* Extracted / Trigger Listing Photos Order Modal (opened via "⇅ Order" button or J shortcut) */}
+      {rawExtractedImages.length > 1 && onReorderImages && (
+        <ImageOrderModal
+          isOpen={showGetImagesOrderModal}
+          isDark={isDark}
+          title={isManualTrigger ? 'Adjust Listing Photos Order' : 'Adjust Extracted Images Order'}
+          subtitle="Drag photos to reorder. Updates all connected downstream nodes."
+          images={rawExtractedImages.map((img, i) => ({
+            key: img.index ?? i,
+            url: img.finalUrl,
+            fallbackUrl:
+              img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:')
+                ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
+                : undefined,
+            label: (img as any).filename || `Photo #${i + 1}`,
+            originalNumber: i + 1,
+            originalIndex: i,
+          }))}
+          onClose={() => setShowGetImagesOrderModal(false)}
+          onSave={(reordered) => {
+            const nextImgs = reordered
+              .map((item) => rawExtractedImages[item.originalIndex])
+              .filter(Boolean);
+            onReorderImages?.(nextImgs);
+          }}
+        />
+      )}
+
       {/* Lightbox Image Preview Modal - Exact Match to Second Image */}
       {lightboxImageIndex !== null && (() => {
         const activeGallery = customLightboxGallery || (lightboxGalleryType === 'raw' ? rawExtractedImages : compiledImages);
@@ -33703,6 +34827,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             icon: <FiSend size={14} />,
             onSelect: () => {
               const newId = handleAddExtensionAutofillNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'line-send',
+            title: '+ LINE Send',
+            subtitle: 'Push upstream text & images to LINE Group (with multi-account switching)',
+            accent: '#06C755',
+            iconBg: 'linear-gradient(135deg, #06C755, #059669)',
+            icon: <SiLine size={14} />,
+            onSelect: () => {
+              const newId = handleAddLineSendNodeConnectedFrom();
               setSelectedBoxId(newId);
             },
           },

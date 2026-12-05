@@ -26,6 +26,7 @@ type BrowserExtractRequest struct {
 	URL       string `json:"url"`
 	MaxImages int    `json:"max_images"`
 	UserID    string `json:"user_id"`
+	JobID     string `json:"job_id,omitempty"`
 }
 
 type BrowserExtractResponse struct {
@@ -78,6 +79,11 @@ func (e *OpenClawFacebookExtractor) LaunchBrowser() error {
 
 // ExtractPost navigates to the post in the authorized OpenClaw browser session and extracts caption + carousel images
 func (e *OpenClawFacebookExtractor) ExtractPost(targetURL string, maxImages int) (*models.FacebookImportResult, string, error) {
+	return e.ExtractPostWithJob(targetURL, maxImages, "")
+}
+
+// ExtractPostWithJob navigates to the post using a per-job isolated tab in the OpenClaw browser session.
+func (e *OpenClawFacebookExtractor) ExtractPostWithJob(targetURL string, maxImages int, jobID string) (*models.FacebookImportResult, string, error) {
 	if maxImages <= 0 {
 		maxImages = 50
 	}
@@ -88,6 +94,7 @@ func (e *OpenClawFacebookExtractor) ExtractPost(targetURL string, maxImages int)
 		URL:       targetURL,
 		MaxImages: maxImages,
 		UserID:    "1",
+		JobID:     jobID,
 	}
 
 	payloadBytes, err := json.Marshal(reqPayload)

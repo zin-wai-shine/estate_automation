@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../../components/ui/Button';
 import { Modal, useScrollLock } from '../../components/ui/Modal';
 import { LiveBrowserModal } from './LiveBrowserModal';
+import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import {
   FiFileText,
   FiImage,
@@ -880,6 +881,8 @@ export const TestingView: React.FC = () => {
   // Keyboard navigation for Lightbox
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && isEditableEventTarget(e)) return;
       if (lightboxIndex === null) return;
       const images = activeTestRun?.images || [];
       if (images.length === 0) return;

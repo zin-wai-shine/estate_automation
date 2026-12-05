@@ -156,6 +156,22 @@ export const isExtensionAutofillBox = (
 };
 
 /**
+ * Determines whether a box is a LINE Messaging API Push Send node.
+ */
+export const isLineSendBox = (
+  box?: { id?: string; provider?: string; processType?: string; title?: string }
+): boolean => {
+  if (!box) return false;
+  return (
+    box.provider === 'line_send' ||
+    box.provider === 'line' ||
+    box.processType === 'line_send' ||
+    Boolean(box.id?.includes('line-send')) ||
+    Boolean(box.id?.includes('line_send'))
+  );
+};
+
+/**
  * Determines whether a box is a Folder Images loader node.
  */
 export const isFolderImagesBox = (
@@ -230,7 +246,7 @@ export const isCropStudioBox = (
 ): boolean => {
   if (!box) return false;
   if (isChromeProfileAIBox(box) || isChromeTabGroupAIBox(box)) return false;
-  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isFolderImagesBox(box)) return false;
+  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isLineSendBox(box) || isFolderImagesBox(box)) return false;
   return (
     box.processType === 'crop_studio' ||
     box.processType === 'photo_crop' ||
@@ -247,7 +263,7 @@ export const isWatermarkAIBox = (
 ): boolean => {
   if (!box) return false;
   if (isChromeProfileAIBox(box) || isChromeTabGroupAIBox(box)) return false;
-  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isFolderImagesBox(box)) return false;
+  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isLineSendBox(box) || isFolderImagesBox(box)) return false;
   if (box.processType === 'text_format' || box.processType === 'text_ai') return false;
   if (isCropStudioBox(box)) return false;
   return (
@@ -268,7 +284,7 @@ export const isTextFormatAIBox = (
 ): boolean => {
   if (!box) return false;
   if (isChromeProfileAIBox(box) || isChromeTabGroupAIBox(box)) return false;
-  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isFolderImagesBox(box)) return false;
+  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isLineSendBox(box) || isFolderImagesBox(box)) return false;
   if (isCropStudioBox(box) || isWatermarkAIBox(box)) return false;
   if (Boolean(box.cropFormatId) || Boolean(box.watermarkPresetId)) return false;
   if (box.processType === 'image_enhance' || box.processType === 'watermark' || box.provider === 'runware_ai' || box.provider === 'watermark') return false;
@@ -297,7 +313,7 @@ export const isTextAIBox = (
   if (!box) return false;
   if (isCropStudioBox(box)) return false;
   if (isChromeProfileAIBox(box) || isChromeTabGroupAIBox(box)) return false;
-  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isFolderImagesBox(box)) return false;
+  if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isLineSendBox(box) || isFolderImagesBox(box)) return false;
   if (isWatermarkAIBox(box)) return false;
   if (isCollectImagesBox(box)) return false;
   if (isTextFormatAIBox(box)) return false;
@@ -317,7 +333,7 @@ export const isImageAIBox = (
   if (isCollectImagesBox(box)) return true;
   if (isCropStudioBox(box)) return true;
   if (isChromeProfileAIBox(box) || isChromeTabGroupAIBox(box)) return false;
-  if (isN8NAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isFolderImagesBox(box)) return false;
+  if (isN8NAIBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isLineSendBox(box) || isFolderImagesBox(box)) return false;
   if (isExternalBrowserAIBox(box)) return true;
   if (isWatermarkAIBox(box)) return true;
   // If connected from 'get-content', it is guaranteed to be a Content / Copywriting node
@@ -353,6 +369,7 @@ export const isEnhanceAIBox = (
     isChromeTabGroupAIBox(box) ||
     isWatermarkAIBox(box) ||
     isExtensionAutofillBox(box) ||
+    isLineSendBox(box) ||
     isExternalBrowserAIBox(box) ||
     isFolderImagesBox(box) ||
     isGoogleSheetBox(box)

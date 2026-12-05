@@ -7,6 +7,7 @@ import { GlobalTooltip } from '../../components/ui/Tooltip';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import { useTheme } from '../../context/ThemeContext';
 import { getAIModelDisplayName, isImagePrompt } from './aiModelUtils';
+import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import { HiSparkles } from 'react-icons/hi2';
 import { BsPinAngle, BsPinAngleFill } from 'react-icons/bs';
 import {
@@ -367,6 +368,8 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
   // Close lightbox or studio on Escape key, and navigate images with left/right arrow keys
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && isEditableEventTarget(e)) return;
       if (e.key === 'Escape') {
         if (lightboxModal?.isOpen) {
           setLightboxModal(null);

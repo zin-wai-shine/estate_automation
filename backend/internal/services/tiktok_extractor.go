@@ -139,6 +139,11 @@ func (t *TikTokExtractor) ExtractUsername(rawURL string) string {
 
 // ExtractPost fetches the caption, metadata, and all photo/video media from a TikTok URL
 func (t *TikTokExtractor) ExtractPost(targetURL string, maxImages int) (*models.FacebookImportResult, string, error) {
+	return t.ExtractPostWithJob(targetURL, maxImages, "")
+}
+
+// ExtractPostWithJob fetches caption and media from a TikTok URL, forwarding an optional jobID to the browser worker.
+func (t *TikTokExtractor) ExtractPostWithJob(targetURL string, maxImages int, jobID string) (*models.FacebookImportResult, string, error) {
 	if maxImages <= 0 {
 		maxImages = 50
 	}
@@ -158,7 +163,7 @@ func (t *TikTokExtractor) ExtractPost(targetURL string, maxImages int) (*models.
 	}
 
 	// Step 2: Attempt Browser Worker fallback via OpenClaw
-	browserResult, browserErr := t.extractFromBrowserWorker(canonicalURL, maxImages)
+	browserResult, browserErr := t.extractFromBrowserWorker(canonicalURL, maxImages, jobID)
 	if browserErr == nil && browserResult != nil && (browserResult.Caption.Original != "" || len(browserResult.Images) > 0) {
 		return browserResult, "", nil
 	}
@@ -361,11 +366,14 @@ func (t *TikTokExtractor) extractFromHTML(targetURL, postID, username string, ma
 }
 
 // extractFromBrowserWorker calls the persistent headless browser worker for JavaScript rendered DOM
-func (t *TikTokExtractor) extractFromBrowserWorker(targetURL string, maxImages int) (*models.FacebookImportResult, error) {
+func (t *TikTokExtractor) extractFromBrowserWorker(targetURL string, maxImages int, jobID string) (*models.FacebookImportResult, error) {
 	workerURL := utils.GetBrowserWorkerURL()
 	payload := map[string]any{
 		"url":        targetURL,
 		"max_images": maxImages,
+	}
+	if strings.TrimSpace(jobID) != "" {
+		payload["job_id"] = strings.TrimSpace(jobID)
 	}
 
 	payloadBytes, err := json.Marshal(payload)

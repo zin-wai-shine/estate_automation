@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../../context/ThemeContext';
+import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import {
   FiShare2,
   FiUploadCloud,
@@ -1369,6 +1370,8 @@ DM or contact Line: @estatebangkok for private viewings`
   useEffect(() => {
     if (lightboxIndex === null) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && isEditableEventTarget(e)) return;
       if (e.key === 'Escape') {
         handleCloseLightbox();
       } else if (e.key === 'ArrowRight') {

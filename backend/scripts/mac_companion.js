@@ -4284,32 +4284,45 @@ function mergeTabGroups(scannedGroups, liveGroups) {
     const rawProfileKey = url.searchParams.get('profile_key') || '';
     const boxId = url.searchParams.get('box_id') || '';
     const includeAll = url.searchParams.get('all') === '1';
+    const includeDone = url.searchParams.get('include_done') === '1';
     const normProfile = rawProfileKey ? normalizeProfileKey(rawProfileKey) : '';
 
-    const rawItems = includeAll
+    const rawItems = (includeAll
       ? dispatchQueue
       : dispatchQueue.filter((item) => {
           if (boxId && item.boxId && item.boxId === boxId) return true;
           if (normProfile && item.profileKey && normalizeProfileKey(item.profileKey) === normProfile) return true;
           if (!item.profileKey && !item.boxId) return true;
           return false;
-        });
+        })
+    ).filter((item) => includeDone || item.status !== 'done');
 
-    // Only keep the latest staged post per boxId / id so old workspace runs never accumulate
-    const seenBoxes = new Set();
-    const items = rawItems.filter((item) => {
-      const key = item.boxId ? `box:${item.boxId}` : `id:${item.id}`;
-      if (seenBoxes.has(key)) return false;
-      seenBoxes.add(key);
-      return true;
-    });
+    // Keep distinct batch items per boxId (keyed by batchItemId or id), while still collapsing duplicate single dispatches
+    const seenKeys = new Set();
+    const items = rawItems
+      .filter((item) => {
+        const key = item.batchItemId
+          ? `batch:${item.boxId || ''}:${item.batchItemId}`
+          : (item.boxId ? `box:${item.boxId}` : `id:${item.id}`);
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+        return true;
+      })
+      .sort((a, b) => {
+        const aHasIdx = typeof a.batchIndex === 'number';
+        const bHasIdx = typeof b.batchIndex === 'number';
+        if (aHasIdx && bHasIdx && a.batchIndex !== b.batchIndex) {
+          return a.batchIndex - b.batchIndex;
+        }
+        return 0;
+      });
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(
       JSON.stringify({
         status: 'ok',
         items,
-        totalCount: dispatchQueue.length,
+        totalCount: items.length,
       })
     );
   }
@@ -4348,20 +4361,36 @@ function mergeTabGroups(scannedGroups, liveGroups) {
           images: normalizedImages,
           batchSize: Number(payload.batchSize) || 5,
           nextBatchStart: Number(payload.nextBatchStart) || 0,
-          status: 'ready',
+          batchItemId: payload.batchItemId || '',
+          batchIndex: typeof payload.batchIndex === 'number' ? payload.batchIndex : null,
+          batchRunId: payload.batchRunId || '',
+          sourceUrl: payload.sourceUrl || '',
+          listingCode: payload.listingCode || '',
+          status: payload.status || 'ready',
           createdAt: payload.createdAt || new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
 
-        // Replace any previous staged post with the same id or boxId so only current workspace data is shown
         dispatchQueue = dispatchQueue.filter((x) => {
           if (x.id === id) return false;
+          if (payload.clearBoxQueue && item.boxId && x.boxId === item.boxId) return false;
+          if (item.batchItemId) {
+            // Preserve sibling batch items for the same boxId; replace matching batchItemId or stale non-batch entry
+            if (item.boxId && x.boxId === item.boxId && (!x.batchItemId || x.batchItemId === item.batchItemId)) {
+              return false;
+            }
+            return true;
+          }
           if (item.boxId && x.boxId && x.boxId === item.boxId) return false;
           return true;
         });
-        dispatchQueue.unshift(item);
-        if (dispatchQueue.length > 50) {
-          dispatchQueue = dispatchQueue.slice(0, 50);
+        if (typeof item.batchIndex === 'number') {
+          dispatchQueue.push(item);
+        } else {
+          dispatchQueue.unshift(item);
+        }
+        if (dispatchQueue.length > 200) {
+          dispatchQueue = dispatchQueue.slice(-200);
         }
         saveDispatchQueue(dispatchQueue);
 
@@ -4381,7 +4410,11 @@ function mergeTabGroups(scannedGroups, liveGroups) {
     req.on('end', () => {
       try {
         const payload = JSON.parse(body || '{}');
-        const idx = dispatchQueue.findIndex((x) => x.id === payload.id);
+        const idx = dispatchQueue.findIndex((x) => {
+          if (payload.id && x.id === payload.id) return true;
+          if (payload.boxId && payload.batchItemId && x.boxId === payload.boxId && x.batchItemId === payload.batchItemId) return true;
+          return false;
+        });
         if (idx !== -1) {
           if (typeof payload.nextBatchStart === 'number') {
             dispatchQueue[idx].nextBatchStart = payload.nextBatchStart;
@@ -4389,11 +4422,14 @@ function mergeTabGroups(scannedGroups, liveGroups) {
           if (payload.status) {
             dispatchQueue[idx].status = payload.status;
           }
+          if (payload.status === 'done') {
+            dispatchQueue[idx].publishedAt = new Date().toISOString();
+          }
           dispatchQueue[idx].updatedAt = new Date().toISOString();
           saveDispatchQueue(dispatchQueue);
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ status: 'ok' }));
+        return res.end(JSON.stringify({ status: 'ok', item: idx !== -1 ? dispatchQueue[idx] : null }));
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ status: 'error', message: err.message }));
@@ -4404,9 +4440,12 @@ function mergeTabGroups(scannedGroups, liveGroups) {
 
   if (url.pathname === '/dispatch-post' && req.method === 'DELETE') {
     const id = url.searchParams.get('id');
+    const boxId = url.searchParams.get('box_id');
     const profileKey = url.searchParams.get('profile_key');
     if (id) {
       dispatchQueue = dispatchQueue.filter((x) => x.id !== id);
+    } else if (boxId) {
+      dispatchQueue = dispatchQueue.filter((x) => x.boxId !== boxId);
     } else if (profileKey) {
       const norm = normalizeProfileKey(profileKey);
       dispatchQueue = dispatchQueue.filter((x) => !x.profileKey || normalizeProfileKey(x.profileKey) !== norm);

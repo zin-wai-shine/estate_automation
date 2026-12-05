@@ -54,6 +54,10 @@ func GetWorkflowConfig(c *fiber.Ctx) error {
 func sanitizeConfigPayload(v interface{}) {
 	switch val := v.(type) {
 	case map[string]interface{}:
+		// Never persist sensitive raw channel/override tokens inside workflow_config.json
+		delete(val, "lineOverrideToken")
+		delete(val, "channelAccessToken")
+		delete(val, "override_channel_access_token")
 		if _, hasDataURL := val["data_url"]; hasDataURL {
 			if _, hasPath := val["full_path"]; hasPath {
 				val["data_url"] = ""

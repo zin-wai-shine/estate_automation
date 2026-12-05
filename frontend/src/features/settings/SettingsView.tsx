@@ -95,13 +95,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsLoading(true);
     setStatusMessage('Initiating Facebook Chromium Browser Session...');
     try {
-      await fetch('http://localhost:8085/api/social/facebook/browser/connect', { method: 'POST' }).catch(() => {});
+      const extWin = window.open(
+        'https://www.facebook.com/login',
+        'FacebookExternalLogin',
+        'width=1020,height=800,left=200,top=100,menubar=no,status=no,toolbar=no'
+      );
+      if (extWin) {
+        extWin.focus();
+      }
     } catch (e) {}
+    fetch('http://localhost:8085/api/social/facebook/browser/connect', { method: 'POST' }).catch(() => {});
     setIsLoading(false);
     if (onNavigateToFacebookLogin) {
       onNavigateToFacebookLogin();
     }
-    setIsBrowserModalOpen(true);
   };
 
   const handleSwitchAccount = async () => {

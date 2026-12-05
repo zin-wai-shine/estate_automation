@@ -91,6 +91,9 @@ func ConnectDB() *gorm.DB {
 		&models.FinderAnalysis{},
 		&models.FinderJob{},
 		&models.FinderSetting{},
+		// LINE Messaging API Integration Tables
+		&models.LineProfile{},
+		&models.LineSendLog{},
 	)
 	if err != nil {
 		log.Fatalf("Failed to auto-migrate models: %v", err)

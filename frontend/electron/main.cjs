@@ -160,13 +160,96 @@ async function createWindow() {
     mainWindow = null;
   });
 
-  // Open external links (e.g. Facebook URLs, external sites) in system browser
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  // Open external links (e.g. Facebook URLs, external sites) in system browser,
+  // except the built-in Facebook Login window which opens as an in-app BrowserWindow
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (url.startsWith('http://localhost') || url.startsWith('http://127.0.0.1')) {
       return { action: 'allow' };
     }
+    if (frameName === 'FacebookExternalLogin' || url.includes('facebook.com/login')) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1020,
+          height: 800,
+          title: 'Facebook Login — Bave',
+          backgroundColor: '#0b0f17',
+          autoHideMenuBar: true,
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            partition: 'persist:facebook-login',
+          },
+        },
+      };
+    }
     shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  // Watch the built-in Facebook login window for authenticated cookies and sync to backend
+  mainWindow.webContents.on('did-create-window', (childWindow, details) => {
+    if (details.frameName === 'FacebookExternalLogin' || (details.url && details.url.includes('facebook.com'))) {
+      let synced = false;
+      const checkAndSyncFacebookCookies = async () => {
+        if (synced || childWindow.isDestroyed()) return;
+        try {
+          const cookies = await childWindow.webContents.session.cookies.get({ domain: 'facebook.com' });
+          const hasCUser = cookies.some((c) => c.name === 'c_user' && c.value);
+          const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+          if (hasCUser && hasXs) {
+            synced = true;
+            const payload = JSON.stringify({
+              cookies: cookies.map((c) => ({
+                name: c.name,
+                value: c.value,
+                domain: c.domain,
+                path: c.path || '/',
+                secure: Boolean(c.secure),
+                httpOnly: Boolean(c.httpOnly),
+                sameSite: c.sameSite === 'no_restriction' ? 'None' : c.sameSite === 'strict' ? 'Strict' : 'Lax',
+              })),
+            });
+            const req = http.request(
+              'http://localhost:8085/api/social/facebook/browser/import-cookies',
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Content-Length': Buffer.byteLength(payload),
+                },
+              },
+              (res) => {
+                let resBody = '';
+                res.on('data', (chunk) => { resBody += chunk; });
+                res.on('end', () => {
+                  try {
+                    const data = JSON.parse(resBody || '{}');
+                    if (res.statusCode === 200 && data.is_connected) {
+                      if (!childWindow.isDestroyed()) {
+                        setTimeout(() => {
+                          if (!childWindow.isDestroyed()) childWindow.close();
+                        }, 600);
+                      }
+                      return;
+                    }
+                  } catch (_) {}
+                  synced = false;
+                });
+              }
+            );
+            req.on('error', () => { synced = false; });
+            req.write(payload);
+            req.end();
+          }
+        } catch (_) {}
+      };
+
+      const pollTimer = setInterval(checkAndSyncFacebookCookies, 1500);
+      childWindow.webContents.on('did-navigate', checkAndSyncFacebookCookies);
+      childWindow.webContents.on('did-finish-load', checkAndSyncFacebookCookies);
+      childWindow.on('closed', () => clearInterval(pollTimer));
+    }
   });
 
   // Handle load errors gracefully

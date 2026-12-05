@@ -18,8 +18,36 @@ function generateImageHash(url, index = 0) {
 let currentBrowserContext = null;
 let currentBrowserPage = null;
 let activeLock = false;
+let browserLaunchPromise = null;
 let cancelCurrentExtraction = false;
+let globalStopEpoch = 0;
 let liveExtractionProgress = { phase: 'idle', url: '', caption: '', updatedAt: 0 };
+const progressByJobId = new Map();
+const cancelByJobId = new Map();
+const activePagesByJobId = new Map();
+
+function setJobProgress(jobId, data) {
+  const next = { ...data, updatedAt: Date.now() };
+  liveExtractionProgress = next;
+  if (jobId) {
+    progressByJobId.set(String(jobId), next);
+    if (progressByJobId.size > 100) {
+      const cutoff = Date.now() - 10 * 60 * 1000;
+      for (const [k, v] of progressByJobId.entries()) {
+        if ((v && v.updatedAt ? v.updatedAt : 0) < cutoff) {
+          progressByJobId.delete(k);
+        }
+      }
+    }
+  }
+}
+
+function createCancelChecker(jobId, startEpoch) {
+  return () => Boolean(
+    startEpoch !== globalStopEpoch ||
+    (jobId && cancelByJobId.get(String(jobId)))
+  );
+}
 let sessionState = 'LOGIN_REQUIRED'; // DISCONNECTED, CONNECTING, LOGIN_REQUIRED, AUTHENTICATING, CONNECTED, EXPIRED, RECONNECT_REQUIRED, BLOCKED, ERROR
 let lastHealthCheck = new Date().toISOString();
 
@@ -195,8 +223,23 @@ function repairChromePreferences(profilePath) {
   }
 }
 
-// Clean persistent Playwright Chromium browser session launch
+// Clean persistent Playwright Chromium browser session launch (serialized via mutex)
 async function launchPersistentBrowser(userId = '1', options = {}) {
+  while (browserLaunchPromise) {
+    await browserLaunchPromise.catch(() => {});
+  }
+  const run = _launchPersistentBrowserImpl(userId, options);
+  browserLaunchPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (browserLaunchPromise === run) {
+      browserLaunchPromise = null;
+    }
+  }
+}
+
+async function _launchPersistentBrowserImpl(userId = '1', options = {}) {
   const desiredHeadless = options.headless !== undefined
     ? Boolean(options.headless)
     : (process.env.HEADLESS !== undefined ? (process.env.HEADLESS === 'true' || process.env.HEADLESS === '1') : true);
@@ -1343,7 +1386,7 @@ const MAX_MEDIA_PER_POST = 60;
  *   5. Stop when first photo ID repeats or Next disappears
  *   6. Return ordered unique photos only
  */
-async function extractGalleryFromTargetPost(page, targetPostContext, maxImages = MAX_MEDIA_PER_POST) {
+async function extractGalleryFromTargetPost(page, targetPostContext, maxImages = MAX_MEDIA_PER_POST, shouldCancel = () => cancelCurrentExtraction) {
   const { postBoundingBox, postId, canonicalUrl, visibleCollageCount, additionalIndicator } = targetPostContext || {};
 
   const downloadedImages = [];
@@ -1696,12 +1739,12 @@ async function extractGalleryFromTargetPost(page, targetPostContext, maxImages =
   let duplicateTries = 0;
 
   while (count < effectiveMax && !isFinished) {
-    if (cancelCurrentExtraction) {
+    if (shouldCancel()) {
       console.log('[TARGET_POST] Extraction cancelled by user — stopping gallery loop immediately.');
       break;
     }
     await page.waitForTimeout(350);
-    if (cancelCurrentExtraction) break;
+    if (shouldCancel()) break;
     const imageResource = await getActiveViewerImage(20);
 
     if (!imageResource || !imageResource.source_url) {
@@ -1868,9 +1911,9 @@ async function extractGalleryFromTargetPost(page, targetPostContext, maxImages =
     // Wait for the viewer to show a DIFFERENT image
     let transitioned = false;
     for (let w = 0; w < 12; w++) {
-      if (cancelCurrentExtraction) break;
+      if (shouldCancel()) break;
       await page.waitForTimeout(250);
-      if (cancelCurrentExtraction) break;
+      if (shouldCancel()) break;
       const nowRes = await getActiveViewerImage(1);
       if (nowRes && nowRes.source_url) {
         const nowUrl = nowRes.source_url.split('?')[0];
@@ -1890,10 +1933,10 @@ async function extractGalleryFromTargetPost(page, targetPostContext, maxImages =
       console.log('[TARGET_POST] Photo did not change after Next in viewer');
       // If we have remaining detected collage anchors from the post, fall back to clicking them directly!
       const totalAnchors = (attachmentInfo.anchors || []).length;
-      if (count < totalAnchors && !cancelCurrentExtraction) {
+      if (count < totalAnchors && !shouldCancel()) {
         console.log(`[TARGET_POST] Falling back to direct anchor clicking for remaining ${totalAnchors - count} photos...`);
         for (let aIdx = count; aIdx < totalAnchors; aIdx++) {
-          if (cancelCurrentExtraction) break;
+          if (shouldCancel()) break;
           const targetAnchor = attachmentInfo.anchors[aIdx];
           if (!targetAnchor) continue;
           try {
@@ -1948,7 +1991,7 @@ async function extractGalleryFromTargetPost(page, targetPostContext, maxImages =
   }
 
   // Final fallback: If any collage photo was never captured in viewer, incorporate its high-res source directly
-  if (Array.isArray(attachmentInfo.anchors) && attachmentInfo.anchors.length > count && !cancelCurrentExtraction) {
+  if (Array.isArray(attachmentInfo.anchors) && attachmentInfo.anchors.length > count && !shouldCancel()) {
     for (const anc of attachmentInfo.anchors) {
       if (!anc.src) continue;
       const ancUrlBase = anc.src.split('?')[0];
@@ -2665,7 +2708,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const url = req.url;
+  const parsedReqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+  const url = parsedReqUrl.pathname;
 
   if (url === '/health') {
     lastHealthCheck = new Date().toISOString();
@@ -2718,40 +2762,86 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url === '/stop-extract' && req.method === 'POST') {
-    cancelCurrentExtraction = true;
-    liveExtractionProgress = { phase: 'stopped', url: '', caption: '', updatedAt: Date.now() };
-    console.log('[BROWSER_SERVER] Received /stop-extract — aborting active extraction');
-    if (currentBrowserPage && !currentBrowserPage.isClosed()) {
-      currentBrowserPage.keyboard.press('Escape').catch(() => {});
-    }
-    res.writeHead(200);
-    res.end(JSON.stringify({ status: 'ok', message: 'Extraction stopped' }));
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      let targetJobId = '';
+      try {
+        const payload = JSON.parse(body || '{}');
+        targetJobId = payload.job_id ? String(payload.job_id) : '';
+      } catch (e) {}
+
+      if (targetJobId) {
+        cancelByJobId.set(targetJobId, true);
+        const existingProgress = progressByJobId.get(targetJobId) || {};
+        setJobProgress(targetJobId, { ...existingProgress, phase: 'stopped', url: existingProgress.url || '' });
+        const jobPage = activePagesByJobId.get(targetJobId);
+        if (jobPage && !jobPage.isClosed()) {
+          jobPage.keyboard.press('Escape').catch(() => {});
+        }
+        console.log(`[BROWSER_SERVER] Received /stop-extract for job_id=${targetJobId}`);
+      } else {
+        cancelCurrentExtraction = true;
+        globalStopEpoch++;
+        liveExtractionProgress = { phase: 'stopped', url: '', caption: '', updatedAt: Date.now() };
+        console.log('[BROWSER_SERVER] Received /stop-extract — aborting all active extractions');
+        if (currentBrowserPage && !currentBrowserPage.isClosed()) {
+          currentBrowserPage.keyboard.press('Escape').catch(() => {});
+        }
+        for (const p of activePagesByJobId.values()) {
+          if (p && !p.isClosed()) {
+            p.keyboard.press('Escape').catch(() => {});
+          }
+        }
+      }
+      res.writeHead(200);
+      res.end(JSON.stringify({ status: 'ok', message: 'Extraction stopped', job_id: targetJobId || undefined }));
+    });
     return;
   }
 
   if (url === '/facebook-extract-progress' && req.method === 'GET') {
+    const queryJobId = parsedReqUrl.searchParams.get('job_id');
+    const snapshot = queryJobId
+      ? (progressByJobId.get(String(queryJobId)) || { phase: 'idle', url: '', caption: '', updatedAt: 0 })
+      : (liveExtractionProgress || { phase: 'idle', caption: '' });
     res.writeHead(200);
-    res.end(JSON.stringify(liveExtractionProgress || { phase: 'idle', caption: '' }));
+    res.end(JSON.stringify(snapshot));
     return;
   }
 
-  // Dedicated Complete Facebook Post Extractor Endpoint — TargetPostContext-scoped
+  // Dedicated Complete Facebook Post Extractor Endpoint — TargetPostContext-scoped per-tab
   if (url === '/facebook-post-extract' && req.method === 'POST') {
-    cancelCurrentExtraction = false;
+    const reqStartEpoch = globalStopEpoch;
+    let requestJobId = '';
+    let clientAborted = false;
     req.on('aborted', () => {
       if (!res.writableEnded) {
-        console.log('[FACEBOOK_EXTRACT] Client aborted request — cancelling active extraction');
-        cancelCurrentExtraction = true;
+        clientAborted = true;
+        if (requestJobId) {
+          cancelByJobId.set(requestJobId, true);
+        }
+        console.log(`[FACEBOOK_EXTRACT] Client aborted request${requestJobId ? ` (${requestJobId})` : ''}`);
       }
     });
     let body = '';
     req.on('data', (chunk) => (body += chunk));
     req.on('end', async () => {
+      let jobPage = null;
+      let effectiveJobId = '';
       try {
         const payload = JSON.parse(body || '{}');
         const targetUrl = payload.url || payload.target_url;
         const maxImages = Math.min(payload.max_images || 60, MAX_MEDIA_PER_POST);
         const userId = payload.user_id || '1';
+        effectiveJobId = payload.job_id ? String(payload.job_id) : `fb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        requestJobId = effectiveJobId;
+        if (clientAborted) {
+          cancelByJobId.set(effectiveJobId, true);
+        } else {
+          cancelByJobId.delete(effectiveJobId);
+        }
+        const shouldCancel = createCancelChecker(effectiveJobId, reqStartEpoch);
 
         if (!targetUrl) {
           res.writeHead(400);
@@ -2759,46 +2849,48 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        liveExtractionProgress = {
+        const initialProgress = {
+          jobId: effectiveJobId,
           phase: 'navigating',
           url: targetUrl,
           caption: '',
           author: '',
           postId: '',
           estimatedTotalImages: 0,
-          updatedAt: Date.now(),
         };
+        setJobProgress(effectiveJobId, initialProgress);
 
         // 1. Launch or ensure persistent browser
         const launchRes = await launchPersistentBrowser(userId);
-        if (cancelCurrentExtraction) {
+        if (shouldCancel()) {
           res.writeHead(200);
           res.end(JSON.stringify({ success: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' }));
           return;
         }
-        if (!launchRes.success || !currentBrowserPage) {
+        if (!launchRes.success || !currentBrowserContext) {
           res.writeHead(500);
           res.end(JSON.stringify({ success: false, error_code: 'BROWSER_TIMEOUT', error_message: 'Could not initialize browser' }));
           return;
         }
 
-        const page = currentBrowserPage;
-        await page.bringToFront().catch(() => {});
+        jobPage = await currentBrowserContext.newPage();
+        activePagesByJobId.set(effectiveJobId, jobPage);
+        const page = jobPage;
 
-        console.log(`[FACEBOOK_EXTRACT] Navigating to: ${targetUrl}`);
+        console.log(`[FACEBOOK_EXTRACT][${effectiveJobId}] Navigating to: ${targetUrl}`);
         try {
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
-          if (cancelCurrentExtraction) {
+          if (shouldCancel()) {
             res.writeHead(200);
             res.end(JSON.stringify({ success: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' }));
             return;
           }
           await page.waitForTimeout(3000);
         } catch (err) {
-          console.warn(`[FACEBOOK_EXTRACT] Navigation warning: ${err.message}`);
+          console.warn(`[FACEBOOK_EXTRACT][${effectiveJobId}] Navigation warning: ${err.message}`);
         }
 
-        if (cancelCurrentExtraction) {
+        if (shouldCancel()) {
           res.writeHead(200);
           res.end(JSON.stringify({ success: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' }));
           return;
@@ -2844,6 +2936,9 @@ const server = http.createServer(async (req, res) => {
           }));
           return;
         }
+
+        // Wait briefly for post article/message hydration before expanding "See more"
+        await page.waitForSelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"], div[role="article"], div[role="main"]', { timeout: 4500 }).catch(() => {});
 
         // 4. Expand "See more" / "ดูเพิ่มเติม" across the visible post area thoroughly
         await page.evaluate(() => {
@@ -2897,8 +2992,12 @@ const server = http.createServer(async (req, res) => {
               aria.includes('ตอบกลับโดย')
             ) return true;
             if (
-              el.closest('[aria-label*="Comments"], [aria-label*="Comment list"], [aria-label*="ความคิดเห็น"], ul[role="group"], form[role="presentation"]')
+              el.closest('[aria-label*="Comments" i], [aria-label*="Comment list" i], [aria-label*="Comment by" i], [aria-label*="Reply by" i], [aria-label*="ความคิดเห็น"], [data-testid*="comment" i], ul[role="group"], form[role="presentation"]')
             ) return true;
+            const nearestArticle = el.closest('div[role="article"], article');
+            if (nearestArticle && nearestArticle.parentElement && nearestArticle.parentElement.closest('div[role="article"], article')) {
+              return true;
+            }
             if (el.closest('div[role="complementary"], [role="navigation"]')) return true;
             return false;
           };
@@ -2906,8 +3005,47 @@ const server = http.createServer(async (req, res) => {
           let container = null;
           let caption = '';
 
-          // ── Strategy A: Collect & Score All Candidate Messages ──
-          // Prioritizes the comprehensive original property listing description over 1-line reshare quotes
+          // ── Strategy 0: Lock onto the Target Post container matching URL Post ID or top-most main/dialog article ──
+          const urlPostIdMatch =
+            (urlFromServer || '').match(/\/(?:posts|permalink|videos|reel)\/([0-9a-zA-Z_-]+)/) ||
+            (urlFromServer || '').match(/[?&](?:story_fbid|fbid|v)=([0-9a-zA-Z_-]+)/);
+          const targetPostIdFromUrl = urlPostIdMatch ? urlPostIdMatch[1] : '';
+
+          const allArticles = Array.from(
+            document.querySelectorAll('div[role="dialog"] div[role="article"], div[role="main"] div[role="article"], div[role="article"], article, div[data-pagelet*="FeedUnit"]')
+          ).filter((el) => {
+            if (el.parentElement && el.parentElement.closest('div[role="article"], article')) return false;
+            if (isCommentOrReply(el)) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 200 && r.height > 80;
+          });
+
+          let targetScope = null;
+          if (targetPostIdFromUrl) {
+            targetScope =
+              allArticles.find((el) =>
+                Array.from(el.querySelectorAll('a[href]')).some((a) => (a.href || '').includes(targetPostIdFromUrl))
+              ) || null;
+          }
+          if (!targetScope) {
+            // Prefer top-most post dialog (excluding notification/chat popups) or first main article near top
+            const mainDialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+              const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+              if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+              const r = d.getBoundingClientRect();
+              return r.width > 360 && r.height > 200;
+            });
+            targetScope =
+              (mainDialog && (mainDialog.querySelector('div[role="article"]') || mainDialog)) ||
+              allArticles.find((el) => {
+                const r = el.getBoundingClientRect();
+                return r.top >= -150 && r.top < 950;
+              }) ||
+              allArticles[0] ||
+              null;
+          }
+
+          // ── Strategy A: Collect & Score Candidate Messages (prioritizing targetScope) ──
           const postMsgSelectors = [
             '[data-ad-preview="message"]',
             '[data-ad-rendering-role="story_message"]',
@@ -2915,37 +3053,61 @@ const server = http.createServer(async (req, res) => {
             'div[dir="auto"][style*="-webkit-line-clamp"]',
           ];
 
+          const scoreMessageText = (el, txt) => {
+            let score = Math.min(txt.length, 2500);
+            if (targetScope && targetScope.contains(el)) score += 3500;
+            const rect = el.getBoundingClientRect();
+            if (rect.top >= -150 && rect.top < 950) score += 1200;
+            if (/rent|เช่า|ให้เช่า|ขาย|ငှား|ရောင်း/i.test(txt)) score += 1000;
+            if (/bed|bath|br|bedroom|sqm|ตร\.ม|ห้องนอน|ห้องน้ำ|ขนาด|အခန်း/i.test(txt)) score += 1000;
+            if (/floor|building|ชั้น|ตึก|อาคาร|คอนโด|condo|လွှာ|ကွန်ဒို/i.test(txt)) score += 800;
+            if (/thb|บาท|baht|price|deposit|สัญญา|မီး|သိန်း|ဘတ်/i.test(txt)) score += 800;
+            if (/bts|mrt|station|ใกล้|ဘူတာ/i.test(txt)) score += 800;
+            if (/tel|line|whatsapp|contact|call|โทร|ติดต่อ|co-agent|ဖုန်း|ဆက်သွယ်/i.test(txt)) score += 600;
+            if (/furnished|overview|facilities|appliances|เฟอร์นิเจอร์|เครื่องใช้ไฟฟ้า/i.test(txt)) score += 500;
+            return score;
+          };
+
+          const searchRoot = targetScope || document;
           let candidateMessages = [];
           for (const sel of postMsgSelectors) {
-            const msgs = Array.from(document.querySelectorAll(sel)).filter((el) => !isCommentOrReply(el));
+            const msgs = Array.from(searchRoot.querySelectorAll(sel)).filter((el) => !isCommentOrReply(el));
             for (const m of msgs) {
               const txt = (m.innerText || '').trim();
               if (txt.length > 10) {
-                let score = Math.min(txt.length, 2500);
-                if (txt.includes('Rent') || txt.includes('เช่า') || txt.includes('ให้เช่า') || txt.includes('ငှား')) score += 1000;
-                if (txt.includes('Bed') || txt.includes('Bath') || txt.includes('BR') || txt.includes('ห้องนอน')) score += 1000;
-                if (txt.includes('Floor') || txt.includes('Building') || txt.includes('ชั้น') || txt.includes('ตึก') || txt.includes('လွှာ')) score += 800;
-                if (txt.includes('THB') || txt.includes('บาท') || txt.includes('Price') || txt.includes('Deposit')) score += 800;
-                if (txt.includes('BTS') || txt.includes('MRT') || txt.includes('Station') || txt.includes('ဘူတာ')) score += 800;
-                if (txt.includes('Tel') || txt.includes('Line') || txt.includes('WhatsApp') || txt.includes('Contact') || txt.includes('Call')) score += 600;
-                if (txt.includes('Furnished') || txt.includes('Overview') || txt.includes('Facilities') || txt.includes('Appliances')) score += 500;
-                candidateMessages.push({ el: m, text: txt, score });
+                candidateMessages.push({ el: m, text: txt, score: scoreMessageText(m, txt) });
               }
             }
           }
 
-          // Sort by score descending so the rich original listing wins
+          // If targetScope had no standard message selector match, scan dir="auto" blocks inside targetScope directly
+          if (candidateMessages.length === 0 && targetScope) {
+            const uiNoise = new Set(['See more', 'ดูเพิ่มเติม', 'See translation', 'ดูคำแปล', 'Like', 'Comment', 'Share', 'Write a comment...', 'Send', 'Follow', 'Join']);
+            const blocks = Array.from(targetScope.querySelectorAll('div[dir="auto"], span[dir="auto"]')).filter((el) => !isCommentOrReply(el));
+            for (const b of blocks) {
+              if (b.closest('h2, h3, h4, [role="heading"], button, [role="button"]')) continue;
+              const txt = (b.innerText || '').trim();
+              if (txt.length > 20 && !uiNoise.has(txt)) {
+                candidateMessages.push({ el: b, text: txt, score: scoreMessageText(b, txt) });
+              }
+            }
+          }
+
+          // Sort by score descending so the target post's listing description wins
           candidateMessages.sort((a, b) => b.score - a.score);
 
           if (candidateMessages.length > 0) {
             const best = candidateMessages[0];
             caption = best.text;
             container =
+              targetScope ||
               best.el.closest('div[role="article"]') ||
               best.el.closest('article') ||
               best.el.closest('div[data-pagelet*="FeedUnit"]') ||
               best.el.closest('div[role="main"]') ||
               best.el.parentElement;
+          } else if (targetScope) {
+            container = targetScope;
           }
 
           // ── Strategy B: Fallback candidate search (strictly excluding comments) ──
@@ -3148,7 +3310,8 @@ const server = http.createServer(async (req, res) => {
           console.log(`[FACEBOOK_EXTRACT] Estimated total gallery: ${postInfo.estimatedTotal}`);
         }
 
-        liveExtractionProgress = {
+        const captionReadyProgress = {
+          jobId: effectiveJobId,
           phase: 'caption_ready',
           url: targetUrl,
           canonicalUrl: currentUrl,
@@ -3156,17 +3319,17 @@ const server = http.createServer(async (req, res) => {
           author: postInfo.author || '',
           postId: postInfo.detectedPostId || '',
           estimatedTotalImages: postInfo.estimatedTotal || postInfo.visibleCollageCount || 0,
-          updatedAt: Date.now(),
         };
+        setJobProgress(effectiveJobId, captionReadyProgress);
 
-        if (cancelCurrentExtraction) {
+        if (shouldCancel()) {
           res.writeHead(200);
           res.end(JSON.stringify({ success: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' }));
           return;
         }
 
         // 6. Extract images using TargetPostContext — scoped entirely to the confirmed post
-        console.log('[FACEBOOK_EXTRACT] Beginning VERIFYING PHOTOS step...');
+        console.log(`[FACEBOOK_EXTRACT][${effectiveJobId}] Beginning VERIFYING PHOTOS step...`);
         const targetPostContext = {
           postBoundingBox: postInfo.postBoundingBox,
           postId: postInfo.detectedPostId,
@@ -3175,26 +3338,26 @@ const server = http.createServer(async (req, res) => {
           additionalIndicator: postInfo.additionalIndicator,
         };
 
-        const imageResult = await extractGalleryFromTargetPost(page, targetPostContext, maxImages);
-        if (cancelCurrentExtraction) {
+        const imageResult = await extractGalleryFromTargetPost(page, targetPostContext, maxImages, shouldCancel);
+        if (shouldCancel()) {
           res.writeHead(200);
           res.end(JSON.stringify({ success: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' }));
           return;
         }
         const images = imageResult && imageResult.images ? imageResult.images : [];
 
-        console.log(`[FACEBOOK_EXTRACT] ${images.length} target photos downloaded & stored locally`);
-        liveExtractionProgress = {
-          ...liveExtractionProgress,
+        console.log(`[FACEBOOK_EXTRACT][${effectiveJobId}] ${images.length} target photos downloaded & stored locally`);
+        setJobProgress(effectiveJobId, {
+          ...captionReadyProgress,
           phase: 'completed',
           imagesCount: images.length,
-          updatedAt: Date.now(),
-        };
+        });
 
         res.writeHead(200);
         res.end(
           JSON.stringify({
             success: true,
+            job_id: effectiveJobId,
             canonical_url: currentUrl,
             source_name: postInfo.author,
             post_id: postInfo.detectedPostId,
@@ -3222,23 +3385,36 @@ const server = http.createServer(async (req, res) => {
         );
       } catch (e) {
         console.error(`[FACEBOOK_EXTRACT] Exception: ${e.message}`);
-        res.writeHead(500);
-        res.end(JSON.stringify({ success: false, error_code: 'EXTRACTION_FAILED', error_message: e.message }));
+        if (!res.writableEnded) {
+          res.writeHead(500);
+          res.end(JSON.stringify({ success: false, error_code: 'EXTRACTION_FAILED', error_message: e.message }));
+        }
+      } finally {
+        if (effectiveJobId) {
+          activePagesByJobId.delete(effectiveJobId);
+          cancelByJobId.delete(effectiveJobId);
+        }
+        if (jobPage && jobPage !== currentBrowserPage && !jobPage.isClosed()) {
+          await jobPage.close().catch(() => {});
+        }
       }
     });
     return;
   }
 
-  // Dedicated TikTok Post Extractor Endpoint
+  // Dedicated TikTok Post Extractor Endpoint (isolated per-tab)
   if (url === '/tiktok-post-extract' && req.method === 'POST') {
     let body = '';
     req.on('data', (chunk) => (body += chunk));
     req.on('end', async () => {
+      let jobPage = null;
+      let effectiveJobId = '';
       try {
         const payload = JSON.parse(body || '{}');
         const targetUrl = payload.url || payload.target_url;
         const maxImages = Math.min(payload.max_images || 50, MAX_MEDIA_PER_POST);
         const userId = payload.user_id || '1';
+        effectiveJobId = payload.job_id ? String(payload.job_id) : `tt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
         if (!targetUrl) {
           res.writeHead(400);
@@ -3246,32 +3422,33 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        liveExtractionProgress = {
+        setJobProgress(effectiveJobId, {
+          jobId: effectiveJobId,
           phase: 'navigating',
           url: targetUrl,
           caption: '',
           author: '',
           postId: '',
           estimatedTotalImages: 0,
-          updatedAt: Date.now(),
-        };
+        });
 
         const launchRes = await launchPersistentBrowser(userId);
-        if (!launchRes.success || !currentBrowserPage) {
+        if (!launchRes.success || !currentBrowserContext) {
           res.writeHead(500);
           res.end(JSON.stringify({ success: false, error_code: 'BROWSER_TIMEOUT', error_message: 'Could not initialize browser' }));
           return;
         }
 
-        const page = currentBrowserPage;
-        await page.bringToFront().catch(() => {});
+        jobPage = await currentBrowserContext.newPage();
+        activePagesByJobId.set(effectiveJobId, jobPage);
+        const page = jobPage;
 
-        console.log(`[TIKTOK_EXTRACT] Navigating to: ${targetUrl}`);
+        console.log(`[TIKTOK_EXTRACT][${effectiveJobId}] Navigating to: ${targetUrl}`);
         try {
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
           await page.waitForTimeout(3000);
         } catch (err) {
-          console.warn(`[TIKTOK_EXTRACT] Navigation warning: ${err.message}`);
+          console.warn(`[TIKTOK_EXTRACT][${effectiveJobId}] Navigation warning: ${err.message}`);
         }
 
         const canonicalUrl = page.url();
@@ -3425,6 +3602,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200);
         res.end(JSON.stringify({
           success: true,
+          job_id: effectiveJobId,
           platform: 'tiktok',
           canonical_url: canonicalUrl,
           source_type: 'tiktok_post',
@@ -3435,8 +3613,17 @@ const server = http.createServer(async (req, res) => {
         }));
       } catch (e) {
         console.error(`[TIKTOK_EXTRACT] Exception: ${e.message}`);
-        res.writeHead(500);
-        res.end(JSON.stringify({ success: false, error_code: 'EXTRACTION_FAILED', error_message: e.message }));
+        if (!res.writableEnded) {
+          res.writeHead(500);
+          res.end(JSON.stringify({ success: false, error_code: 'EXTRACTION_FAILED', error_message: e.message }));
+        }
+      } finally {
+        if (effectiveJobId) {
+          activePagesByJobId.delete(effectiveJobId);
+        }
+        if (jobPage && jobPage !== currentBrowserPage && !jobPage.isClosed()) {
+          await jobPage.close().catch(() => {});
+        }
       }
     });
     return;
@@ -3902,6 +4089,60 @@ const server = http.createServer(async (req, res) => {
         })
       );
     })();
+    return;
+  }
+
+  if (url === '/import-cookies' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', async () => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const cookies = Array.isArray(payload.cookies) ? payload.cookies : [];
+        if (cookies.length === 0) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ success: false, error: 'No cookies provided' }));
+          return;
+        }
+        if (!currentBrowserContext) {
+          await launchPersistentBrowser('1', { headless: true });
+        }
+        if (!currentBrowserContext) {
+          res.writeHead(500);
+          res.end(JSON.stringify({ success: false, error: 'Browser context unavailable' }));
+          return;
+        }
+        const normalized = cookies
+          .filter((c) => c && c.name && c.value !== undefined)
+          .map((c) => ({
+            name: String(c.name),
+            value: String(c.value),
+            domain: c.domain || '.facebook.com',
+            path: c.path || '/',
+            secure: c.secure !== undefined ? Boolean(c.secure) : true,
+            httpOnly: Boolean(c.httpOnly),
+            sameSite: ['Strict', 'Lax', 'None'].includes(c.sameSite) ? c.sameSite : 'Lax',
+          }));
+        await currentBrowserContext.addCookies(normalized);
+        const savedCookies = await currentBrowserContext.cookies().catch(() => []);
+        const hasAuthCookie = savedCookies.some((c) => c.name === 'c_user' || c.name === 'xs');
+        if (hasAuthCookie) {
+          sessionState = 'CONNECTED';
+        }
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            is_connected: hasAuthCookie,
+            state: sessionState,
+            imported_count: normalized.length,
+          })
+        );
+      } catch (e) {
+        res.writeHead(500);
+        res.end(JSON.stringify({ success: false, error: e.message }));
+      }
+    });
     return;
   }
 

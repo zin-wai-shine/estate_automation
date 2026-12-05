@@ -43,6 +43,7 @@ import { FaChrome } from 'react-icons/fa';
 import { Button } from '../../components/ui/Button';
 import { Select } from '../../components/ui/Select';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
+import { formatShortcutKey, loadCanvasShortcuts } from '../workflow/canvasShortcuts';
 import {
   getPersistedReferenceImage,
   loadPersistedReferenceImageAsync,
@@ -865,6 +866,35 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [previewModalImage]);
+
+  useEffect(() => {
+    if (!showOrderModal) return;
+    const onOrderKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowOrderModal(false);
+      }
+    };
+    window.addEventListener('keydown', onOrderKey, true);
+    return () => window.removeEventListener('keydown', onOrderKey, true);
+  }, [showOrderModal]);
+
+  useEffect(() => {
+    const handleToggleExternalOrder = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ boxId?: string }>).detail;
+      if (detail?.boxId !== boxConfig.id) return;
+      if (previewModalImage || enhancedImages.length <= 1) return;
+      evt.preventDefault();
+      setShowOrderModal((prev) => {
+        if (!prev) setOrderDraft([...enhancedImages]);
+        return !prev;
+      });
+    };
+    window.addEventListener('ea_toggle_external_browser_order', handleToggleExternalOrder);
+    return () => window.removeEventListener('ea_toggle_external_browser_order', handleToggleExternalOrder);
+  }, [boxConfig.id, enhancedImages, previewModalImage]);
   const [latestHeroImage, setLatestHeroImage] = useState<{
     url: string;
     fileName?: string;
@@ -5996,6 +6026,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           setOrderDraft([...enhancedImages]);
                           setShowOrderModal(true);
                         }}
+                        title={`Adjust enhanced images order (${formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'open_image_order')?.key || 'j')})`}
                         style={{
                           height: '24px',
                           padding: '0 8px',

@@ -3024,6 +3024,47 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
 
         const payload = { ...(request.payload || {}) };
         const rawImages = Array.isArray(payload.images) ? payload.images : [];
+        const dispatchId = payload.dispatchId ? String(payload.dispatchId) : '';
+        const boxId = payload.boxId ? String(payload.boxId) : '';
+        const batchItemId = payload.batchItemId ? String(payload.batchItemId) : '';
+        if (!globalThis.__bolthavenFillAborted) {
+          globalThis.__bolthavenFillAborted = new Set();
+        }
+        globalThis.__bolthavenFillAborted.delete(activeTab.id);
+        await chrome.storage.local.set({
+          bolthavenFillingState: {
+            active: true,
+            tabId: activeTab.id,
+            label: rawImages.length > 0 ? `Filling ${rawImages.length} photo(s)...` : 'Filling text...',
+            dispatchId,
+            startedAt: Date.now(),
+          },
+        }).catch(() => {});
+        const armTabPublishWatcher = async () => {
+          if (!dispatchId) return;
+          try {
+            const storedMap = (await chrome.storage.local.get(['bolthavenTabDispatchMap'])).bolthavenTabDispatchMap || {};
+            storedMap[String(activeTab.id)] = {
+              dispatchId,
+              boxId,
+              batchItemId,
+              title: payload.title || '',
+              composerUrl: (activeTab.url || '').includes('business.facebook.com/latest/composer')
+                ? activeTab.url
+                : '',
+              armedAt: Date.now(),
+            };
+            await chrome.storage.local.set({ bolthavenTabDispatchMap: storedMap });
+          } catch (_) {}
+          await ensureSocialScriptInjected(activeTab.id);
+          await chrome.tabs.sendMessage(activeTab.id, {
+            action: 'BOLTHAVEN_ARM_PUBLISH_WATCHER',
+            dispatchId,
+            boxId,
+            batchItemId,
+            title: payload.title || '',
+          }).catch(() => {});
+        };
         const tabUrl = (activeTab.url || '').toLowerCase();
         const isMetaTab =
           payload.platform === 'meta' ||
@@ -3371,16 +3412,18 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                 return res?.result?.objectId || null;
               };
 
-              const assignFileToObjectId = async (objId, filePath) => {
+              const assignFileToObjectId = async (objId, filesList) => {
+                const fileArr = Array.isArray(filesList) ? filesList : [filesList];
                 // DOM.setFileInputFiles natively dispatches input/change events in Chromium;
                 // dispatching synthetic events afterward can cause Meta's listener to upload twice.
                 await cdp('DOM.setFileInputFiles', {
                   objectId: objId,
-                  files: [filePath],
+                  files: fileArr,
                 });
               };
 
-              const uploadSingleFileToMeta = async (singleFile, idx) => {
+              const uploadFilesToMeta = async (filesList, idx) => {
+                const fileArr = Array.isArray(filesList) ? filesList : [filesList];
                 chooserParams = null;
                 let assignedThis = false;
                 let strategyThis = 'none';
@@ -3388,8 +3431,8 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                 // Strategy A: Direct <input type="file"> inside active Media surface
                 const directObjId = await findMountedMediaInput();
                 if (directObjId) {
-                  strategyThis = idx === 0 ? 'direct-media-input-serial' : 'direct-media-input-next';
-                  await assignFileToObjectId(directObjId, singleFile);
+                  strategyThis = idx === 0 ? 'direct-media-input' : 'direct-media-input-next';
+                  await assignFileToObjectId(directObjId, fileArr);
                   assignedThis = true;
                 } else {
                   // Strategy B: Click Add photo/video button, then handle fileChooser, mounted input, or upload menu
@@ -3520,7 +3563,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                   }
 
                   if (mountedInputObjId) {
-                    await assignFileToObjectId(mountedInputObjId, singleFile);
+                    await assignFileToObjectId(mountedInputObjId, fileArr);
                     assignedThis = true;
                   } else if (uploadActionCoords && !chooserParams) {
                     await cdpClick(uploadActionCoords.x, uploadActionCoords.y);
@@ -3541,8 +3584,8 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                       }).catch(() => null);
                       if (postClickInput?.result?.objectId) {
                         mountedInputObjId = postClickInput.result.objectId;
-                        strategyThis = 'post-menu-file-input-serial';
-                        await assignFileToObjectId(mountedInputObjId, singleFile);
+                        strategyThis = 'post-menu-file-input';
+                        await assignFileToObjectId(mountedInputObjId, fileArr);
                         assignedThis = true;
                         break;
                       }
@@ -3551,10 +3594,10 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                   }
 
                   if (!assignedThis && chooserParams && chooserParams.backendNodeId) {
-                    strategyThis = `file-chooser-opened-serial(${chooserParams.mode || 'select'})`;
+                    strategyThis = `file-chooser-opened(${chooserParams.mode || 'select'})`;
                     await cdp('DOM.setFileInputFiles', {
                       backendNodeId: chooserParams.backendNodeId,
-                      files: [singleFile],
+                      files: fileArr,
                     });
                     assignedThis = true;
                   } else if (!assignedThis) {
@@ -3568,38 +3611,62 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                 return { assigned: assignedThis, strategy: strategyThis };
               };
 
+              const metaUploadMode = payload.uploadMode === 'parallel' ? 'parallel' : 'serial';
               try {
-                for (let idx = 0; idx < localPaths.length; idx++) {
-                  const singleFile = localPaths[idx];
-                  // Wait briefly if Meta still has an active upload progress bar from the previous photo
-                  if (idx > 0) {
-                    const busyStart = Date.now();
-                    while (Date.now() - busyStart < 8000) {
-                      const snap = await countMediaThumbnails();
-                      if (snap.progressEls === 0) break;
-                      await delay(250);
+                if (metaUploadMode === 'parallel') {
+                  if (!globalThis.__bolthavenFillAborted?.has(activeTab.id)) {
+                    let stepRes = await uploadFilesToMeta(localPaths, 0);
+                    for (let retry = 0; retry < 2 && !stepRes.assigned; retry++) {
+                      if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) break;
+                      await delay(800);
+                      stepRes = await uploadFilesToMeta(localPaths, 0);
+                    }
+                    mediaStrategy = `${stepRes.strategy}-parallel`;
+                    if (stepRes.assigned) {
+                      filesAssigned = true;
+                      const renderSnap = await waitForMediaThumbnails(beforeMediaCount, 18000, 35000);
+                      if (renderSnap.afterCount > beforeMediaCount || renderSnap.sawProgress) {
+                        uploadedSuccessCount = Math.max(renderSnap.afterCount - beforeMediaCount, localPaths.length);
+                      }
                     }
                   }
-                  const curSnap = await countMediaThumbnails();
-                  const countBeforeThis = curSnap.mediaEls;
+                } else {
+                  for (let idx = 0; idx < localPaths.length; idx++) {
+                    if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) break;
+                    const singleFile = localPaths[idx];
+                    // Wait briefly if Meta still has an active upload progress bar from the previous photo
+                    if (idx > 0) {
+                      const busyStart = Date.now();
+                      while (Date.now() - busyStart < 8000) {
+                        if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) break;
+                        const snap = await countMediaThumbnails();
+                        if (snap.progressEls === 0) break;
+                        await delay(250);
+                      }
+                    }
+                    if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) break;
+                    const curSnap = await countMediaThumbnails();
+                    const countBeforeThis = curSnap.mediaEls;
 
-                  let stepRes = await uploadSingleFileToMeta(singleFile, idx);
-                  for (let retry = 0; retry < 2 && !stepRes.assigned; retry++) {
-                    await delay(800);
-                    stepRes = await uploadSingleFileToMeta(singleFile, idx);
-                  }
-                  if (idx === 0) mediaStrategy = stepRes.strategy;
-                  if (!stepRes.assigned) {
-                    break;
-                  }
-                  filesAssigned = true;
+                    let stepRes = await uploadFilesToMeta([singleFile], idx);
+                    for (let retry = 0; retry < 2 && !stepRes.assigned; retry++) {
+                      if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) break;
+                      await delay(800);
+                      stepRes = await uploadFilesToMeta([singleFile], idx);
+                    }
+                    if (idx === 0) mediaStrategy = `${stepRes.strategy}-serial`;
+                    if (!stepRes.assigned) {
+                      break;
+                    }
+                    filesAssigned = true;
 
-                  const renderSnap = await waitForMediaThumbnails(countBeforeThis, 15000, 30000);
-                  if (renderSnap.afterCount > countBeforeThis || renderSnap.sawProgress) {
-                    uploadedSuccessCount++;
-                  }
-                  if (idx < localPaths.length - 1) {
-                    await delay(220);
+                    const renderSnap = await waitForMediaThumbnails(countBeforeThis, 15000, 30000);
+                    if (renderSnap.afterCount > countBeforeThis || renderSnap.sawProgress) {
+                      uploadedSuccessCount++;
+                    }
+                    if (idx < localPaths.length - 1) {
+                      await delay(220);
+                    }
                   }
                 }
 
@@ -3677,7 +3744,8 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
           if (!overallOk) {
             return sendResponse({ success: false, error: `Meta fill failed (${debugNote.trim() || 'verification failed'})` });
           }
-          return sendResponse({ success: true, platform: 'meta', attachedCount, textFilled });
+          await armTabPublishWatcher();
+          return sendResponse({ success: true, platform: 'meta', attachedCount, textFilled, dispatchId });
         }
 
         await ensureSocialScriptInjected(activeTab.id);
@@ -3890,10 +3958,139 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
           }
         }
 
+        if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) {
+          return sendResponse({ success: false, error: 'Stopped by user' });
+        }
+        if (!result || result.success !== false) {
+          await armTabPublishWatcher();
+        }
         sendResponse(result || { success: true });
+      } catch (err) {
+        const msg = globalThis.__bolthavenFillAborted?.has?.((await chrome.tabs.query({ active: true, currentWindow: true }))?.[0]?.id)
+          ? 'Stopped by user'
+          : err.message;
+        sendResponse({ success: false, error: msg });
+      } finally {
+        await chrome.storage.local.remove('bolthavenFillingState').catch(() => {});
+      }
+    })();
+    return true;
+  }
+
+  if (request.action === 'STOP_FILL_ACTIVE_TAB') {
+    (async () => {
+      try {
+        const stored = await chrome.storage.local.get(['bolthavenFillingState']);
+        let targetTabId = stored.bolthavenFillingState?.tabId;
+        if (!targetTabId) {
+          const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          targetTabId = activeTab?.id;
+        }
+        if (targetTabId) {
+          if (!globalThis.__bolthavenFillAborted) {
+            globalThis.__bolthavenFillAborted = new Set();
+          }
+          globalThis.__bolthavenFillAborted.add(targetTabId);
+          globalThis.__bolthavenMetaFillLock?.delete(targetTabId);
+          await chrome.debugger.detach({ tabId: targetTabId }).catch(() => {});
+        }
+        await chrome.storage.local.remove('bolthavenFillingState').catch(() => {});
+        sendResponse({ success: true });
       } catch (err) {
         sendResponse({ success: false, error: err.message });
       }
+    })();
+    return true;
+  }
+
+  if (request.action === 'MARK_DISPATCH_DONE') {
+    (async () => {
+      try {
+        const dispatchId = request.dispatchId ? String(request.dispatchId) : '';
+        const boxId = request.boxId ? String(request.boxId) : '';
+        const batchItemId = request.batchItemId ? String(request.batchItemId) : '';
+        if (!dispatchId && !(boxId && batchItemId)) {
+          return sendResponse({ success: false, error: 'Missing dispatchId' });
+        }
+
+        await fetch(`${COMPANION_URL}/dispatch-post/ack`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: dispatchId,
+            boxId,
+            batchItemId,
+            status: 'done',
+          }),
+        });
+
+        let returnComposerUrl = '';
+        let returnTabId = _sender?.tab?.id || null;
+        try {
+          const stored = await chrome.storage.local.get(['bolthavenDispatchItems', 'bolthavenTabDispatchMap']);
+          if (returnTabId && stored.bolthavenTabDispatchMap?.[String(returnTabId)]?.composerUrl) {
+            returnComposerUrl = stored.bolthavenTabDispatchMap[String(returnTabId)].composerUrl;
+          }
+          const nextItems = Array.isArray(stored.bolthavenDispatchItems)
+            ? stored.bolthavenDispatchItems.filter((item) => {
+                if (dispatchId && item.id === dispatchId) return false;
+                if (boxId && batchItemId && item.boxId === boxId && item.batchItemId === batchItemId) return false;
+                return true;
+              })
+            : [];
+          const nextTabMap = { ...(stored.bolthavenTabDispatchMap || {}) };
+          for (const [tId, meta] of Object.entries(nextTabMap)) {
+            if (meta && ((dispatchId && meta.dispatchId === dispatchId) || (_sender?.tab?.id && String(_sender.tab.id) === tId))) {
+              delete nextTabMap[tId];
+            }
+          }
+          await chrome.storage.local.set({
+            bolthavenDispatchItems: nextItems,
+            bolthavenTabDispatchMap: nextTabMap,
+          });
+        } catch (_) {}
+
+        if (returnTabId && returnComposerUrl && request.via?.startsWith('publish_click:')) {
+          if (!globalThis.__bolthavenPendingReturnTabs) {
+            globalThis.__bolthavenPendingReturnTabs = new Map();
+          }
+          globalThis.__bolthavenPendingReturnTabs.set(returnTabId, returnComposerUrl);
+          const onTabRedirect = (updatedTabId, changeInfo) => {
+            if (updatedTabId !== returnTabId) return;
+            const nextUrl = changeInfo.url || '';
+            if (nextUrl && nextUrl.includes('business.facebook.com') && !nextUrl.includes('/latest/composer')) {
+              const targetComposer = globalThis.__bolthavenPendingReturnTabs.get(returnTabId);
+              globalThis.__bolthavenPendingReturnTabs.delete(returnTabId);
+              chrome.tabs.onUpdated.removeListener(onTabRedirect);
+              if (targetComposer) {
+                chrome.tabs.update(returnTabId, { url: targetComposer }).catch(() => {});
+              }
+            }
+          };
+          chrome.tabs.onUpdated.addListener(onTabRedirect);
+          setTimeout(() => {
+            globalThis.__bolthavenPendingReturnTabs?.delete(returnTabId);
+            chrome.tabs.onUpdated.removeListener(onTabRedirect);
+          }, 25000);
+        }
+
+        sendResponse({ success: true, dispatchId });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (request.action === 'RETURN_TO_COMPOSER') {
+    (async () => {
+      const tabId = _sender?.tab?.id;
+      const targetComposer = tabId ? globalThis.__bolthavenPendingReturnTabs?.get(tabId) : null;
+      if (tabId && targetComposer) {
+        globalThis.__bolthavenPendingReturnTabs.delete(tabId);
+        await chrome.tabs.update(tabId, { url: targetComposer }).catch(() => {});
+      }
+      sendResponse({ success: Boolean(targetComposer) });
     })();
     return true;
   }

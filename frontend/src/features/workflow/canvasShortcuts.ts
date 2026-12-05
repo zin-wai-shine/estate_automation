@@ -6,6 +6,7 @@ export type CanvasShortcutActionId =
   | 'add_extension_autofill'
   | 'add_folder_images'
   | 'open_keyboard_shortcuts'
+  | 'open_image_order'
   | 'close_all_panels'
   | 'toggle_extra_settings'
   | 'back_to_workflows'
@@ -83,6 +84,14 @@ export const DEFAULT_CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
     description: 'Open or close Keyboard Customization window',
     key: 'alt+k',
     defaultKey: 'alt+k',
+    category: 'Canvas',
+  },
+  {
+    id: 'open_image_order',
+    label: 'Adjust Images Order',
+    description: 'Open or close the Adjust Images Order modal when multiple images are available',
+    key: 'j',
+    defaultKey: 'j',
     category: 'Canvas',
   },
   {
@@ -276,11 +285,44 @@ function matchesSingleShortcutEvent(e: KeyboardEvent, assignedKey: string): bool
   return e.key.toLowerCase() === k;
 }
 
+const EDITABLE_SELECTOR =
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]';
+
+function isElementEditable(node: unknown): boolean {
+  if (!node || !(node instanceof Element)) return false;
+  const tag = node.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (node instanceof HTMLElement && node.isContentEditable) return true;
+  if (node.getAttribute('role') === 'textbox') return true;
+  return Boolean(typeof (node as HTMLElement).closest === 'function' && (node as HTMLElement).closest(EDITABLE_SELECTOR));
+}
+
+/**
+ * Returns true when a keyboard event occurs while IME composition is active or focus/target is inside an input/editable control.
+ * Used to prevent global canvas/navigation shortcuts from hijacking typed characters.
+ */
+export function isEditableEventTarget(e?: Event | KeyboardEvent | null): boolean {
+  if (!e) return false;
+  const ke = e as KeyboardEvent;
+  if (ke.isComposing || ke.keyCode === 229) return true;
+  if (isElementEditable(e.target)) return true;
+  if (typeof ke.composedPath === 'function') {
+    const path = ke.composedPath();
+    if (Array.isArray(path) && path.length > 0 && isElementEditable(path[0])) {
+      return true;
+    }
+  }
+  if (typeof document !== 'undefined' && isElementEditable(document.activeElement)) {
+    return true;
+  }
+  return false;
+}
+
 export function matchesShortcutEvent(
   e: KeyboardEvent,
   assigned: string | string[] | Pick<CanvasShortcutItem, 'key' | 'keys'> | null | undefined
 ): boolean {
-  if (!assigned) return false;
+  if (!assigned || isEditableEventTarget(e)) return false;
   if (typeof assigned === 'string') {
     return matchesSingleShortcutEvent(e, assigned);
   }

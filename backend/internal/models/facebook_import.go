@@ -182,9 +182,10 @@ type ResolveURLResponse struct {
 }
 
 type ExtractRequest struct {
-	URL            string `json:"url"`
+	URL             string `json:"url"`
+	JobID           string `json:"job_id,omitempty"`
 	PreferredMethod string `json:"preferred_method,omitempty"` // "auto", "meta_graph_api", "openclaw_browser", "manual_fallback"
-	MaxImages      int    `json:"max_images,omitempty"`
+	MaxImages       int    `json:"max_images,omitempty"`
 }
 
 type AnalyzeRequest struct {

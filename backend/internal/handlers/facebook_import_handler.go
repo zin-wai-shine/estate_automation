@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,6 +125,10 @@ func ExtractFacebookPost(c *fiber.Ctx) error {
 
 		job := importRepo.CreateJob(rawURL, canonicalURL, "tiktok_direct", "tiktok_post")
 		jobID := job.JobID
+		workerJobID := strings.TrimSpace(req.JobID)
+		if workerJobID == "" {
+			workerJobID = jobID
+		}
 
 		importRepo.UpdateJobStatus(jobID, models.JobStateResolvingURL)
 		importRepo.AddJobLog(jobID, "info", fmt.Sprintf("TikTok URL verified: %s", canonicalURL))
@@ -134,7 +139,7 @@ func ExtractFacebookPost(c *fiber.Ctx) error {
 		importRepo.UpdateJobStatus(jobID, models.JobStateOpeningBrowser)
 		importRepo.AddJobLog(jobID, "info", "Extracting TikTok photos and caption content...")
 
-		rawResult, errCode, err := tiktokExtractor.ExtractPost(canonicalURL, req.MaxImages)
+		rawResult, errCode, err := tiktokExtractor.ExtractPostWithJob(canonicalURL, req.MaxImages, workerJobID)
 		if err != nil {
 			importRepo.SetJobError(jobID, errCode, err.Error())
 			updatedJob, _ := importRepo.GetJob(jobID)
@@ -221,6 +226,10 @@ func ExtractFacebookPost(c *fiber.Ctx) error {
 
 	job := importRepo.CreateJob(rawURL, canonicalURL, method, sourceType)
 	jobID := job.JobID
+	workerJobID := strings.TrimSpace(req.JobID)
+	if workerJobID == "" {
+		workerJobID = jobID
+	}
 
 	// Execute extraction pipeline synchronously for immediate review screen response
 	importRepo.UpdateJobStatus(jobID, models.JobStateResolvingURL)
@@ -257,7 +266,7 @@ func ExtractFacebookPost(c *fiber.Ctx) error {
 		importRepo.UpdateJobStatus(jobID, models.JobStateOpeningBrowser)
 		importRepo.AddJobLog(jobID, "info", "Opening authorized Facebook browser session...")
 
-		browserResult, errCode, err := openClawClient.ExtractPost(canonicalURL, req.MaxImages)
+		browserResult, errCode, err := openClawClient.ExtractPostWithJob(canonicalURL, req.MaxImages, workerJobID)
 		if err != nil {
 			importRepo.SetJobError(jobID, errCode, err.Error())
 			updatedJob, _ := importRepo.GetJob(jobID)
@@ -358,7 +367,11 @@ func GetFacebookBrowserStatus(c *fiber.Ctx) error {
 // GetFacebookExtractProgress proxies progress updates from the browser worker
 func GetFacebookExtractProgress(c *fiber.Ctx) error {
 	workerURL := utils.GetBrowserWorkerURL()
-	resp, err := http.Get(workerURL + "/facebook-extract-progress")
+	progressURL := workerURL + "/facebook-extract-progress"
+	if jobID := strings.TrimSpace(c.Query("job_id")); jobID != "" {
+		progressURL += "?job_id=" + url.QueryEscape(jobID)
+	}
+	resp, err := http.Get(progressURL)
 	if err != nil {
 		return c.JSON(fiber.Map{
 			"phase": "idle",

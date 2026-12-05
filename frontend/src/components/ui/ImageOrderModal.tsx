@@ -44,6 +44,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey)) {
         e.preventDefault();
         e.stopPropagation();
@@ -84,7 +85,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '760px',
+          maxWidth: '840px',
           maxHeight: '88vh',
           backgroundColor: isDark ? '#181A1D' : '#FFFFFF',
           borderRadius: '12px',
@@ -102,6 +103,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '12px 16px',
+            flexShrink: 0,
             borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
           }}
         >
@@ -133,14 +135,18 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
           </button>
         </div>
 
-        {/* Compact 4-col Draggable Grid */}
+        {/* Scrollable 4-col Draggable Grid (prevents row squishing on 20+ photos) */}
         <div
           style={{
+            flex: 1,
+            minHeight: 0,
             padding: '16px 18px',
             overflowY: 'auto',
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, 1fr)',
-            gap: '10px',
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            gridAutoRows: 'max-content',
+            alignContent: 'start',
+            gap: '12px',
           }}
         >
           {draft.map((img, idx) => (
@@ -173,7 +179,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
                 opacity: dragIdx === idx ? 0.6 : 1,
               }}
             >
-              <div style={{ width: '100%', height: '150px', position: 'relative', backgroundColor: '#181A1D' }}>
+              <div style={{ width: '100%', aspectRatio: '4 / 3', position: 'relative', backgroundColor: '#181A1D', overflow: 'hidden' }}>
                 <LazyImage
                   src={img.url}
                   fallbackSrc={img.fallbackUrl}

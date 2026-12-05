@@ -448,3 +448,67 @@ func GetBrowserWorkerHealth(c *fiber.Ctx) error {
 		"checked_at":             time.Now(),
 	})
 }
+
+// ImportSocialBrowserCookies imports authenticated Facebook cookies from the built-in Electron login window into the Playwright browser worker
+func ImportSocialBrowserCookies(c *fiber.Ctx) error {
+	ensureBrowserWorkerRunning()
+	workerHost := getBrowserWorkerHost()
+	importURL := fmt.Sprintf("http://%s:9223/import-cookies", workerHost)
+
+	bodyBytes := c.Body()
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.Post(importURL, "application/json", bytes.NewReader(bodyBytes))
+	if err != nil {
+		return c.Status(http.StatusBadGateway).JSON(fiber.Map{
+			"status":  "error",
+			"message": fmt.Sprintf("Failed to forward cookies to browser worker: %v", err),
+		})
+	}
+	defer resp.Body.Close()
+
+	var workerRes struct {
+		Success     bool   `json:"success"`
+		IsConnected bool   `json:"is_connected"`
+		State       string `json:"state"`
+		Error       string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&workerRes); err != nil || !workerRes.Success {
+		errMsg := workerRes.Error
+		if errMsg == "" && err != nil {
+			errMsg = err.Error()
+		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
+			"status":  "error",
+			"message": errMsg,
+		})
+	}
+
+	if workerRes.IsConnected {
+		currentSessionState = models.SessionConnected
+		if database.DB != nil {
+			now := time.Now()
+			var session models.BrowserSession
+			if err := database.DB.Where("user_id = ?", 1).First(&session).Error; err == nil {
+				session.SessionStatus = models.SessionConnected
+				session.LastConnectedAt = &now
+				database.DB.Save(&session)
+			} else {
+				session = models.BrowserSession{
+					UserID:             1,
+					Provider:           "PLAYWRIGHT_CHROMIUM",
+					AccountDisplayName: "Facebook Connected Session",
+					SessionStatus:      models.SessionConnected,
+					ProfileIdentifier:  "/data/browser-profiles/facebook/1",
+					LastConnectedAt:    &now,
+				}
+				database.DB.Create(&session)
+			}
+		}
+	}
+
+	return c.Status(http.StatusOK).JSON(fiber.Map{
+		"status":        "success",
+		"is_connected":  workerRes.IsConnected,
+		"session_state": currentSessionState,
+	})
+}

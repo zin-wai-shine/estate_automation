@@ -8,6 +8,7 @@ import {
   formatShortcutKey,
   getShortcutBaseKey,
   getShortcutKeys,
+  isEditableEventTarget,
   loadCanvasShortcuts,
   resetCanvasShortcuts,
   saveCanvasShortcuts,
@@ -213,6 +214,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
   useEffect(() => {
     if (!capturingTarget) return;
     const handleKeyCapture = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
@@ -582,6 +584,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                 <input
                   type="text"
                   value={searchQuery}
+                  onFocus={() => setCapturingTarget(null)}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search..."
                   style={{

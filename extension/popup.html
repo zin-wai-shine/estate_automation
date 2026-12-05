@@ -583,6 +583,28 @@
       opacity: 0.55;
       cursor: not-allowed;
     }
+    .btn-stop-clean {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 7px;
+      border: 1px solid rgba(248, 81, 73, 0.45);
+      background: rgba(248, 81, 73, 0.16);
+      color: #FCA5A5;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      flex-shrink: 0;
+      transition: background 0.14s;
+    }
+    .btn-stop-clean:hover {
+      background: rgba(248, 81, 73, 0.28);
+      color: #FFFFFF;
+    }
 
     .btn-ghost-clean {
       height: 34px;
@@ -769,6 +791,127 @@
       background: var(--bg-hover);
       color: var(--text-primary);
     }
+    .queue-batch-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      margin-bottom: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-divider);
+      border-radius: 8px;
+    }
+    .queue-batch-info {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .queue-batch-count {
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(50, 110, 230, 0.2);
+      color: #93C5FD;
+      font-size: 10px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .queue-batch-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+    .queue-batch-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .done-mini-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.14);
+      color: #6EE7B7;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .done-mini-btn:hover {
+      background: rgba(63, 185, 80, 0.25);
+    }
+    .custom-dd-trigger {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 20px 2px 0;
+      font-family: inherit;
+      cursor: pointer;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: block;
+    }
+    .custom-dd-menu {
+      position: fixed;
+      z-index: 99999;
+      background: #23262B;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 9px;
+      padding: 4px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+      max-height: 210px;
+      overflow-y: auto;
+      display: none;
+    }
+    .custom-dd-menu.open {
+      display: block;
+    }
+    .custom-dd-option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border: none;
+      outline: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+    }
+    .custom-dd-option:hover {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-primary);
+    }
+    .custom-dd-option.selected {
+      background: rgba(50, 110, 230, 0.16);
+      color: #ECEEF0;
+      font-weight: 600;
+    }
+    .custom-dd-option-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
   </style>
 </head>
 <body>
@@ -832,6 +975,21 @@
           </div>
         </div>
         <div id="batch-progress-text" style="font-size: 11px; color: var(--text-secondary); font-weight: 500; margin-top: 3px;">Ready</div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label-row">
+          <span class="sidebar-label">Meta Upload Order</span>
+        </div>
+        <div class="select-wrapper">
+          <select id="upload-mode-select" class="sidebar-select" title="Choose 1-by-1 exact order or upload all at once">
+            <option value="serial" selected>1 by 1 (Exact Order)</option>
+            <option value="parallel">All at Once (Fast)</option>
+          </select>
+          <div class="select-arrow">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </div>
+        </div>
       </div>
 
       <!-- Clean Stats -->
@@ -901,6 +1059,19 @@
       <!-- TAB 1: POST AUTOFILL -->
       <div id="tab-autofill" class="tab-panel active">
         <div class="main-body">
+          <!-- Multi-Link Queue Switcher Bar -->
+          <div id="queue-batch-bar" class="queue-batch-bar">
+            <div class="queue-batch-info">
+              <span id="queue-batch-count" class="queue-batch-count">1 / 1</span>
+              <span id="queue-batch-title" class="queue-batch-title">Queued Post</span>
+            </div>
+            <div class="queue-batch-actions">
+              <button id="queue-prev-btn" class="arrow-nav-btn" type="button" title="Previous Queued Post">◀</button>
+              <button id="queue-next-btn" class="arrow-nav-btn" type="button" title="Next Queued Post">▶</button>
+              <button id="mark-done-btn" class="done-mini-btn" type="button" title="Mark Current Post Done & Advance">✓ Done</button>
+            </div>
+          </div>
+
           <!-- Photo Strip Controls -->
           <div class="photo-strip-bar">
             <span class="field-label-row" style="margin: 0;">Photos</span>
@@ -960,6 +1131,12 @@
               </svg>
               <span class="btn-spinner" id="fill-btn-spinner" style="display: none;"></span>
               <span id="fill-btn-label">Fill Active Page</span>
+            </button>
+            <button class="btn-stop-clean" id="stop-fill-btn" type="button" title="Stop Auto Fill">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+              </svg>
+              <span>Stop</span>
             </button>
             <button class="btn-ghost-clean" id="pull-site-btn" type="button">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

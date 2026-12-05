@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import JSZip from 'jszip';
 import { useTheme } from '../../context/ThemeContext';
+import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import {
   getRemainingPosts,
   deleteRemainingPost,
@@ -460,6 +461,8 @@ export const RemainingPostsView: React.FC<RemainingPostsViewProps> = ({ onNaviga
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && isEditableEventTarget(e)) return;
       if (e.key === 'Escape' && lightbox?.isOpen) {
         setLightbox(null);
       } else if (lightbox?.isOpen && (e.key === 'ArrowRight' || e.key === 'ArrowDown')) {

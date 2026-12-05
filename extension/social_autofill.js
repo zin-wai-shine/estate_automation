@@ -633,7 +633,102 @@
     };
   }
 
+  function getActivePublishButton(target) {
+    if (!target || typeof target.closest !== 'function') return null;
+    const btn = target.closest('button, [role="button"], input[type="submit"]');
+    if (!btn) return null;
+    if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return null;
+
+    const rawText = (
+      btn.innerText ||
+      btn.textContent ||
+      btn.value ||
+      btn.getAttribute('aria-label') ||
+      ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+    if (!rawText || rawText.length > 36) return null;
+    // Match explicit primary publish/post/schedule CTA labels across Meta Business Suite, Facebook, and TikTok Studio
+    const publishPattern = /^(publish|publish now|publish post|post|post now|schedule|schedule post|share now|เผยแพร่|โพสต์|ตั้งเวลา|တင်မည်|ပို့စ်တင်မည်)$/;
+    if (!publishPattern.test(rawText)) return null;
+
+    // Avoid toggle/switch controls inside scheduling sections or top navigation links
+    if (btn.getAttribute('role') === 'switch' || btn.getAttribute('role') === 'tab' || btn.tagName === 'A') {
+      return null;
+    }
+    return { btn, label: rawText };
+  }
+
+  function installPublishClickWatcher() {
+    if (window.__bolthavenPublishWatcherInstalled) return;
+    window.__bolthavenPublishWatcherInstalled = true;
+
+    document.addEventListener(
+      'click',
+      (evt) => {
+        const active = window.__bolthavenActiveDispatch;
+        if (!active || !active.dispatchId) return;
+        const matched = getActivePublishButton(evt.target);
+        if (!matched) return;
+
+        const completed = { ...active };
+        window.__bolthavenActiveDispatch = null;
+        chrome.runtime.sendMessage(
+          {
+            action: 'MARK_DISPATCH_DONE',
+            dispatchId: completed.dispatchId,
+            boxId: completed.boxId || '',
+            batchItemId: completed.batchItemId || '',
+            via: `publish_click:${matched.label}`,
+          },
+          (res) => {
+            if (res && res.success) {
+              showToast('Published! Returning to blank Create post...', 'success');
+            }
+          }
+        );
+
+        // Also watch for Meta's "Your post is published" confirmation modal so we return cleanly right after publish finishes
+        if (window.location.hostname.includes('business.facebook.com')) {
+          let returned = false;
+          const obs = new MutationObserver(() => {
+            if (returned) return;
+            const bodyTxt = document.body?.innerText || '';
+            if (bodyTxt.includes('Your post is published') || bodyTxt.includes('Your post was scheduled')) {
+              returned = true;
+              obs.disconnect();
+              setTimeout(() => {
+                chrome.runtime.sendMessage({ action: 'RETURN_TO_COMPOSER' }).catch(() => {});
+              }, 600);
+            }
+          });
+          obs.observe(document.body, { childList: true, subtree: true });
+          setTimeout(() => obs.disconnect(), 20000);
+        }
+      },
+      true
+    );
+  }
+
+  installPublishClickWatcher();
+
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+    if (request.action === 'BOLTHAVEN_ARM_PUBLISH_WATCHER') {
+      window.__bolthavenActiveDispatch = {
+        dispatchId: request.dispatchId || '',
+        boxId: request.boxId || '',
+        batchItemId: request.batchItemId || '',
+        title: request.title || '',
+        armedAt: Date.now(),
+      };
+      installPublishClickWatcher();
+      sendResponse({ success: true });
+      return true;
+    }
+
     if (request.action === 'BOLTHAVEN_CLEAR_STAGED_IMAGES') {
       window.__bolthavenStagedImages = [];
       sendResponse({ success: true });

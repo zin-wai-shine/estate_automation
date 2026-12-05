@@ -9,6 +9,7 @@ import { showMacNotification } from '../../components/ui/MacNotification';
 import {
   CANVAS_SHORTCUTS_UPDATED_EVENT,
   formatShortcutKey,
+  isEditableEventTarget,
   loadCanvasShortcuts,
   matchesShortcutEvent,
   type CanvasShortcutItem,
@@ -43,7 +44,9 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox } from '../facebook-import/aiModelUtils';
+import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
+import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
 import { runN8NWorkflow } from '../../services/n8nService';
 import { createBatchImageQueue, startImageQueue, focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, waitForBrowserTabsReady, startAutomation, stopAutomation, getAutomationStatus, fetchImageQueue } from '../browser-processing/browserAutomationService';
@@ -53,6 +56,14 @@ import { extractCleanCondoNameFromAiText } from '../browser-processing/FBHeroSet
 import { getSavedCropFormats, formatImageWithCropFormat, type CropStudioFormat } from '../watermark/cropFormats';
 import { loadActiveWatermarkConfig } from '../autopost/watermarkStorage';
 import { WorkflowBundleModal } from './WorkflowBundleModal';
+import { BatchLinksFloatingBar } from './BatchLinksFloatingBar';
+import {
+  parseBatchUrlLines,
+  saveBatchStateToIndexedDB,
+  loadBatchStateFromIndexedDB,
+  clearBatchStateFromIndexedDB,
+  type BatchLinkItem,
+} from './batchTypes';
 import {
   FiGitBranch,
   FiPlus,
@@ -271,6 +282,20 @@ const stripLargeDataUrlsFromRunData = (obj: any) => {
       : [],
     watermarkedPhotos: cleanMap(obj.watermarkedPhotos),
     enhancedPhotos: cleanMap(obj.enhancedPhotos),
+    batchItems: Array.isArray(obj.batchItems)
+      ? obj.batchItems.slice(0, 40).map((it: any) => ({
+          ...it,
+          extractedImages: Array.isArray(it?.extractedImages)
+            ? it.extractedImages.map((im: any) => ({
+                ...im,
+                dataUrl: typeof im?.dataUrl === 'string' && im.dataUrl.length > 80000 ? undefined : im?.dataUrl,
+                url: typeof im?.url === 'string' && im.url.startsWith('data:') && im.url.length > 80000 ? '' : im?.url,
+              }))
+            : [],
+          watermarkedPhotos: cleanMap(it?.watermarkedPhotos),
+          enhancedPhotos: cleanMap(it?.enhancedPhotos),
+        }))
+      : [],
   };
 };
 
@@ -342,6 +367,7 @@ export const CreateWorkflowView: React.FC = () => {
       closeBottomParentPanelRef.current();
     };
     const handleGlobalCloseCapture = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e)) return;
       const shortcutsList = loadCanvasShortcuts();
       const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
       if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
@@ -352,6 +378,7 @@ export const CreateWorkflowView: React.FC = () => {
       }
     };
     const handleGlobalCloseKeyDown = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e)) return;
       const shortcutsList = loadCanvasShortcuts();
       const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
       if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
@@ -659,8 +686,57 @@ export const CreateWorkflowView: React.FC = () => {
   // Undo & Run States
   const [undoStack, setUndoStack] = useState<FacebookWorkflowConfig[]>([]);
   const [isRunModalOpen, setIsRunModalOpen] = useState(false);
+  const [runLinkMode, setRunLinkMode] = useState<'single' | 'batch'>('single');
+  const [batchUrlsInput, setBatchUrlsInput] = useState<string>('');
+  const [batchItems, setBatchItems] = useState<BatchLinkItem[]>(() => {
+    const saved = getSavedWorkflowRunData(resolveCurrentFormatId());
+    if (Array.isArray(saved?.batchItems)) {
+      return saved.batchItems.map((it: BatchLinkItem) =>
+        it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
+      );
+    }
+    return [];
+  });
+  const batchItemsRef = useRef<BatchLinkItem[]>(batchItems);
+  batchItemsRef.current = batchItems;
+  const [activeBatchItemId, setActiveBatchItemId] = useState<string | null>(() => {
+    const saved = getSavedWorkflowRunData(resolveCurrentFormatId());
+    if (Array.isArray(saved?.batchItems) && saved.batchItems.length > 0) {
+      if (saved.activeBatchItemId && saved.batchItems.some((it: BatchLinkItem) => it.id === saved.activeBatchItemId)) {
+        return saved.activeBatchItemId;
+      }
+      return saved.batchItems[0]?.id || null;
+    }
+    return null;
+  });
+  const activeBatchItemIdRef = useRef<string | null>(null);
+  activeBatchItemIdRef.current = activeBatchItemId;
   const [manualDraftText, setManualDraftText] = useState('');
   const manualDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Keyboard shortcut (default: J) for Adjust Images Order inside the Manual Run Modal
+  useEffect(() => {
+    if (!isRunModalOpen) return;
+    const handleRunModalOrderKey = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e)) return;
+      const orderItem = loadCanvasShortcuts().find((s) => s.id === 'open_image_order');
+      if (!matchesShortcutEvent(e, orderItem || 'j')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (
+        editingFormat?.config?.trigger?.sourceMode === 'manual' &&
+        (editingFormat?.config?.trigger?.manualImages?.length || 0) > 1
+      ) {
+        setShowManualImagesOrderModal((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleRunModalOrderKey, true);
+    return () => window.removeEventListener('keydown', handleRunModalOrderKey, true);
+  }, [
+    isRunModalOpen,
+    editingFormat?.config?.trigger?.sourceMode,
+    editingFormat?.config?.trigger?.manualImages?.length,
+  ]);
 
   useEffect(() => {
     if (isRunModalOpen) {
@@ -796,6 +872,7 @@ export const CreateWorkflowView: React.FC = () => {
     } catch {}
     return {};
   });
+  const [lineLastResults, setLineLastResults] = useState<Record<string, LinePushResult>>({});
   const [aiGeneratedOutputs, setAiGeneratedOutputs] = useState<Record<string, string>>(() => {
     const formatId = resolveCurrentFormatId();
     const saved = getSavedWorkflowRunData(formatId);
@@ -865,6 +942,10 @@ export const CreateWorkflowView: React.FC = () => {
     }
     if (showClearConfirmModal) {
       setShowClearConfirmModal(false);
+      return true;
+    }
+    if (showManualImagesOrderModal) {
+      setShowManualImagesOrderModal(false);
       return true;
     }
     if (isRunModalOpen) {
@@ -952,6 +1033,134 @@ export const CreateWorkflowView: React.FC = () => {
     targetUrl: '',
     listingCode: '',
   });
+
+  const updateBatchItemById = (
+    itemId: string,
+    updater: (prev: BatchLinkItem) => BatchLinkItem
+  ) => {
+    const nextList = batchItemsRef.current.map((it) => (it.id === itemId ? updater(it) : it));
+    batchItemsRef.current = nextList;
+    setBatchItems(nextList);
+  };
+
+  const loadBatchItemIntoCanvas = (item: BatchLinkItem) => {
+    setRunFacebookUrl(item.url || '');
+    setExtractedContent(item.rawCaption || '');
+    setExtractedImages(Array.isArray(item.extractedImages) ? item.extractedImages : []);
+    setPropertyData(item.propertyData || null);
+    setProjectName(item.projectName || '');
+    setAiGeneratedOutputs(item.aiGeneratedOutputs || {});
+    setAiGeneratedCopy(item.aiGeneratedCopy || '');
+    setWatermarkedPhotos(item.watermarkedPhotos || {});
+    setEnhancedPhotos(item.enhancedPhotos || {});
+    setLineLastResults(item.lineLastResults || {});
+    setExecutionState(item.executionState || undefined);
+    if (workflowContextRef.current) {
+      workflowContextRef.current.rawCaption = item.rawCaption || '';
+      workflowContextRef.current.imageList = Array.isArray(item.extractedImages) ? item.extractedImages : [];
+      workflowContextRef.current.propData = item.propertyData || null;
+      workflowContextRef.current.projName = item.projectName || '';
+      workflowContextRef.current.generatedOutputsMap = { ...(item.aiGeneratedOutputs || {}) };
+      workflowContextRef.current.localWatermarkedMap = { ...(item.watermarkedPhotos || {}) };
+      workflowContextRef.current.primaryCopy = item.aiGeneratedCopy || '';
+      workflowContextRef.current.targetUrl = item.url || '';
+      workflowContextRef.current.listingCode = item.listingCode || '';
+    }
+  };
+
+  const handleSelectBatchItem = (itemId: string) => {
+    const prevId = activeBatchItemIdRef.current;
+    if (prevId && prevId !== itemId) {
+      updateBatchItemById(prevId, (prev) => ({
+        ...prev,
+        rawCaption: extractedContent,
+        extractedImages,
+        propertyData,
+        projectName,
+        aiGeneratedOutputs,
+        aiGeneratedCopy,
+        watermarkedPhotos,
+        enhancedPhotos,
+        lineLastResults,
+        executionState,
+        updatedAt: Date.now(),
+      }));
+    }
+    const target = batchItemsRef.current.find((it) => it.id === itemId);
+    if (!target) return;
+    activeBatchItemIdRef.current = itemId;
+    setActiveBatchItemId(itemId);
+    loadBatchItemIntoCanvas(target);
+  };
+
+  // Poll Mac Companion for Extension publish completion ('done') while queued batch items exist
+  useEffect(() => {
+    if (!isCanvasOpen || batchItems.length === 0) return;
+    const hasQueued = batchItems.some(
+      (it) => it.extensionStatus === 'queued' && it.extensionDispatchIds.length > 0
+    );
+    if (!hasQueued) return;
+
+    let cancelled = false;
+    const checkCompanionStatus = async () => {
+      try {
+        const res = await fetch('http://127.0.0.1:9224/dispatch-post?all=1&include_done=1');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const remoteItems: any[] = Array.isArray(data?.items) ? data.items : [];
+        if (remoteItems.length === 0 || cancelled) return;
+
+        const statusById = new Map<string, string>();
+        const doneBatchItemIds = new Set<string>();
+        remoteItems.forEach((ri) => {
+          const st = String(ri?.status || 'ready');
+          if (ri?.id) statusById.set(String(ri.id), st);
+          if (ri?.batchItemId && st === 'done') doneBatchItemIds.add(String(ri.batchItemId));
+        });
+
+        let changed = false;
+        const nextList = batchItemsRef.current.map((item) => {
+          if (item.extensionStatus === 'done') return item;
+          const anyDone =
+            doneBatchItemIds.has(item.id) ||
+            item.extensionDispatchIds.some((dId) => statusById.get(dId) === 'done');
+          if (!anyDone) return item;
+          changed = true;
+          return { ...item, extensionStatus: 'done' as const, updatedAt: Date.now() };
+        });
+
+        if (changed && !cancelled) {
+          const prevActiveId = activeBatchItemIdRef.current;
+          const prevActiveJustFinished =
+            prevActiveId &&
+            nextList.some((it) => it.id === prevActiveId && it.extensionStatus === 'done');
+          batchItemsRef.current = nextList;
+          setBatchItems(nextList);
+
+          // Auto-select the next unpublished item when the active item is published
+          if (prevActiveJustFinished) {
+            const nextPending =
+              nextList.find((it) => it.extensionStatus !== 'done' && it.status === 'completed') ||
+              nextList.find((it) => it.extensionStatus !== 'done');
+            if (nextPending && nextPending.id !== prevActiveId) {
+              activeBatchItemIdRef.current = nextPending.id;
+              setActiveBatchItemId(nextPending.id);
+              loadBatchItemIntoCanvas(nextPending);
+            }
+          }
+        }
+      } catch {
+        // Companion might not be running; ignore quietly
+      }
+    };
+
+    checkCompanionStatus();
+    const timer = setInterval(checkCompanionStatus, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isCanvasOpen, batchItems]);
 
   // Global navigation & page unload guards when workflow is actively executing
   useEffect(() => {
@@ -1047,6 +1256,18 @@ export const CreateWorkflowView: React.FC = () => {
       workflowContextRef.current.imageList = Array.isArray(saved?.extractedImages) ? saved.extractedImages : [];
       workflowContextRef.current.listingCode = saved?.executionState?.listingCode || '';
     }
+    const restoredBatch = Array.isArray(saved?.batchItems)
+      ? saved.batchItems.map((it: BatchLinkItem) =>
+          it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
+        )
+      : [];
+    batchItemsRef.current = restoredBatch;
+    setBatchItems(restoredBatch);
+    const restoredActiveId = saved?.activeBatchItemId && restoredBatch.some((it: BatchLinkItem) => it.id === saved.activeBatchItemId)
+      ? saved.activeBatchItemId
+      : (restoredBatch[0]?.id || null);
+    activeBatchItemIdRef.current = restoredActiveId;
+    setActiveBatchItemId(restoredActiveId);
 
     setIsCanvasOpen(true);
     navigate(`/create-workflow?id=${encodeURIComponent(format.id)}`, { replace: false });
@@ -1168,9 +1389,47 @@ export const CreateWorkflowView: React.FC = () => {
         if (saved.projectName !== undefined) setProjectName(saved.projectName);
         else if (saved.propertyData?.project_name) setProjectName(saved.propertyData.project_name);
         if (saved.propertyData !== undefined) setPropertyData(saved.propertyData);
+        const restoredBatch = Array.isArray(saved.batchItems)
+          ? saved.batchItems.map((it: BatchLinkItem) =>
+              it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
+            )
+          : [];
+        batchItemsRef.current = restoredBatch;
+        setBatchItems(restoredBatch);
+        const restoredActiveId = saved.activeBatchItemId && restoredBatch.some((it: BatchLinkItem) => it.id === saved.activeBatchItemId)
+          ? saved.activeBatchItemId
+          : (restoredBatch[0]?.id || null);
+        activeBatchItemIdRef.current = restoredActiveId;
+        setActiveBatchItemId(restoredActiveId);
       }
+      // Also restore full batchItems from IndexedDB (supports 30+ links exceeding 5MB localStorage cap)
+      let cancelled = false;
+      loadBatchStateFromIndexedDB(targetId).then((idbData) => {
+        if (cancelled || !idbData || !Array.isArray(idbData.items) || idbData.items.length === 0) return;
+        const normalized = idbData.items.map((it: BatchLinkItem) =>
+          it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
+        );
+        batchItemsRef.current = normalized;
+        setBatchItems(normalized);
+        const targetActive =
+          idbData.activeItemId && normalized.some((it) => it.id === idbData.activeItemId)
+            ? idbData.activeItemId
+            : normalized[0]?.id || null;
+        activeBatchItemIdRef.current = targetActive;
+        setActiveBatchItemId(targetActive);
+      });
+      return () => {
+        cancelled = true;
+      };
     } catch {}
   }, [editingFormat?.id]);
+
+  // Persist batchItems to IndexedDB whenever they update so reloads always keep the batch button
+  useEffect(() => {
+    const targetId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
+    if (!targetId || batchItems.length === 0) return;
+    saveBatchStateToIndexedDB(targetId, batchItems, activeBatchItemId);
+  }, [editingFormat?.id, activeFormatId, batchItems, activeBatchItemId]);
 
   // Automatically persist workflow run data whenever outputs or execution states update
   useEffect(() => {
@@ -1206,6 +1465,8 @@ export const CreateWorkflowView: React.FC = () => {
         aiGeneratedCopy,
         projectName,
         propertyData,
+        batchItems,
+        activeBatchItemId,
         timestamp: Date.now(),
       };
       cachedWorkflowRunMemory[targetFormatId] = toSave;
@@ -1254,6 +1515,8 @@ export const CreateWorkflowView: React.FC = () => {
     aiGeneratedCopy,
     projectName,
     propertyData,
+    batchItems,
+    activeBatchItemId,
   ]);
 
   // Clear all extracted data and execution results on demand ONLY when user clicks Clear
@@ -1271,6 +1534,13 @@ export const CreateWorkflowView: React.FC = () => {
     setAiGeneratedCopy('');
     setProjectName('');
     setPropertyData(null);
+    setLineLastResults({});
+    batchItemsRef.current = [];
+    setBatchItems([]);
+    activeBatchItemIdRef.current = null;
+    setActiveBatchItemId(null);
+    const clearFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
+    clearBatchStateFromIndexedDB(clearFormatId);
     const oldListingCode = workflowContextRef.current?.listingCode || (() => {
       try {
         return localStorage.getItem('bolthaven_active_session_listing_code') || '';
@@ -1661,16 +1931,7 @@ export const CreateWorkflowView: React.FC = () => {
   // Keyboard shortcut for Undo (Cmd+Z or Ctrl+Z)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isCanvasOpen) return;
-      const target = e.target as HTMLElement;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (!isCanvasOpen || isEditableEventTarget(e)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndo();
@@ -1679,6 +1940,126 @@ export const CreateWorkflowView: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isCanvasOpen, undoStack, editingFormat, formats]);
+
+  const executeSingleLineSendBox = async (
+    box: any,
+    options?: {
+      cfg?: FacebookWorkflowConfig;
+      rawCaption?: string;
+      imageList?: any[];
+      localWatermarkedMap?: Record<number, string>;
+      generatedOutputsMap?: Record<string, string>;
+      primaryCopy?: string;
+      isTest?: boolean;
+      transientToken?: string;
+      overrideGroupId?: string;
+      resolvedPayloadOverride?: ReturnType<typeof resolveLinePayloadForBox>;
+      enhancedPhotosOverride?: Record<number, string>;
+      targetUrlOverride?: string;
+      onLineResult?: (boxId: string, res: LinePushResult) => void;
+      onExecutionStateUpdate?: (
+        updater:
+          | WorkflowExecutionState
+          | undefined
+          | ((prev: WorkflowExecutionState | undefined) => WorkflowExecutionState | undefined)
+      ) => void;
+    }
+  ): Promise<LinePushResult> => {
+    const activeCfg = options?.cfg || editingFormat?.config;
+    const ctx = workflowContextRef.current;
+    const emitExecState = options?.onExecutionStateUpdate || setExecutionState;
+    const emitLineRes = options?.onLineResult || ((bId: string, r: LinePushResult) => {
+      setLineLastResults((prev) => ({ ...prev, [bId]: r }));
+    });
+    const folderMap = ((typeof window !== 'undefined' && (window as any).__eaFolderImagesMap) || {}) as Record<string, any>;
+    let lastHero: { url?: string } | null = null;
+    try {
+      const rawHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
+      if (rawHero) lastHero = JSON.parse(rawHero);
+    } catch {}
+
+    const payload =
+      options?.resolvedPayloadOverride ||
+      resolveLinePayloadForBox({
+        box,
+        config: activeCfg,
+        aiGeneratedOutputs: options?.generatedOutputsMap || aiGeneratedOutputs || ctx?.generatedOutputsMap || {},
+        rawContent: options?.rawCaption ?? extractedContent ?? ctx?.rawCaption ?? '',
+        primaryCopy: options?.primaryCopy ?? aiGeneratedCopy ?? ctx?.primaryCopy ?? '',
+        triggerSourceUrl: options?.targetUrlOverride || (activeCfg?.trigger as any)?.rawUrl || (ctx as any)?.targetUrl || '',
+        images: options?.imageList ?? extractedImages ?? ctx?.imageList ?? [],
+        enhancedPhotos: options?.enhancedPhotosOverride ?? enhancedPhotos,
+        watermarkedPhotos: options?.localWatermarkedMap || watermarkedPhotos || ctx?.localWatermarkedMap || {},
+        heroImage: lastHero,
+        folderImagesMap: folderMap,
+      });
+
+    emitExecState((prev) => {
+      const nextErrors = { ...(prev?.nodeErrors || {}) };
+      delete nextErrors[box.id];
+      return {
+        ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+        activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), box.id])),
+        failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== box.id),
+        nodeErrors: nextErrors,
+        currentStepMessage: `Sending message to LINE [${box.title || 'LINE Send'}]...`,
+      };
+    });
+
+    const preparedImgs = await Promise.all(
+      payload.pushImages.map((img) => prepareImageForLinePayload(img.url))
+    );
+
+    const effectiveText =
+      options?.isTest && !payload.resolvedText
+        ? `BoltHaven LINE Test Message (${box.title || 'LINE Send'})`
+        : payload.resolvedText;
+
+    const res = await pushToLine({
+      profile_id: Number(box.lineProfileId || 0) || undefined,
+      profile_key: box.lineProfileKey || undefined,
+      node_id: box.id,
+      node_title: box.title || 'LINE Send',
+      override_group_id: (options?.overrideGroupId || box.lineOverrideGroupId || '').trim() || undefined,
+      override_channel_access_token: options?.transientToken?.trim() || undefined,
+      text: effectiveText,
+      images: preparedImgs.filter(Boolean),
+      link_url: payload.resolvedLinkUrl || undefined,
+      link_label: payload.resolvedLinkUrl ? payload.linkLabel : undefined,
+      link_mode: payload.resolvedLinkUrl ? payload.linkMode : undefined,
+      include_text: options?.isTest ? true : payload.includeText,
+      include_images: payload.includeImages,
+    });
+
+    emitLineRes(box.id, res);
+
+    if (res.success) {
+      emitExecState((prev) => {
+        const nextErrors = { ...(prev?.nodeErrors || {}) };
+        delete nextErrors[box.id];
+        return {
+          ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+          activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== box.id),
+          completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), box.id])),
+          failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== box.id),
+          nodeErrors: nextErrors,
+          hasError: false,
+          currentStepMessage: `✓ LINE Send [${box.title || 'LINE Send'}] delivered ${res.message_count} message(s) (HTTP ${res.http_status})`,
+        };
+      });
+    } else {
+      const errMsg = res.error || `LINE Push API returned HTTP ${res.http_status}`;
+      emitExecState((prev) => ({
+        ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+        activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== box.id),
+        failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), box.id])),
+        nodeErrors: { ...(prev?.nodeErrors || {}), [box.id]: errMsg },
+        hasError: true,
+        currentStepMessage: `✗ LINE Send failed [${box.title || 'LINE Send'}]: ${errMsg}`,
+      }));
+    }
+    return res;
+  };
 
   // Downstream execution helper for Phases 4, 5, and 6 (shared by initial run and resume)
   const executeDownstreamWorkflow = async ({
@@ -1693,6 +2074,14 @@ export const CreateWorkflowView: React.FC = () => {
     targetUrl,
     myRunId,
     signal,
+    batchItemId,
+    batchIndex,
+    listingCode,
+    enhancedPhotosMap,
+    onExecutionStateUpdate,
+    onLineResult,
+    onAiCopy,
+    onBatchExtensionQueued,
   }: {
     cfg: FacebookWorkflowConfig;
     rawCaption: string;
@@ -1705,10 +2094,37 @@ export const CreateWorkflowView: React.FC = () => {
     targetUrl: string;
     myRunId?: number;
     signal?: AbortSignal;
+    batchItemId?: string;
+    batchIndex?: number;
+    listingCode?: string;
+    enhancedPhotosMap?: Record<number, string>;
+    onExecutionStateUpdate?: (
+      updater:
+        | WorkflowExecutionState
+        | undefined
+        | ((prev: WorkflowExecutionState | undefined) => WorkflowExecutionState | undefined)
+    ) => void;
+    onLineResult?: (boxId: string, res: LinePushResult) => void;
+    onAiCopy?: (text: string) => void;
+    onBatchExtensionQueued?: (dispatchId: string) => void;
   }) => {
     const activeRunId = myRunId ?? runIdRef.current;
     const delay = (ms: number) => cancellableDelay(ms, activeRunId);
     let primaryCopy = initialPrimaryCopy;
+    const emitDownstreamState = (
+      updater:
+        | WorkflowExecutionState
+        | undefined
+        | ((prev: WorkflowExecutionState | undefined) => WorkflowExecutionState | undefined)
+    ) => {
+      if (isRunStopped(activeRunId)) return;
+      if (onExecutionStateUpdate) {
+        onExecutionStateUpdate(updater);
+      } else {
+        safeSetExecutionState(activeRunId, updater);
+      }
+    };
+    const emitCopyValue = onAiCopy || setAiGeneratedCopy;
 
     if (isRunStopped(activeRunId)) return;
 
@@ -1719,7 +2135,7 @@ export const CreateWorkflowView: React.FC = () => {
     for (const cb of activeCombineBoxes) {
       if (isRunStopped(activeRunId)) return;
 
-      safeSetExecutionState(activeRunId, (prev) => ({
+      emitDownstreamState((prev) => ({
         ...prev!,
         activeNodeIds: [cb.id],
         currentStepMessage: `⚡ Merging content & formatted images in [${cb.title || 'Combine Box'}]...`,
@@ -1750,15 +2166,16 @@ export const CreateWorkflowView: React.FC = () => {
 
       combinedOutputsMap[cb.id] = { text: cbText, images: cbImages };
       primaryCopy = cbText;
-      setAiGeneratedCopy(cbText);
+      emitCopyValue(cbText);
 
       // Push joined payload to Companion Dispatch Queue for Chrome Extension Autofill
       const firstLineTitle = (cbText || '').split('\n').map((l) => l.trim()).find(Boolean) || projName || 'Joined Post';
+      const dispatchId = batchItemId ? `workflow_${cb.id}_${batchItemId}` : `workflow_${cb.id}`;
       fetch('http://127.0.0.1:9224/dispatch-post', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: `workflow_${cb.id}`,
+          id: dispatchId,
           boxId: cb.id,
           boxLabel: cb.title || 'Combine Box',
           profileKey: (cb as any).profileKey || '',
@@ -1772,10 +2189,14 @@ export const CreateWorkflowView: React.FC = () => {
             selected: true,
           })),
           batchSize: 5,
+          ...(batchItemId ? { batchItemId, batchIndex, sourceUrl: targetUrl, listingCode: listingCode || '' } : {}),
         }),
       }).catch(() => {});
+      if (batchItemId) {
+        onBatchExtensionQueued?.(dispatchId);
+      }
 
-      safeSetExecutionState(activeRunId, (prev) => ({
+      emitDownstreamState((prev) => ({
         ...prev!,
         completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), cb.id])),
         activeNodeIds: [],
@@ -1785,10 +2206,55 @@ export const CreateWorkflowView: React.FC = () => {
       if (isRunStopped(activeRunId)) return;
     }
 
+    // Phase 4b: Execute enabled LINE Send nodes after Content, Image & Combine branches settle
+    const lineFailedMessages: string[] = [];
+    const activeLineBoxes = (cfg.aiBoxes || []).filter(
+      (b: any) => b && isLineSendBox(b) && b.enabled !== false && b.lineAutoSend !== false
+    );
+    for (const lineBox of activeLineBoxes) {
+      if (isRunStopped(activeRunId)) return;
+      const hasWiringOrContent =
+        (cfg.connections || []).some((c) => c.toNodeId === lineBox.id) ||
+        Boolean((lineBox as any).lineCustomText?.trim()) ||
+        Boolean((lineBox as any).lineLinkUrl?.trim()) ||
+        Boolean(Array.isArray((lineBox as any).lineExtraImages) && (lineBox as any).lineExtraImages.length > 0);
+      if (!hasWiringOrContent) continue;
+
+      try {
+        const res = await executeSingleLineSendBox(lineBox, {
+          cfg,
+          rawCaption,
+          imageList,
+          localWatermarkedMap,
+          generatedOutputsMap,
+          primaryCopy,
+          enhancedPhotosOverride: enhancedPhotosMap,
+          targetUrlOverride: targetUrl,
+          onLineResult,
+          onExecutionStateUpdate: onExecutionStateUpdate ? emitDownstreamState : undefined,
+        });
+        if (!res.success) {
+          lineFailedMessages.push(`${lineBox.title || 'LINE Send'}: ${res.error || `HTTP ${res.http_status}`}`);
+        }
+      } catch (lineErr: any) {
+        console.warn('LINE Send downstream step error:', lineErr);
+        const errMsg = lineErr?.message || 'LINE Push failed';
+        lineFailedMessages.push(`${lineBox.title || 'LINE Send'}: ${errMsg}`);
+        emitDownstreamState((prev) => ({
+          ...prev!,
+          failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), lineBox.id])),
+          nodeErrors: { ...(prev?.nodeErrors || {}), [lineBox.id]: errMsg },
+          hasError: true,
+        }));
+      }
+      await delay(250);
+      if (isRunStopped(activeRunId)) return;
+    }
+
     // Phase 5: Post Output (Compile Assets)
     if (cfg.outputNode?.enabled !== false) {
       if (isRunStopped(activeRunId)) return;
-      safeSetExecutionState(activeRunId, (prev) => ({
+      emitDownstreamState((prev) => ({
         ...prev!,
         activeNodeIds: ['output'],
         currentStepMessage: '⚡ Compiling Final Content & Media package for dispatch...',
@@ -1797,7 +2263,7 @@ export const CreateWorkflowView: React.FC = () => {
       await delay(500);
       if (isRunStopped(activeRunId)) return;
 
-      safeSetExecutionState(activeRunId, (prev) => ({
+      emitDownstreamState((prev) => ({
         ...prev!,
         completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), 'output'])),
         activeNodeIds: [],
@@ -1838,7 +2304,7 @@ export const CreateWorkflowView: React.FC = () => {
 
     if (isRunStopped(activeRunId)) return;
 
-    safeSetExecutionState(activeRunId, (prev) => ({
+    emitDownstreamState((prev) => ({
       ...prev!,
       activeNodeIds: destIds,
       currentStepMessage: '🚀 Delivering to destinations in background (Social Post & Remaining Posts Database)...',
@@ -1864,7 +2330,7 @@ export const CreateWorkflowView: React.FC = () => {
         (c) => c.fromNodeId === socialDest.id && allDestinations.some((d) => d.id === c.toNodeId)
       );
       if (isHubWithChildren) {
-        safeSetExecutionState(activeRunId, (prev) => ({
+        emitDownstreamState((prev) => ({
           ...prev!,
           completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), socialDest.id])),
           activeNodeIds: [],
@@ -2072,7 +2538,7 @@ export const CreateWorkflowView: React.FC = () => {
       if (isRunStopped(activeRunId)) return;
 
       if (!publishedSuccess) {
-        safeSetExecutionState(activeRunId, (prev) => ({
+        emitDownstreamState((prev) => ({
           ...prev!,
           isRunning: false,
           hasError: true,
@@ -2083,7 +2549,7 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
-      safeSetExecutionState(activeRunId, (prev) => ({
+      emitDownstreamState((prev) => ({
         ...prev!,
         completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), socialDest.id])),
         activeNodeIds: [],
@@ -2100,7 +2566,7 @@ export const CreateWorkflowView: React.FC = () => {
     for (const dbDest of dbDestinations) {
       if (isRunStopped(activeRunId)) return;
 
-      safeSetExecutionState(activeRunId, (prev) => ({
+      emitDownstreamState((prev) => ({
         ...prev!,
         activeNodeIds: [dbDest.id],
         currentStepMessage: `💾 Storing in [${dbDest.title || 'Remaining Posts Database'}]...`,
@@ -2168,7 +2634,7 @@ export const CreateWorkflowView: React.FC = () => {
           autoProcessed: true,
         });
 
-        safeSetExecutionState(activeRunId, (prev) => ({
+        emitDownstreamState((prev) => ({
           ...prev!,
           completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), dbDest.id])),
           activeNodeIds: [],
@@ -2185,70 +2651,253 @@ export const CreateWorkflowView: React.FC = () => {
     if (isRunStopped(activeRunId)) return;
 
     // Final Completion (only mark nodes that were actually enabled and executed as completed)
-    safeSetExecutionState(activeRunId, (prev) => ({
-      ...prev!,
-      isRunning: false,
-      isComplete: true,
-      hasError: false,
-      activeNodeIds: [],
-      completedNodeIds: Array.from(
-        new Set([
-          ...(prev?.completedNodeIds || ['trigger']),
-          ...activeCombineBoxes.map((cb) => cb.id),
-          ...destIds,
-        ])
-      ),
-      currentStepMessage: anyFacebookPosted
-        ? `✓ Workflow completed! "${projName || 'Listing'}" auto-posted directly to Facebook & delivered to all destinations.`
-        : `✓ Workflow completed! "${projName || 'Listing'}" delivered to all destinations.`,
-      stepIndex: 6,
-      totalSteps: 6,
-    }));
+    emitDownstreamState((prev) => {
+      const hadError = Boolean(prev?.hasError || lineFailedMessages.length > 0 || (prev?.failedNodeIds && prev.failedNodeIds.length > 0));
+      return {
+        ...prev!,
+        isRunning: false,
+        isComplete: true,
+        hasError: hadError,
+        activeNodeIds: [],
+        completedNodeIds: Array.from(
+          new Set([
+            ...(prev?.completedNodeIds || ['trigger']),
+            ...activeCombineBoxes.map((cb) => cb.id),
+            ...destIds,
+          ])
+        ),
+        currentStepMessage: hadError
+          ? `⚠️ Workflow finished with LINE error(s): ${lineFailedMessages.join(' | ') || prev?.currentStepMessage || 'Check failed nodes'}`
+          : anyFacebookPosted
+          ? `✓ Workflow completed! "${projName || 'Listing'}" auto-posted directly to Facebook & delivered to all destinations.`
+          : `✓ Workflow completed! "${projName || 'Listing'}" delivered to all destinations.`,
+        stepIndex: 6,
+        totalSteps: 6,
+      };
+    });
   };
 
-  // Run Workflow directly on this Canvas screen smoothly
-  const executeCanvasWorkflow = async (targetUrl: string, options?: { startFromNodeId?: string }) => {
-    if (!editingFormat) return;
-    const cfg = editingFormat.config;
-
-    // Cancel any previous run and start a fresh run ID + AbortController
-    runIdRef.current += 1;
-    const myRunId = runIdRef.current;
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
+  // Run Workflow directly on this Canvas screen smoothly (supports single link or batch worker mode)
+  const executeCanvasWorkflow = async (
+    targetUrl: string,
+    options?: {
+      startFromNodeId?: string;
+      batchItemId?: string;
+      batchIndex?: number;
+      keepRunAlive?: boolean;
     }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+  ): Promise<boolean> => {
+    if (!editingFormat) return false;
+    const cfg = editingFormat.config;
+    const batchItemId = options?.batchItemId || '';
+    const keepRunAlive = Boolean(options?.keepRunAlive);
+
+    let myRunId = runIdRef.current;
+    let controller = abortControllerRef.current;
+    if (!keepRunAlive || !controller || controller.signal.aborted) {
+      // Cancel previous standalone run and start a fresh run ID + AbortController
+      runIdRef.current += 1;
+      myRunId = runIdRef.current;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      controller = new AbortController();
+      abortControllerRef.current = controller;
+    }
     const signal = controller.signal;
 
-    setIsRunningWorkflow(true);
-    isCancelledRef.current = false;
-    (window as any).__isWorkflowProcessing = true;
+    if (!keepRunAlive) {
+      setIsRunningWorkflow(true);
+      isCancelledRef.current = false;
+      (window as any).__isWorkflowProcessing = true;
+    }
 
     const delay = (ms: number) => cancellableDelay(ms, myRunId);
 
     const isFromGetContent = options?.startFromNodeId === 'get-content';
     const isFromGetImages = options?.startFromNodeId === 'get-images';
     const isFromStep = Boolean(options?.startFromNodeId);
+    const existingBatchItem = batchItemId
+      ? batchItemsRef.current.find((it) => it.id === batchItemId)
+      : undefined;
+
+    const isActiveView = () => !batchItemId || activeBatchItemIdRef.current === batchItemId;
+    const itemMirror: {
+      rawCaption: string;
+      extractedImages: any[];
+      propertyData: any;
+      projectName: string;
+      aiGeneratedOutputs: Record<string, string>;
+      aiGeneratedCopy: string;
+      watermarkedPhotos: Record<number, string>;
+      enhancedPhotos: Record<number, string>;
+      lineLastResults: Record<string, LinePushResult>;
+      executionState: WorkflowExecutionState | undefined;
+      listingCode: string;
+      extensionDispatchIds: string[];
+      extensionStatus: 'idle' | 'queued' | 'done';
+      terminalFailed: boolean;
+      terminalError: string;
+    } = {
+      rawCaption: existingBatchItem?.rawCaption || '',
+      extractedImages: existingBatchItem?.extractedImages || [],
+      propertyData: existingBatchItem?.propertyData || null,
+      projectName: existingBatchItem?.projectName || '',
+      aiGeneratedOutputs: { ...(existingBatchItem?.aiGeneratedOutputs || {}) },
+      aiGeneratedCopy: existingBatchItem?.aiGeneratedCopy || '',
+      watermarkedPhotos: { ...(existingBatchItem?.watermarkedPhotos || {}) },
+      enhancedPhotos: { ...(existingBatchItem?.enhancedPhotos || {}) },
+      lineLastResults: { ...(existingBatchItem?.lineLastResults || {}) },
+      executionState: existingBatchItem?.executionState,
+      listingCode: existingBatchItem?.listingCode || '',
+      extensionDispatchIds: [...(existingBatchItem?.extensionDispatchIds || [])],
+      extensionStatus: existingBatchItem?.extensionStatus || 'idle',
+      terminalFailed: false,
+      terminalError: '',
+    };
+
+    const commitBatchPatch = (patch: Partial<BatchLinkItem>) => {
+      if (!batchItemId) return;
+      updateBatchItemById(batchItemId, (prev) => ({
+        ...prev,
+        ...patch,
+        updatedAt: Date.now(),
+      }));
+    };
+
+    const scopedSetExecutionState = (
+      updater:
+        | WorkflowExecutionState
+        | undefined
+        | ((prev: WorkflowExecutionState | undefined) => WorkflowExecutionState | undefined)
+    ) => {
+      if (isRunStopped(myRunId)) return;
+      if (batchItemId) {
+        const nextExec =
+          typeof updater === 'function' ? updater(itemMirror.executionState) : updater;
+        itemMirror.executionState = nextExec;
+        const patch: Partial<BatchLinkItem> = {
+          executionState: nextExec,
+          phaseLabel: nextExec?.currentStepMessage,
+        };
+        if (nextExec?.hasError && nextExec?.currentStepMessage) {
+          patch.error = nextExec.currentStepMessage;
+        }
+        commitBatchPatch(patch);
+        if (isActiveView()) {
+          safeSetExecutionState(myRunId, nextExec);
+        }
+      } else {
+        safeSetExecutionState(myRunId, updater);
+      }
+    };
+
+    const emitContent = (val: string) => {
+      itemMirror.rawCaption = val;
+      if (batchItemId) commitBatchPatch({ rawCaption: val });
+      if (isActiveView()) setExtractedContent(val);
+    };
+    const emitImages = (val: any[]) => {
+      itemMirror.extractedImages = val;
+      if (batchItemId) commitBatchPatch({ extractedImages: val });
+      if (isActiveView()) setExtractedImages(val);
+    };
+    const emitProjName = (val: string) => {
+      itemMirror.projectName = val;
+      if (batchItemId) commitBatchPatch({ projectName: val });
+      if (isActiveView()) setProjectName(val);
+    };
+    const emitPropData = (val: any) => {
+      itemMirror.propertyData = val;
+      if (batchItemId) commitBatchPatch({ propertyData: val });
+      if (isActiveView()) setPropertyData(val);
+    };
+    const emitAiOutputs = (
+      updater: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>)
+    ) => {
+      const next =
+        typeof updater === 'function' ? updater(itemMirror.aiGeneratedOutputs) : updater;
+      itemMirror.aiGeneratedOutputs = next;
+      if (batchItemId) commitBatchPatch({ aiGeneratedOutputs: next });
+      if (isActiveView()) setAiGeneratedOutputs(next);
+    };
+    const emitAiCopy = (val: string) => {
+      itemMirror.aiGeneratedCopy = val;
+      if (batchItemId) commitBatchPatch({ aiGeneratedCopy: val });
+      if (isActiveView()) setAiGeneratedCopy(val);
+    };
+    const emitWatermarked = (
+      updater: Record<number, string> | ((prev: Record<number, string>) => Record<number, string>)
+    ) => {
+      const next =
+        typeof updater === 'function' ? updater(itemMirror.watermarkedPhotos) : updater;
+      itemMirror.watermarkedPhotos = next;
+      if (batchItemId) commitBatchPatch({ watermarkedPhotos: next });
+      if (isActiveView()) setWatermarkedPhotos(next);
+    };
+    const emitEnhanced = (
+      updater: Record<number, string> | ((prev: Record<number, string>) => Record<number, string>)
+    ) => {
+      const next =
+        typeof updater === 'function' ? updater(itemMirror.enhancedPhotos) : updater;
+      itemMirror.enhancedPhotos = next;
+      if (batchItemId) commitBatchPatch({ enhancedPhotos: next });
+      if (isActiveView()) setEnhancedPhotos(next);
+    };
+    const emitLineResult = (boxId: string, res: LinePushResult) => {
+      itemMirror.lineLastResults = { ...itemMirror.lineLastResults, [boxId]: res };
+      if (batchItemId) commitBatchPatch({ lineLastResults: itemMirror.lineLastResults });
+      if (isActiveView()) {
+        setLineLastResults((prev) => ({ ...prev, [boxId]: res }));
+      }
+    };
+    const emitExtensionQueued = (dispatchId: string) => {
+      if (!batchItemId) return;
+      if (!itemMirror.extensionDispatchIds.includes(dispatchId)) {
+        itemMirror.extensionDispatchIds = [...itemMirror.extensionDispatchIds, dispatchId];
+      }
+      itemMirror.extensionStatus = 'queued';
+      commitBatchPatch({
+        extensionDispatchIds: itemMirror.extensionDispatchIds,
+        extensionStatus: 'queued',
+      });
+    };
+
+    const markItemFailed = (errMessage: string) => {
+      itemMirror.terminalFailed = true;
+      itemMirror.terminalError = errMessage;
+      if (batchItemId) {
+        commitBatchPatch({ status: 'failed', error: errMessage });
+      }
+    };
 
     try {
+      if (batchItemId) {
+        commitBatchPatch({
+          status: 'running',
+          error: undefined,
+          phaseLabel: isFromStep ? 'Re-running AI & downstream outputs...' : 'Starting extraction...',
+        });
+      }
+
       if (!isFromStep) {
         // Reset previous run outputs when starting fresh from beginning
-        setExtractedContent('');
-        setExtractedImages([]);
-        setWatermarkedPhotos({});
-        setEnhancedPhotos({});
-        setAiGeneratedOutputs({});
-        setAiGeneratedCopy('');
-        setProjectName('');
+        emitContent('');
+        emitImages([]);
+        emitWatermarked({});
+        emitEnhanced({});
+        emitAiOutputs({});
+        emitAiCopy('');
+        emitProjName('');
+        emitPropData(null);
       } else if (isFromGetContent) {
         // When running from Get Content, keep photos and watermarked images, reset content AI outputs
-        setAiGeneratedOutputs({});
-        setAiGeneratedCopy('');
+        emitAiOutputs({});
+        emitAiCopy('');
       } else if (isFromGetImages) {
         // When running from Get Images, keep extracted text, reset image outputs
-        setWatermarkedPhotos({});
-        setEnhancedPhotos({});
+        emitWatermarked({});
+        emitEnhanced({});
       }
 
       const isManualTrigger = cfg.trigger?.sourceMode === 'manual';
@@ -2257,21 +2906,25 @@ export const CreateWorkflowView: React.FC = () => {
       if (!isManualTrigger) {
         const platform = checkSocialPlatform(targetUrl);
         if (platform === 'unknown' && !isFromStep) {
-          safeSetExecutionState(myRunId, {
+          const invalidMsg = '❌ Invalid URL. Please provide a valid Facebook or TikTok post link.';
+          scopedSetExecutionState({
             isRunning: false,
             isComplete: false,
             hasError: true,
             activeNodeIds: [],
             completedNodeIds: [],
             failedNodeIds: ['trigger'],
-            errorMessage: '❌ Invalid URL. Please provide a valid Facebook or TikTok post link.',
-            currentStepMessage: '❌ Invalid URL. Please provide a valid Facebook or TikTok post link.',
+            errorMessage: invalidMsg,
+            currentStepMessage: invalidMsg,
             stepIndex: 1,
             totalSteps: 6,
           });
-          setIsRunningWorkflow(false);
-          (window as any).__isWorkflowProcessing = false;
-          return;
+          markItemFailed(invalidMsg);
+          if (!keepRunAlive) {
+            setIsRunningWorkflow(false);
+            (window as any).__isWorkflowProcessing = false;
+          }
+          return false;
         }
         platformLabel = platform === 'tiktok' ? 'TikTok' : 'Facebook';
       } else {
@@ -2285,8 +2938,11 @@ export const CreateWorkflowView: React.FC = () => {
       const codeFormatPattern = (cfg as any)?.codeFormat || 'AAA-######-AA';
       let sessionListingCode = '';
       if (isFromStep) {
-        sessionListingCode = workflowContextRef.current?.listingCode || '';
-        if (!sessionListingCode) {
+        sessionListingCode =
+          existingBatchItem?.listingCode ||
+          (!batchItemId ? workflowContextRef.current?.listingCode : '') ||
+          '';
+        if (!sessionListingCode && !batchItemId) {
           try {
             sessionListingCode = localStorage.getItem('bolthaven_active_session_listing_code') || '';
           } catch {}
@@ -2294,18 +2950,24 @@ export const CreateWorkflowView: React.FC = () => {
       }
       if (!sessionListingCode) {
         sessionListingCode = generateUniqueListingCode(codeFormatPattern);
-        try {
-          localStorage.setItem('bolthaven_active_session_listing_code', sessionListingCode);
-        } catch {}
+        if (!batchItemId) {
+          try {
+            localStorage.setItem('bolthaven_active_session_listing_code', sessionListingCode);
+          } catch {}
+        }
       }
-      if (workflowContextRef.current) {
+      itemMirror.listingCode = sessionListingCode;
+      if (batchItemId) {
+        commitBatchPatch({ listingCode: sessionListingCode });
+      }
+      if (isActiveView() && workflowContextRef.current) {
         workflowContextRef.current.listingCode = sessionListingCode;
       }
       const initialRunListingCode = sessionListingCode;
 
       if (!isFromStep) {
         // Phase 1: Trigger (Extract Link or Manual Input)
-        safeSetExecutionState(myRunId, {
+        scopedSetExecutionState({
           isRunning: true,
           isComplete: false,
           hasError: false,
@@ -2321,7 +2983,7 @@ export const CreateWorkflowView: React.FC = () => {
         });
       } else {
         // Running directly from a specific step
-        safeSetExecutionState(myRunId, {
+        scopedSetExecutionState({
           isRunning: true,
           isComplete: false,
           hasError: false,
@@ -2346,125 +3008,99 @@ export const CreateWorkflowView: React.FC = () => {
       const extractStartTime = Date.now();
 
       if (isFromGetContent) {
-        if (cfg.getContent?.mode === 'manual' || cfg.trigger?.sourceMode === 'manual') {
-          rawCaption = (cfg.getContent?.mode === 'manual' && cfg.getContent?.manualContent !== undefined)
-            ? cfg.getContent.manualContent
-            : (cfg.trigger?.manualContent || '');
+        if (batchItemId && existingBatchItem) {
+          rawCaption = existingBatchItem.rawCaption || '';
+          imageList = Array.isArray(existingBatchItem.extractedImages) ? existingBatchItem.extractedImages : [];
+          propData = existingBatchItem.propertyData || null;
+          projName = existingBatchItem.projectName || '';
         } else {
-          rawCaption = (cfg.getContent?.manualContent || extractedContent || workflowContextRef.current?.rawCaption || '').trim();
-        }
-        if (!rawCaption) {
-          const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
-          if (savedData?.extractedContent) rawCaption = savedData.extractedContent.trim();
-          if (!rawCaption) {
-            try {
-              const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-              if (fbSession) {
-                const parsed = JSON.parse(fbSession);
-                if (parsed?.caption) rawCaption = String(parsed.caption).trim();
-              }
-            } catch {}
-          }
-        }
-        setExtractedContent(rawCaption);
-
-        imageList = extractedImages.length > 0
-          ? extractedImages
-          : (workflowContextRef.current?.imageList || (cfg.trigger?.manualImages || []).map((img, idx) => ({
-              index: idx,
-              facebook_photo_id: `manual-photo-${idx + 1}`,
-              source_url: img.url,
-              stored_url: img.url,
-              filename: img.filename || `Photo #${idx + 1}`,
-              status: 'verified',
-            })));
-        if (!imageList || imageList.length === 0) {
-          const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
-          if (Array.isArray(savedData?.extractedImages) && savedData.extractedImages.length > 0) {
-            imageList = savedData.extractedImages;
+          if (cfg.getContent?.mode === 'manual' || cfg.trigger?.sourceMode === 'manual') {
+            rawCaption = (cfg.getContent?.mode === 'manual' && cfg.getContent?.manualContent !== undefined)
+              ? cfg.getContent.manualContent
+              : (cfg.trigger?.manualContent || '');
           } else {
-            try {
-              const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-              if (fbSession) {
-                const parsed = JSON.parse(fbSession);
-                if (Array.isArray(parsed?.images) && parsed.images.length > 0) {
-                  imageList = parsed.images.map((img: any, idx: number) => ({
-                    index: typeof img.index === 'number' && img.index > 0 ? img.index : idx + 1,
-                    facebook_photo_id: img.facebook_photo_id || img.id || `photo-${idx + 1}`,
-                    source_url: img.source_url || img.url || '',
-                    stored_url: img.stored_url || img.url || '',
-                    filename: img.filename || `Photo #${idx + 1}`,
-                    width: img.width,
-                    height: img.height,
-                    status: 'verified',
-                  }));
-                }
-              }
-            } catch {}
+            rawCaption = (cfg.getContent?.manualContent || extractedContent || workflowContextRef.current?.rawCaption || '').trim();
           }
+          if (!rawCaption) {
+            const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
+            if (savedData?.extractedContent) rawCaption = savedData.extractedContent.trim();
+            if (!rawCaption) {
+              try {
+                const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
+                if (fbSession) {
+                  const parsed = JSON.parse(fbSession);
+                  if (parsed?.caption) rawCaption = String(parsed.caption).trim();
+                }
+              } catch {}
+            }
+          }
+          imageList = extractedImages.length > 0
+            ? extractedImages
+            : (workflowContextRef.current?.imageList || (cfg.trigger?.manualImages || []).map((img, idx) => ({
+                index: idx,
+                facebook_photo_id: `manual-photo-${idx + 1}`,
+                source_url: img.url,
+                stored_url: img.url,
+                filename: img.filename || `Photo #${idx + 1}`,
+                status: 'verified',
+              })));
+          if (!imageList || imageList.length === 0) {
+            const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
+            if (Array.isArray(savedData?.extractedImages) && savedData.extractedImages.length > 0) {
+              imageList = savedData.extractedImages;
+            }
+          }
+          propData = workflowContextRef.current?.propData || propertyData;
+          projName = projectName || workflowContextRef.current?.projName || '';
         }
+        emitContent(rawCaption);
         if (imageList && imageList.length > 0) {
-          setExtractedImages(imageList);
+          emitImages(imageList);
         }
-
-        propData = workflowContextRef.current?.propData || propertyData;
-        projName = projectName || workflowContextRef.current?.projName || '';
         if (!projName && rawCaption) {
           const lines = rawCaption.split('\n').map((l) => l.trim()).filter(Boolean);
           if (lines.length > 0) {
             projName = lines[0].slice(0, 50);
-            setProjectName(projName);
+            emitProjName(projName);
           }
         }
         extractFinished = true;
       } else if (isFromGetImages) {
-        rawCaption = (cfg.getContent?.mode === 'manual' && cfg.getContent?.manualContent !== undefined)
-          ? cfg.getContent.manualContent
-          : (extractedContent || workflowContextRef.current?.rawCaption || cfg.trigger?.manualContent || '');
-        if (!rawCaption) {
-          const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
-          if (savedData?.extractedContent) rawCaption = savedData.extractedContent.trim();
-        }
-        imageList = extractedImages.length > 0
-          ? extractedImages
-          : (workflowContextRef.current?.imageList || (cfg.trigger?.manualImages || []).map((img, idx) => ({
-              index: idx,
-              facebook_photo_id: `manual-photo-${idx + 1}`,
-              source_url: img.url,
-              stored_url: img.url,
-              filename: img.filename || `Photo #${idx + 1}`,
-              status: 'verified',
-            })));
-        if (!imageList || imageList.length === 0) {
-          const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
-          if (Array.isArray(savedData?.extractedImages) && savedData.extractedImages.length > 0) {
-            imageList = savedData.extractedImages;
-          } else {
-            try {
-              const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-              if (fbSession) {
-                const parsed = JSON.parse(fbSession);
-                if (Array.isArray(parsed?.images) && parsed.images.length > 0) {
-                  imageList = parsed.images.map((img: any, idx: number) => ({
-                    index: typeof img.index === 'number' && img.index > 0 ? img.index : idx + 1,
-                    facebook_photo_id: img.facebook_photo_id || img.id || `photo-${idx + 1}`,
-                    source_url: img.source_url || img.url || '',
-                    stored_url: img.stored_url || img.url || '',
-                    filename: img.filename || `Photo #${idx + 1}`,
-                    width: img.width,
-                    height: img.height,
-                    status: 'verified',
-                  }));
-                }
-              }
-            } catch {}
+        if (batchItemId && existingBatchItem) {
+          rawCaption = existingBatchItem.rawCaption || '';
+          imageList = Array.isArray(existingBatchItem.extractedImages) ? existingBatchItem.extractedImages : [];
+          propData = existingBatchItem.propertyData || null;
+          projName = existingBatchItem.projectName || '';
+        } else {
+          rawCaption = (cfg.getContent?.mode === 'manual' && cfg.getContent?.manualContent !== undefined)
+            ? cfg.getContent.manualContent
+            : (extractedContent || workflowContextRef.current?.rawCaption || cfg.trigger?.manualContent || '');
+          if (!rawCaption) {
+            const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
+            if (savedData?.extractedContent) rawCaption = savedData.extractedContent.trim();
           }
+          imageList = extractedImages.length > 0
+            ? extractedImages
+            : (workflowContextRef.current?.imageList || (cfg.trigger?.manualImages || []).map((img, idx) => ({
+                index: idx,
+                facebook_photo_id: `manual-photo-${idx + 1}`,
+                source_url: img.url,
+                stored_url: img.url,
+                filename: img.filename || `Photo #${idx + 1}`,
+                status: 'verified',
+              })));
+          if (!imageList || imageList.length === 0) {
+            const savedData = getSavedWorkflowRunData(resolveCurrentFormatId());
+            if (Array.isArray(savedData?.extractedImages) && savedData.extractedImages.length > 0) {
+              imageList = savedData.extractedImages;
+            }
+          }
+          propData = workflowContextRef.current?.propData || propertyData;
+          projName = projectName || workflowContextRef.current?.projName || '';
         }
         if (imageList && imageList.length > 0) {
-          setExtractedImages(imageList);
+          emitImages(imageList);
         }
-        propData = workflowContextRef.current?.propData || propertyData;
-        projName = projectName || workflowContextRef.current?.projName || '';
         extractFinished = true;
       } else if (isManualTrigger) {
         rawCaption = cfg.trigger?.manualContent || '';
@@ -2488,10 +3124,10 @@ export const CreateWorkflowView: React.FC = () => {
           raw_caption: rawCaption,
           images: imageList,
         };
-        setProjectName(projName);
-        setPropertyData(propData);
-        setExtractedContent(rawCaption);
-        setExtractedImages(imageList);
+        emitProjName(projName);
+        emitPropData(propData);
+        emitContent(rawCaption);
+        emitImages(imageList);
         extractFinished = true;
       }
 
@@ -2503,14 +3139,14 @@ export const CreateWorkflowView: React.FC = () => {
         message?: string,
         extra?: Partial<WorkflowExecutionState>
       ) => {
-        safeSetExecutionState(myRunId, (prev) => {
+        scopedSetExecutionState((prev) => {
           const nextCompleted = Array.from(
             new Set([...(prev?.completedNodeIds || []), ...addCompletedIds])
           );
           const nextActive = Array.from(
             new Set([
               ...(prev?.activeNodeIds || []).filter(
-                (id) => !removeActiveIds.includes(id) && ! nextCompleted.includes(id)
+                (id) => !removeActiveIds.includes(id) && !nextCompleted.includes(id)
               ),
               ...addActiveIds,
             ])
@@ -2519,32 +3155,39 @@ export const CreateWorkflowView: React.FC = () => {
             ...prev!,
             completedNodeIds: nextCompleted,
             activeNodeIds: nextActive,
-            listingCode: workflowContextRef.current?.listingCode || initialRunListingCode || prev?.listingCode,
+            listingCode: localCtx.listingCode || initialRunListingCode || prev?.listingCode,
             ...(message ? { currentStepMessage: message } : {}),
             ...(extra || {}),
           };
         });
       };
 
-      // Initialize workflow context so parallel branches can populate outputs as they finish
-      workflowContextRef.current = {
+      // Isolated local workflow context for this worker run
+      const localCtx = {
         rawCaption,
         imageList,
         propData,
         projName,
-        localWatermarkedMap: {},
-        generatedOutputsMap: {},
+        localWatermarkedMap: {} as Record<number, string>,
+        generatedOutputsMap: {} as Record<string, string>,
         primaryCopy: '',
         targetUrl: isManualTrigger ? 'manual://input' : targetUrl,
         listingCode: initialRunListingCode,
       };
+      const syncLocalCtxToGlobal = () => {
+        if (isActiveView()) {
+          workflowContextRef.current = { ...localCtx };
+        }
+      };
+      syncLocalCtxToGlobal();
 
-      const generatedOutputsMap: Record<string, string> = {};
-      const localWatermarkedMap: Record<number, string> = {};
+      const generatedOutputsMap: Record<string, string> = localCtx.generatedOutputsMap;
+      const localWatermarkedMap: Record<number, string> = localCtx.localWatermarkedMap;
       let primaryCopy = '';
       let branchFatalError = false;
+      const clientJobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-      // Start full extraction request in background (returns both caption + downloaded images)
+      // Start full extraction request in background (isolated per-job tab on browser worker)
       const extractFetchPromise = (isManualTrigger || isFromStep)
         ? Promise.resolve(null)
         : (async () => {
@@ -2554,6 +3197,7 @@ export const CreateWorkflowView: React.FC = () => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               url: targetUrl,
+              job_id: clientJobId,
               preferred_method: 'browser',
               max_images: 25,
             }),
@@ -2581,17 +3225,18 @@ export const CreateWorkflowView: React.FC = () => {
               }));
               propData = res.property || null;
               projName = propData?.project_name || '';
-              setProjectName(projName);
-              setPropertyData(propData);
-              workflowContextRef.current.propData = propData;
-              workflowContextRef.current.projName = projName;
-              workflowContextRef.current.imageList = imageList;
+              emitProjName(projName);
+              emitPropData(propData);
+              localCtx.propData = propData;
+              localCtx.projName = projName;
+              localCtx.imageList = imageList;
               if (cfg.getContent?.mode === 'manual' && cfg.getContent?.manualContent !== undefined) {
                 rawCaption = cfg.getContent.manualContent;
               }
               if (rawCaption) {
-                workflowContextRef.current.rawCaption = rawCaption;
+                localCtx.rawCaption = rawCaption;
               }
+              syncLocalCtxToGlobal();
               return res;
             }
           }
@@ -2610,8 +3255,8 @@ export const CreateWorkflowView: React.FC = () => {
 
       if (!isFromStep) {
         // Step 1: Brief Trigger link resolution before fanning out to Get Content & Get Images in parallel
-        await delay(1100);
-        if (isRunStopped(myRunId)) return;
+        await delay(900);
+        if (isRunStopped(myRunId)) return false;
 
         const initialParallelBranches = [
           ...(contentEnabled ? ['get-content'] : []),
@@ -2630,7 +3275,7 @@ export const CreateWorkflowView: React.FC = () => {
         );
       } else {
         // Mark trigger completed immediately when running from step
-        safeSetExecutionState(myRunId, (prev) => ({
+        scopedSetExecutionState((prev) => ({
           ...prev!,
           completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), 'trigger'])),
         }));
@@ -2643,9 +3288,15 @@ export const CreateWorkflowView: React.FC = () => {
         }
         while (!extractFinished && !isRunStopped(myRunId)) {
           try {
-            let progResp = await fetch('/api/facebook-import/progress', { signal }).catch(() => null);
+            let progResp = await fetch(
+              `/api/facebook-import/progress?job_id=${encodeURIComponent(clientJobId)}`,
+              { signal }
+            ).catch(() => null);
             if (!progResp || !progResp.ok) {
-              progResp = await fetch('http://localhost:9223/facebook-extract-progress', { signal }).catch(() => null);
+              progResp = await fetch(
+                `http://localhost:9223/facebook-extract-progress?job_id=${encodeURIComponent(clientJobId)}`,
+                { signal }
+              ).catch(() => null);
             }
             if (progResp && progResp.ok) {
               const prog = await progResp.json();
@@ -2657,7 +3308,8 @@ export const CreateWorkflowView: React.FC = () => {
                 prog.caption.trim().length > 0
               ) {
                 rawCaption = prog.caption;
-                workflowContextRef.current.rawCaption = rawCaption;
+                localCtx.rawCaption = rawCaption;
+                syncLocalCtxToGlobal();
                 return rawCaption;
               }
             }
@@ -2669,8 +3321,9 @@ export const CreateWorkflowView: React.FC = () => {
       };
 
       // Partition AI boxes into Content Branch vs Images Branch so they execute in parallel
+      // Terminal delivery nodes (LINE Send) execute in executeDownstreamWorkflow after both branches & Combine boxes finish
       const topLevelAiBoxes = (cfg.aiBoxes || []).filter(
-        (box) => !isChromeProfileAIBox(box) && !isChromeTabGroupAIBox(box)
+        (box) => !isChromeProfileAIBox(box) && !isChromeTabGroupAIBox(box) && !isLineSendBox(box)
       );
 
       const isImageBranchBox = (box: any): boolean => {
@@ -2875,7 +3528,7 @@ export const CreateWorkflowView: React.FC = () => {
             return true;
           } catch (enhErr: any) {
             const errMsg = enhErr?.message || `Failed enhancing photos in [${box.title || 'Image Enhancer'}]`;
-            safeSetExecutionState(myRunId, (prev) => ({
+            scopedSetExecutionState((prev) => ({
               ...prev!,
               activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== box.id),
               failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), box.id])),
@@ -2930,11 +3583,12 @@ export const CreateWorkflowView: React.FC = () => {
             }
           }
 
+          const extDispatchId = batchItemId ? `ext_${box.id}_${batchItemId}` : `ext_${box.id}`;
           await fetch('http://127.0.0.1:9224/dispatch-post', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              id: `ext_${box.id}`,
+              id: extDispatchId,
               boxId: (box as any).extensionBoxId || box.id,
               boxLabel: box.title || 'Extension Autofill',
               profileKey: (box as any).extensionProfileKey || '',
@@ -2948,8 +3602,17 @@ export const CreateWorkflowView: React.FC = () => {
                 selected: true,
               })),
               batchSize: Number((box as any).extensionBatchSize) || 5,
+              ...(batchItemId
+                ? {
+                    batchItemId,
+                    batchIndex: options?.batchIndex,
+                    sourceUrl: targetUrl,
+                    listingCode: localCtx.listingCode || initialRunListingCode || '',
+                  }
+                : {}),
             }),
           }).catch(() => {});
+          emitExtensionQueued(extDispatchId);
 
           updateBranchNodes([], [], [box.id], `✓ Pushed to Extension [${(box as any).extensionBoxId || box.title}]`);
           return true;
@@ -3073,8 +3736,9 @@ export const CreateWorkflowView: React.FC = () => {
           }
 
           if (isRunStopped(myRunId) || branchFatalError) return false;
-          setWatermarkedPhotos((prev) => ({ ...prev, ...localWatermarkedMap }));
-          workflowContextRef.current.localWatermarkedMap = { ...workflowContextRef.current.localWatermarkedMap, ...localWatermarkedMap };
+          emitWatermarked((prev) => ({ ...prev, ...localWatermarkedMap }));
+          localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...localWatermarkedMap };
+          syncLocalCtxToGlobal();
           await delay(400);
           if (isRunStopped(myRunId) || branchFatalError) return false;
         } else if (isN8N) {
@@ -3117,17 +3781,21 @@ export const CreateWorkflowView: React.FC = () => {
             console.warn('n8n automation step error:', err);
             if (!(box as any).n8nContinueOnFailure) {
               branchFatalError = true;
-              safeSetExecutionState(myRunId, (prev) => ({
+              const n8nErrMsg = `❌ n8n Automation failed for [${box.title || 'n8n Node'}]: ${err.message || 'Workflow execution error'}.`;
+              scopedSetExecutionState((prev) => ({
                 ...prev!,
                 isRunning: false,
                 hasError: true,
                 activeNodeIds: [box.id],
                 failedNodeIds: [box.id],
-                currentStepMessage: `❌ n8n Automation failed for [${box.title || 'n8n Node'}]: ${err.message || 'Workflow execution error'}.`,
+                currentStepMessage: n8nErrMsg,
               }));
-              setIsRunningWorkflow(false);
-              (window as any).__isWorkflowProcessing = false;
-              canvasRef.current?.openNodeDrawer(box.id);
+              markItemFailed(n8nErrMsg);
+              if (!keepRunAlive) {
+                setIsRunningWorkflow(false);
+                (window as any).__isWorkflowProcessing = false;
+                canvasRef.current?.openNodeDrawer(box.id);
+              }
               return false;
             }
           }
@@ -3136,15 +3804,16 @@ export const CreateWorkflowView: React.FC = () => {
           const finalText = n8nCopyText || upstreamText;
           generatedOutputsMap[box.id] = finalText;
           if (!primaryCopy) primaryCopy = finalText;
-          setAiGeneratedOutputs((prev) => ({ ...prev, [box.id]: finalText }));
+          emitAiOutputs((prev) => ({ ...prev, [box.id]: finalText }));
+          syncLocalCtxToGlobal();
           await delay(400);
           if (isRunStopped(myRunId) || branchFatalError) return false;
         } else if (isGoogleSheet) {
           // Resolve post link from workflow context or targetUrl (from second image: Run Workflow dialog)
           let postLink =
             targetUrl ||
-            workflowContextRef.current.targetUrl ||
-            runFacebookUrl ||
+            localCtx.targetUrl ||
+            (!batchItemId ? runFacebookUrl : '') ||
             (cfg.trigger?.monitoredPageName && /^https?:\/\//i.test(cfg.trigger.monitoredPageName)
               ? cfg.trigger.monitoredPageName
               : '') ||
@@ -3164,8 +3833,8 @@ export const CreateWorkflowView: React.FC = () => {
           let upstreamText =
             (upstreamBoxId && upstreamBoxId !== 'get-content' && generatedOutputsMap[upstreamBoxId]) ||
             rawCaption ||
-            workflowContextRef.current.rawCaption ||
-            extractedContent ||
+            localCtx.rawCaption ||
+            (!batchItemId ? extractedContent : '') ||
             primaryCopy ||
             (propData as any)?.raw_caption ||
             (propData as any)?.description ||
@@ -3192,7 +3861,7 @@ export const CreateWorkflowView: React.FC = () => {
             ];
           }
           const customPrompt = (box as any).googleSheetAiPrompt || box.customPrompt || '';
-          const condoProjectName = projName || workflowContextRef.current.projName || (propData as any)?.project_name || 'Featured Property Listing';
+          const condoProjectName = projName || localCtx.projName || (propData as any)?.project_name || 'Featured Property Listing';
           const promptTemplate =
             box.templateText ||
             box.customPrompt ||
@@ -3220,7 +3889,7 @@ export const CreateWorkflowView: React.FC = () => {
                 credentials_json: (box as any).googleServiceAccountJson || '',
                 code_format: (box as any).codeFormat || (cfg as any)?.codeFormat || 'AAA-######-AA',
                 auto_generate_code: (box as any).autoGenerateCode !== undefined ? (box as any).autoGenerateCode : ((cfg as any)?.autoGenerateCode !== undefined ? (cfg as any).autoGenerateCode : true),
-                listing_code: (box as any).useGeneratedCode !== false ? (workflowContextRef.current?.listingCode || initialRunListingCode) : '',
+                listing_code: (box as any).useGeneratedCode !== false ? (localCtx.listingCode || initialRunListingCode) : '',
                 source_from: (cfg as any)?.getContent?.sourceFrom?.trim() || 'Facebook',
               }),
             });
@@ -3233,15 +3902,14 @@ export const CreateWorkflowView: React.FC = () => {
             const formattedResult = JSON.stringify(syncData.mapped_data, null, 2);
             generatedOutputsMap[box.id] = formattedResult;
             if (!primaryCopy) primaryCopy = formattedResult;
-            setAiGeneratedOutputs((prev) => ({ ...prev, [box.id]: formattedResult }));
-            if (workflowContextRef.current) {
-              workflowContextRef.current.generatedOutputsMap[box.id] = formattedResult;
-            }
+            emitAiOutputs((prev) => ({ ...prev, [box.id]: formattedResult }));
+            localCtx.generatedOutputsMap[box.id] = formattedResult;
+            syncLocalCtxToGlobal();
           } catch (err: any) {
             if (isRunStopped(myRunId) || branchFatalError) return false;
             console.warn('Google Sheet step error:', err);
             const sheetErrMsg = err.message || 'Google Sheet sync failed';
-            safeSetExecutionState(myRunId, (prev) => ({
+            scopedSetExecutionState((prev) => ({
               ...prev!,
               hasError: true,
               activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== box.id),
@@ -3252,7 +3920,10 @@ export const CreateWorkflowView: React.FC = () => {
               },
               currentStepMessage: `❌ Google Sheet Sync failed for [${box.title || 'Google Sheet'}]: ${sheetErrMsg}.`,
             }));
-            canvasRef.current?.openNodeDrawer(box.id);
+            markItemFailed(`Google Sheet Sync failed: ${sheetErrMsg}`);
+            if (!keepRunAlive) {
+              canvasRef.current?.openNodeDrawer(box.id);
+            }
             return false;
           }
 
@@ -3555,7 +4226,7 @@ export const CreateWorkflowView: React.FC = () => {
                 output_height: (box as any).outputHeight || (box as any).targetHeight || 1350,
                 strict_preservation_active: (box as any).strictPreservationActive !== false,
                 property_metadata: {
-                  listing_code: workflowContextRef.current?.listingCode || initialRunListingCode,
+                  listing_code: localCtx.listingCode || initialRunListingCode,
                 },
               };
 
@@ -3584,7 +4255,7 @@ export const CreateWorkflowView: React.FC = () => {
               try {
                 await startAutomation({
                   property_id: propId,
-                  listing_code: workflowContextRef.current?.listingCode || initialRunListingCode,
+                  listing_code: localCtx.listingCode || initialRunListingCode,
                   profile_key: profKey,
                   group_name: groupName,
                   tab_ids: Array.from({ length: workerCount }, (_, i) => i + 1),
@@ -3645,8 +4316,9 @@ export const CreateWorkflowView: React.FC = () => {
                     completedCount = Math.max(completedCount, status.completed);
                   }
 
-                  setEnhancedPhotos((prev) => ({ ...prev, ...extPhotosMap }));
-                  workflowContextRef.current.localWatermarkedMap = { ...workflowContextRef.current.localWatermarkedMap, ...extPhotosMap };
+                  emitEnhanced((prev) => ({ ...prev, ...extPhotosMap }));
+                  localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...extPhotosMap };
+                  syncLocalCtxToGlobal();
 
                   updateBranchNodes(
                     [box.id],
@@ -3678,8 +4350,9 @@ export const CreateWorkflowView: React.FC = () => {
               await delay(600);
               if (isRunStopped(myRunId) || branchFatalError) return false;
 
-              setEnhancedPhotos((prev) => ({ ...prev, ...extPhotosMap }));
-              workflowContextRef.current.localWatermarkedMap = { ...workflowContextRef.current.localWatermarkedMap, ...extPhotosMap };
+              emitEnhanced((prev) => ({ ...prev, ...extPhotosMap }));
+              localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...extPhotosMap };
+              syncLocalCtxToGlobal();
             }
 
             // ── PHASE 2: STAGING & AD CREATION (2 TABS e.g. FB Hero) ──
@@ -3750,8 +4423,9 @@ export const CreateWorkflowView: React.FC = () => {
                     }, signal);
                     if (generatedPrompt) {
                       generatedOutputsMap[targetPromptAiId] = generatedPrompt;
-                      workflowContextRef.current.generatedOutputsMap[targetPromptAiId] = generatedPrompt;
-                      setAiGeneratedOutputs((prev) => ({ ...prev, [targetPromptAiId]: generatedPrompt }));
+                      localCtx.generatedOutputsMap[targetPromptAiId] = generatedPrompt;
+                      emitAiOutputs((prev) => ({ ...prev, [targetPromptAiId]: generatedPrompt }));
+                      syncLocalCtxToGlobal();
                     }
                   } catch {}
                 }
@@ -3941,7 +4615,7 @@ export const CreateWorkflowView: React.FC = () => {
             }
           }
 
-          const rawListingFacts = (rawCaption || extractedContent || workflowContextRef.current?.rawCaption || '').trim();
+          const rawListingFacts = (rawCaption || localCtx.rawCaption || (!batchItemId ? extractedContent : '') || '').trim();
 
           // For format presets, prompt templates, and condo extractors:
           // ALWAYS guarantee they receive the complete raw listing facts so all property details, price, floor, and amenities are preserved!
@@ -3991,7 +4665,7 @@ export const CreateWorkflowView: React.FC = () => {
           }
 
           const shouldUseCode = (box as any).useGeneratedCode !== false;
-          const currentRunListingCode = workflowContextRef.current?.listingCode || initialRunListingCode;
+          const currentRunListingCode = localCtx.listingCode || initialRunListingCode;
 
           let effectiveCustomPrompt = box.customPrompt || '';
 
@@ -4062,23 +4736,27 @@ export const CreateWorkflowView: React.FC = () => {
           // Do NOT fall back to unformatted raw content and do NOT continue downstream!
           if (!copyText || copyText.trim().length === 0) {
             branchFatalError = true;
-            safeSetExecutionState(myRunId, (prev) => ({
+            const aiErrMsg = `❌ AI generation failed for [${box.title || 'Formatted Content'}]. Please write/fix content or re-generate to continue.`;
+            scopedSetExecutionState((prev) => ({
               ...prev!,
               isRunning: false,
               hasError: true,
               activeNodeIds: [box.id],
               failedNodeIds: [box.id],
-              currentStepMessage: `❌ AI generation failed for [${box.title || 'Formatted Content'}]. Please write/fix content or re-generate to continue.`,
+              currentStepMessage: aiErrMsg,
             }));
-            setIsRunningWorkflow(false);
-            (window as any).__isWorkflowProcessing = false;
-            // Automatically open this node's drawer so user can inspect and fix directly
-            canvasRef.current?.openNodeDrawer(box.id);
+            markItemFailed(aiErrMsg);
+            if (!keepRunAlive) {
+              setIsRunningWorkflow(false);
+              (window as any).__isWorkflowProcessing = false;
+              // Automatically open this node's drawer so user can inspect and fix directly
+              canvasRef.current?.openNodeDrawer(box.id);
+            }
             return false;
           }
 
           generatedOutputsMap[box.id] = copyText;
-          workflowContextRef.current.generatedOutputsMap[box.id] = copyText;
+          localCtx.generatedOutputsMap[box.id] = copyText;
           const isCondoNameBox =
             box.title?.toLowerCase().includes('condo') ||
             box.title?.toLowerCase().includes('project name');
@@ -4086,17 +4764,18 @@ export const CreateWorkflowView: React.FC = () => {
             const cleanedCondo = extractCleanCondoNameFromAiText(copyText);
             if (cleanedCondo) {
               projName = cleanedCondo;
-              workflowContextRef.current.projName = cleanedCondo;
-              setProjectName(cleanedCondo);
+              localCtx.projName = cleanedCondo;
+              emitProjName(cleanedCondo);
             }
           } else if (!primaryCopy || isTextFormat) {
             primaryCopy = copyText;
-            workflowContextRef.current.primaryCopy = copyText;
+            localCtx.primaryCopy = copyText;
           }
-          setAiGeneratedOutputs((prev) => ({ ...prev, [box.id]: copyText }));
+          emitAiOutputs((prev) => ({ ...prev, [box.id]: copyText }));
           if (!isCondoNameBox) {
-            setAiGeneratedCopy(copyText);
+            emitAiCopy(copyText);
           }
+          syncLocalCtxToGlobal();
           await delay(500);
           if (isRunStopped(myRunId) || branchFatalError) return false;
         }
@@ -4138,8 +4817,9 @@ export const CreateWorkflowView: React.FC = () => {
         }
 
         rawCaption = cleanCaption;
-        workflowContextRef.current.rawCaption = cleanCaption;
-        setExtractedContent(cleanCaption);
+        localCtx.rawCaption = cleanCaption;
+        emitContent(cleanCaption);
+        syncLocalCtxToGlobal();
 
         const hasEnabledContentBox = contentBranchBoxes.some((b) => b.enabled !== false);
         updateBranchNodes(
@@ -4185,8 +4865,9 @@ export const CreateWorkflowView: React.FC = () => {
           return;
         }
 
-        setExtractedImages(imageList);
-        workflowContextRef.current.imageList = imageList;
+        emitImages(imageList);
+        localCtx.imageList = imageList;
+        syncLocalCtxToGlobal();
 
         updateBranchNodes(
           ['get-images'],
@@ -4221,31 +4902,45 @@ export const CreateWorkflowView: React.FC = () => {
       } else {
         await Promise.all([runContentBranch(), runImagesBranch()]);
       }
-      if (isRunStopped(myRunId) || branchFatalError) return;
+      if (isRunStopped(myRunId) || branchFatalError) {
+        if (batchItemId && !itemMirror.terminalFailed) {
+          markItemFailed(isRunStopped(myRunId) ? 'Stopped by user' : 'Workflow step failed');
+        }
+        return false;
+      }
 
       // Ensure full extract response metadata (propData, projName) has settled
       await extractFetchPromise;
-      if (isRunStopped(myRunId) || branchFatalError) return;
+      if (isRunStopped(myRunId) || branchFatalError) {
+        if (batchItemId && !itemMirror.terminalFailed) {
+          markItemFailed(isRunStopped(myRunId) ? 'Stopped by user' : 'Workflow step failed');
+        }
+        return false;
+      }
 
       const hasContent = Boolean(rawCaption && rawCaption.trim().length > 0);
       const hasImages = Boolean(imageList && imageList.length > 0);
 
       // If BOTH content and images are empty: complete stop!
       if (!hasContent && !hasImages) {
-        safeSetExecutionState(myRunId, (prev) => ({
+        const emptyErrMsg = !isFromStep
+          ? '❌ Extraction failed: No content or images could be retrieved from the listing link. Please verify the URL or enter details manually.'
+          : '❌ No content or images available to process. Please run workflow with a listing link or enter content first.';
+        scopedSetExecutionState((prev) => ({
           ...prev!,
           isRunning: false,
           hasError: true,
           activeNodeIds: [],
           completedNodeIds: (prev?.completedNodeIds || []).filter((id) => id !== 'trigger' && id !== 'get-content' && id !== 'get-images'),
           failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), ...(!isFromStep ? ['trigger'] : []), 'get-content', 'get-images'])),
-          currentStepMessage: !isFromStep
-            ? '❌ Extraction failed: No content or images could be retrieved from the listing link. Please verify the URL or enter details manually.'
-            : '❌ No content or images available to process. Please run workflow with a listing link or enter content first.',
+          currentStepMessage: emptyErrMsg,
         }));
-        setIsRunningWorkflow(false);
-        (window as any).__isWorkflowProcessing = false;
-        return;
+        markItemFailed(emptyErrMsg);
+        if (!keepRunAlive) {
+          setIsRunningWorkflow(false);
+          (window as any).__isWorkflowProcessing = false;
+        }
+        return false;
       }
 
       // Execute downstream: Combine Boxes, Output, Destinations
@@ -4261,14 +4956,169 @@ export const CreateWorkflowView: React.FC = () => {
         targetUrl,
         myRunId,
         signal,
+        batchItemId: batchItemId || undefined,
+        batchIndex: options?.batchIndex,
+        listingCode: initialRunListingCode,
+        enhancedPhotosMap: itemMirror.enhancedPhotos,
+        onExecutionStateUpdate: batchItemId ? scopedSetExecutionState : undefined,
+        onLineResult: batchItemId ? emitLineResult : undefined,
+        onAiCopy: batchItemId ? emitAiCopy : undefined,
+        onBatchExtensionQueued: batchItemId ? emitExtensionQueued : undefined,
       });
+
+      if (batchItemId && !itemMirror.terminalFailed) {
+        const execFailed = Boolean(itemMirror.executionState?.hasError);
+        commitBatchPatch({
+          status: execFailed ? 'failed' : 'completed',
+          error: execFailed ? itemMirror.executionState?.currentStepMessage : undefined,
+          phaseLabel: itemMirror.executionState?.currentStepMessage || 'Completed',
+        });
+      }
+      return !itemMirror.terminalFailed && !isRunStopped(myRunId);
     } finally {
-      if (runIdRef.current === myRunId) {
+      if (batchItemId && !itemMirror.terminalFailed && isRunStopped(myRunId)) {
+        const cur = batchItemsRef.current.find((it) => it.id === batchItemId);
+        if (cur?.status === 'running') {
+          commitBatchPatch({ status: 'failed', error: 'Stopped by user' });
+        }
+      }
+      if (!keepRunAlive && runIdRef.current === myRunId) {
         setIsRunningWorkflow(false);
         (window as any).__isWorkflowProcessing = false;
         (window as any).__workflowConfirmLeave = null;
       }
     }
+  };
+
+  // Run multiple listing URLs through a bounded concurrency=2 worker pool
+  const executeBatchWorkflow = async (urls: string[], rerunOnlyIds?: Set<string>) => {
+    if (!editingFormat || urls.length === 0) return;
+
+    runIdRef.current += 1;
+    const batchRunId = runIdRef.current;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setIsRunningWorkflow(true);
+    isCancelledRef.current = false;
+    (window as any).__isWorkflowProcessing = true;
+
+    let workingItems: BatchLinkItem[] = [];
+    if (rerunOnlyIds && rerunOnlyIds.size > 0) {
+      workingItems = batchItemsRef.current.map((it) =>
+        rerunOnlyIds.has(it.id)
+          ? { ...it, status: 'pending' as const, error: undefined, phaseLabel: 'Queued for retry...' }
+          : it
+      );
+      batchItemsRef.current = workingItems;
+      setBatchItems(workingItems);
+    } else {
+      // Clear stale queued dispatches for Extension/Combine boxes in Companion before queueing new batch
+      const extBoxIds = [
+        ...(editingFormat.config.aiBoxes || [])
+          .filter((b: any) => isExtensionAutofillBox(b))
+          .map((b: any) => b.extensionBoxId || b.id),
+        ...(editingFormat.config.combineBoxes || []).map((cb: any) => cb.id),
+      ].filter(Boolean);
+      await Promise.all(
+        extBoxIds.map((bId) =>
+          fetch(`http://127.0.0.1:9224/dispatch-post?box_id=${encodeURIComponent(bId)}`, {
+            method: 'DELETE',
+          }).catch(() => {})
+        )
+      );
+
+      const now = Date.now();
+      workingItems = urls.map((url, idx) => ({
+        id: `batch_${now}_${idx}`,
+        index: idx,
+        url,
+        platform: checkSocialPlatform(url),
+        status: 'pending',
+        phaseLabel: 'Queued...',
+        rawCaption: '',
+        extractedImages: [],
+        propertyData: null,
+        aiGeneratedOutputs: {},
+        aiGeneratedCopy: '',
+        watermarkedPhotos: {},
+        enhancedPhotos: {},
+        lineLastResults: {},
+        extensionStatus: 'idle',
+        extensionDispatchIds: [],
+        updatedAt: now,
+      }));
+      batchItemsRef.current = workingItems;
+      setBatchItems(workingItems);
+      if (workingItems[0]) {
+        activeBatchItemIdRef.current = workingItems[0].id;
+        setActiveBatchItemId(workingItems[0].id);
+        loadBatchItemIntoCanvas(workingItems[0]);
+      }
+    }
+
+    const queueIndices = workingItems
+      .map((it, idx) => ({ it, idx }))
+      .filter(({ it }) => !rerunOnlyIds || rerunOnlyIds.has(it.id))
+      .map(({ idx }) => idx);
+
+    let cursor = 0;
+    const MAX_CONCURRENCY = Math.min(10, queueIndices.length);
+
+    try {
+      const runWorker = async (workerSlot: number) => {
+        if (workerSlot > 0) {
+          await cancellableDelay(250 * workerSlot, batchRunId);
+        }
+        while (cursor < queueIndices.length && !isRunStopped(batchRunId)) {
+          const queuePos = cursor++;
+          const targetIdx = queueIndices[queuePos];
+          const item = workingItems[targetIdx];
+          if (!item) break;
+          await executeCanvasWorkflow(item.url, {
+            batchItemId: item.id,
+            batchIndex: item.index,
+            keepRunAlive: true,
+          });
+          if (!isRunStopped(batchRunId)) {
+            await cancellableDelay(350, batchRunId);
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: MAX_CONCURRENCY }, (_, slot) => runWorker(slot)));
+    } finally {
+      if (runIdRef.current === batchRunId) {
+        setIsRunningWorkflow(false);
+        (window as any).__isWorkflowProcessing = false;
+        (window as any).__workflowConfirmLeave = null;
+      }
+    }
+  };
+
+  const handleRerunBatchItem = async (itemId: string, mode: 'full' | 'ai' = 'full') => {
+    const target = batchItemsRef.current.find((it) => it.id === itemId);
+    if (!target || isRunningWorkflow) return;
+    handleSelectBatchItem(itemId);
+    await executeCanvasWorkflow(target.url, {
+      batchItemId: target.id,
+      batchIndex: target.index,
+      startFromNodeId: mode === 'ai' ? 'get-content' : undefined,
+    });
+  };
+
+  const handleRetryFailedBatchItems = async () => {
+    const failedIds = new Set(
+      batchItemsRef.current.filter((it) => it.status === 'failed').map((it) => it.id)
+    );
+    if (failedIds.size === 0 || isRunningWorkflow) return;
+    await executeBatchWorkflow(
+      batchItemsRef.current.map((it) => it.url),
+      failedIds
+    );
   };
 
   // Update box output directly from drawer textarea
@@ -4278,6 +5128,14 @@ export const CreateWorkflowView: React.FC = () => {
     if (workflowContextRef.current) {
       workflowContextRef.current.generatedOutputsMap[boxId] = outputText;
       workflowContextRef.current.primaryCopy = outputText;
+    }
+    if (activeBatchItemIdRef.current) {
+      updateBatchItemById(activeBatchItemIdRef.current, (prev) => ({
+        ...prev,
+        aiGeneratedOutputs: { ...prev.aiGeneratedOutputs, [boxId]: outputText },
+        aiGeneratedCopy: outputText,
+        updatedAt: Date.now(),
+      }));
     }
     if (outputText.trim().length > 0) {
       setExecutionState((prev) => {
@@ -4792,6 +5650,14 @@ export const CreateWorkflowView: React.FC = () => {
       }
     }
 
+    if (isLineSendBox(box)) {
+      const res = await executeSingleLineSendBox(box, { cfg });
+      if (!res.success) {
+        throw new Error(res.error || `LINE Push failed (HTTP ${res.http_status})`);
+      }
+      return JSON.stringify(res, null, 2);
+    }
+
     const isTextFormat = isTextFormatAIBox(box);
     const aiProvider = box.provider || (box.model?.startsWith('gpt-') ? 'openai' : 'google_ai');
     let aiModel = box.model || (aiProvider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
@@ -5048,11 +5914,14 @@ export const CreateWorkflowView: React.FC = () => {
             }
           }
 
+          const contBatchItem = activeBatchItemIdRef.current
+            ? batchItemsRef.current.find((it) => it.id === activeBatchItemIdRef.current)
+            : undefined;
           await fetch('http://127.0.0.1:9224/dispatch-post', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              id: `ext_${nextBox.id}`,
+              id: contBatchItem ? `ext_${nextBox.id}_${contBatchItem.id}` : `ext_${nextBox.id}`,
               boxId: (nextBox as any).extensionBoxId || nextBox.id,
               boxLabel: nextBox.title || 'Extension Autofill',
               profileKey: (nextBox as any).extensionProfileKey || '',
@@ -5066,6 +5935,14 @@ export const CreateWorkflowView: React.FC = () => {
                 selected: true,
               })),
               batchSize: Number((nextBox as any).extensionBatchSize) || 5,
+              ...(contBatchItem
+                ? {
+                    batchItemId: contBatchItem.id,
+                    batchIndex: contBatchItem.index,
+                    listingCode: contBatchItem.listingCode || '',
+                    sourceUrl: contBatchItem.url || '',
+                  }
+                : {}),
             }),
           }).catch(() => {});
 
@@ -5404,6 +6281,29 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
+      // 2b. Standalone LINE Send execution (do not trigger unrelated downstream destinations)
+      if (isLineSendBox(targetBox)) {
+        try {
+          const res = await executeSingleLineSendBox(targetBox, { cfg });
+          if (!res.success) {
+            throw new Error(res.error || `LINE Push failed (HTTP ${res.http_status})`);
+          }
+        } catch (err: any) {
+          const errMsg = err?.message || `Failed sending LINE message [${targetBox.title || 'LINE Send'}]`;
+          setExecutionState((prev) => ({
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: false,
+            activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== nodeId),
+            failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), nodeId])),
+            nodeErrors: { ...(prev?.nodeErrors || {}), [nodeId]: errMsg },
+            hasError: true,
+            errorMessage: errMsg,
+            currentStepMessage: `✗ ${errMsg}`,
+          }));
+        }
+        return;
+      }
+
       setExecutionState((prev) => {
         const nextErrors = { ...(prev?.nodeErrors || {}) };
         delete nextErrors[nodeId];
@@ -5422,6 +6322,9 @@ export const CreateWorkflowView: React.FC = () => {
         if (!isWatermarkAIBox(targetBox) && !isCropStudioBox(targetBox) && !isExternalBrowserAIBox(targetBox)) {
           await handleRegenerateBoxOutput(nodeId);
         }
+        const curBatchItem = activeBatchItemIdRef.current
+          ? batchItemsRef.current.find((it) => it.id === activeBatchItemIdRef.current)
+          : undefined;
         await executeDownstreamWorkflow({
           cfg,
           rawCaption: workflowContextRef.current?.rawCaption || extractedContent,
@@ -5432,6 +6335,21 @@ export const CreateWorkflowView: React.FC = () => {
           generatedOutputsMap: { ...aiGeneratedOutputs, ...(workflowContextRef.current?.generatedOutputsMap || {}) },
           primaryCopy: workflowContextRef.current?.primaryCopy || aiGeneratedCopy,
           targetUrl: workflowContextRef.current?.targetUrl || runFacebookUrl,
+          batchItemId: curBatchItem?.id,
+          batchIndex: curBatchItem?.index,
+          listingCode: workflowContextRef.current?.listingCode || curBatchItem?.listingCode,
+          onBatchExtensionQueued: curBatchItem
+            ? (dispatchId) => {
+                updateBatchItemById(curBatchItem.id, (prev) => ({
+                  ...prev,
+                  extensionStatus: 'queued',
+                  extensionDispatchIds: prev.extensionDispatchIds.includes(dispatchId)
+                    ? prev.extensionDispatchIds
+                    : [...prev.extensionDispatchIds, dispatchId],
+                  updatedAt: Date.now(),
+                }));
+              }
+            : undefined,
         });
         setExecutionState((prev) => {
           const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
@@ -5568,14 +6486,44 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
-      await executeCanvasWorkflow('', { startFromNodeId: nodeId });
+      const curBatchItem = activeBatchItemIdRef.current
+        ? batchItemsRef.current.find((it) => it.id === activeBatchItemIdRef.current)
+        : undefined;
+      await executeCanvasWorkflow(curBatchItem?.url || '', {
+        startFromNodeId: nodeId,
+        batchItemId: curBatchItem?.id,
+        batchIndex: curBatchItem?.index,
+      });
       return;
     }
   };
 
-  // Run Workflow with Facebook Link or Manual Input - Executes directly on Canvas!
+  // Run Workflow with Facebook Link, Batch Links, or Manual Input - Executes directly on Canvas!
   const handleConfirmRun = async () => {
     const isManual = editingFormat?.config?.trigger?.sourceMode === 'manual' || editingFormat?.config?.getContent?.mode === 'manual';
+    if (!isManual && runLinkMode === 'batch') {
+      const batchUrls = parseBatchUrlLines(batchUrlsInput).filter(
+        (u) => checkSocialPlatform(u) !== 'unknown'
+      );
+      if (batchUrls.length === 0) return;
+      if (editingFormat) {
+        const updated: WorkflowFormat = {
+          ...editingFormat,
+          name: modalFormatName.trim() || editingFormat.name,
+          description: modalFormatDesc.trim() || editingFormat.description,
+          updatedAt: Date.now(),
+        };
+        const updatedList = formats.map((f) => (f.id === editingFormat.id ? updated : f));
+        setFormats(updatedList);
+        saveWorkflowFormatsList(updatedList);
+        setActiveWorkflowFormatId(editingFormat.id);
+        setActiveId(editingFormat.id);
+      }
+      setIsRunModalOpen(false);
+      await executeBatchWorkflow(batchUrls);
+      return;
+    }
+
     const url = runFacebookUrl.trim();
     if (!isManual && !url) return;
     if (editingFormat) {
@@ -5592,6 +6540,12 @@ export const CreateWorkflowView: React.FC = () => {
       setActiveWorkflowFormatId(editingFormat.id);
       setActiveId(editingFormat.id);
     }
+    batchItemsRef.current = [];
+    setBatchItems([]);
+    activeBatchItemIdRef.current = null;
+    setActiveBatchItemId(null);
+    const clearFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
+    clearBatchStateFromIndexedDB(clearFormatId);
     setIsRunModalOpen(false);
     await executeCanvasWorkflow(isManual ? '' : url);
   };
@@ -6022,6 +6976,22 @@ export const CreateWorkflowView: React.FC = () => {
             </button>
           </div>
 
+          <BatchLinksFloatingBar
+            items={batchItems}
+            activeItemId={activeBatchItemId}
+            isRunningBatch={isRunningWorkflow}
+            isDark={isDark}
+            onSelectItem={handleSelectBatchItem}
+            onRerunItem={handleRerunBatchItem}
+            onRetryFailed={handleRetryFailedBatchItems}
+            onClearBatch={() => {
+              batchItemsRef.current = [];
+              setBatchItems([]);
+              activeBatchItemIdRef.current = null;
+              setActiveBatchItemId(null);
+            }}
+          />
+
           <FacebookWorkflowCanvas
             key={editingFormat.id}
             formatId={editingFormat.id}
@@ -6043,6 +7013,20 @@ export const CreateWorkflowView: React.FC = () => {
             onToggleGeneralSettings={setIsGeneralSettingsOpen}
             formatName={modalFormatName}
             executionState={executionState}
+            sourceUrl={runFacebookUrl}
+            activeBatchItem={(() => {
+              if (!activeBatchItemId) return null;
+              const it = batchItems.find((b) => b.id === activeBatchItemId);
+              return it
+                ? {
+                    id: it.id,
+                    index: it.index,
+                    listingCode: it.listingCode,
+                    sourceUrl: it.url,
+                    extensionStatus: it.extensionStatus,
+                  }
+                : null;
+            })()}
             rawContent={
               (editingFormat.config.getContent?.mode === 'manual' && editingFormat.config.getContent?.manualContent !== undefined)
                 ? editingFormat.config.getContent.manualContent
@@ -6067,12 +7051,7 @@ export const CreateWorkflowView: React.FC = () => {
                 ...img,
                 index: idx + 1,
               }));
-              if (extractedImages.length > 0) {
-                setExtractedImages(normalized);
-                if (workflowContextRef.current) {
-                  workflowContextRef.current.imageList = normalized;
-                }
-              } else if (editingFormat.config.trigger.sourceMode === 'manual' && editingFormat.config.trigger.manualImages?.length) {
+              if (editingFormat.config.trigger.sourceMode === 'manual' && editingFormat.config.trigger.manualImages?.length) {
                 const reorderedManual = normalized.map((img, idx) => ({
                   url: img.stored_url || img.source_url,
                   filename: (img as any).filename || `Photo #${idx + 1}`,
@@ -6084,6 +7063,18 @@ export const CreateWorkflowView: React.FC = () => {
                     manualImages: reorderedManual,
                   },
                 }, editingFormat.id);
+              } else if (extractedImages.length > 0) {
+                setExtractedImages(normalized);
+                if (workflowContextRef.current) {
+                  workflowContextRef.current.imageList = normalized;
+                }
+                if (activeBatchItemIdRef.current) {
+                  updateBatchItemById(activeBatchItemIdRef.current, (prev) => ({
+                    ...prev,
+                    extractedImages: normalized,
+                    updatedAt: Date.now(),
+                  }));
+                }
               }
             }}
             watermarkedPhotos={watermarkedPhotos}
@@ -6094,6 +7085,29 @@ export const CreateWorkflowView: React.FC = () => {
             onUpdateBoxOutput={handleUpdateBoxOutput}
             onRegenerateBoxOutput={handleRegenerateBoxOutput}
             onRevertGoogleSheetRow={handleRevertGoogleSheetRow}
+            lineLastResults={lineLastResults}
+            onSendLineNode={async (boxId, opts) => {
+              const targetBox = editingFormat?.config?.aiBoxes?.find((b) => b.id === boxId);
+              if (!targetBox || !editingFormat?.config) return;
+              const curBatchId = activeBatchItemIdRef.current;
+              return executeSingleLineSendBox(targetBox, {
+                cfg: editingFormat.config,
+                isTest: opts?.isTest,
+                transientToken: opts?.transientToken,
+                overrideGroupId: opts?.overrideGroupId,
+                resolvedPayloadOverride: opts?.resolvedPayload,
+                onLineResult: curBatchId
+                  ? (bId, res) => {
+                      setLineLastResults((prev) => ({ ...prev, [bId]: res }));
+                      updateBatchItemById(curBatchId, (prev) => ({
+                        ...prev,
+                        lineLastResults: { ...prev.lineLastResults, [bId]: res },
+                        updatedAt: Date.now(),
+                      }));
+                    }
+                  : undefined,
+              });
+            }}
             onContinueWorkflow={handleContinueWorkflow}
             onRunFromStep={handleRunFromStep}
             onOpenRunModal={(mode) => {
@@ -7149,6 +8163,7 @@ export const CreateWorkflowView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setShowManualImagesOrderModal(true)}
+                          title={`Adjust images order (${formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'open_image_order')?.key || 'j')})`}
                           style={{
                             height: '24px',
                             padding: '0 8px',
@@ -7488,161 +8503,333 @@ export const CreateWorkflowView: React.FC = () => {
             </div>
           ) : (
             (() => {
+              const isBatchMode = runLinkMode === 'batch';
+              const parsedBatchUrls = isBatchMode ? parseBatchUrlLines(batchUrlsInput) : [];
+              const supportedBatchUrls = parsedBatchUrls.filter((u) => checkSocialPlatform(u) !== 'unknown');
+              const batchFbCount = supportedBatchUrls.filter((u) => checkSocialPlatform(u) === 'facebook').length;
+              const batchTtCount = supportedBatchUrls.filter((u) => checkSocialPlatform(u) === 'tiktok').length;
               const detected = checkSocialPlatform(runFacebookUrl);
-              const isTt = detected === 'tiktok';
-              const isFb = detected === 'facebook';
-              const hasUrl = Boolean(runFacebookUrl.trim());
+              const isTt = !isBatchMode && detected === 'tiktok';
+              const isFb = !isBatchMode && detected === 'facebook';
+              const hasUrl = isBatchMode ? supportedBatchUrls.length > 0 : Boolean(runFacebookUrl.trim());
               const accentColor = isTt ? '#FE2C55' : isFb ? '#1877F2' : '#326EE6';
 
               return (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem', padding: '0.25rem 0' }}>
-                  {/* Header Card */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', padding: '0.125rem 0' }}>
+                  {/* Compact Header + Inline Mode Switcher */}
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '0.875rem',
-                      padding: '0.875rem 1rem',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '8px 10px',
                       borderRadius: '10px',
-                      backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
                     }}
                   >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      <div
+                        style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '8px',
+                          backgroundColor: accentColor,
+                          color: '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '0.95rem',
+                          flexShrink: 0,
+                          transition: 'background-color 0.15s ease',
+                        }}
+                      >
+                        {isBatchMode ? <FiLayers /> : isTt ? <FaTiktok /> : isFb ? <FaFacebook /> : <FiLink />}
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                            {isBatchMode
+                              ? 'Batch Import'
+                              : isTt
+                              ? 'TikTok Import'
+                              : isFb
+                              ? 'Facebook Import'
+                              : 'Social Link Import'}
+                          </span>
+                          {isBatchMode && supportedBatchUrls.length > 0 && (
+                            <span
+                              style={{
+                                fontSize: '0.65rem',
+                                fontWeight: 700,
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                backgroundColor: 'rgba(50, 110, 230, 0.2)',
+                                color: '#93C5FD',
+                              }}
+                            >
+                              {supportedBatchUrls.length}
+                              {batchFbCount > 0 ? ` · ${batchFbCount} FB` : ''}
+                              {batchTtCount > 0 ? ` · ${batchTtCount} TT` : ''}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {isBatchMode
+                            ? 'One Facebook or TikTok URL per line'
+                            : 'Facebook or TikTok listing URL'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Slim Segmented Pill Toggle */}
                     <div
                       style={{
-                        width: '42px',
-                        height: '42px',
-                        borderRadius: '10px',
-                        backgroundColor: accentColor,
-                        color: '#FFFFFF',
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '1.2rem',
+                        padding: '3px',
+                        borderRadius: '8px',
+                        backgroundColor: isDark ? 'rgba(0, 0, 0, 0.35)' : '#E2E8F0',
+                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
                         flexShrink: 0,
-                        transition: 'all 0.2s ease',
                       }}
                     >
-                      {isTt ? <FaTiktok /> : isFb ? <FaFacebook /> : <FiLink />}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                        <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
-                          {isTt ? 'TikTok Post Import' : isFb ? 'Facebook Post Import' : 'Import Social Post'}
-                        </h4>
-                        {isTt ? (
-                          <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#FE2C55', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <FaTiktok style={{ fontSize: '9px' }} /> TikTok
-                          </span>
-                        ) : isFb ? (
-                          <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#1877F2', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <FaFacebook style={{ fontSize: '10px' }} /> Facebook
-                          </span>
-                        ) : null}
-                      </div>
-                      <p style={{ margin: '3px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                        Paste a Facebook or TikTok listing URL to extract content, media, and run this workflow.
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setRunLinkMode('single')}
+                        style={{
+                          height: '26px',
+                          padding: '0 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: !isBatchMode
+                            ? isDark
+                              ? 'rgba(59, 130, 246, 0.28)'
+                              : '#FFFFFF'
+                            : 'transparent',
+                          color: !isBatchMode ? (isDark ? '#E0EAFF' : '#1E293B') : 'var(--text-muted)',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        <FiLink size={11} />
+                        <span>Single</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRunLinkMode('batch')}
+                        style={{
+                          height: '26px',
+                          padding: '0 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: isBatchMode
+                            ? isDark
+                              ? 'rgba(59, 130, 246, 0.28)'
+                              : '#FFFFFF'
+                            : 'transparent',
+                          color: isBatchMode ? (isDark ? '#E0EAFF' : '#1E293B') : 'var(--text-muted)',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        <FiLayers size={11} />
+                        <span>Batch</span>
+                      </button>
                     </div>
                   </div>
 
                   {/* URL Input Section */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                        Post URL <span style={{ color: '#EF4444' }}>*</span>
-                      </label>
-                      <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                        Press Enter to run
-                      </span>
-                    </div>
-
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        height: '42px',
-                        padding: '0 0.5rem 0 0.75rem',
-                        borderRadius: '9px',
-                        border: hasUrl
-                          ? '1px solid rgba(255, 255, 255, 0.22)'
-                          : '1px solid rgba(255, 255, 255, 0.12)',
-                        backgroundColor: 'rgba(0, 0, 0, 0.32)',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      <FiLink size={15} style={{ color: hasUrl ? accentColor : 'var(--text-muted)', flexShrink: 0 }} />
-                      <input
-                        type="url"
+                  {isBatchMode ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          Post URLs <span style={{ color: '#EF4444' }}>*</span>
+                        </label>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          {batchUrlsInput.trim() ? (
+                            <button
+                              type="button"
+                              onClick={() => setBatchUrlsInput('')}
+                              style={{
+                                height: '22px',
+                                padding: '0 8px',
+                                borderRadius: '5px',
+                                border: '1px solid rgba(255, 255, 255, 0.12)',
+                                backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                                color: '#CBD5E1',
+                                fontSize: '0.67rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Clear
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const text = await navigator.clipboard.readText();
+                                  if (text) setBatchUrlsInput(text.trim());
+                                } catch {}
+                              }}
+                              style={{
+                                height: '22px',
+                                padding: '0 8px',
+                                borderRadius: '5px',
+                                border: '1px solid rgba(255, 255, 255, 0.12)',
+                                backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                                color: '#E2E8F0',
+                                fontSize: '0.67rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Paste
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <textarea
                         autoFocus
-                        placeholder="https://www.facebook.com/... or https://www.tiktok.com/..."
-                        value={runFacebookUrl}
-                        onChange={(e) => setRunFacebookUrl(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && hasUrl) {
-                            e.preventDefault();
-                            handleConfirmRun();
-                          }
-                        }}
+                        rows={4}
+                        placeholder={'https://www.facebook.com/share/p/...\nhttps://www.tiktok.com/@.../video/...'}
+                        value={batchUrlsInput}
+                        onChange={(e) => setBatchUrlsInput(e.target.value)}
                         style={{
-                          border: 'none',
-                          outline: 'none',
-                          background: 'transparent',
-                          color: '#F8FAFC',
-                          fontSize: '0.8125rem',
                           width: '100%',
-                          minWidth: 0,
+                          minHeight: '96px',
+                          maxHeight: '180px',
+                          padding: '9px 11px',
+                          borderRadius: '8px',
+                          border: hasUrl
+                            ? '1px solid rgba(59, 130, 246, 0.45)'
+                            : isDark
+                            ? '1px solid rgba(255, 255, 255, 0.1)'
+                            : '1px solid #CBD5E1',
+                          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : '#FFFFFF',
+                          color: isDark ? '#F1F5F9' : '#0F172A',
+                          fontSize: '0.76rem',
+                          lineHeight: 1.5,
+                          resize: 'vertical',
+                          outline: 'none',
+                          boxSizing: 'border-box',
+                          fontFamily: 'inherit',
                         }}
                       />
-                      {hasUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setRunFacebookUrl('')}
-                          title="Clear URL"
-                          style={{
-                            height: '26px',
-                            padding: '0 10px',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(255, 255, 255, 0.14)',
-                            backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                            color: '#E2E8F0',
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            flexShrink: 0,
-                          }}
-                        >
-                          Clear
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const text = await navigator.clipboard.readText();
-                              if (text) setRunFacebookUrl(text.trim());
-                            } catch {}
-                          }}
-                          title="Paste URL from clipboard"
-                          style={{
-                            height: '26px',
-                            padding: '0 10px',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(255, 255, 255, 0.14)',
-                            backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                            color: '#F8FAFC',
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            flexShrink: 0,
-                          }}
-                        >
-                          Paste
-                        </button>
-                      )}
                     </div>
-                  </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          Post URL <span style={{ color: '#EF4444' }}>*</span>
+                        </label>
+                        <span style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
+                          Enter to run
+                        </span>
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          height: '38px',
+                          padding: '0 0.45rem 0 0.7rem',
+                          borderRadius: '8px',
+                          border: hasUrl
+                            ? '1px solid rgba(59, 130, 246, 0.45)'
+                            : isDark
+                            ? '1px solid rgba(255, 255, 255, 0.1)'
+                            : '1px solid #CBD5E1',
+                          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : '#FFFFFF',
+                          transition: 'border-color 0.15s ease',
+                        }}
+                      >
+                        <FiLink size={14} style={{ color: hasUrl ? accentColor : 'var(--text-muted)', flexShrink: 0 }} />
+                        <input
+                          type="url"
+                          autoFocus
+                          placeholder="https://www.facebook.com/... or https://www.tiktok.com/..."
+                          value={runFacebookUrl}
+                          onChange={(e) => setRunFacebookUrl(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && hasUrl) {
+                              e.preventDefault();
+                              handleConfirmRun();
+                            }
+                          }}
+                          style={{
+                            border: 'none',
+                            outline: 'none',
+                            background: 'transparent',
+                            color: isDark ? '#F1F5F9' : '#0F172A',
+                            fontSize: '0.78rem',
+                            width: '100%',
+                            minWidth: 0,
+                          }}
+                        />
+                        {hasUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => setRunFacebookUrl('')}
+                            title="Clear URL"
+                            style={{
+                              height: '24px',
+                              padding: '0 9px',
+                              borderRadius: '5px',
+                              border: '1px solid rgba(255, 255, 255, 0.12)',
+                              backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                              color: '#CBD5E1',
+                              fontSize: '0.67rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Clear
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const text = await navigator.clipboard.readText();
+                                if (text) setRunFacebookUrl(text.trim());
+                              } catch {}
+                            }}
+                            title="Paste URL from clipboard"
+                            style={{
+                              height: '24px',
+                              padding: '0 9px',
+                              borderRadius: '5px',
+                              border: '1px solid rgba(255, 255, 255, 0.12)',
+                              backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                              color: '#E2E8F0',
+                              fontSize: '0.67rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Paste
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Footer */}
                   <div
@@ -7704,7 +8891,11 @@ export const CreateWorkflowView: React.FC = () => {
                       }}
                     >
                       <FiPlay size={13} style={{ fill: 'currentColor' }} />
-                      <span>Run Workflow</span>
+                      <span>
+                        {isBatchMode
+                          ? `Run Batch (${supportedBatchUrls.length} Link${supportedBatchUrls.length === 1 ? '' : 's'})`
+                          : 'Run Workflow'}
+                      </span>
                     </button>
                   </div>
                 </div>
