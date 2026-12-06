@@ -76,6 +76,7 @@ import {
   waitForBrowserTabsReady,
   createBatchImageQueue,
   fetchEnhancedDownloadedImages,
+  fetchMemorizedTabs,
   type EnhancedDownloadedImage,
   type AutomationStatusResponse,
 } from './browserAutomationService';
@@ -1472,6 +1473,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       setCondoSearchQuery('');
       setMatchedCondoInfo(null);
       lastScannedKeyRef.current = '';
+      lastEnhancedSigRef.current = '';
       setEnhancedImages([]);
       setShowOrderModal(false);
       setOrderDraft([]);
@@ -1746,12 +1748,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           setTwoStageMessage('⚠️ Insite Tab Automation requires the BoltHaven Electron Desktop App.');
           return;
         }
+        const heroWorkerCount = isDirectStaging ? 1 : 2;
+        const heroTabUrls = await resolveInsiteTabUrls(effectiveHeroGroupName, heroWorkerCount, profKey, []);
         onOpenInsiteTabs?.({
           profileKey: profKey,
           profileName: activeProf?.display_name || boxConfig.browserProfileName || profKey,
           groupName: effectiveHeroGroupName,
-          tabUrls: ['https://chatgpt.com/'],
-          workerCount: isDirectStaging ? 1 : 2,
+          tabUrls: heroTabUrls,
+          workerCount: heroWorkerCount,
         });
         setTwoStageMessage(
           isDirectStaging
@@ -1771,13 +1775,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             profileKey: profKey,
             profileName: activeProf?.display_name || boxConfig.browserProfileName || profKey,
             groupName: effectiveHeroGroupName,
-            tabUrls: ['https://chatgpt.com/'],
+            tabUrls: heroTabUrls,
             skipTab1: isDirectStaging,
             condoName: resolvedCondo,
             initialPrompt: promptToUse,
             referenceImage: refImgToUse || '',
             images: heroImages,
             prefix: calculatedPrefix,
+            listingCode: effectiveListingCode,
           });
           setIsRunningTwoStage(false);
           if (heroRes?.ok) {
@@ -2163,29 +2168,60 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     return () => clearInterval(interval);
   }, [propertyContext?.id, isHeroNode, isAutomating]);
 
+  // Keep Stop/Running indicator synchronized with Electron Insite engine state even across inspector reopens
+  useEffect(() => {
+    if (!isInsiteEngine || !insiteBridge) return;
+    let active = true;
+    insiteBridge.insiteTabsGetState?.().then((st: any) => {
+      if (!active || !st) return;
+      if (st.isRunning) {
+        setIsAutomating(true);
+      }
+    }).catch?.(() => {});
+    const unsub = insiteBridge.onInsiteTabsStateChanged?.((st: any) => {
+      if (!active || !st) return;
+      if (typeof st.isRunning === 'boolean') {
+        setIsAutomating(st.isRunning);
+      }
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [isInsiteEngine]);
+
   // Poll automation progress and downloaded enhanced images
   useEffect(() => {
     if (isHeroNode) return;
     let interval: any = null;
     const checkProgressAndImages = async () => {
-      try {
-        const status = await getAutomationStatus();
-        if (status) {
-          const stSig = `${status.is_running}:${status.completed}:${status.failed}:${status.total}`;
-          if (stSig !== lastStatusSigRef.current) {
-            lastStatusSigRef.current = stSig;
-            setAutomationStatus(status);
-            if (status.is_running) {
-              setIsAutomating(true);
-            } else {
-              setIsAutomating(false);
-              if (status.completed !== undefined && status.completed > 0) {
-                setAutomationMessage(`✓ All tabs finished! ${status.completed} images enhanced.`);
+      if (!isInsiteEngine) {
+        try {
+          const status = await getAutomationStatus();
+          if (status) {
+            const stSig = `${status.is_running}:${status.completed}:${status.failed}:${status.total}`;
+            if (stSig !== lastStatusSigRef.current) {
+              lastStatusSigRef.current = stSig;
+              setAutomationStatus(status);
+              if (status.is_running) {
+                setIsAutomating(true);
+              } else {
+                setIsAutomating(false);
+                if (status.completed !== undefined && status.completed > 0) {
+                  setAutomationMessage(`✓ All tabs finished! ${status.completed} images enhanced.`);
+                }
               }
             }
           }
-        }
-      } catch (e) { }
+        } catch (e) { }
+      } else {
+        try {
+          const st = await insiteBridge?.insiteTabsGetState?.();
+          if (st && typeof st.isRunning === 'boolean') {
+            setIsAutomating(st.isRunning);
+          }
+        } catch (e) { }
+      }
 
       try {
         const effectiveListingCode = propertyContext?.listingCode || (() => {
@@ -2196,7 +2232,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           }
         })();
         if (!propertyContext?.id && !effectiveListingCode) {
-          if (lastEnhancedSigRef.current !== '') {
+          if (!isInsiteEngine && lastEnhancedSigRef.current !== '' && !lastEnhancedSigRef.current.startsWith('insite:')) {
             lastEnhancedSigRef.current = '';
             setEnhancedImages((prev) => (prev.length > 0 ? [] : prev));
           }
@@ -2212,18 +2248,18 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               (boxConfig as any).enhancedImagesOrder
             );
             const sig = sortedValid.map((img) => `${img.position}:${img.backend_url || img.url}:${(img as any).size_bytes || (img as any).size || ''}`).join('|');
-            if (sig !== lastEnhancedSigRef.current) {
+            if (sig !== lastEnhancedSigRef.current && !lastEnhancedSigRef.current.startsWith('insite:')) {
               lastEnhancedSigRef.current = sig;
               setEnhancedImages(sortedValid);
               if (onEnhancedPhotosUpdate) {
                 onEnhancedPhotosUpdate(buildEnhancedPhotoMap(sortedValid, hasCustomOrder));
               }
             }
-          } else if (lastEnhancedSigRef.current !== '') {
+          } else if (!isInsiteEngine && lastEnhancedSigRef.current !== '' && !lastEnhancedSigRef.current.startsWith('insite:')) {
             lastEnhancedSigRef.current = '';
             setEnhancedImages([]);
           }
-        } else if (lastEnhancedSigRef.current !== '') {
+        } else if (!isInsiteEngine && lastEnhancedSigRef.current !== '' && !lastEnhancedSigRef.current.startsWith('insite:')) {
           lastEnhancedSigRef.current = '';
           setEnhancedImages((prev) => (prev.length > 0 ? [] : prev));
         }
@@ -2302,6 +2338,19 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     }
 
     setIsAutomating(true);
+    if (!targetSet && isInsiteEngine) {
+      lastEnhancedSigRef.current = 'insite:pending';
+      setEnhancedImages([]);
+      onEnhancedPhotosUpdate?.({});
+      await insiteBridge?.insiteTabsClearOutputs?.().catch?.(() => {});
+      try {
+        await fetch('http://127.0.0.1:9224/clear-canvas-images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ listing_code: effectiveListingCode || '' }),
+        });
+      } catch {}
+    }
 
     const promptToUse = enablePromptEnhance
       ? (resolvedPromptPreview || currentPromptText || resolvePromptForBrowserNode(
@@ -2340,20 +2389,50 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         setAutomationMessage('⚠️ Insite Tab Automation requires the BoltHaven Electron Desktop App.');
         return;
       }
+      const insiteUrls = await resolveInsiteTabUrls(effectiveGroupName, effectiveWorkerCount, profKey, targetUrls);
       onOpenInsiteTabs?.({
         profileKey: profKey,
         profileName: activeProfile?.display_name || boxConfig.browserProfileName || profKey,
         groupName: effectiveGroupName,
-        tabUrls: targetUrls,
+        tabUrls: insiteUrls,
         workerCount: effectiveWorkerCount,
       });
       setAutomationMessage(`⚡ Insite Browser (${effectiveWorkerCount} tabs): Enhancing ${imgs.length} image(s)...`);
+      const insiteMergedByPos = new Map<number, EnhancedDownloadedImage>();
+      if (targetSet) {
+        for (const oldItem of enhancedImages || []) {
+          const p = Number(oldItem?.position || 0);
+          if (p > 0) insiteMergedByPos.set(p, oldItem);
+        }
+      }
+      const applyInsiteEnhancedResults = (_photosMap: any, enhancedList: any) => {
+        if (Array.isArray(enhancedList) && enhancedList.length > 0) {
+          for (const it of enhancedList) {
+            const p = Number(it.position || 1);
+            insiteMergedByPos.set(p, {
+              filename: it.filename || (effectiveListingCode ? `${effectiveListingCode}-${p}.png` : `enhanced_${p}.png`),
+              position: p,
+              url: it.url || it.backend_url || '',
+              backend_url: it.backend_url || it.url || '',
+            });
+          }
+          const merged = Array.from(insiteMergedByPos.values()).sort((a, b) => (a.position || 0) - (b.position || 0));
+          const { sorted, hasCustomOrder } = sortEnhancedByCustomOrder(
+            merged,
+            (boxConfig as any).enhancedImagesOrder
+          );
+          lastEnhancedSigRef.current = `insite:${sorted.map((img) => `${img.position}:${img.filename}`).join('|')}`;
+          setEnhancedImages(sorted);
+          onEnhancedPhotosUpdate?.(buildEnhancedPhotoMap(sorted, hasCustomOrder));
+        } else if (_photosMap && typeof _photosMap === 'object' && Object.keys(_photosMap).length > 0) {
+          onEnhancedPhotosUpdate?.(_photosMap);
+        }
+      };
+
       const unsubProg = insiteBridge.onInsiteTabsProgress?.((p: any) => {
         if (p?.kind === 'enhance' && p?.groupName === effectiveGroupName) {
           if (p.message) setAutomationMessage(p.message);
-          if (p.photosMap && typeof p.photosMap === 'object') {
-            onEnhancedPhotosUpdate?.(p.photosMap);
-          }
+          applyInsiteEnhancedResults(p.photosMap, p.enhancedList);
         }
       });
       try {
@@ -2361,16 +2440,19 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           profileKey: profKey,
           profileName: activeProfile?.display_name || boxConfig.browserProfileName || profKey,
           groupName: effectiveGroupName,
-          tabUrls: targetUrls,
+          tabUrls: insiteUrls,
           workerCount: effectiveWorkerCount,
           images: imgs,
           prompt: promptToUse,
           listingCode: effectiveListingCode,
+          reuseSessionTabs: boxConfig.reuseSessionTabs !== false && !isNewTabsMode,
+          isResume: Boolean(targetSet),
         });
         setIsAutomating(false);
-        if (res?.photosMap && Object.keys(res.photosMap).length > 0) {
-          onEnhancedPhotosUpdate?.(res.photosMap);
-          setAutomationMessage(`✓ Enhanced ${Object.keys(res.photosMap).length}/${imgs.length} photos inside Insite Browser!`);
+        if ((res?.photosMap && Object.keys(res.photosMap).length > 0) || (Array.isArray(res?.enhancedList) && res.enhancedList.length > 0)) {
+          applyInsiteEnhancedResults(res.photosMap, res.enhancedList);
+          const doneCount = res?.completed || Object.keys(res?.photosMap || {}).length;
+          setAutomationMessage(`✓ Enhanced & downloaded ${doneCount}/${imgs.length} photos inside Insite Browser!`);
         } else {
           setAutomationMessage(res?.error ? `⚠️ ${res.error}` : 'Insite enhance run finished.');
         }
@@ -2869,6 +2951,38 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     }
   };
 
+  // Shared resolver: always prefers Memorized Worker Tabs for Insite when reuseSessionTabs is enabled
+  const resolveInsiteTabUrls = async (
+    grpName: string,
+    count: number,
+    profKeyHint?: string,
+    fallbackList: string[] = []
+  ): Promise<string[]> => {
+    const safeCount = Math.max(1, count || 1);
+    const isFresh = (boxConfig as any).workerTabMode === 'new_tabs' || boxConfig.reuseSessionTabs === false;
+    if (isFresh) {
+      return Array(safeCount).fill('https://chatgpt.com/');
+    }
+    let urls: string[] = [];
+    try {
+      const memTabs = await fetchMemorizedTabs(grpName, profKeyHint || boxConfig.browserProfileKey);
+      if (Array.isArray(memTabs) && memTabs.length > 0) {
+        urls = memTabs.map((t) => t.url).filter(Boolean);
+      }
+    } catch {}
+    if (urls.length === 0 && Array.isArray((boxConfig as any).browserGroupTabUrls) && (boxConfig as any).browserGroupTabUrls.length > 0) {
+      urls = (boxConfig as any).browserGroupTabUrls.filter(Boolean);
+    }
+    if (urls.length === 0 && Array.isArray(fallbackList) && fallbackList.length > 0) {
+      urls = fallbackList.filter(Boolean);
+    }
+    const clean = urls.filter((u) => u && !u.includes('6ad49918') && !u.includes('6ad49924')).slice(0, safeCount);
+    while (clean.length < safeCount) {
+      clean.push('https://chatgpt.com/');
+    }
+    return clean;
+  };
+
   // Launch / Focus Chrome Profile & Tab Group on Mac
   const handleOpenProfile = async () => {
     const profId = activeProfile?.id || selectedProfileId;
@@ -2903,14 +3017,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           targetUrls = targetUrls.slice(0, effectiveWorkerCount);
         }
         if (isInsiteEngine && onOpenInsiteTabs) {
+          const resolvedUrls = await resolveInsiteTabUrls(effectiveGroupName, effectiveWorkerCount, effectiveProfKey, targetUrls);
           onOpenInsiteTabs({
             profileKey: effectiveProfKey,
             profileName: effectiveProfName,
             groupName: effectiveGroupName,
-            tabUrls: targetUrls,
+            tabUrls: resolvedUrls,
             workerCount: effectiveWorkerCount,
           });
-          setSyncMessage(`Opened "${effectiveProfName}" (${effectiveWorkerCount} ${effectiveWorkerCount === 1 ? 'tab' : 'tabs'}) inside Insite Browser!`);
+          setSyncMessage(`Opened "${effectiveProfName}" (${resolvedUrls.length} memorized ${resolvedUrls.length === 1 ? 'tab' : 'tabs'}) inside Insite Browser!`);
         } else {
           const res = await focusBrowserTabGroup({
             profileId: profId,
@@ -5971,11 +6086,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 const grpCount = isHeroGrp ? (boxConfig.stagingMode === 'direct_tab2' ? 1 : 2) : (boxConfig.workerTabCount || tabs.length || 4);
                                 const tabUrlsList = tabs.map((t) => t.url).filter(Boolean).slice(0, grpCount);
                                 if (isInsiteEngine && onOpenInsiteTabs) {
+                                  const insiteProfKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default');
+                                  const resolvedUrls = await resolveInsiteTabUrls(group.name, grpCount, insiteProfKey, tabUrlsList);
                                   onOpenInsiteTabs({
-                                    profileKey: activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default'),
+                                    profileKey: insiteProfKey,
                                     profileName: activeProfile?.display_name || boxConfig.browserProfileName || 'Insite Profile',
                                     groupName: group.name,
-                                    tabUrls: tabUrlsList.length > 0 ? tabUrlsList : ['https://chatgpt.com/'],
+                                    tabUrls: resolvedUrls,
                                     workerCount: grpCount,
                                   });
                                 } else {

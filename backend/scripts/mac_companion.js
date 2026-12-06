@@ -4184,9 +4184,13 @@ function mergeTabGroups(scannedGroups, liveGroups) {
             console.log(`[COMPANION] 🌟 Updated two-stage hero state for "${inferredGroup}": ${filename}`);
           }
 
+          const servedUrl = `http://127.0.0.1:${PORT}/hero-downloaded-image?file=${encodeURIComponent(filename)}&t=${Date.now()}`;
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({
             status: 'success',
+            filename,
+            url: servedUrl,
+            file_url: servedUrl,
             download_path: downloadFilePath,
             processing_path: canvasCacheFilePath,
             size: buffer.length,
@@ -5600,13 +5604,29 @@ function mergeTabGroups(scannedGroups, liveGroups) {
           }
         }
 
-        // 4. If a specific listing_code was provided or recorded, also purge matching files from ~/Downloads
+        // 4. Purge BoltHaven-generated enhanced/hero files (and matching listing_code files) from ~/Downloads & ~/.bolthaven-insite-outputs
+        const insiteOutDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
+        if (fs.existsSync(insiteOutDir)) {
+          try {
+            for (const f of fs.readdirSync(insiteOutDir)) {
+              try {
+                fs.unlinkSync(path.join(insiteOutDir, f));
+                deletedCount++;
+              } catch (_) {}
+            }
+          } catch (_) {}
+        }
         const downloadsDir = path.join(os.homedir(), 'Downloads');
-        if (codeToPurge && fs.existsSync(downloadsDir)) {
+        if (fs.existsSync(downloadsDir)) {
           try {
             const dlFiles = fs.readdirSync(downloadsDir);
             for (const f of dlFiles) {
-              if (f.toLowerCase().includes(codeToPurge.toLowerCase())) {
+              const lower = f.toLowerCase();
+              const isGeneratedOutput =
+                /^enhanced_\d+_/.test(lower) ||
+                /^(?:fb|tiktok|bolthaven_tiktok|dot_tiktok)_hero_/.test(lower);
+              const matchesCode = Boolean(codeToPurge && lower.includes(codeToPurge.toLowerCase()));
+              if (matchesCode || isGeneratedOutput) {
                 try {
                   fs.unlinkSync(path.join(downloadsDir, f));
                   deletedCount++;

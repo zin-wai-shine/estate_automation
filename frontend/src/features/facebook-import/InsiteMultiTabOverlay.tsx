@@ -11,6 +11,9 @@ import {
   FiLogOut,
   FiCheckCircle,
   FiAlertCircle,
+  FiSettings,
+  FiLock,
+  FiGlobe,
 } from 'react-icons/fi';
 import { FaChrome } from 'react-icons/fa';
 
@@ -70,6 +73,9 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const [urlInput, setUrlInput] = useState<string>(session.tabUrls?.[0] || 'https://chatgpt.com/');
   const [notice, setNotice] = useState<string>('');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isUrlFocused, setIsUrlFocused] = useState<boolean>(false);
+  const [showFallbackMenu, setShowFallbackMenu] = useState<boolean>(false);
+  const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const urlFocusedRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -120,6 +126,11 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         });
         if (cancelled || !mountedRef.current) {
           await bridge?.insiteTabsSetVisible?.(false).catch?.(() => {});
+        } else {
+          await bridge?.insiteTabsSetVisible?.(!Boolean(session.minimized)).catch?.(() => {});
+          if (!Boolean(session.minimized)) {
+            await bridge?.insiteTabsSetBounds?.(getNativeBounds(pos, size)).catch?.(() => {});
+          }
         }
       } catch (e: any) {
         if (!cancelled) setNotice(e?.message || 'Could not open Insite browser tabs');
@@ -210,79 +221,212 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     }
   };
 
-  const bgFrame = isDark ? '#14171C' : '#F8FAFC';
-  const bgStrip = isDark ? '#1C2026' : '#E2E8F0';
-  const borderCol = isDark ? 'rgba(255,255,255,0.12)' : '#CBD5E1';
-  const textPrimary = isDark ? '#F1F5F9' : '#0F172A';
-  const textMuted = isDark ? '#94A3B8' : '#64748B';
+  const bgFrame = isDark ? '#161B22' : '#FFFFFF';
+  const bgStrip = isDark ? '#0D1117' : '#E2E8F0';
+  const bgInput = isDark ? '#0D1117' : '#F1F5F9';
+  const borderCol = isDark ? 'rgba(255,255,255,0.08)' : '#CBD5E1';
+  const textPrimary = isDark ? '#E6EDF3' : '#0F172A';
+  const textMuted = isDark ? '#8B949E' : '#64748B';
+  const hoverBg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
+
+  const handleSyncCookies = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    setNotice('Opening Chrome & syncing...');
+    try {
+      const currentUrl =
+        tabs.find((t) => t.id === activeTabId)?.url ||
+        urlInput ||
+        session.tabUrls?.[0] ||
+        'https://chatgpt.com/';
+      const res = await bridge?.insiteTabsSyncCookies?.({
+        profileKey: session.profileKey,
+        profileName: session.profileName,
+        targetUrl: currentUrl,
+      });
+      if (res?.ok) {
+        setNotice(`Synced ${res.count} cookies ✓`);
+        setTimeout(() => setNotice(''), 3000);
+      } else if (res?.extensionMissing) {
+        setNotice('Chrome opened — enable BoltHaven extension & click Sync again');
+        setTimeout(() => setNotice(''), 6000);
+      } else {
+        setNotice(res?.error || 'Log in inside Chrome window, then click Sync');
+        setTimeout(() => setNotice(''), 4500);
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleClearSession = async () => {
+    if (!window.confirm('Clear cookies & login session for this Insite Profile?')) return;
+    await bridge?.insiteTabsClearSession?.(session.profileKey);
+    setNotice('Session cleared');
+    setTimeout(() => setNotice(''), 3000);
+  };
+
+  const handleOpenSettingsMenu = async (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (bridge?.insiteTabsShowSettingsMenu) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const res = await bridge.insiteTabsShowSettingsMenu({
+        x: Math.round(rect.right - 190),
+        y: Math.round(rect.bottom + 6),
+        profileName: session.profileName || session.profileKey,
+        isSyncing,
+      });
+      if (res?.action === 'sync') handleSyncCookies();
+      else if (res?.action === 'logout') handleClearSession();
+    } else {
+      setShowFallbackMenu((prev) => !prev);
+    }
+  };
 
   if (isMinimized) {
+    const anyTabActive = tabs.some((t) => t.isLoading || t.status === 'running');
     return (
       <div
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         style={{
           position: 'fixed',
-          right: '22px',
-          bottom: '22px',
+          left: '50%',
+          bottom: '18px',
+          transform: 'translateX(-50%)',
           zIndex: 9999,
-          display: 'flex',
+          display: 'inline-flex',
           alignItems: 'center',
-          gap: '0.6rem',
-          padding: '0.55rem 0.85rem',
+          gap: '0.65rem',
+          padding: '0.45rem 0.5rem 0.45rem 0.65rem',
           borderRadius: '999px',
-          backgroundColor: 'rgba(17, 24, 39, 0.94)',
-          border: '1px solid rgba(14, 165, 233, 0.45)',
-          boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)',
-          backdropFilter: 'blur(12px)',
-          color: '#F8FAFC',
+          backgroundColor: isDark ? 'rgba(22, 27, 34, 0.94)' : 'rgba(255, 255, 255, 0.95)',
+          border: `1px solid ${borderCol}`,
+          boxShadow: isDark
+            ? '0 14px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset'
+            : '0 12px 32px rgba(15, 23, 42, 0.14)',
+          backdropFilter: 'blur(16px)',
+          color: textPrimary,
+          maxWidth: 'calc(100vw - 32px)',
+          userSelect: 'none',
         }}
       >
-        <FaChrome size={15} style={{ color: '#38BDF8' }} />
-        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>
-            Insite · {session.profileName || session.profileKey}
-          </span>
-          <span style={{ fontSize: '0.625rem', color: '#94A3B8' }}>
-            {statusMessage || `${tabs.length} active tab${tabs.length === 1 ? '' : 's'} running`}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setIsMinimized(false)}
+        <div
           style={{
-            height: '26px',
-            padding: '0 0.65rem',
+            position: 'relative',
+            width: '28px',
+            height: '28px',
             borderRadius: '999px',
-            border: '1px solid rgba(56, 189, 248, 0.4)',
-            backgroundColor: 'rgba(14, 165, 233, 0.18)',
-            color: '#38BDF8',
-            fontSize: '0.6875rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
-        >
-          Show Tabs
-        </button>
-        <button
-          type="button"
-          onClick={handleCloseAll}
-          title="Close Insite Browser"
-          style={{
-            width: '24px',
-            height: '24px',
-            borderRadius: '50%',
-            border: 'none',
-            backgroundColor: 'rgba(239,68,68,0.16)',
-            color: '#F87171',
+            backgroundColor: 'rgba(56, 189, 248, 0.12)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            cursor: 'pointer',
+            flexShrink: 0,
           }}
         >
-          <FiX size={13} />
-        </button>
+          <FaChrome size={13} style={{ color: '#38BDF8' }} />
+          <span
+            style={{
+              position: 'absolute',
+              right: '-1px',
+              bottom: '-1px',
+              width: '8px',
+              height: '8px',
+              borderRadius: '50%',
+              backgroundColor: anyTabActive ? '#38BDF8' : '#10B981',
+              border: `2px solid ${isDark ? '#161B22' : '#FFFFFF'}`,
+            }}
+          />
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0 }}>
+          <span
+            style={{
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              color: textPrimary,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {session.profileName || session.profileKey}
+          </span>
+          <span
+            style={{
+              fontSize: '0.6875rem',
+              color: textMuted,
+              maxWidth: '240px',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {statusMessage || `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} ready`}
+          </span>
+        </div>
+
+        <div
+          style={{
+            width: '1px',
+            height: '18px',
+            backgroundColor: borderCol,
+            flexShrink: 0,
+          }}
+        />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+          <button
+            type="button"
+            onClick={() => setIsMinimized(false)}
+            style={{
+              height: '28px',
+              padding: '0 0.8rem',
+              borderRadius: '999px',
+              border: 'none',
+              backgroundColor: isDark ? 'rgba(56, 189, 248, 0.16)' : '#0EA5E9',
+              color: isDark ? '#38BDF8' : '#FFFFFF',
+              fontSize: '0.71875rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              transition: 'background-color 0.15s ease, transform 0.12s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(56, 189, 248, 0.25)' : '#0284C7';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(56, 189, 248, 0.16)' : '#0EA5E9';
+            }}
+          >
+            Show Tabs
+          </button>
+          <button
+            type="button"
+            onClick={handleCloseAll}
+            title="Close Insite Browser"
+            style={{
+              width: '28px',
+              height: '28px',
+              borderRadius: '999px',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: textMuted,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.16)';
+              e.currentTarget.style.color = '#F87171';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
+            }}
+          >
+            <FiX size={13} />
+          </button>
+        </div>
       </div>
     );
   }
@@ -307,38 +451,39 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         flexDirection: 'column',
       }}
     >
-      {/* Row 1: Draggable Chrome-style Multi-Tab Strip */}
+      {/* Row 1: Clean Attached-Tab Strip */}
       <div
         onMouseDown={handleDragStart}
         style={{
-          height: '40px',
+          height: '38px',
           backgroundColor: bgStrip,
-          borderBottom: `1px solid ${borderCol}`,
           display: 'flex',
-          alignItems: 'center',
+          alignItems: 'flex-end',
           justifyContent: 'space-between',
-          padding: '0 0.55rem',
+          padding: '0 0.5rem 0 0.6rem',
           gap: '0.45rem',
           cursor: isMaximized ? 'default' : 'grab',
           userSelect: 'none',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0, flex: 1, overflowX: 'auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', minWidth: 0, flex: 1, overflowX: 'auto', height: '100%' }}>
           <span
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.3rem',
-              padding: '0.2rem 0.55rem',
+              gap: '0.32rem',
+              height: '24px',
+              padding: '0 0.55rem',
+              marginRight: '0.2rem',
               borderRadius: '999px',
-              backgroundColor: 'rgba(14, 165, 233, 0.16)',
+              backgroundColor: 'rgba(56, 189, 248, 0.12)',
               color: '#38BDF8',
               fontSize: '0.6875rem',
-              fontWeight: 700,
+              fontWeight: 600,
               flexShrink: 0,
             }}
           >
-            <FaChrome size={12} />
+            <FaChrome size={11} />
             <span>{session.profileName || session.profileKey}</span>
           </span>
 
@@ -351,21 +496,28 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 onClick={() => bridge?.insiteTabsSwitch?.(tab.id)}
                 title={`${tab.title}\n${tab.url}`}
                 style={{
-                  height: '29px',
-                  maxWidth: '170px',
-                  minWidth: '92px',
-                  padding: '0 0.45rem 0 0.55rem',
-                  borderRadius: '7px',
+                  alignSelf: 'flex-end',
+                  height: '31px',
+                  maxWidth: '175px',
+                  minWidth: '96px',
+                  padding: '0 0.5rem 0 0.65rem',
+                  borderRadius: '8px 8px 0 0',
                   backgroundColor: active ? bgFrame : 'transparent',
-                  border: active ? `1px solid ${borderCol}` : '1px solid transparent',
                   color: active ? textPrimary : textMuted,
-                  fontSize: '0.7rem',
+                  fontSize: '0.72rem',
                   fontWeight: active ? 600 : 500,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
+                  gap: '0.4rem',
                   cursor: 'pointer',
                   flexShrink: 0,
+                  transition: 'background-color 0.15s ease, color 0.15s ease',
+                }}
+                onMouseEnter={(e) => {
+                  if (!active) e.currentTarget.style.backgroundColor = hoverBg;
+                }}
+                onMouseLeave={(e) => {
+                  if (!active) e.currentTarget.style.backgroundColor = 'transparent';
                 }}
               >
                 {tab.status === 'done' ? (
@@ -375,10 +527,10 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 ) : (
                   <span
                     style={{
-                      width: '7px',
-                      height: '7px',
+                      width: '6px',
+                      height: '6px',
                       borderRadius: '50%',
-                      backgroundColor: tab.isLoading || tab.status === 'running' ? '#38BDF8' : '#64748B',
+                      backgroundColor: tab.isLoading || tab.status === 'running' ? '#38BDF8' : active ? '#10B981' : '#64748B',
                       flexShrink: 0,
                     }}
                   />
@@ -397,12 +549,25 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                       border: 'none',
                       background: 'transparent',
                       color: textMuted,
+                      width: '16px',
+                      height: '16px',
+                      borderRadius: '4px',
                       padding: 0,
                       display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       cursor: 'pointer',
                     }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = hoverBg;
+                      e.currentTarget.style.color = textPrimary;
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = textMuted;
+                    }}
                   >
-                    <FiX size={11} />
+                    <FiX size={10} />
                   </button>
                 )}
               </div>
@@ -418,14 +583,24 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               width: '26px',
               height: '26px',
               borderRadius: '6px',
-              border: `1px solid ${borderCol}`,
+              border: 'none',
               backgroundColor: 'transparent',
-              color: textPrimary,
+              color: textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
               flexShrink: 0,
+              marginLeft: '0.1rem',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
             }}
           >
             <FiPlus size={13} />
@@ -434,7 +609,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
 
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}
+          style={{ display: 'flex', alignItems: 'center', gap: '0.2rem', height: '100%', flexShrink: 0 }}
         >
           <button
             type="button"
@@ -444,13 +619,22 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               width: '26px',
               height: '26px',
               borderRadius: '6px',
-              border: `1px solid ${borderCol}`,
+              border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
             }}
           >
             <FiMinus size={13} />
@@ -463,13 +647,22 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               width: '26px',
               height: '26px',
               borderRadius: '6px',
-              border: `1px solid ${borderCol}`,
+              border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
             }}
           >
             {isMaximized ? <FiMinimize2 size={12} /> : <FiMaximize2 size={12} />}
@@ -482,13 +675,22 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               width: '26px',
               height: '26px',
               borderRadius: '6px',
-              border: '1px solid rgba(239,68,68,0.35)',
-              backgroundColor: 'rgba(239,68,68,0.12)',
-              color: '#F87171',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.18)';
+              e.currentTarget.style.color = '#F87171';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
             }}
           >
             <FiX size={13} />
@@ -496,100 +698,151 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Navigation & Session Bar */}
+      {/* Row 2: Clean Omnibox & Settings Gear */}
       <div
         style={{
-          height: '42px',
+          height: '44px',
           backgroundColor: bgFrame,
           borderBottom: `1px solid ${borderCol}`,
           display: 'flex',
           alignItems: 'center',
-          gap: '0.4rem',
-          padding: '0 0.65rem',
+          gap: '0.35rem',
+          padding: '0 0.6rem',
+          position: 'relative',
         }}
       >
-        <button
-          type="button"
-          onClick={() => bridge?.insiteTabsNav?.({ type: 'back' })}
-          title="Back"
-          style={{
-            width: '26px',
-            height: '26px',
-            borderRadius: '6px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: 'transparent',
-            color: textPrimary,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-          }}
-        >
-          <FiArrowLeft size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={() => bridge?.insiteTabsNav?.({ type: 'forward' })}
-          title="Forward"
-          style={{
-            width: '26px',
-            height: '26px',
-            borderRadius: '6px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: 'transparent',
-            color: textPrimary,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-          }}
-        >
-          <FiArrowRight size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={() => bridge?.insiteTabsNav?.({ type: 'reload' })}
-          title="Reload Tab"
-          style={{
-            width: '26px',
-            height: '26px',
-            borderRadius: '6px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: 'transparent',
-            color: textPrimary,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-          }}
-        >
-          <FiRefreshCw size={12} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.15rem', flexShrink: 0 }}>
+          <button
+            type="button"
+            onClick={() => bridge?.insiteTabsNav?.({ type: 'back' })}
+            title="Back"
+            style={{
+              width: '28px',
+              height: '28px',
+              borderRadius: '999px',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: textMuted,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
+            }}
+          >
+            <FiArrowLeft size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => bridge?.insiteTabsNav?.({ type: 'forward' })}
+            title="Forward"
+            style={{
+              width: '28px',
+              height: '28px',
+              borderRadius: '999px',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: textMuted,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
+            }}
+          >
+            <FiArrowRight size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => bridge?.insiteTabsNav?.({ type: 'reload' })}
+            title="Reload Tab"
+            style={{
+              width: '28px',
+              height: '28px',
+              borderRadius: '999px',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: textMuted,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = textMuted;
+            }}
+          >
+            <FiRefreshCw size={12} />
+          </button>
+        </div>
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
             bridge?.insiteTabsNav?.({ type: 'goto', url: urlInput });
           }}
-          style={{ flex: 1, minWidth: 0 }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            height: '29px',
+            borderRadius: '999px',
+            border: `1px solid ${isUrlFocused ? 'rgba(56, 189, 248, 0.55)' : borderCol}`,
+            backgroundColor: bgInput,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+            padding: '0 0.75rem',
+            transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+            boxShadow: isUrlFocused ? '0 0 0 2px rgba(56, 189, 248, 0.14)' : 'none',
+          }}
         >
+          {urlInput.startsWith('https://') ? (
+            <FiLock size={11} style={{ color: '#10B981', flexShrink: 0, opacity: 0.85 }} />
+          ) : (
+            <FiGlobe size={11} style={{ color: textMuted, flexShrink: 0 }} />
+          )}
           <input
             type="text"
             value={urlInput}
-            onFocus={() => { urlFocusedRef.current = true; }}
-            onBlur={() => { urlFocusedRef.current = false; }}
+            onFocus={() => {
+              urlFocusedRef.current = true;
+              setIsUrlFocused(true);
+            }}
+            onBlur={() => {
+              urlFocusedRef.current = false;
+              setIsUrlFocused(false);
+            }}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="https://chatgpt.com/"
             style={{
               width: '100%',
-              height: '28px',
-              padding: '0 0.6rem',
-              borderRadius: '6px',
-              border: `1px solid ${borderCol}`,
-              backgroundColor: bgStrip,
+              height: '100%',
+              border: 'none',
+              backgroundColor: 'transparent',
               color: textPrimary,
               fontSize: '0.75rem',
-              fontFamily: 'monospace',
               outline: 'none',
             }}
           />
@@ -601,90 +854,121 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               fontSize: '0.6875rem',
               fontWeight: 600,
               color: '#38BDF8',
+              backgroundColor: 'rgba(56, 189, 248, 0.1)',
+              padding: '0.2rem 0.55rem',
+              borderRadius: '999px',
               maxWidth: '210px',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
+              flexShrink: 0,
             }}
           >
             {statusMessage || notice}
           </span>
         )}
 
-        <button
-          type="button"
-          disabled={isSyncing}
-          onClick={async () => {
-            if (isSyncing) return;
-            setIsSyncing(true);
-            setNotice('Opening Chrome & syncing...');
-            try {
-              const currentUrl =
-                tabs.find((t) => t.id === activeTabId)?.url ||
-                urlInput ||
-                session.tabUrls?.[0] ||
-                'https://chatgpt.com/';
-              const res = await bridge?.insiteTabsSyncCookies?.({
-                profileKey: session.profileKey,
-                profileName: session.profileName,
-                targetUrl: currentUrl,
-              });
-              if (res?.ok) {
-                setNotice(`Synced ${res.count} cookies ✓`);
-                setTimeout(() => setNotice(''), 3000);
-              } else if (res?.extensionMissing) {
-                setNotice('Chrome opened — enable BoltHaven extension & click Sync again');
-                setTimeout(() => setNotice(''), 6000);
-              } else {
-                setNotice(res?.error || 'Log in inside Chrome window, then click Sync');
-                setTimeout(() => setNotice(''), 4500);
-              }
-            } finally {
-              setIsSyncing(false);
-            }
-          }}
-          title="Open Chrome profile once, auto-sync cookies & apply to Insite"
-          style={{
-            height: '26px',
-            padding: '0 0.55rem',
-            borderRadius: '6px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: isSyncing ? 'rgba(14, 165, 233, 0.28)' : 'rgba(14, 165, 233, 0.12)',
-            color: '#38BDF8',
-            fontSize: '0.6875rem',
-            fontWeight: 600,
-            cursor: isSyncing ? 'wait' : 'pointer',
-            opacity: isSyncing ? 0.8 : 1,
-            flexShrink: 0,
-          }}
-        >
-          {isSyncing ? 'Syncing...' : 'Sync Cookies'}
-        </button>
+        <div style={{ position: 'relative', flexShrink: 0 }}>
+          <button
+            ref={settingsBtnRef}
+            type="button"
+            onClick={handleOpenSettingsMenu}
+            title={isSyncing ? 'Syncing cookies...' : 'Browser Settings (Sync Cookies & Sign Out)'}
+            style={{
+              width: '29px',
+              height: '29px',
+              borderRadius: '999px',
+              border: 'none',
+              backgroundColor: isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+              color: isSyncing ? '#38BDF8' : textMuted,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent';
+              e.currentTarget.style.color = isSyncing ? '#38BDF8' : textMuted;
+            }}
+          >
+            <FiSettings size={14} className={isSyncing ? 'animate-spin' : ''} />
+          </button>
 
-        <button
-          type="button"
-          onClick={async () => {
-            if (!window.confirm('Clear cookies & login session for this Insite Profile?')) return;
-            await bridge?.insiteTabsClearSession?.(session.profileKey);
-            setNotice('Session cleared');
-          }}
-          title="Clear Profile Session"
-          style={{
-            width: '26px',
-            height: '26px',
-            borderRadius: '6px',
-            border: '1px solid rgba(239,68,68,0.35)',
-            backgroundColor: 'transparent',
-            color: '#F87171',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            flexShrink: 0,
-          }}
-        >
-          <FiLogOut size={12} />
-        </button>
+          {showFallbackMenu && !bridge?.insiteTabsShowSettingsMenu && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '34px',
+                right: 0,
+                width: '205px',
+                borderRadius: '10px',
+                backgroundColor: bgFrame,
+                border: `1px solid ${borderCol}`,
+                boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)',
+                padding: '0.35rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.2rem',
+                zIndex: 10000,
+              }}
+            >
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={() => {
+                  setShowFallbackMenu(false);
+                  handleSyncCookies();
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.45rem 0.6rem',
+                  borderRadius: '7px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  color: '#38BDF8',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <FiRefreshCw size={12} />
+                <span>{isSyncing ? 'Syncing...' : 'Sync Cookies'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFallbackMenu(false);
+                  handleClearSession();
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.45rem 0.6rem',
+                  borderRadius: '7px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  color: '#F87171',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <FiLogOut size={12} />
+                <span>Sign Out / Clear Session</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Native WebContentsView sits in this viewport area */}

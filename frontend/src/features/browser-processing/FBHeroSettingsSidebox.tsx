@@ -357,6 +357,8 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
       const effectiveCount = isHero && stagingMode === 'direct_tab2' ? 1 : workerTabCount;
 
       if (executionEngine === 'insite') {
+        await clearMemorizedTabs(resolvedGroup).catch(() => {});
+        setMemorizedTabs([]);
         const freshUrls = Array(effectiveCount).fill('https://chatgpt.com/');
         if (onOpenInsiteTabs) {
           onOpenInsiteTabs({

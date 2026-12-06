@@ -26302,7 +26302,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                               onOpenSettingsSidebox={() => setShowFBHeroSettingsSidebox(true)}
                               onCloseSettingsSidebox={() => setShowFBHeroSettingsSidebox(false)}
                               isSettingsSideboxOpen={showFBHeroSettingsSidebox}
-                              onEnhancedPhotosUpdate={(photos) => setCompanionEnhancedMap((prev) => ({ ...prev, ...photos }))}
+                              onEnhancedPhotosUpdate={(photos) =>
+                                setCompanionEnhancedMap((prev) =>
+                                  Object.keys(photos || {}).length === 0 ? {} : { ...prev, ...photos }
+                                )
+                              }
                               workflowImageSources={computedWorkflowImageNodes}
                             />
                         );

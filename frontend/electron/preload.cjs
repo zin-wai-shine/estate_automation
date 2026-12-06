@@ -63,12 +63,18 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-tabs:clear-session', { profileKey }),
   insiteTabsSyncCookies: (payload) =>
     ipcRenderer.invoke('insite-tabs:sync-cookies', payload),
+  insiteTabsShowSettingsMenu: (payload) =>
+    ipcRenderer.invoke('insite-tabs:show-settings-menu', payload),
   insiteTabsRunEnhance: (payload) =>
     ipcRenderer.invoke('insite-tabs:run-enhance', payload),
   insiteTabsRunHero: (payload) =>
     ipcRenderer.invoke('insite-tabs:run-hero', payload),
   insiteTabsStop: () =>
     ipcRenderer.invoke('insite-tabs:stop'),
+  insiteTabsGetState: () =>
+    ipcRenderer.invoke('insite-tabs:get-state'),
+  insiteTabsClearOutputs: () =>
+    ipcRenderer.invoke('insite-tabs:clear-outputs'),
   onInsiteTabsStateChanged: (cb) => {
     const handler = (_e, data) => cb(data);
     ipcRenderer.on('insite-tabs:state-changed', handler);

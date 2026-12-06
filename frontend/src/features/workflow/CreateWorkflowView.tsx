@@ -49,7 +49,7 @@ import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../
 import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
 import { runN8NWorkflow } from '../../services/n8nService';
-import { createBatchImageQueue, startImageQueue, focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, waitForBrowserTabsReady, startAutomation, stopAutomation, getAutomationStatus, fetchImageQueue } from '../browser-processing/browserAutomationService';
+import { createBatchImageQueue, startImageQueue, focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, fetchMemorizedTabs, waitForBrowserTabsReady, startAutomation, stopAutomation, getAutomationStatus, fetchImageQueue } from '../browser-processing/browserAutomationService';
 import { resolvePromptForBrowserNode, getPersistedPromptKey } from '../browser-processing/browserPromptUtils';
 import { getPersistedReferenceImage, loadPersistedReferenceImageAsync, clearPersistedReferenceImage } from '../browser-processing/referenceImageStorage';
 import { extractCleanCondoNameFromAiText } from '../browser-processing/FBHeroSettingsSidebox';
@@ -1552,6 +1552,7 @@ export const CreateWorkflowView: React.FC = () => {
       workflowContextRef.current.rawCaption = '';
       workflowContextRef.current.imageList = [];
       workflowContextRef.current.listingCode = '';
+      workflowContextRef.current.localWatermarkedMap = {};
     }
     if (editingFormat?.config) {
       handleCanvasConfigChange({
@@ -1607,9 +1608,11 @@ export const CreateWorkflowView: React.FC = () => {
         localStorage.removeItem(k);
       }
     }
-    // Also notify Mac companion to clear two-stage status and cached canvas images
+    // Also notify Mac companion & Electron Insite to clear cached canvas and generated images
     try {
+      (window as any).electronInsiteBridge?.insiteTabsClearOutputs?.().catch?.(() => {});
       fetch('http://127.0.0.1:9224/two-stage-status', { method: 'DELETE' }).catch(() => {});
+      fetch('http://127.0.0.1:9224/clear-canvas', { method: 'POST' }).catch(() => {});
       fetch('http://127.0.0.1:9224/clear-canvas-images', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1653,7 +1656,18 @@ export const CreateWorkflowView: React.FC = () => {
       setExtractedImages([]);
       setWatermarkedPhotos({});
       setEnhancedPhotos({});
-      if (workflowContextRef.current) workflowContextRef.current.imageList = [];
+      if (workflowContextRef.current) {
+        workflowContextRef.current.imageList = [];
+        workflowContextRef.current.localWatermarkedMap = {};
+      }
+      try {
+        (window as any).electronInsiteBridge?.insiteTabsClearOutputs?.().catch?.(() => {});
+        fetch('http://127.0.0.1:9224/clear-canvas-images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ listing_code: workflowContextRef.current?.listingCode || '' }),
+        }).catch(() => {});
+      } catch {}
       setExecutionState((prev) => {
         if (!prev) return undefined;
         const nextCompleted = (prev.completedNodeIds || []).filter((id) => id !== 'get-images' && id !== 'trigger');
@@ -4697,9 +4711,22 @@ export const CreateWorkflowView: React.FC = () => {
               (connectedTabGroupBox as any)?.skipTab1 === true ||
               (connectedTabGroupBox as any)?.workerTabCount === 1;
             const workerCount = Number((connectedTabGroupBox as any)?.workerTabCount || (isStagingGroup ? (isDirectStagingGroup ? 1 : 2) : 4));
-            let targetUrls = (connectedTabGroupBox?.browserGroupTabUrls || []).filter(Boolean);
-            if (targetUrls.length === 0) targetUrls = Array(workerCount).fill('https://chatgpt.com/');
+            const reuseTabs = (connectedTabGroupBox as any)?.reuseSessionTabs !== false && (connectedTabGroupBox as any)?.workerTabMode !== 'new_tabs';
+            let targetUrls: string[] = [];
+            if (reuseTabs) {
+              try {
+                const memTabs = await fetchMemorizedTabs(groupName, profKey);
+                if (Array.isArray(memTabs) && memTabs.length > 0) {
+                  targetUrls = memTabs.map((t) => t.url).filter(Boolean);
+                }
+              } catch {}
+            }
+            if (targetUrls.length === 0) {
+              targetUrls = (connectedTabGroupBox?.browserGroupTabUrls || []).filter(Boolean);
+            }
+            if (targetUrls.length === 0 || !reuseTabs) targetUrls = Array(workerCount).fill('https://chatgpt.com/');
             else if (targetUrls.length > workerCount) targetUrls = targetUrls.slice(0, workerCount);
+            while (targetUrls.length < workerCount) targetUrls.push('https://chatgpt.com/');
 
             // Show interactive Insite Multi-Tab browser inside the app cleanly
             if (typeof window !== 'undefined') {
@@ -4746,6 +4773,7 @@ export const CreateWorkflowView: React.FC = () => {
                 images: rawImgs,
                 prompt: enhancePrompt,
                 listingCode: localCtx.listingCode || initialRunListingCode,
+                reuseSessionTabs: reuseTabs,
               });
               if (isRunStopped(myRunId) || branchFatalError) return false;
               if (res?.photosMap && Object.keys(res.photosMap).length > 0) {
@@ -4798,6 +4826,7 @@ export const CreateWorkflowView: React.FC = () => {
                 referenceImage: resolvedRefImage,
                 images: fallbackImgs,
                 prefix: calculatedHeroPrefix,
+                listingCode: localCtx.listingCode || initialRunListingCode,
               });
               if (isRunStopped(myRunId) || branchFatalError) return false;
               const heroResultUrl = heroRes?.downloaded_image_url || heroRes?.downloaded_data_url;
@@ -6681,9 +6710,22 @@ export const CreateWorkflowView: React.FC = () => {
         const isHeroTab = groupName.toLowerCase().includes('hero') || groupName.toLowerCase().includes('stage') || (targetBox as any).tabGroupMode === 'generate';
         const isDirect = (targetBox as any).stagingMode === 'direct_tab2' || (targetBox as any).skipTab1 === true || (targetBox as any).workerTabCount === 1;
         const workerCount = Number((targetBox as any).workerTabCount || (isHeroTab ? (isDirect ? 1 : 2) : 4));
-        const targetUrls = ((targetBox.browserGroupTabUrls || []).length > 0
-          ? targetBox.browserGroupTabUrls
-          : Array(workerCount).fill('https://chatgpt.com/'))!.slice(0, workerCount);
+        const reuseTabs = (targetBox as any).reuseSessionTabs !== false && (targetBox as any).workerTabMode !== 'new_tabs';
+        let targetUrls: string[] = [];
+        if (reuseTabs) {
+          try {
+            const memTabs = await fetchMemorizedTabs(groupName, profKey);
+            if (Array.isArray(memTabs) && memTabs.length > 0) {
+              targetUrls = memTabs.map((t) => t.url).filter(Boolean);
+            }
+          } catch {}
+        }
+        if (targetUrls.length === 0) {
+          targetUrls = (targetBox.browserGroupTabUrls || []).filter(Boolean);
+        }
+        if (targetUrls.length === 0 || !reuseTabs) targetUrls = Array(workerCount).fill('https://chatgpt.com/');
+        else targetUrls = targetUrls.slice(0, workerCount);
+        while (targetUrls.length < workerCount) targetUrls.push('https://chatgpt.com/');
 
         if (!insiteBridge?.insiteTabsRunEnhance) {
           setExecutionState((prev) => ({
@@ -6727,6 +6769,7 @@ export const CreateWorkflowView: React.FC = () => {
               initialPrompt: promptToUse,
               referenceImage: (targetBox as any).referenceImage || '',
               images: imgs.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean),
+              listingCode: workflowContextRef.current?.listingCode || '',
             });
             const heroUrl = heroRes?.downloaded_image_url || heroRes?.downloaded_data_url;
             if (heroUrl && typeof window !== 'undefined') {
@@ -6750,12 +6793,16 @@ export const CreateWorkflowView: React.FC = () => {
               })),
               prompt: promptToUse,
               listingCode: workflowContextRef.current?.listingCode || '',
+              reuseSessionTabs: reuseTabs,
             });
-            if (enhanceRes?.photosMap && Object.keys(enhanceRes.photosMap).length > 0 && workflowContextRef.current) {
-              workflowContextRef.current.localWatermarkedMap = {
-                ...(workflowContextRef.current.localWatermarkedMap || {}),
-                ...enhanceRes.photosMap,
-              };
+            if (enhanceRes?.photosMap && Object.keys(enhanceRes.photosMap).length > 0) {
+              setEnhancedPhotos((prev) => ({ ...prev, ...enhanceRes.photosMap }));
+              if (workflowContextRef.current) {
+                workflowContextRef.current.localWatermarkedMap = {
+                  ...(workflowContextRef.current.localWatermarkedMap || {}),
+                  ...enhanceRes.photosMap,
+                };
+              }
             }
           }
           setExecutionState((prev) => ({

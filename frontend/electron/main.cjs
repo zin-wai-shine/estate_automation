@@ -435,13 +435,25 @@ app.whenReady().then(async () => {
   });
 
   // Helper: materialize image URLs / data URIs to local temp files concurrently with timeout for CDP DOM.setFileInputFiles
-  const materializeGroupImages = async (imageUrls) => {
-    const tmpDir = path.join(os.tmpdir(), 'bave-group-post-imgs');
+  const materializeGroupImages = async (imageUrls, preserveSlots = false, targetBasenames = null) => {
+    const baseTmpDir = path.join(os.tmpdir(), 'bave-group-post-imgs');
+    const useCustomNames = Array.isArray(targetBasenames) && targetBasenames.length > 0;
+    const tmpDir = useCustomNames
+      ? path.join(baseTmpDir, `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`)
+      : baseTmpDir;
     try { fs.mkdirSync(tmpDir, { recursive: true }); } catch (_) {}
     const list = Array.isArray(imageUrls) ? imageUrls : [];
     const results = new Array(list.length).fill(null);
     const workers = Math.min(6, Math.max(1, list.length));
     let cursor = 0;
+
+    const buildOutPath = (i, ext) => {
+      const customBase = useCustomNames && targetBasenames[i]
+        ? String(targetBasenames[i]).replace(/[\/\\?%*:|"<>]/g, '_').replace(/\.(?:png|jpe?g|webp)$/i, '')
+        : '';
+      const fname = customBase ? `${customBase}.${ext}` : `gp_${Date.now()}_${i}.${ext}`;
+      return path.join(tmpDir, fname);
+    };
 
     const processOne = async (i) => {
       let raw = String(list[i] || '').trim();
@@ -453,7 +465,7 @@ app.whenReady().then(async () => {
           if (!m) return;
           const mime = m[1].toLowerCase();
           const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-          const fpath = path.join(tmpDir, `gp_${Date.now()}_${i}.${ext}`);
+          const fpath = buildOutPath(i, ext);
           const buf = Buffer.from(m[2], 'base64');
           if (buf.length > 100) {
             fs.writeFileSync(fpath, buf);
@@ -466,11 +478,20 @@ app.whenReady().then(async () => {
           if (buf.length <= 100) return;
           const ct = (resp.headers.get('content-type') || 'image/jpeg').toLowerCase();
           const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg';
-          const fpath = path.join(tmpDir, `gp_${Date.now()}_${i}.${ext}`);
+          const fpath = buildOutPath(i, ext);
           fs.writeFileSync(fpath, buf);
           results[i] = fpath;
         } else if (fs.existsSync(raw)) {
-          if (fs.statSync(raw).size > 100) results[i] = raw;
+          if (fs.statSync(raw).size > 100) {
+            if (useCustomNames && targetBasenames[i]) {
+              const ext = (path.extname(raw) || '.jpg').replace(/^\./, '') || 'jpg';
+              const fpath = buildOutPath(i, ext);
+              fs.copyFileSync(raw, fpath);
+              results[i] = fpath;
+            } else {
+              results[i] = raw;
+            }
+          }
         }
       } catch (err) {
         console.warn(`[GROUP VIEW] Image #${i + 1} fetch skipped:`, err?.message || err);
@@ -485,7 +506,7 @@ app.whenReady().then(async () => {
         }
       })
     );
-    return results.filter(Boolean);
+    return preserveSlots ? results : results.filter(Boolean);
   };
 
   ipcMain.handle('group-view:check-dialog', async () => {
@@ -1670,25 +1691,31 @@ app.whenReady().then(async () => {
   };
   let insiteTabSeq = 1;
   let insiteRunToken = 0;
+  let insiteActiveRunCount = 0;
   let insiteVisibilityEpoch = 0;
+
+  const buildInsiteTabsSnapshot = () => ({
+    profileKey: insiteSession.profileKey,
+    groupName: insiteSession.groupName,
+    activeTabId: insiteSession.activeTabId,
+    visible: insiteSession.visible,
+    isRunning: insiteActiveRunCount > 0 || insiteSession.tabs.some((t) => t.status === 'running'),
+    tabs: insiteSession.tabs.map((t, idx) => ({
+      id: t.id,
+      index: idx + 1,
+      title: t.title || `Tab ${idx + 1}`,
+      url: t.url || '',
+      isLoading: Boolean(t.isLoading),
+      status: t.status || 'idle',
+    })),
+  });
 
   const emitInsiteTabsState = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    mainWindow.webContents.send('insite-tabs:state-changed', {
-      profileKey: insiteSession.profileKey,
-      groupName: insiteSession.groupName,
-      activeTabId: insiteSession.activeTabId,
-      visible: insiteSession.visible,
-      tabs: insiteSession.tabs.map((t, idx) => ({
-        id: t.id,
-        index: idx + 1,
-        title: t.title || `Tab ${idx + 1}`,
-        url: t.url || '',
-        isLoading: Boolean(t.isLoading),
-        status: t.status || 'idle',
-      })),
-    });
+    mainWindow.webContents.send('insite-tabs:state-changed', buildInsiteTabsSnapshot());
   };
+
+  ipcMain.handle('insite-tabs:get-state', () => buildInsiteTabsSnapshot());
 
   const emitInsiteProgress = (payload) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1697,23 +1724,29 @@ app.whenReady().then(async () => {
 
   const layoutInsiteActiveTab = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    const viewBounds = {
+      x: Math.round(insiteSession.bounds.x || 80),
+      y: Math.round(insiteSession.bounds.y || 120),
+      width: Math.max(240, Math.round(insiteSession.bounds.width || 1000)),
+      height: Math.max(200, Math.round(insiteSession.bounds.height || 640)),
+    };
     for (const tab of insiteSession.tabs) {
       if (!tab.view || tab.view.webContents.isDestroyed()) continue;
-      const shouldShow = insiteSession.visible && tab.id === insiteSession.activeTabId;
       try {
         mainWindow.contentView.removeChildView(tab.view);
       } catch (_) {}
-      if (shouldShow) {
-        try {
-          mainWindow.contentView.addChildView(tab.view);
-          tab.view.setBounds({
-            x: Math.round(insiteSession.bounds.x || 80),
-            y: Math.round(insiteSession.bounds.y || 120),
-            width: Math.max(240, Math.round(insiteSession.bounds.width || 1000)),
-            height: Math.max(200, Math.round(insiteSession.bounds.height || 640)),
-          });
-        } catch (_) {}
-      }
+    }
+    if (!insiteSession.visible) return;
+
+    // Attach inactive tabs behind activeTab at full bounds so Chromium keeps layout/compositor active for all parallel workers
+    const inactiveTabs = insiteSession.tabs.filter((t) => t.id !== insiteSession.activeTabId);
+    const activeTab = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId);
+    for (const tab of [...inactiveTabs, ...(activeTab ? [activeTab] : [])]) {
+      if (!tab.view || tab.view.webContents.isDestroyed()) continue;
+      try {
+        mainWindow.contentView.addChildView(tab.view);
+        tab.view.setBounds(viewBounds);
+      } catch (_) {}
     }
   };
 
@@ -1902,7 +1935,6 @@ app.whenReady().then(async () => {
   };
 
   const ensureInsiteTabsPool = async ({ profileKey, profileName, groupName, tabUrls, workerCount, bounds, cookies, visible = true }) => {
-    const myEpoch = ++insiteVisibilityEpoch;
     const partition = getInsitePartition(profileKey);
     const ses = session.fromPartition(partition);
 
@@ -1910,6 +1942,7 @@ app.whenReady().then(async () => {
       closeAllInsiteTabs();
     }
 
+    const myEpoch = insiteVisibilityEpoch;
     insiteSession.profileKey = String(profileKey || 'default');
     insiteSession.partition = partition;
     insiteSession.groupName = String(groupName || '');
@@ -1947,17 +1980,28 @@ app.whenReady().then(async () => {
 
     for (let i = 0; i < targetCount; i++) {
       const desiredUrl = desiredUrls[i];
+      const isMemorizedThread = Boolean(desiredUrl && desiredUrl.includes('/c/'));
       if (insiteSession.tabs[i] && !insiteSession.tabs[i].view.webContents.isDestroyed()) {
         const curUrl = insiteSession.tabs[i].view.webContents.getURL() || '';
-        const sameDomain = curUrl && desiredUrl && (() => {
-          try { return new URL(curUrl).hostname === new URL(desiredUrl).hostname; } catch { return curUrl === desiredUrl; }
+        const shouldNavigate = (() => {
+          if (!desiredUrl) return false;
+          if (isMemorizedThread) {
+            return !curUrl.includes(desiredUrl.split('?')[0].replace(/^https?:\/\//, ''));
+          }
+          try {
+            return new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
+          } catch {
+            return curUrl !== desiredUrl;
+          }
         })();
-        if (!sameDomain && desiredUrl) {
+        insiteSession.tabs[i].memorizedUrl = isMemorizedThread ? desiredUrl : '';
+        if (shouldNavigate) {
           insiteSession.tabs[i].url = desiredUrl;
           insiteSession.tabs[i].view.webContents.loadURL(desiredUrl).catch(() => {});
         }
       } else {
-        createInsiteTab(desiredUrl, `Tab ${i + 1}`);
+        const created = createInsiteTab(desiredUrl, `Tab ${i + 1}`);
+        created.memorizedUrl = isMemorizedThread ? desiredUrl : '';
       }
     }
 
@@ -2046,8 +2090,11 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('insite-tabs:set-visible', async (_event, { visible }) => {
-    insiteVisibilityEpoch += 1;
-    insiteSession.visible = Boolean(visible);
+    const nextVisible = Boolean(visible);
+    if (!nextVisible) {
+      insiteVisibilityEpoch += 1;
+    }
+    insiteSession.visible = nextVisible;
     layoutInsiteActiveTab();
     emitInsiteTabsState();
     return { ok: true, visible: insiteSession.visible };
@@ -2087,8 +2134,62 @@ app.whenReady().then(async () => {
     return res;
   });
 
+  ipcMain.handle('insite-tabs:show-settings-menu', async (_event, payload) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { action: null };
+    const { x, y, profileName = '', isSyncing = false } = payload || {};
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (action) => {
+        if (settled) return;
+        settled = true;
+        resolve({ action });
+      };
+      const template = [
+        ...(profileName ? [{ label: `Profile: ${profileName}`, enabled: false }, { type: 'separator' }] : []),
+        {
+          label: isSyncing ? 'Syncing Cookies...' : 'Sync Cookies (Chrome Profile)',
+          enabled: !isSyncing,
+          click: () => done('sync'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Sign Out / Clear Session',
+          click: () => done('logout'),
+        },
+      ];
+      try {
+        const menu = Menu.buildFromTemplate(template);
+        menu.popup({
+          window: mainWindow,
+          x: typeof x === 'number' ? Math.round(x) : undefined,
+          y: typeof y === 'number' ? Math.round(y) : undefined,
+          callback: () => setTimeout(() => done(null), 40),
+        });
+      } catch (_) {
+        done(null);
+      }
+    });
+  });
+
+  const clearInsiteOutputsDir = () => {
+    const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
+    try {
+      if (fs.existsSync(outDir)) {
+        for (const f of fs.readdirSync(outDir)) {
+          try { fs.unlinkSync(path.join(outDir, f)); } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  };
+
+  ipcMain.handle('insite-tabs:clear-outputs', async () => {
+    clearInsiteOutputsDir();
+    return { ok: true };
+  });
+
   ipcMain.handle('insite-tabs:stop', async () => {
     insiteRunToken += 1;
+    insiteActiveRunCount = 0;
     for (const tab of insiteSession.tabs) {
       tab.status = 'idle';
       if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.debugger.isAttached()) {
@@ -2099,20 +2200,175 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
+  // Direct per-session download capture for Insite tabs (no OS Save-As dialog, captures full-res directly)
+  const handledInsiteDownloadSessions = new WeakSet();
+  const pendingInsiteDownloads = new Map(); // webContentsId -> { targetName, resolve }
+
+  const attachInsiteDownloadHandler = (ses) => {
+    if (!ses || handledInsiteDownloadSessions.has(ses)) return;
+    handledInsiteDownloadSessions.add(ses);
+    ses.on('will-download', (_event, item, webContents) => {
+      try {
+        const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
+        try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) {}
+        const wcId = webContents && !webContents.isDestroyed() ? webContents.id : null;
+        const pending = wcId ? pendingInsiteDownloads.get(wcId) : null;
+        const origName = item.getFilename() || `insite_${Date.now()}.png`;
+        const cleanName = String((pending && pending.targetName) || origName).replace(/[\/\\]/g, '_');
+        const savePath = path.join(outDir, cleanName);
+        item.setSavePath(savePath);
+        item.once('done', (_ev, state) => {
+          if (wcId && pendingInsiteDownloads.get(wcId) === pending) {
+            pendingInsiteDownloads.delete(wcId);
+          }
+          if (state === 'completed' && fs.existsSync(savePath)) {
+            pending?.resolve?.({ ok: true, localPath: savePath, filename: cleanName });
+          } else {
+            pending?.resolve?.({ ok: false });
+          }
+        });
+      } catch (_) {}
+    });
+  };
+
+  const reportInsiteMemorizedTabs = async (groupName) => {
+    if (!groupName || !insiteSession.tabs.length) return;
+    try {
+      const tabsPayload = insiteSession.tabs.map((t, idx) => {
+        const liveUrl = t.view && !t.view.webContents.isDestroyed() ? (t.view.webContents.getURL() || t.url || '') : (t.url || '');
+        return {
+          id: idx + 1,
+          url: liveUrl || 'https://chatgpt.com/',
+          title: t.title || `Worker #${idx + 1}`,
+          groupName,
+          profileKey: insiteSession.profileKey || 'default',
+        };
+      });
+      if (tabsPayload.some((t) => t.url.includes('/c/'))) {
+        await fetch('http://127.0.0.1:9224/report-memorized-tabs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ groupName, tabs: tabsPayload }),
+          signal: AbortSignal.timeout(4000),
+        }).catch(() => {});
+      }
+    } catch (_) {}
+  };
+
+  // Sequential setup-and-send lock across parallel Insite worker tabs (mirrors Extension acquireAttachmentMutex)
+  let insiteSetupChain = Promise.resolve();
+  const withInsiteSetupLock = async (fn) => {
+    const prev = insiteSetupChain;
+    let release;
+    insiteSetupChain = new Promise((r) => { release = r; });
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
+
   // Helper: execute one ChatGPT prompt (+ optional local image uploads) inside an Electron WebContentsView tab using CDP
-  const runChatGptPromptInInsiteTab = async (tabObj, { filePaths = [], prompt = '', expectImage = true, runToken, timeoutMs = 160000 }) => {
+  const runChatGptPromptInInsiteTab = async (
+    tabObj,
+    { filePaths = [], prompt = '', expectImage = true, runToken, timeoutMs = 360000, filenameHint = '', listingCode = '', condoName = '', reuseSessionTabs = true, forceFreshChat = false, groupName = '' }
+  ) => {
     const wc = tabObj.view.webContents;
     const isCancelled = () => runToken !== insiteRunToken || wc.isDestroyed();
     const ses = session.fromPartition(insiteSession.partition);
+    attachInsiteDownloadHandler(ses);
     let attached = false;
 
-    const saveResultImage = async (imgSrc, filenameHint) => {
+    const triggerNativeSiteDownload = async (hintName, targetSrc) => {
+      if (!wc || wc.isDestroyed()) return null;
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (pendingInsiteDownloads.get(wc.id)?.resolve === finish) {
+            pendingInsiteDownloads.delete(wc.id);
+          }
+          resolve(val);
+        };
+        const timer = setTimeout(() => finish(null), 3500);
+        pendingInsiteDownloads.set(wc.id, { targetName: hintName, resolve: finish });
+
+        wc.executeJavaScript(`
+          (() => {
+            const targetSrc = ${JSON.stringify(targetSrc || '')};
+            const matchedImg = Array.from(document.querySelectorAll('img')).find((i) => (i.currentSrc || i.src) === targetSrc);
+            const scope = (matchedImg && (matchedImg.closest('article, div[class*="relative"], section') || matchedImg.parentElement)) || document;
+            const btns = Array.from(scope.querySelectorAll('button[aria-label*="Download" i], a[download], button[data-testid*="download" i], a[aria-label*="Download" i]'))
+              .filter((el) => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              });
+            if (btns.length > 0) {
+              btns[btns.length - 1].click();
+              return true;
+            }
+            return false;
+          })()
+        `).then((clicked) => {
+          if (!clicked) finish(null);
+        }).catch(() => finish(null));
+      });
+    };
+
+    const saveResultImage = async (imgSrc, explicitName, explicitListing) => {
+      const cleanName = String(explicitName || filenameHint || `insite_${Date.now()}.png`).replace(/[\/\\]/g, '_');
       let dataUrl = '';
-      if (imgSrc && imgSrc.startsWith('data:')) {
-        dataUrl = imgSrc;
-      } else if (imgSrc) {
+      let localPath = '';
+
+      // 1. Prefer direct ChatGPT native Download button inside this Insite site session (full PNG resolution)
+      const dlRes = await triggerNativeSiteDownload(cleanName, imgSrc).catch(() => null);
+      if (dlRes?.ok && dlRes.localPath && fs.existsSync(dlRes.localPath)) {
         try {
-          const resp = await ses.fetch(imgSrc, { signal: AbortSignal.timeout(20000) });
+          const buf = fs.readFileSync(dlRes.localPath);
+          if (buf.length > 500) {
+            localPath = dlRes.localPath;
+            const ext = cleanName.toLowerCase().endsWith('.jpg') || cleanName.toLowerCase().endsWith('.jpeg') ? 'image/jpeg' : cleanName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/png';
+            dataUrl = `data:${ext};base64,${buf.toString('base64')}`;
+          }
+        } catch (_) {}
+      }
+
+      // 2. Fallback: in-page authenticated fetch (supports blob:, relative /backend-api/estuary/..., and CDN URLs with cookies)
+      if (!dataUrl && imgSrc) {
+        if (imgSrc.startsWith('data:')) {
+          dataUrl = imgSrc;
+        } else {
+          dataUrl = await wc.executeJavaScript(`
+            (async () => {
+              const src = ${JSON.stringify(imgSrc)};
+              try {
+                const r = await fetch(src, { credentials: 'include' });
+                if (r.ok) {
+                  const blob = await r.blob();
+                  if (blob && blob.size > 500) {
+                    return await new Promise((res) => {
+                      const fr = new FileReader();
+                      fr.onloadend = () => res(typeof fr.result === 'string' ? fr.result : '');
+                      fr.onerror = () => res('');
+                      fr.readAsDataURL(blob);
+                    });
+                  }
+                }
+              } catch (_) {}
+              return '';
+            })()
+          `).catch(() => '');
+        }
+      }
+
+      // 3. Fallback: Electron partition session.fetch
+      if (!dataUrl && imgSrc && !imgSrc.startsWith('blob:')) {
+        try {
+          const absUrl = imgSrc.startsWith('/') ? `https://chatgpt.com${imgSrc}` : imgSrc;
+          const resp = await ses.fetch(absUrl, { signal: AbortSignal.timeout(20000) });
           if (resp.ok) {
             const buf = Buffer.from(await resp.arrayBuffer());
             if (buf.length > 500) {
@@ -2123,6 +2379,7 @@ app.whenReady().then(async () => {
         } catch (_) {}
       }
 
+      // 4. Fallback: render from live <img> element onto canvas
       if (!dataUrl && imgSrc) {
         dataUrl = await wc.executeJavaScript(`
           (async () => {
@@ -2140,67 +2397,135 @@ app.whenReady().then(async () => {
         `).catch(() => '');
       }
 
-      if (!dataUrl) return { dataUrl: '', savedUrl: imgSrc || '' };
+      if (!dataUrl) return { dataUrl: '', savedUrl: imgSrc || '', localPath: '', filename: cleanName };
 
       const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
       try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) {}
-      const cleanName = String(filenameHint || `insite_${Date.now()}.png`).replace(/[\/\\]/g, '_');
-      const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
-      const localPath = path.join(outDir, cleanName);
-      if (m) {
-        fs.writeFileSync(localPath, Buffer.from(m[2], 'base64'));
+      if (!localPath) {
+        const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+        localPath = path.join(outDir, cleanName);
+        if (m) {
+          fs.writeFileSync(localPath, Buffer.from(m[2], 'base64'));
+        }
       }
 
-      // Mirror cleanly into mac_companion storage if running so downstream viewers/Crop Studio can load via HTTP URL too
+      // Persist directly into companion storage & ~/Downloads so enhanced/hero loaders pick it up cleanly
       let companionUrl = '';
+      let savedFilename = cleanName;
       try {
         const compResp = await fetch('http://127.0.0.1:9224/save-generated-image', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: dataUrl, filename: cleanName }),
-          signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({
+            url: dataUrl,
+            filename: cleanName,
+            listingCode: explicitListing || listingCode || '',
+            condo_name: condoName || '',
+          }),
+          signal: AbortSignal.timeout(15000),
         });
         const compJson = await compResp.json().catch(() => null);
         if (compJson?.url) companionUrl = compJson.url;
         else if (compJson?.file_url) companionUrl = compJson.file_url;
+        if (compJson?.filename) savedFilename = compJson.filename;
       } catch (_) {}
 
-      return { dataUrl, savedUrl: companionUrl || dataUrl, localPath };
+      return { dataUrl, savedUrl: companionUrl || dataUrl, localPath, filename: savedFilename };
     };
 
     try {
       tabObj.status = 'running';
       emitInsiteTabsState();
 
-      // Always start a clean conversation on chatgpt.com for predictable output
-      await wc.loadURL('https://chatgpt.com/').catch(() => {});
-      const loadStart = Date.now();
-      while (wc.isLoading() && Date.now() - loadStart < 15000) {
-        if (isCancelled()) return { ok: false, cancelled: true };
-        await new Promise((r) => setTimeout(r, 250));
+      const memorizedThread = !forceFreshChat && reuseSessionTabs ? (tabObj.memorizedUrl || tabObj.url || '') : '';
+      const useExistingThread = Boolean(memorizedThread && memorizedThread.includes('/c/'));
+      const startTargetUrl = useExistingThread ? memorizedThread : 'https://chatgpt.com/';
+      const currentLiveUrl = wc.getURL() || '';
+      const alreadyOnTarget = useExistingThread
+        ? currentLiveUrl.includes(startTargetUrl.split('?')[0].replace(/^https?:\/\//, ''))
+        : false;
+
+      if (!alreadyOnTarget) {
+        await wc.loadURL(startTargetUrl).catch(() => {});
+        const loadStart = Date.now();
+        while (wc.isLoading() && Date.now() - loadStart < 15000) {
+          if (isCancelled()) return { ok: false, cancelled: true };
+          await new Promise((r) => setTimeout(r, 200));
+        }
       }
 
-      // Wait up to 14s for ChatGPT composer prompt box to mount
       let composerReady = false;
+      let clickedNewChatReset = false;
       const compStart = Date.now();
-      while (Date.now() - compStart < 14000) {
+      while (Date.now() - compStart < 18000) {
         if (isCancelled()) return { ok: false, cancelled: true };
-        composerReady = await wc.executeJavaScript(`
-          Boolean(
-            document.querySelector('#prompt-textarea') ||
-            document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') ||
-            document.querySelector('textarea[name="prompt-textarea"]') ||
-            document.querySelector('form div[contenteditable="true"]')
-          )
-        `).catch(() => false);
-        if (composerReady) break;
-        await new Promise((r) => setTimeout(r, 400));
+        const state = await wc.executeJavaScript(`
+          (() => {
+            const path = location.pathname || '/';
+            const turns = document.querySelectorAll('[data-message-author-role], [data-turn], article[data-testid*="conversation-turn"]').length;
+            const ed =
+              document.querySelector('#prompt-textarea') ||
+              document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') ||
+              document.querySelector('textarea[name="prompt-textarea"]') ||
+              document.querySelector('form div[contenteditable="true"]');
+            const bodyTxt = document.body?.innerText || '';
+            const hasAccountErr = bodyTxt.includes('Your account changed');
+            const notFoundErr = bodyTxt.includes('Unable to load conversation') || bodyTxt.includes("Conversation not found");
+            const newBtn = document.querySelector('[data-testid="create-new-chat-button"], a[href="/"]');
+            return {
+              path,
+              turns,
+              hasEd: Boolean(ed),
+              hasAccountErr,
+              notFoundErr,
+              hasNewBtn: Boolean(newBtn),
+            };
+          })()
+        `).catch(() => null);
+
+        if (state) {
+          if (state.notFoundErr || state.hasAccountErr) {
+            if (!clickedNewChatReset) {
+              clickedNewChatReset = true;
+              await wc.loadURL('https://chatgpt.com/').catch(() => {});
+              await new Promise((r) => setTimeout(r, 700));
+              continue;
+            }
+          }
+          if (useExistingThread) {
+            const historyReady = !state.path.startsWith('/c/') || state.path.includes('local-chatgpt') || state.turns > 0 || (Date.now() - compStart > 3500);
+            if (state.hasEd && !state.hasAccountErr && !state.notFoundErr && historyReady) {
+              composerReady = true;
+              break;
+            }
+          } else {
+            if (state.hasEd && state.turns === 0 && !state.hasAccountErr && (state.path === '/' || state.path === '')) {
+              composerReady = true;
+              break;
+            }
+            if (!clickedNewChatReset && (state.turns > 0 || state.hasAccountErr || state.path.startsWith('/c/'))) {
+              clickedNewChatReset = true;
+              await wc.executeJavaScript(`
+                (() => {
+                  const b = document.querySelector('[data-testid="create-new-chat-button"], a[href="/"]');
+                  if (b) b.click();
+                })()
+              `).catch(() => {});
+              await new Promise((r) => setTimeout(r, 700));
+              await wc.loadURL('https://chatgpt.com/').catch(() => {});
+            } else if (state.hasEd && Date.now() - compStart > 4500 && !state.hasAccountErr) {
+              composerReady = true;
+              break;
+            }
+          }
+        }
+        await new Promise((r) => setTimeout(r, 350));
       }
 
       if (!composerReady) {
         tabObj.status = 'error';
         emitInsiteTabsState();
-        return { ok: false, error: 'ChatGPT composer not ready (check login inside Insite tab)' };
+        return { ok: false, retryable: true, error: 'ChatGPT composer not ready (check login or Sync Cookies inside Insite tab)' };
       }
 
       if (!wc.debugger.isAttached()) {
@@ -2208,134 +2533,752 @@ app.whenReady().then(async () => {
         attached = true;
       }
 
-      // Capture baseline assistant turn & image count
-      const baseline = await wc.executeJavaScript(`
-        (() => {
-          const turns = document.querySelectorAll('[data-message-author-role="assistant"]').length;
-          const imgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"] img'))
-            .filter((i) => i.naturalWidth >= 160 && i.naturalHeight >= 160).length;
-          return { turns, imgs };
-        })()
-      `).catch(() => ({ turns: 0, imgs: 0 }));
+      const validFiles = (Array.isArray(filePaths) ? filePaths : []).filter((p) => p && fs.existsSync(p));
+      const sentTurnToken = `bh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const preRunToken = `pre_${sentTurnToken}`;
 
-      // 1. Attach files if any via CDP DOM.setFileInputFiles
-      if (Array.isArray(filePaths) && filePaths.length > 0) {
-        let hasFileInput = await wc.executeJavaScript(`Boolean(document.querySelector('input[type="file"]'))`).catch(() => false);
-        if (!hasFileInput) {
-          await wc.executeJavaScript(`
-            (() => {
-              const btn = document.querySelector('button[aria-label*="Attach"], button[aria-label*="Upload"], button[data-testid*="attach"], form button[aria-haspopup="menu"]');
-              if (btn) btn.click();
-            })()
-          `).catch(() => {});
-          await new Promise((r) => setTimeout(r, 600));
-        }
-        const doc = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1 });
-        const q = await wc.debugger.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: 'input[type="file"]' });
-        if (q?.nodeId) {
-          await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId: q.nodeId, files: filePaths });
-          await new Promise((r) => setTimeout(r, Math.min(4500, 1400 + filePaths.length * 400)));
-        }
-      }
-
-      // 2. Focus composer and insert prompt via CDP
-      const edRect = await wc.executeJavaScript(`
-        (() => {
-          const ed = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') || document.querySelector('form div[contenteditable="true"]') || document.querySelector('textarea');
-          if (!ed) return null;
-          ed.focus();
-          ed.click();
-          const r = ed.getBoundingClientRect();
-          return { x: Math.round(r.left + Math.min(80, r.width / 2)), y: Math.round(r.top + Math.min(20, r.height / 2)) };
-        })()
-      `).catch(() => null);
-
-      if (edRect) {
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
-      }
-
-      if (prompt) {
-        await wc.debugger.sendCommand('Input.insertText', { text: String(prompt) });
-        await new Promise((r) => setTimeout(r, 500));
-      }
-
-      // Wait briefly until Send button is enabled (handles ongoing file uploads cleanly)
-      const sendWait = Date.now();
-      let sent = false;
-      while (Date.now() - sendWait < 12000 && !sent) {
+      // Sequential setup-and-send lock: only one tab at a time cleans composer, attaches file(s), inserts prompt & clicks Send;
+      // generation polling & download run in full parallel once Send succeeds.
+      const setupOutcome = await withInsiteSetupLock(async () => {
         if (isCancelled()) return { ok: false, cancelled: true };
-        sent = await wc.executeJavaScript(`
+        if (insiteSession.visible && insiteSession.activeTabId !== tabObj.id) {
+          insiteSession.activeTabId = tabObj.id;
+          layoutInsiteActiveTab();
+          emitInsiteTabsState();
+          await new Promise((r) => setTimeout(r, 180));
+        }
+        try { wc.focus(); } catch (_) {}
+
+        // 0a. If this tab still has a leftover active generation (Stop button visible from a prior aborted run), cancel it cleanly first
+        const hadActiveStop = await wc.executeJavaScript(`
           (() => {
-            const btn = document.querySelector('button[data-testid="send-button"]') || document.querySelector('button[aria-label*="Send"]');
-            if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
-              btn.click();
+            const stopBtns = Array.from(document.querySelectorAll('button[data-testid="stop-button"], button[aria-label="Stop"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]'))
+              .filter((b) => {
+                const r = b.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && !b.disabled;
+              });
+            if (stopBtns.length > 0) {
+              stopBtns[stopBtns.length - 1].click();
               return true;
             }
             return false;
           })()
         `).catch(() => false);
-        if (!sent) await new Promise((r) => setTimeout(r, 350));
-      }
-      if (!sent) {
-        await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
-        await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
-      }
+        if (hadActiveStop) {
+          console.log(`[INSITE TAB] Cancelled leftover active generation on tab before attaching ${filenameHint || 'prompt'}`);
+          const stopWaitStart = Date.now();
+          while (Date.now() - stopWaitStart < 4500) {
+            await new Promise((r) => setTimeout(r, 300));
+            const stillStopping = await wc.executeJavaScript(`
+              Array.from(document.querySelectorAll('button[data-testid="stop-button"], button[aria-label="Stop"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]'))
+                .some((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+            `).catch(() => false);
+            if (!stillStopping) break;
+          }
+        }
 
-      // 3. Poll assistant turn completion
-      const pollStart = Date.now();
-      let resultImageSrc = '';
-      let resultText = '';
-      let sawStreaming = false;
-      while (Date.now() - pollStart < timeoutMs) {
-        if (isCancelled()) return { ok: false, cancelled: true };
-        await new Promise((r) => setTimeout(r, 1000));
-        const probe = await wc.executeJavaScript(`
+        // 0. Clean ALL residual attachments, file inputs, & prompt text BEFORE attaching (loop until composer has 0 attachments)
+        const pruneComposerAttachments = async (maxKeep = 0) => {
+          for (let cleanPass = 0; cleanPass < 6; cleanPass++) {
+            const remCount = await wc.executeJavaScript(`
+              (() => {
+                const maxKeep = ${Number(maxKeep) || 0};
+                if (maxKeep === 0) {
+                  document.querySelectorAll('input[type="file"]').forEach((fi) => {
+                    try {
+                      fi.value = '';
+                      if (fi._valueTracker) fi._valueTracker.setValue('');
+                      fi.dispatchEvent(new Event('change', { bubbles: true }));
+                    } catch (_) {}
+                  });
+                }
+                const form = document.querySelector('form') || document.body;
+                const getComposerCount = () => {
+                  const rem = form.querySelectorAll('button[aria-label*="Remove" i], button[aria-label*="Delete" i]').length;
+                  const imgs = Array.from(form.querySelectorAll('img')).filter((i) => !i.closest('button[aria-label*="avatar"]')).length;
+                  const chips = form.querySelectorAll('[data-testid*="attachment" i], [data-testid*="file" i]').length;
+                  return Math.max(rem, imgs, chips);
+                };
+                const curCount = getComposerCount();
+                if (curCount > maxKeep) {
+                  // Trigger hover on thumbnail tiles so hidden close buttons reveal
+                  const tiles = Array.from(form.querySelectorAll('[data-testid*="attachment" i], [data-testid*="file" i], div[class*="relative"]')).filter((el) =>
+                    Boolean(el.querySelector('img, canvas')) && !el.closest('header, nav')
+                  );
+                  tiles.forEach((t) => {
+                    try {
+                      t.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                      t.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+                    } catch (_) {}
+                  });
+                  // Collect explicit remove buttons first, then small close buttons inside attachment tiles
+                  const isSafeAction = (b) => {
+                    const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                    const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+                    const txt = (b.innerText || '').trim().toLowerCase();
+                    if (b.getAttribute('aria-haspopup') || txt.includes('instant') || txt.includes('model')) return true;
+                    return (
+                      aria.includes('send') || aria.includes('attach') || aria.includes('plus') ||
+                      aria.includes('add') || aria.includes('mic') || aria.includes('voice') ||
+                      aria.includes('speech') || aria.includes('stop') || aria.includes('model') ||
+                      tid.includes('send') || tid.includes('plus') || tid.includes('composer-submit')
+                    );
+                  };
+                  const explicitRem = Array.from(form.querySelectorAll('button[aria-label*="Remove" i], button[aria-label*="Delete" i], button[aria-label*="Close" i], button[aria-label*="Clear" i]'))
+                    .filter((b) => !isSafeAction(b));
+                  const tileBtns = [];
+                  for (const t of tiles) {
+                    const btns = Array.from(t.querySelectorAll('button, [role="button"]')).filter((b) => {
+                      if (isSafeAction(b)) return false;
+                      const r = b.getBoundingClientRect();
+                      return r.width <= 40 && r.height <= 40;
+                    });
+                    for (const b of btns) {
+                      if (!explicitRem.includes(b) && !tileBtns.includes(b)) tileBtns.push(b);
+                    }
+                  }
+                  const allRem = [...explicitRem, ...tileBtns];
+                  const toClick = maxKeep === 0 ? allRem.length : Math.max(1, curCount - maxKeep);
+                  for (let i = allRem.length - 1; i >= Math.max(0, allRem.length - toClick); i--) {
+                    try { allRem[i].click(); } catch (_) {}
+                  }
+                }
+                if (maxKeep === 0) {
+                  const ed = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') || document.querySelector('form div[contenteditable="true"]') || document.querySelector('textarea');
+                  if (ed) {
+                    ed.focus();
+                    if (ed.tagName === 'TEXTAREA') {
+                      ed.value = '';
+                    } else {
+                      ed.innerHTML = '<p><br></p>';
+                    }
+                    ed.dispatchEvent(new Event('input', { bubbles: true }));
+                  }
+                }
+                return getComposerCount();
+              })()
+            `).catch(() => 0);
+            if (remCount <= maxKeep) break;
+            await new Promise((r) => setTimeout(r, 220));
+          }
+        };
+        await pruneComposerAttachments(0);
+        await new Promise((r) => setTimeout(r, 150));
+
+        // Mark all pre-existing conversation turns, buttons & images so stale turns can never match later,
+        // and capture baseline counts & URLs right before attach/send
+        const baseline = await wc.executeJavaScript(`
           (() => {
-            const stopBtn = document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop streaming"], button[aria-label*="Stop generating"]');
-            const turns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
-            const imgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"] img'))
-              .filter((i) => i.complete && i.naturalWidth >= 160 && i.naturalHeight >= 160 && !i.closest('button[aria-label*="avatar"]'));
-            const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
-            const text = lastTurn ? (lastTurn.innerText || '').trim() : '';
-            const lastImg = imgs.length > 0 ? (imgs[imgs.length - 1].currentSrc || imgs[imgs.length - 1].src || '') : '';
+            const preTok = ${JSON.stringify(preRunToken)};
+            document.querySelectorAll('article, [data-message-author-role], [data-turn], img, button, [data-testid*="generated-image"], [data-testid*="conversation-turn"]').forEach((el) => {
+              try { el.setAttribute('data-bh-pre-run', preTok); } catch (_) {}
+            });
+            const userTurns = document.querySelectorAll('[data-message-author-role="user"], [data-turn="user"], [data-testid*="user-message"]').length;
+            const assistantTurns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], [data-turn="assistant"], article[data-testid*="conversation-turn"]'))
+              .filter((t) => {
+                const role = t.getAttribute('data-message-author-role') || t.getAttribute('data-turn') || '';
+                return role !== 'user' && !t.querySelector('[data-message-author-role="user"], [data-turn="user"]');
+              }).length;
+            const preUrls = Array.from(document.querySelectorAll('img')).map((i) => i.currentSrc || i.src || '').filter(Boolean);
+            return { userTurns, assistantTurns, preUrls };
+          })()
+        `).catch((err) => {
+          console.warn('[INSITE BASELINE ERR]', err?.message || err);
+          return { userTurns: 0, assistantTurns: 0, preUrls: [] };
+        });
+
+        // 1. Attach files reliably via CDP DOM.setFileInputFiles and WAIT until exact count finishes uploading
+        if (validFiles.length > 0) {
+          const attachFilesOnce = async () => {
+            await wc.executeJavaScript(`
+              document.querySelectorAll('input[type="file"]').forEach((fi) => {
+                try { fi.value = ''; if (fi._valueTracker) fi._valueTracker.setValue(''); } catch (_) {}
+              });
+            `).catch(() => {});
+            let fileCount = await wc.executeJavaScript(`document.querySelectorAll('input[type="file"]').length`).catch(() => 0);
+            if (!fileCount) {
+              await wc.executeJavaScript(`
+                (() => {
+                  const btn = document.querySelector('button[data-testid="composer-plus-btn"], button[aria-label*="Add files" i], button[aria-label*="Attach" i], button[aria-label*="Upload" i]');
+                  if (btn) btn.click();
+                })()
+              `).catch(() => {});
+              await new Promise((r) => setTimeout(r, 600));
+            }
+            const doc = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1 });
+            const allInputs = await wc.debugger.sendCommand('DOM.querySelectorAll', { nodeId: doc.root.nodeId, selector: 'input[type="file"]' }).catch(() => ({ nodeIds: [] }));
+            const nodeIds = Array.isArray(allInputs?.nodeIds) ? allInputs.nodeIds : [];
+            if (nodeIds.length === 0) return false;
+            let chosenId = nodeIds[nodeIds.length - 1];
+            for (const nid of nodeIds) {
+              const attrs = await wc.debugger.sendCommand('DOM.getAttributes', { nodeId: nid }).catch(() => ({ attributes: [] }));
+              const list = attrs?.attributes || [];
+              const accIdx = list.indexOf('accept');
+              const acceptVal = accIdx !== -1 ? String(list[accIdx + 1] || '') : '';
+              if (acceptVal.includes('image') || acceptVal === '') {
+                chosenId = nid;
+              }
+            }
+            await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId: chosenId, files: validFiles });
+            return true;
+          };
+
+          let attachSet = await attachFilesOnce();
+          const uploadWaitStart = Date.now();
+          let attachVerified = false;
+          let retriedAttach = false;
+          let lastAttachmentCount = 0;
+          while (Date.now() - uploadWaitStart < 25000) {
+            if (isCancelled()) return { ok: false, cancelled: true };
+            const upProbe = await wc.executeJavaScript(`
+              (() => {
+                const form = document.querySelector('form') || document.body;
+                const removeBtns = form.querySelectorAll('button[aria-label*="Remove" i], button[aria-label*="Delete" i]').length;
+                const thumbImgs = Array.from(form.querySelectorAll('img')).filter((i) => !i.closest('button[aria-label*="avatar"]')).length;
+                const fileChips = form.querySelectorAll('[data-testid*="attachment" i], [data-testid*="file" i]').length;
+                const spinners = form.querySelectorAll('[role="progressbar"], .animate-spin, circle[stroke-dasharray]').length;
+                return { count: Math.max(removeBtns, thumbImgs, fileChips), uploading: spinners > 0 };
+              })()
+            `).catch(() => ({ count: 0, uploading: false }));
+
+            lastAttachmentCount = upProbe.count;
+            if (upProbe.count >= validFiles.length && !upProbe.uploading) {
+              attachVerified = true;
+              break;
+            }
+            if (!retriedAttach && Date.now() - uploadWaitStart > 10000 && upProbe.count === 0 && !upProbe.uploading) {
+              retriedAttach = true;
+              attachSet = await attachFilesOnce();
+            }
+            await new Promise((r) => setTimeout(r, 350));
+          }
+          if (!attachSet || !attachVerified) {
+            await pruneComposerAttachments(0);
+            return { ok: false, retryable: true, error: 'Image attachment did not finish uploading inside ChatGPT composer' };
+          }
+          if (lastAttachmentCount > validFiles.length) {
+            console.warn(`[INSITE ATTACH] Detected ${lastAttachmentCount} attachments (expected ${validFiles.length}); pruning extras...`);
+            await pruneComposerAttachments(validFiles.length);
+          }
+        }
+
+        // 2. Focus composer, clear any stale text, insert prompt reliably so React updates state
+        const edRect = await wc.executeJavaScript(`
+          (() => {
+            const ed = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') || document.querySelector('form div[contenteditable="true"]') || document.querySelector('textarea');
+            if (!ed) return null;
+            ed.focus();
+            ed.click();
+            const r = ed.getBoundingClientRect();
             return {
-              streaming: Boolean(stopBtn),
-              turnCount: turns.length,
-              imgCount: imgs.length,
-              lastImg,
-              text,
+              x: Math.round(r.left + Math.min(80, Math.max(12, r.width / 2))),
+              y: Math.round(r.top + Math.min(20, Math.max(10, r.height / 2))),
+              hasText: Boolean((ed.innerText || ed.value || '').trim()),
             };
           })()
         `).catch(() => null);
 
+        if (edRect) {
+          await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
+          await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
+          if (edRect.hasText) {
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: process.platform === 'darwin' ? 4 : 2, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }).catch(() => {});
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: process.platform === 'darwin' ? 4 : 2, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }).catch(() => {});
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }).catch(() => {});
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }).catch(() => {});
+          }
+        }
+
+        if (prompt) {
+          const insertedInDom = await wc.executeJavaScript(`
+            (() => {
+              const ed = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') || document.querySelector('form div[contenteditable="true"]') || document.querySelector('textarea');
+              if (!ed) return false;
+              ed.focus();
+              if (ed.tagName === 'TEXTAREA') {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+                if (setter) setter.call(ed, ${JSON.stringify(String(prompt))});
+                else ed.value = ${JSON.stringify(String(prompt))};
+                ed.dispatchEvent(new Event('input', { bubbles: true }));
+                return true;
+              }
+              const ok = document.execCommand('insertText', false, ${JSON.stringify(String(prompt))});
+              if (!ok || !(ed.innerText || '').trim()) {
+                return false;
+              }
+              ed.dispatchEvent(new Event('input', { bubbles: true }));
+              return true;
+            })()
+          `).catch(() => false);
+
+          if (!insertedInDom) {
+            await wc.debugger.sendCommand('Input.insertText', { text: String(prompt) });
+          }
+          await new Promise((r) => setTimeout(r, 450));
+        }
+
+        // 3. Click enabled Send button & confirm user turn creation
+        const sendWait = Date.now();
+        let sent = false;
+        let sendAttempts = 0;
+        while (Date.now() - sendWait < 25000 && !sent) {
+          if (isCancelled()) return { ok: false, cancelled: true };
+          sendAttempts += 1;
+          const btnInfo = await wc.executeJavaScript(`
+            (() => {
+              const ed =
+                document.querySelector('#prompt-textarea') ||
+                document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') ||
+                document.querySelector('div[contenteditable="true"]') ||
+                document.querySelector('textarea');
+              const scope = (ed && ed.closest('form')) || (ed && ed.parentElement?.parentElement?.parentElement) || document;
+              const isExcludedBtn = (b) => {
+                if (!b) return true;
+                if (b.closest('header, nav, aside')) return true;
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+                const txt = (b.innerText || '').trim().toLowerCase();
+                const hasPopup = Boolean(b.getAttribute('aria-haspopup'));
+                return (
+                  hasPopup ||
+                  txt === 'instant' || txt.includes('instant') || txt.includes('model') || txt.includes('share') ||
+                  aria.includes('stop') || aria.includes('attach') || aria.includes('plus') || aria.includes('add') ||
+                  aria.includes('mic') || aria.includes('voice') || aria.includes('dictat') || aria.includes('speech') ||
+                  aria.includes('model') || aria.includes('switch') || aria.includes('share') || aria.includes('copy') ||
+                  aria.includes('remove') || aria.includes('search') || aria.includes('record') || aria.includes('expand') ||
+                  aria.includes('fullscreen') || aria.includes('menu') || aria.includes('temporary') ||
+                  tid.includes('plus') || tid.includes('attach') || tid.includes('model') || tid.includes('share') || tid.includes('voice') || tid.includes('speech')
+                );
+              };
+              const isGoodBtn = (b) => {
+                if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+                if (isExcludedBtn(b)) return false;
+                const r = b.getBoundingClientRect();
+                return r.width >= 18 && r.height >= 18 && r.bottom > 0 && r.right > 0;
+              };
+              const explicitCandidates = [
+                scope.querySelector('#composer-submit-button'),
+                scope.querySelector('button[data-testid="send-button"]'),
+                scope.querySelector('button[data-testid="composer-send-button"]'),
+                scope.querySelector('button[data-testid*="send" i]'),
+                scope.querySelector('button[aria-label="Send prompt"]'),
+                scope.querySelector('button[aria-label="Send message"]'),
+                scope.querySelector('button[aria-label*="Send" i]'),
+                scope.querySelector('button[type="submit"]'),
+              ].filter((el, idx, arr) => el && arr.indexOf(el) === idx && !isExcludedBtn(el));
+
+              let btn = explicitCandidates.find(isGoodBtn) || null;
+              if (!btn && explicitCandidates.length > 0) {
+                // Explicit Send button exists in composer but is temporarily disabled (uploads/state settling)
+                return { found: false, waitingEnabled: true, hasEd: Boolean(ed) };
+              }
+              if (!btn && scope !== document) {
+                const pRect = ed ? ed.getBoundingClientRect() : null;
+                const cands = Array.from(scope.querySelectorAll('button')).filter((cand) => {
+                  if (!isGoodBtn(cand)) return false;
+                  const r = cand.getBoundingClientRect();
+                  if (r.width < 24 || r.width > 52 || r.height < 24 || r.height > 52) return false;
+                  if (pRect && r.bottom < pRect.top - 10) return false;
+                  if ((cand.innerText || '').trim().length > 0) return false;
+                  return Boolean(cand.querySelector('svg'));
+                });
+                if (cands.length > 0) {
+                  cands.sort((a, c) => c.getBoundingClientRect().right - a.getBoundingClientRect().right || c.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+                  btn = cands[0];
+                }
+              }
+              if (!btn) {
+                const allScopeBtns = Array.from(scope.querySelectorAll('button')).map((b) => ({
+                  tid: b.getAttribute('data-testid') || '',
+                  aria: b.getAttribute('aria-label') || '',
+                  dis: b.disabled || b.getAttribute('aria-disabled') === 'true',
+                  w: Math.round(b.getBoundingClientRect().width),
+                }));
+                return { found: false, hasEd: Boolean(ed), btns: allScopeBtns.slice(0, 8) };
+              }
+              btn.scrollIntoView({ block: 'nearest' });
+              const r = btn.getBoundingClientRect();
+              const coords = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+              btn.click();
+              return { found: true, ...coords, tid: btn.getAttribute('data-testid') || '', aria: btn.getAttribute('aria-label') || '' };
+            })()
+          `).catch(() => null);
+
+          if (btnInfo?.found) {
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
+            await new Promise((r) => setTimeout(r, 950));
+
+            const confirmedSent = await wc.executeJavaScript(`
+              (() => {
+                const userTurns = document.querySelectorAll('[data-message-author-role="user"]').length;
+                const allTurns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], article[data-testid*="conversation-turn"]'))
+                  .filter((t) => t.getAttribute('data-message-author-role') !== 'user' && !t.querySelector('[data-message-author-role="user"]')).length;
+                const stopBtn = document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]');
+                const ed = document.querySelector('#prompt-textarea, form div[contenteditable="true"], div[contenteditable="true"], textarea');
+                const remainingTxt = (ed?.innerText || ed?.value || '').trim();
+                return userTurns > ${baseline.userTurns} || allTurns > ${baseline.assistantTurns} || Boolean(stopBtn) || remainingTxt.length === 0;
+              })()
+            `).catch(() => false);
+
+            if (confirmedSent) {
+              sent = true;
+              break;
+            }
+
+            if (sendAttempts >= 2) {
+              await wc.executeJavaScript(`
+                (() => {
+                  const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea');
+                  if (ed) ed.focus();
+                })()
+              `).catch(() => {});
+              await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
+              await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
+              await new Promise((r) => setTimeout(r, 700));
+              const afterEnter = await wc.executeJavaScript(`
+                (() => {
+                  const userTurns = document.querySelectorAll('[data-message-author-role="user"]').length;
+                  const stopBtn = document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]');
+                  const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea');
+                  return userTurns > ${baseline.userTurns} || Boolean(stopBtn) || !((ed?.innerText || ed?.value || '').trim());
+                })()
+              `).catch(() => false);
+              if (afterEnter) {
+                sent = true;
+                break;
+              }
+            }
+          } else if (sendAttempts === 1 || sendAttempts === 15) {
+            console.log(`[INSITE SEND DEBUG] attempt=${sendAttempts}`, JSON.stringify(btnInfo || {}));
+          }
+          await new Promise((r) => setTimeout(r, 450));
+        }
+
+        if (!sent) {
+          return { ok: false, retryable: true, error: 'Could not click enabled Send button inside ChatGPT' };
+        }
+
+        // Wait briefly for the new user turn to mount, tag it with data-bh-sent-turn, and snapshot uploaded image URLs
+        let taggedSentTurn = false;
+        for (let k = 0; k < 8; k++) {
+          taggedSentTurn = await wc.executeJavaScript(`
+            (() => {
+              const preTok = ${JSON.stringify(preRunToken)};
+              const allUsers = Array.from(document.querySelectorAll('[data-message-author-role="user"], [data-turn="user"], [data-testid*="user-message"]'))
+                .filter((el) => !el.querySelector('[data-message-author-role="assistant"], [data-turn="assistant"]'));
+              const freshUsers = allUsers.filter((el) => el.getAttribute('data-bh-pre-run') !== preTok);
+              let target = freshUsers[freshUsers.length - 1] || null;
+              if (!target) {
+                const freshArticles = Array.from(document.querySelectorAll('article[data-testid*="conversation-turn"], article'))
+                  .filter((a) => a.getAttribute('data-bh-pre-run') !== preTok && (a.getAttribute('data-turn') === 'user' || a.querySelector('[data-message-author-role="user"], button[aria-label*="Edit message" i]')));
+                target = freshArticles[freshArticles.length - 1] || null;
+              }
+              if (!target && allUsers.length > ${baseline.userTurns}) {
+                target = allUsers[allUsers.length - 1];
+              }
+              if (target) {
+                target.setAttribute('data-bh-sent-turn', ${JSON.stringify(sentTurnToken)});
+                return true;
+              }
+              return false;
+            })()
+          `).catch((err) => {
+            console.warn('[INSITE ANCHOR ERR]', err?.message || err);
+            return false;
+          });
+          if (taggedSentTurn) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+
+        const sentUploadUrls = await wc.executeJavaScript(`
+          (() => {
+            return Array.from(document.querySelectorAll('[data-message-author-role="user"] img, [data-turn="user"] img, form img'))
+              .map((i) => i.currentSrc || i.src || '')
+              .filter(Boolean);
+          })()
+        `).catch(() => []);
+
+        return {
+          ok: true,
+          baseline,
+          sentUploadUrls,
+          taggedSentTurn,
+        };
+      });
+
+      if (!setupOutcome?.ok) {
+        if (setupOutcome?.cancelled) return { ok: false, cancelled: true };
+        console.warn(`[INSITE TAB] Setup/Send failed on ${filenameHint || 'prompt'}: ${setupOutcome?.error || ''}`);
+        tabObj.status = 'error';
+        emitInsiteTabsState();
+        return { ok: false, retryable: setupOutcome?.retryable !== false, error: setupOutcome?.error || 'Setup failed' };
+      }
+
+      const baseline = setupOutcome.baseline || { userTurns: 0, assistantTurns: 0, preUrls: [] };
+      const combinedPreUrls = Array.from(new Set([...(baseline.preUrls || []), ...(setupOutcome.sentUploadUrls || [])]));
+      console.log(`[INSITE TAB] Sent prompt cleanly (${filenameHint || 'text'}, anchored=${setupOutcome.taggedSentTurn}) -> waiting for generation...`);
+
+      // 4. Poll assistant turn completion strictly excluding pre-run elements & anchoring after the just-sent turn
+      const pollStart = Date.now();
+      let resultImageSrc = '';
+      let resultText = '';
+      let sawStreaming = false;
+      let retryableErr = '';
+      let calmChecks = 0;
+      let pollIter = 0;
+      const preUrlSetJson = JSON.stringify(combinedPreUrls);
+      const sentTokenJson = JSON.stringify(sentTurnToken);
+      const preTokenJson = JSON.stringify(preRunToken);
+      while (Date.now() - pollStart < timeoutMs) {
+        if (isCancelled()) return { ok: false, cancelled: true };
+        await new Promise((r) => setTimeout(r, 1000));
+        pollIter += 1;
+        const probe = await wc.executeJavaScript(`
+          (() => {
+            const preUrls = new Set(${preUrlSetJson});
+            const sentToken = ${sentTokenJson};
+            const preTok = ${preTokenJson};
+            let sentUserEl = document.querySelector('[data-bh-sent-turn="' + sentToken + '"]');
+            if (!sentUserEl) {
+              const allUsers = Array.from(document.querySelectorAll('[data-message-author-role="user"], [data-turn="user"], [data-testid*="user-message"]'))
+                .filter((el) => !el.querySelector('[data-message-author-role="assistant"], [data-turn="assistant"]'));
+              const freshUsers = allUsers.filter((el) => el.getAttribute('data-bh-pre-run') !== preTok);
+              sentUserEl = freshUsers[freshUsers.length - 1] || (allUsers.length > ${baseline.userTurns} ? allUsers[allUsers.length - 1] : null);
+              if (sentUserEl) sentUserEl.setAttribute('data-bh-sent-turn', sentToken);
+            }
+            const sentArticle = sentUserEl ? (sentUserEl.closest('article[data-testid*="conversation-turn"], article') || sentUserEl) : null;
+
+            const isPreRunNode = (node) => {
+              if (!node) return false;
+              if (node.getAttribute && node.getAttribute('data-bh-pre-run') === preTok) return true;
+              const preTurn = node.closest ? node.closest('[data-bh-pre-run="' + preTok + '"]') : null;
+              return Boolean(preTurn);
+            };
+
+            const isNodeAfterSentTurn = (node) => {
+              if (!node) return false;
+              if (!sentUserEl) return !isPreRunNode(node);
+              if (sentUserEl.contains(node)) return false;
+              if (sentArticle && sentArticle !== sentUserEl && sentArticle.contains(node)) {
+                const asstSub = node.closest('[data-message-author-role="assistant"], [data-turn="assistant"]');
+                if (!asstSub) return false;
+              }
+              return Boolean(sentUserEl.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+            };
+
+            // Auto-skip comparison prompts ("Which image do you like more?")
+            const bodyTxt = (document.body?.innerText || '');
+            if (bodyTxt.includes('Which image do you like more') || bodyTxt.includes('Prefer this response')) {
+              const skipBtn = Array.from(document.querySelectorAll('button')).find((b) => {
+                const t = (b.innerText || '').trim().toLowerCase();
+                return t === 'prefer this response' || t === 'skip';
+              });
+              if (skipBtn && !skipBtn.disabled) {
+                try { skipBtn.click(); } catch (_) {}
+              }
+            }
+
+            const stopBtn = Array.from(document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]'))
+              .find((b) => {
+                const r = b.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              });
+            const streaming = Boolean(stopBtn);
+
+            const isUserAttachmentImg = (img) => {
+              if (!img) return true;
+              if (img.closest('button[data-testid*="generated-image"], [data-testid="generated-image-preview"], button[aria-label*="Generated image" i]')) {
+                return false;
+              }
+              if (img.closest('form, div[class*="composer"], header, nav, aside')) return true;
+              if (img.closest('[data-message-author-role="user"], [data-turn="user"], div[class*="user-message"], div[class*="user-turn"]')) return true;
+              if (sentUserEl && sentUserEl.contains(img)) return true;
+              return false;
+            };
+
+            const isValidOutputImg = (img) => {
+              if (!img || !img.complete) return false;
+              if (isPreRunNode(img)) return false;
+              if (sentUserEl && !isNodeAfterSentTurn(img)) return false;
+              const src = img.currentSrc || img.src || '';
+              if (!src) return false;
+              const cleanSrc = src.split('?')[0];
+              if (preUrls.has(src) || preUrls.has(cleanSrc)) return false;
+              const s = src.toLowerCase();
+              if (s.includes('avatar') || s.includes('profile') || s.includes('icon') || s.includes('emoji') || s.includes('logo')) return false;
+              const w = img.naturalWidth || img.width || 0;
+              const h = img.naturalHeight || img.height || 0;
+              return (w >= 100 && h >= 100) || s.includes('oaiusercontent.com') || s.includes('file-service') || s.includes('estuary') || s.startsWith('blob:');
+            };
+
+            const findGeneratedImg = () => {
+              // Tier 1: Generated image preview button
+              const previewBtns = Array.from(document.querySelectorAll('button[data-testid="generated-image-preview"], button[data-testid*="generated-image"], button[aria-label*="Generated image" i], div[data-testid*="generated-image"]'));
+              for (let i = previewBtns.length - 1; i >= 0; i--) {
+                const btn = previewBtns[i];
+                if (isPreRunNode(btn)) continue;
+                if (sentUserEl && !isNodeAfterSentTurn(btn)) continue;
+                const img = btn.querySelector('img') || btn.parentElement?.querySelector('img') || btn.closest('div[class*="relative"], article, section')?.querySelector('img');
+                if (img && !isUserAttachmentImg(img) && isValidOutputImg(img)) return img;
+              }
+              // Tier 2: ChatGPT "Edit" button inside generated image card
+              const editBtns = Array.from(document.querySelectorAll('button')).filter((b) => {
+                if (isPreRunNode(b)) return false;
+                const txt = (b.textContent || '').trim();
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                return txt === 'Edit' || aria.includes('edit generated image');
+              });
+              for (let i = editBtns.length - 1; i >= 0; i--) {
+                if (sentUserEl && !isNodeAfterSentTurn(editBtns[i])) continue;
+                let container = editBtns[i].parentElement;
+                for (let depth = 0; depth < 6 && container && container !== document.body; depth++) {
+                  const found = Array.from(container.querySelectorAll('img')).filter((img) => !isUserAttachmentImg(img) && isValidOutputImg(img));
+                  if (found.length > 0) return found[found.length - 1];
+                  container = container.parentElement;
+                }
+              }
+              // Tier 3: Assistant image action buttons (Copy image, Share generated image, Like this image)
+              const actionBtns = Array.from(document.querySelectorAll('button')).filter((b) => {
+                if (isPreRunNode(b)) return false;
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                return aria === 'copy image' || aria.includes('share generated image') || aria === 'like this image';
+              });
+              for (let i = actionBtns.length - 1; i >= 0; i--) {
+                if (sentUserEl && !isNodeAfterSentTurn(actionBtns[i])) continue;
+                let container = actionBtns[i].parentElement;
+                for (let depth = 0; depth < 6 && container && container !== document.body; depth++) {
+                  const found = Array.from(container.querySelectorAll('img')).filter((img) => !isUserAttachmentImg(img) && isValidOutputImg(img));
+                  if (found.length > 0) return found[found.length - 1];
+                  container = container.parentElement;
+                }
+              }
+              // Tier 4: Assistant turns strictly following sentUserEl (and not pre-run)
+              const turns = Array.from(document.querySelectorAll('div[data-message-author-role="assistant"], [data-turn="assistant"], div[data-testid*="conversation-turn"], article[data-testid*="conversation-turn"], article'))
+                .filter((turn) => {
+                  if (isPreRunNode(turn)) return false;
+                  const role = turn.getAttribute('data-message-author-role') || turn.getAttribute('data-turn') || '';
+                  if (role === 'user') return false;
+                  if (turn.querySelector('[data-message-author-role="user"], [data-turn="user"]')) return false;
+                  return !sentUserEl || isNodeAfterSentTurn(turn);
+                });
+              for (let i = turns.length - 1; i >= 0; i--) {
+                const found = Array.from(turns[i].querySelectorAll('img')).filter((img) => !isUserAttachmentImg(img) && isValidOutputImg(img));
+                if (found.length > 0) return found[found.length - 1];
+              }
+              // Tier 5: Any new large/CDN generated image strictly after sentUserEl & not pre-run
+              const anyImgs = Array.from(document.querySelectorAll('img')).filter((img) => !isUserAttachmentImg(img) && isValidOutputImg(img));
+              if (anyImgs.length > 0) return anyImgs[anyImgs.length - 1];
+              return null;
+            };
+
+            const genImg = findGeneratedImg();
+            const turns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], [data-turn="assistant"], article[data-testid*="conversation-turn"]'))
+              .filter((t) => {
+                const role = t.getAttribute('data-message-author-role') || t.getAttribute('data-turn') || '';
+                return role !== 'user' && !t.querySelector('[data-message-author-role="user"], [data-turn="user"]');
+              });
+            const freshTurnsCount = turns.filter((t) => !isPreRunNode(t)).length;
+            const freshGenMarkers = Array.from(document.querySelectorAll('button')).filter((b) => {
+              if (isPreRunNode(b)) return false;
+              const txt = (b.textContent || '').trim();
+              const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+              const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+              return txt === 'Edit' || aria.includes('edit generated image') || tid.includes('generated-image');
+            }).length;
+            const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+            const text = lastTurn ? (lastTurn.innerText || '').trim() : '';
+            const lastImg = genImg ? (genImg.currentSrc || genImg.src || '') : '';
+            const accountChanged = bodyTxt.includes('Your account changed. Send your message again');
+            const retryBtns = Array.from(document.querySelectorAll('button')).some((b) => !isPreRunNode(b) && (b.innerText || '').trim() === 'Retry' && b.getBoundingClientRect().width > 0);
+            return {
+              streaming,
+              turnCount: turns.length,
+              freshTurnsCount,
+              freshGenMarkers,
+              hasSentAnchor: Boolean(sentUserEl),
+              hasImg: Boolean(lastImg),
+              lastImg,
+              text,
+              accountChanged,
+              retryBtns,
+            };
+          })()
+        `).catch((err) => {
+          console.warn(`[INSITE PROBE ERR] ${filenameHint}:`, err?.message || err);
+          return null;
+        });
+
         if (!probe) continue;
-        if (probe.streaming) sawStreaming = true;
+        if (pollIter === 1 || pollIter % 15 === 0) {
+          console.log(`[INSITE PROBE ${filenameHint || 'tab'} t=${pollIter}s] stream=${probe.streaming} anchor=${probe.hasSentAnchor} turns=${probe.turnCount}(+${probe.freshTurnsCount}) markers=${probe.freshGenMarkers} hasImg=${probe.hasImg}`);
+        }
+        if (probe.accountChanged || (probe.retryBtns && !probe.streaming && !probe.hasImg)) {
+          retryableErr = probe.accountChanged ? 'ChatGPT session rotated ("Your account changed")' : 'ChatGPT requested Retry';
+          console.warn(`[INSITE TAB] Retryable ChatGPT error on ${filenameHint || 'prompt'}: ${retryableErr}`);
+          break;
+        }
+        if (probe.streaming) {
+          sawStreaming = true;
+          calmChecks = 0;
+          continue;
+        }
+        const elapsed = Date.now() - pollStart;
         if (expectImage) {
-          if (probe.imgCount > baseline.imgs && !probe.streaming && probe.lastImg) {
-            await new Promise((r) => setTimeout(r, 800));
-            resultImageSrc = probe.lastImg;
-            resultText = probe.text;
-            break;
+          const hasTurnOrStreamEvidence =
+            probe.hasSentAnchor ||
+            sawStreaming ||
+            probe.freshTurnsCount > 0 ||
+            probe.turnCount > (baseline.assistantTurns || 0) ||
+            (probe.freshGenMarkers > 0 && elapsed >= 15000);
+          if (probe.hasImg && probe.lastImg && hasTurnOrStreamEvidence && elapsed >= 6000) {
+            calmChecks += 1;
+            if (calmChecks >= 2) {
+              resultImageSrc = probe.lastImg;
+              resultText = probe.text;
+              console.log(`[INSITE IMAGE] Detected generated image for ${filenameHint || 'image'}:`, resultImageSrc.slice(0, 90));
+              break;
+            }
+          } else {
+            calmChecks = 0;
           }
         } else {
-          if (probe.turnCount > baseline.turns && !probe.streaming && (sawStreaming || Date.now() - pollStart > 3500) && probe.text.length > 5) {
+          if ((probe.freshTurnsCount > 0 || probe.turnCount > (baseline.assistantTurns || 0)) && (sawStreaming || elapsed > 3500) && probe.text.length > 5) {
             resultText = probe.text;
             break;
           }
         }
+      }
+
+      if (retryableErr) {
+        tabObj.status = 'error';
+        emitInsiteTabsState();
+        return { ok: false, retryable: true, error: retryableErr };
       }
 
       if (expectImage) {
         if (!resultImageSrc) {
           tabObj.status = 'error';
           emitInsiteTabsState();
-          return { ok: false, error: 'Timed out waiting for ChatGPT image generation inside Insite tab' };
+          return { ok: false, retryable: true, error: 'Timed out waiting for ChatGPT image generation inside Insite tab' };
         }
-        const saved = await saveResultImage(resultImageSrc);
+        const saved = await saveResultImage(resultImageSrc, filenameHint, listingCode);
+        if (!saved.dataUrl && !saved.savedUrl) {
+          tabObj.status = 'error';
+          emitInsiteTabsState();
+          return { ok: false, retryable: true, error: 'Generated image could not be downloaded from Insite tab' };
+        }
         tabObj.status = 'done';
+        const liveUrl = wc.getURL() || '';
+        if (liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
+          tabObj.url = liveUrl;
+          tabObj.memorizedUrl = liveUrl;
+        }
         emitInsiteTabsState();
-        return { ok: true, imageUrl: saved.savedUrl, dataUrl: saved.dataUrl, localPath: saved.localPath, text: resultText };
+        if (groupName && liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
+          reportInsiteMemorizedTabs(groupName).catch(() => {});
+        }
+        return { ok: true, imageUrl: saved.savedUrl, dataUrl: saved.dataUrl, localPath: saved.localPath, filename: saved.filename, text: resultText };
       }
 
       tabObj.status = resultText ? 'done' : 'error';
@@ -2344,7 +3287,7 @@ app.whenReady().then(async () => {
     } catch (err) {
       tabObj.status = 'error';
       emitInsiteTabsState();
-      return { ok: false, error: err.message };
+      return { ok: false, retryable: true, error: err.message };
     } finally {
       if (attached && !wc.isDestroyed() && wc.debugger.isAttached()) {
         try { wc.debugger.detach(); } catch (_) {}
@@ -2354,68 +3297,143 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('insite-tabs:run-enhance', async (_event, payload) => {
     const myRunToken = ++insiteRunToken;
-    const { profileKey, profileName, groupName, tabUrls, workerCount = 4, images = [], prompt = '', listingCode = '' } = payload || {};
+    insiteActiveRunCount += 1;
+    emitInsiteTabsState();
+    const { profileKey, profileName, groupName, tabUrls, workerCount = 4, images = [], prompt = '', listingCode = '', reuseSessionTabs = true, isResume = false } = payload || {};
     try {
+      if (!isResume) {
+        clearInsiteOutputsDir();
+      }
+      // Strictly deduplicate & sort selected images ascending by original_position (matches Extension process)
+      const cleanListingCode = listingCode ? String(listingCode).replace(/[\/\\?%*:|"<>]/g, '').trim() : '';
+      const seenPositions = new Set();
+      const sortedImages = [...images].sort((a, b) => {
+        const pa = Number(a?.original_position ?? a?.index ?? 0);
+        const pb = Number(b?.original_position ?? b?.index ?? 0);
+        return pa - pb;
+      });
+      const uniqueJobs = [];
+      for (let i = 0; i < sortedImages.length; i++) {
+        const imgMeta = sortedImages[i];
+        const posNum = Number(imgMeta?.original_position ?? imgMeta?.index ?? (i + 1));
+        if (seenPositions.has(posNum)) continue;
+        seenPositions.add(posNum);
+        uniqueJobs.push({
+          posNum,
+          origPos: posNum - 1,
+          url: imgMeta?.url || imgMeta?.stored_url || imgMeta?.source_url || '',
+          imgPrompt: imgMeta?.resolved_prompt || prompt || 'Enhance this real estate photo with realistic natural lighting and crisp clarity.',
+        });
+      }
+
+      const imageUrls = uniqueJobs.map((j) => j.url);
+      const targetBasenames = uniqueJobs.map((j) => `property_image_${j.posNum}`);
+      const localPaths = await materializeGroupImages(imageUrls, true, targetBasenames);
+      const taskQueue = uniqueJobs
+        .map((j, idx) => ({
+          idx,
+          posNum: j.posNum,
+          origPos: j.origPos,
+          localPath: localPaths[idx],
+          imgPrompt: j.imgPrompt,
+          attempts: 0,
+        }))
+        .filter((t) => Boolean(t.localPath));
+
       const tabs = await ensureInsiteTabsPool({
         profileKey,
         profileName,
         groupName: groupName || 'Enhance IMG',
         tabUrls,
-        workerCount: Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, images.length || 1)),
+        workerCount: Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1)),
         visible: insiteSession.visible,
       });
-      const imageUrls = images.map((im) => im.url || im.stored_url || im.source_url).filter(Boolean);
-      const localPaths = await materializeGroupImages(imageUrls);
+
       const photosMap = {};
-      let cursor = 0;
+      const enhancedList = [];
       let completed = 0;
+      const total = taskQueue.length;
 
       await Promise.all(
         tabs.map(async (tabObj, tIdx) => {
-          while (cursor < localPaths.length && myRunToken === insiteRunToken) {
-            const idx = cursor++;
-            const imgMeta = images[idx] || {};
-            const origPos = Number(imgMeta.original_position ?? (idx + 1)) - 1;
-            const imgPrompt = imgMeta.resolved_prompt || prompt || 'Enhance this real estate photo with realistic natural lighting and crisp clarity.';
+          if (tIdx > 0) {
+            await new Promise((r) => setTimeout(r, tIdx * 350));
+          }
+          while (taskQueue.length > 0 && myRunToken === insiteRunToken) {
+            const task = taskQueue.shift();
+            if (!task) break;
+            task.attempts += 1;
+            const posNum = task.posNum;
             emitInsiteProgress({
               kind: 'enhance',
               groupName,
               tabIndex: tIdx + 1,
               completed,
-              total: localPaths.length,
-              message: `Insite Tab #${tIdx + 1}: enhancing image ${idx + 1}/${localPaths.length}...`,
+              total,
+              message: `Insite Tab #${tIdx + 1}: enhancing image #${posNum} (${completed}/${total} done)${task.attempts > 1 ? ' [Retry]' : ''}...`,
             });
+            const hintName = cleanListingCode
+              ? `${cleanListingCode}-${posNum}.png`
+              : `enhanced_${posNum}_${Date.now()}.png`;
             const res = await runChatGptPromptInInsiteTab(tabObj, {
-              filePaths: [localPaths[idx]],
-              prompt: imgPrompt,
+              filePaths: [task.localPath],
+              prompt: task.imgPrompt,
               expectImage: true,
               runToken: myRunToken,
+              filenameHint: hintName,
+              listingCode: cleanListingCode,
+              reuseSessionTabs,
+              forceFreshChat: !reuseSessionTabs && task.attempts > 1,
+              groupName: groupName || 'Enhance IMG',
             });
+            if (myRunToken !== insiteRunToken) break;
             if (res?.ok && (res.imageUrl || res.dataUrl)) {
               const outUrl = res.imageUrl || res.dataUrl;
-              photosMap[origPos] = outUrl;
-              completed += 1;
+              photosMap[task.origPos] = outUrl;
+              const existingIdx = enhancedList.findIndex((it) => it.position === posNum);
+              const itemObj = {
+                filename: res.filename || hintName,
+                position: posNum,
+                url: outUrl,
+                backend_url: outUrl,
+              };
+              if (existingIdx >= 0) enhancedList[existingIdx] = itemObj;
+              else enhancedList.push(itemObj);
+              completed = Object.keys(photosMap).length;
+              console.log(`[INSITE WORKER #${tIdx + 1}] ✓ Image #${posNum} downloaded as ${itemObj.filename} (${completed}/${total})`);
               emitInsiteProgress({
                 kind: 'enhance',
                 groupName,
                 completed,
-                total: localPaths.length,
+                total,
                 photosMap: { ...photosMap },
-                message: `Enhanced ${completed}/${localPaths.length} photos in Insite Browser`,
+                enhancedList: [...enhancedList].sort((a, b) => a.position - b.position),
+                message: `Enhanced ${completed}/${total} photos in Insite Browser`,
               });
+            } else {
+              console.warn(`[INSITE WORKER #${tIdx + 1}] ✕ Image #${posNum} attempt ${task.attempts} failed:`, res?.error || 'unknown');
+              if (task.attempts < 3 && res?.retryable !== false && myRunToken === insiteRunToken) {
+                taskQueue.push(task);
+              }
             }
           }
         })
       );
 
-      return { ok: myRunToken === insiteRunToken, photosMap, completed, total: localPaths.length, listingCode };
+      enhancedList.sort((a, b) => a.position - b.position);
+      return { ok: myRunToken === insiteRunToken && completed > 0, photosMap, enhancedList, completed, total, listingCode };
     } catch (err) {
-      return { ok: false, error: err.message, photosMap: {} };
+      return { ok: false, error: err.message, photosMap: {}, enhancedList: [] };
+    } finally {
+      insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
+      emitInsiteTabsState();
     }
   });
 
   ipcMain.handle('insite-tabs:run-hero', async (_event, payload) => {
     const myRunToken = ++insiteRunToken;
+    insiteActiveRunCount += 1;
+    emitInsiteTabsState();
     const {
       profileKey,
       profileName,
@@ -2427,6 +3445,7 @@ app.whenReady().then(async () => {
       referenceImage = '',
       images = [],
       prefix = 'fb_hero',
+      listingCode = '',
     } = payload || {};
     try {
       const workerCount = skipTab1 ? 1 : 2;
@@ -2439,6 +3458,7 @@ app.whenReady().then(async () => {
         visible: insiteSession.visible,
       });
 
+      const reuseTabs = payload?.reuseSessionTabs !== false;
       let stage2Prompt = initialPrompt;
       if (!skipTab1 && tabs.length >= 2 && initialPrompt) {
         emitInsiteProgress({
@@ -2453,6 +3473,8 @@ app.whenReady().then(async () => {
           expectImage: false,
           runToken: myRunToken,
           timeoutMs: 90000,
+          reuseSessionTabs: reuseTabs,
+          groupName,
         });
         if (t1Res?.ok && t1Res.text) {
           stage2Prompt = t1Res.text;
@@ -2467,7 +3489,7 @@ app.whenReady().then(async () => {
       emitInsiteTabsState();
 
       const rawAttachList = [referenceImage, ...images].filter(Boolean);
-      const attachPaths = await materializeGroupImages(rawAttachList);
+      const attachPaths = await materializeGroupImages(rawAttachList, false);
 
       emitInsiteProgress({
         kind: 'hero',
@@ -2476,50 +3498,62 @@ app.whenReady().then(async () => {
         message: `Insite Tab: attaching ${attachPaths.length} photo(s) & generating Hero image...`,
       });
 
-      const genRes = await runChatGptPromptInInsiteTab(targetTab, {
+      const safeCondo = String(condoName || 'Property').replace(/[^a-zA-Z0-9]+/g, '_');
+      const finalFile = `${prefix}_${safeCondo}_${Date.now()}.png`;
+      let genRes = await runChatGptPromptInInsiteTab(targetTab, {
         filePaths: attachPaths,
         prompt: stage2Prompt || `Generate a luxury real estate hero image for ${condoName || 'condominium'}.`,
         expectImage: true,
         runToken: myRunToken,
         timeoutMs: 180000,
+        filenameHint: finalFile,
+        listingCode,
+        condoName,
+        reuseSessionTabs: reuseTabs,
+        groupName,
       });
+
+      if (!genRes?.ok && genRes?.retryable && myRunToken === insiteRunToken) {
+        genRes = await runChatGptPromptInInsiteTab(targetTab, {
+          filePaths: attachPaths,
+          prompt: stage2Prompt || `Generate a luxury real estate hero image for ${condoName || 'condominium'}.`,
+          expectImage: true,
+          runToken: myRunToken,
+          timeoutMs: 180000,
+          filenameHint: finalFile,
+          listingCode,
+          condoName,
+          reuseSessionTabs: reuseTabs,
+          forceFreshChat: true,
+          groupName,
+        });
+      }
 
       if (!genRes?.ok) {
         return { ok: false, error: genRes?.error || 'Hero generation failed in Insite Browser' };
       }
 
-      // Also save under mac_companion naming convention if possible
-      const safeCondo = String(condoName || 'Property').replace(/[^a-zA-Z0-9]+/g, '_');
-      const finalFile = `${prefix}_${safeCondo}_${Date.now()}.png`;
-      let finalUrl = genRes.imageUrl || genRes.dataUrl;
-      if (genRes.dataUrl) {
-        try {
-          const r = await fetch('http://127.0.0.1:9224/save-generated-image', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: genRes.dataUrl, filename: finalFile, condo_name: condoName }),
-            signal: AbortSignal.timeout(10000),
-          }).then((resp) => resp.json()).catch(() => null);
-          if (r?.url || r?.file_url) finalUrl = r.url || r.file_url;
-        } catch (_) {}
-      }
-
+      const finalUrl = genRes.imageUrl || genRes.dataUrl;
       emitInsiteProgress({
         kind: 'hero',
         groupName,
         step: 'completed',
         downloaded_image_url: finalUrl,
         downloaded_data_url: genRes.dataUrl || finalUrl,
-        message: `✓ Hero image generated inside Insite Browser [${groupName}]!`,
+        message: `✓ Hero image downloaded inside Insite Browser [${groupName}]!`,
       });
 
       return {
         ok: true,
         downloaded_image_url: finalUrl,
         downloaded_data_url: genRes.dataUrl || finalUrl,
+        filename: genRes.filename || finalFile,
       };
     } catch (err) {
       return { ok: false, error: err.message };
+    } finally {
+      insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
+      emitInsiteTabsState();
     }
   });
 
