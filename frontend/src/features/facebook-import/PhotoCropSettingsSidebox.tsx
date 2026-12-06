@@ -194,6 +194,8 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
     return (
       b.processType === 'external_browser' ||
       b.processType === 'chrome_profile' ||
+      b.processType === 'insite_external_browser' ||
+      b.processType === 'insite_profile' ||
       Boolean(b.id?.includes('external-browser')) ||
       Boolean(b.id?.includes('chrome-')) ||
       Boolean(b.title?.toLowerCase().includes('external browser'))
@@ -207,7 +209,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
         (b) =>
           b.id !== candidate.id &&
           !isRunnerBox(b) &&
-          (b.processType === 'chrome_tab_group' || b.id?.includes('tabgroup')) &&
+          (b.processType === 'chrome_tab_group' || b.processType === 'insite_tab_group' || b.id?.includes('tabgroup')) &&
           (b.browserGroupName === candidate.browserGroupName ||
             (candidate.browserGroupName && b.title === candidate.browserGroupName) ||
             b.title?.toLowerCase().includes('enhance') ||
@@ -229,6 +231,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
         (upBox.tabGroupMode === 'enhance' ||
           upBox.processKind === 'enhance_images' ||
           upBox.processType === 'chrome_tab_group' ||
+          upBox.processType === 'insite_tab_group' ||
           upBox.title?.toLowerCase().includes('enhance') ||
           upBox.browserGroupName?.toLowerCase().includes('enhance'))
       ) {
@@ -249,6 +252,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
         (found.tabGroupMode === 'enhance' ||
           found.processKind === 'enhance_images' ||
           found.processType === 'chrome_tab_group' ||
+          found.processType === 'insite_tab_group' ||
           found.title?.toLowerCase().includes('enhance') ||
           found.browserGroupName?.toLowerCase().includes('enhance'))
       ) {
@@ -258,7 +262,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
     const directTabGroup = (workflowBoxes || []).find(
       (b) =>
         !isRunnerBox(b) &&
-        (b.processType === 'chrome_tab_group' || b.id?.includes('tabgroup')) &&
+        (b.processType === 'chrome_tab_group' || b.processType === 'insite_tab_group' || b.id?.includes('tabgroup')) &&
         (b.title?.toLowerCase().includes('enhance') ||
           b.browserGroupName?.toLowerCase().includes('enhance') ||
           b.tabGroupMode === 'enhance') &&
@@ -774,7 +778,11 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
       if (isRunnerBox(srcBox)) {
         // Expand External Browser / Chrome Profile into its child Tab Group nodes
         const tabGroups = (workflowBoxes || []).filter(
-          (b: any) => b.processType === 'chrome_tab_group' || b.id?.includes('tabgroup') || b.id?.includes('tab-group')
+          (b: any) =>
+            b.processType === 'chrome_tab_group' ||
+            b.processType === 'insite_tab_group' ||
+            b.id?.includes('tabgroup') ||
+            b.id?.includes('tab-group')
         );
         tabGroups.forEach((tg: any) => {
           const title = (tg.title || tg.browserGroupName || 'Tab Group').trim();

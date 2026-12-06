@@ -57,6 +57,14 @@ interface FBHeroSettingsSideboxProps {
   workflowImageSources?: WorkflowImageSource[];
   embedded?: boolean;
   onToggleEnabled?: () => void;
+  executionEngine?: 'external' | 'insite';
+  onOpenInsiteTabs?: (opts: {
+    profileKey: string;
+    profileName: string;
+    groupName?: string;
+    tabUrls: string[];
+    workerCount?: number;
+  }) => void;
 }
 
 export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
@@ -70,6 +78,8 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
   workflowImageSources = [],
   embedded = false,
   onToggleEnabled,
+  executionEngine = 'external',
+  onOpenInsiteTabs,
 }) => {
   // ── 1. Execution Mode (Direct to Tab 2 vs Two-Stage Browser) ───────────────
   const [stagingMode, setStagingMode] = useState<'direct_tab2' | 'two_stage_tabs'>(() => {
@@ -342,8 +352,42 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
     setIsOpeningFreshTabs(true);
     try {
       const resolvedGroup = boxConfig.browserGroupName || boxConfig.title || 'Enhance IMG';
-      const profKey = boxConfig.browserProfileKey;
+      const profKey = boxConfig.browserProfileKey || 'default';
+      const profName = boxConfig.browserProfileName || profKey;
       const effectiveCount = isHero && stagingMode === 'direct_tab2' ? 1 : workerTabCount;
+
+      if (executionEngine === 'insite') {
+        const freshUrls = Array(effectiveCount).fill('https://chatgpt.com/');
+        if (onOpenInsiteTabs) {
+          onOpenInsiteTabs({
+            profileKey: profKey,
+            profileName: profName,
+            groupName: resolvedGroup,
+            tabUrls: freshUrls,
+            workerCount: effectiveCount,
+          });
+        } else if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('bave_open_insite_tabs', {
+              detail: {
+                profileKey: profKey,
+                profileName: profName,
+                groupName: resolvedGroup,
+                tabUrls: freshUrls,
+                workerCount: effectiveCount,
+              },
+            })
+          );
+        }
+        updateSettings({
+          workerTabMode: 'new_tabs',
+          subtitle: `${effectiveCount} ${effectiveCount === 1 ? 'Tab' : 'Tabs'}`,
+          browserGroupTabUrls: freshUrls,
+          browserWorkerCount: effectiveCount,
+          workerTabCount: effectiveCount,
+        });
+        return;
+      }
 
       // 1. Open dedicated fresh clean ChatGPT tabs in Chrome and memorize them
       await focusBrowserTabGroup({

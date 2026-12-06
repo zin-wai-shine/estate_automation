@@ -217,10 +217,50 @@ export const isGoogleSheetBox = (
 /**
  * Determines whether a workflow box is an External Browser image processing node.
  */
+export const isInsiteExternalBrowserMainBox = (
+  box?: { id?: string; processType?: string }
+): boolean => {
+  if (!box) return false;
+  return box.processType === 'insite_external_browser' || Boolean(box.id?.startsWith('ai-box-insite-main-'));
+};
+
+export const isInsiteProfileBox = (
+  box?: { id?: string; processType?: string }
+): boolean => {
+  if (!box) return false;
+  return box.processType === 'insite_profile' || Boolean(box.id?.startsWith('ai-box-insite-profile-'));
+};
+
+export const isInsiteTabGroupBox = (
+  box?: { id?: string; processType?: string }
+): boolean => {
+  if (!box) return false;
+  return box.processType === 'insite_tab_group' || Boolean(box.id?.startsWith('ai-box-insite-tabgroup-'));
+};
+
+export const isInsiteExternalBrowserChildBox = (
+  box?: { id?: string; processType?: string }
+): boolean => {
+  if (!box) return false;
+  return box.processType === 'insite_browser_window' || Boolean(box.id?.startsWith('ai-box-insite-win-'));
+};
+
+export const isInsiteExternalBrowserBox = (
+  box?: { id?: string; processType?: string }
+): boolean =>
+  isInsiteExternalBrowserMainBox(box) ||
+  isInsiteProfileBox(box) ||
+  isInsiteTabGroupBox(box) ||
+  isInsiteExternalBrowserChildBox(box);
+
+/**
+ * Determines whether a workflow box is an External Browser image processing node.
+ */
 export const isChromeTabGroupAIBox = (
   box?: { id?: string; processType?: string }
 ): boolean => {
   if (!box) return false;
+  if (isInsiteExternalBrowserBox(box)) return false;
   return (
     box.processType === 'chrome_tab_group' ||
     Boolean(box.id?.includes('tabgroup')) ||
@@ -232,6 +272,7 @@ export const isChromeProfileAIBox = (
   box?: { id?: string; processType?: string }
 ): boolean => {
   if (!box) return false;
+  if (isInsiteExternalBrowserBox(box)) return false;
   if (isChromeTabGroupAIBox(box)) return false;
   return (
     box.processType === 'chrome_profile' ||
@@ -246,24 +287,6 @@ export const isGroupPostBox = (
   if (!box) return false;
   return box.processType === 'group_post' || Boolean(box.id?.startsWith('ai-box-group-post-'));
 };
-
-export const isInsiteExternalBrowserMainBox = (
-  box?: { id?: string; processType?: string }
-): boolean => {
-  if (!box) return false;
-  return box.processType === 'insite_external_browser' || Boolean(box.id?.startsWith('ai-box-insite-main-'));
-};
-
-export const isInsiteExternalBrowserChildBox = (
-  box?: { id?: string; processType?: string }
-): boolean => {
-  if (!box) return false;
-  return box.processType === 'insite_browser_window' || Boolean(box.id?.startsWith('ai-box-insite-win-'));
-};
-
-export const isInsiteExternalBrowserBox = (
-  box?: { id?: string; processType?: string }
-): boolean => isInsiteExternalBrowserMainBox(box) || isInsiteExternalBrowserChildBox(box);
 
 export const isExternalBrowserAIBox = (
   box?: { id?: string; provider?: string; processType?: string; title?: string }

@@ -250,7 +250,7 @@ function findImageFileOnDisk(filename) {
 let pendingAutomationCommands = [];
 
 function pushPendingCommand(cmd) {
-  if (cmd && (cmd.action === 'START_AUTOMATION' || cmd.action === 'START_TWO_STAGE_STAGING')) {
+  if (cmd && (cmd.action === 'START_AUTOMATION' || cmd.action === 'START_TWO_STAGE_STAGING' || cmd.action === 'SYNC_PROFILE_COOKIES')) {
     // Only replace commands targeting the SAME profile AND the SAME group.
     // Different tab groups under the same profile (e.g. Enhance IMG + Facebook Hero IMG + BoltHaven Tiktok Hero IMG)
     // MUST coexist in queue so each runs in parallel!
@@ -260,8 +260,9 @@ function pushPendingCommand(cmd) {
     pendingAutomationCommands = pendingAutomationCommands.filter((c) => {
       if (c.action !== cmd.action) return true;
       const existingProfile = normalizeProfileKey(c.payload?.profileKey || c.payload?.profile_key || '');
-      const existingGroup = (c.payload?.groupName || c.payload?.group_name || '').toLowerCase().trim();
+      const existingGroup = (c.payload?.groupName || cmd.payload?.group_name || '').toLowerCase().trim();
       if (targetProfile && existingProfile && targetProfile === existingProfile) {
+        if (cmd.action === 'SYNC_PROFILE_COOKIES') return false;
         if (targetGroup && existingGroup) {
           return targetGroup !== existingGroup; // Keep commands for different groups!
         }
@@ -634,6 +635,7 @@ function focusChatGPTWindow() {
 const openedProfiles = new Set();
 const launchingProfileLock = {};
 const lastPollTimeByProfile = {};
+const autoReloadedProfiles = new Set(); // tracks profiles already auto-upgraded to ext_v=1.0.5 this session
 
 function isProfileLive(resolvedKey) {
   if (!resolvedKey) return false;
@@ -815,6 +817,38 @@ function focusChromeProfile(profileKey, targetUrl = '') {
   console.log(`[COMPANION] Focusing Chrome profile: "${resolvedKey}" (target: "${targetUrl || ''}")`);
   activateChromeProfile(resolvedKey, targetUrl);
   return Promise.resolve(true);
+}
+
+function openChromeProfileWindowOnce(profileKey, targetUrl = 'https://chatgpt.com/', profileName = '') {
+  const resolvedKey = normalizeProfileKey(profileKey, profileName) || String(profileKey || 'Default').trim();
+  const chromeBinary = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const safeUrl = targetUrl && /^https?:\/\//i.test(String(targetUrl)) ? String(targetUrl) : 'https://chatgpt.com/';
+
+  console.log(`[COMPANION] 🚀 Opening Chrome profile "${resolvedKey}" once in a new window -> ${safeUrl}`);
+  try {
+    if (fs.existsSync(chromeBinary)) {
+      const child = spawn(chromeBinary, [`--profile-directory=${resolvedKey}`, '--new-window', safeUrl], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+    } else {
+      const child = spawn('open', ['-na', 'Google Chrome', '--args', `--profile-directory=${resolvedKey}`, '--new-window', safeUrl], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+    }
+    setTimeout(() => {
+      try {
+        execSync(`osascript -e 'tell application "Google Chrome" to activate' 2>/dev/null`);
+      } catch (e) {}
+    }, 350);
+    return resolvedKey;
+  } catch (err) {
+    console.warn('[COMPANION] Error opening Chrome profile window:', err.message);
+    return resolvedKey;
+  }
 }
 
 function openChromeUrl(profileKey, targetURL) {
@@ -1318,7 +1352,66 @@ function saveDispatchQueue(queue) {
 }
 
 let dispatchQueue = loadDispatchQueue();
-const profileCookiesStore = new Map(); // profileKey/displayName -> { cookies: [], updated_at }
+const PROFILE_COOKIES_FILE = path.join(defaultProcessingDir, '.profile_cookies.json');
+const profileCookiesStore = new Map(); // normalized key -> { profileKey, profileName, email, cookies, originStorage, updated_at, requestId }
+
+function storeProfileCookieEntry(entry) {
+  if (!entry || typeof entry !== 'object') return;
+  const resolvedKey = normalizeProfileKey(entry.profileKey, entry.profileName, entry.email) || String(entry.profileKey || entry.profileName || '').trim();
+  const record = {
+    profileKey: resolvedKey || String(entry.profileKey || ''),
+    profileName: String(entry.profileName || resolvedKey || ''),
+    email: String(entry.email || '').toLowerCase().trim(),
+    cookies: Array.isArray(entry.cookies) ? entry.cookies : [],
+    originStorage: entry.originStorage || null,
+    targetUrl: String(entry.targetUrl || ''),
+    requestId: String(entry.requestId || ''),
+    updated_at: Number(entry.updated_at) || Date.now(),
+  };
+  const keys = [
+    resolvedKey,
+    entry.profileKey,
+    entry.profileName,
+    entry.email,
+  ]
+    .map((k) => String(k || '').trim().toLowerCase())
+    .filter(Boolean);
+  for (const k of keys) {
+    profileCookiesStore.set(k, record);
+  }
+  return record;
+}
+
+function loadProfileCookiesFromDisk() {
+  try {
+    if (!fs.existsSync(PROFILE_COOKIES_FILE)) return;
+    const raw = fs.readFileSync(PROFILE_COOKIES_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) storeProfileCookieEntry(entry);
+    }
+  } catch (e) {
+    console.warn('[COMPANION] Failed to load saved profile cookies:', e.message);
+  }
+}
+
+function saveProfileCookiesToDisk() {
+  try {
+    const unique = [];
+    const seen = new Set();
+    for (const entry of profileCookiesStore.values()) {
+      if (!entry || seen.has(entry)) continue;
+      seen.add(entry);
+      unique.push(entry);
+    }
+    fs.writeFileSync(PROFILE_COOKIES_FILE, JSON.stringify(unique), 'utf8');
+  } catch (e) {
+    console.warn('[COMPANION] Failed to save profile cookies:', e.message);
+  }
+}
+
+loadProfileCookiesFromDisk();
+
 const interactiveGroupSessions = new Map(); // boxId -> { context, page, cdp, width, height }
 const externalGroupSessions = new Map(); // boxId -> context
 const activeGroupRuns = new Map(); // boxId -> { running, aborted, currentIndex, total, currentUrl, stage, message, results, context }
@@ -1343,16 +1436,24 @@ const server = http.createServer(async (req, res) => {
     req.on('end', () => {
       try {
         const data = JSON.parse(body || '{}');
-        const key = String(data.profileKey || data.profileName || '').trim();
-        const cookies = Array.isArray(data.cookies) ? data.cookies : [];
-        if (key) {
-          profileCookiesStore.set(key.toLowerCase(), { profileKey: key, cookies, updated_at: Date.now() });
-          if (data.profileName) {
-            profileCookiesStore.set(String(data.profileName).trim().toLowerCase(), { profileKey: key, cookies, updated_at: Date.now() });
-          }
+        const resolvedKey = normalizeProfileKey(data.profileKey, data.profileName, data.email);
+        if (resolvedKey) {
+          lastPollTimeByProfile[resolvedKey] = Date.now();
         }
+        const record = storeProfileCookieEntry({
+          profileKey: resolvedKey || data.profileKey || data.profileName,
+          profileName: data.profileName,
+          email: data.email,
+          cookies: Array.isArray(data.cookies) ? data.cookies : [],
+          originStorage: data.originStorage || null,
+          targetUrl: data.targetUrl || '',
+          requestId: data.requestId || '',
+          updated_at: Date.now(),
+        });
+        saveProfileCookiesToDisk();
+        console.log(`[COMPANION] ✓ Saved ${record?.cookies?.length || 0} cookies for profile "${record?.profileKey || data.profileKey}"`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, count: cookies.length }));
+        res.end(JSON.stringify({ ok: true, count: record?.cookies?.length || 0, profileKey: record?.profileKey || '' }));
       } catch (e) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: e.message }));
@@ -1362,11 +1463,104 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === '/profile-cookies' && req.method === 'GET') {
-    const qKey = String(url.searchParams.get('profileKey') || '').trim().toLowerCase();
-    const qName = String(url.searchParams.get('profileName') || '').trim().toLowerCase();
-    const entry = profileCookiesStore.get(qKey) || profileCookiesStore.get(qName) || null;
+    const rawKey = String(url.searchParams.get('profileKey') || '').trim();
+    const rawName = String(url.searchParams.get('profileName') || '').trim();
+    const resolvedKey = normalizeProfileKey(rawKey, rawName);
+    const entry =
+      profileCookiesStore.get(resolvedKey.toLowerCase()) ||
+      profileCookiesStore.get(rawKey.toLowerCase()) ||
+      profileCookiesStore.get(rawName.toLowerCase()) ||
+      null;
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: Boolean(entry), cookies: entry ? entry.cookies : [], updated_at: entry ? entry.updated_at : null }));
+    return res.end(
+      JSON.stringify({
+        ok: Boolean(entry),
+        cookies: entry ? entry.cookies : [],
+        originStorage: entry ? entry.originStorage || null : null,
+        updated_at: entry ? entry.updated_at : null,
+        profileKey: entry ? entry.profileKey : resolvedKey,
+      })
+    );
+  }
+
+  // Trigger 1-click Chrome profile open + live extension cookie sync back into Insite
+  if (url.pathname === '/sync-profile-cookies' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', async () => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const rawKey = String(payload.profileKey || payload.profile_key || '').trim();
+        const rawName = String(payload.profileName || payload.profile_name || '').trim();
+        const targetUrl = String(payload.targetUrl || payload.url || 'https://chatgpt.com/').trim() || 'https://chatgpt.com/';
+        const resolvedKey = normalizeProfileKey(rawKey, rawName) || rawKey || 'Default';
+        const requestId = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const syncStartedAt = Date.now();
+
+        pushPendingCommand({
+          action: 'SYNC_PROFILE_COOKIES',
+          payload: {
+            profileKey: resolvedKey,
+            profileName: rawName || resolvedKey,
+            targetUrl,
+            requestId,
+          },
+          created_at: new Date().toISOString(),
+        });
+
+        // Always open external Chrome profile one time at a new window on targetUrl so its extension wakes up and syncs
+        openChromeProfileWindowOnce(resolvedKey, targetUrl, rawName);
+
+        // Wait until extension responds with synced cookies (up to 14s)
+        const deadline = syncStartedAt + 14000;
+        let syncedEntry = null;
+        while (Date.now() < deadline) {
+          const candidate =
+            profileCookiesStore.get(resolvedKey.toLowerCase()) ||
+            profileCookiesStore.get(rawKey.toLowerCase()) ||
+            profileCookiesStore.get(rawName.toLowerCase()) ||
+            null;
+          if (candidate && (candidate.requestId === requestId || Number(candidate.updated_at || 0) >= syncStartedAt)) {
+            syncedEntry = candidate;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 200));
+        }
+
+        if (syncedEntry) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(
+            JSON.stringify({
+              ok: true,
+              profileKey: syncedEntry.profileKey || resolvedKey,
+              count: Array.isArray(syncedEntry.cookies) ? syncedEntry.cookies.length : 0,
+              cookies: syncedEntry.cookies || [],
+              originStorage: syncedEntry.originStorage || null,
+              updated_at: syncedEntry.updated_at,
+            })
+          );
+        }
+
+        const extensionResponding = (lastPollTimeByProfile[resolvedKey] || 0) >= syncStartedAt;
+        const extensionPath = path.resolve(__dirname, '..', '..', 'extension');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(
+          JSON.stringify({
+            ok: false,
+            profileKey: resolvedKey,
+            extensionMissing: !extensionResponding,
+            extensionPath,
+            error: extensionResponding
+              ? 'Sync timed out waiting for Chrome cookies response.'
+              : `Chrome profile "${resolvedKey}" opened, but BoltHaven extension was not active in that profile.`,
+          })
+        );
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: e.message }));
+      }
+    });
+    return;
   }
 
   // ── Isolated Per-Node Group Post Browser Login & Multi-Group Runner ────────
@@ -3662,7 +3856,8 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       try {
         const payload = JSON.parse(body || '{}');
         const rawPKey = (payload.profileKey || payload.profile_key || '').trim();
-        const pKey = normalizeProfileKey(rawPKey);
+        const rawEmail = (payload.email || '').trim();
+        const pKey = normalizeProfileKey(rawPKey, payload.profileName || '', rawEmail);
         if (pKey) {
           lastPollTimeByProfile[pKey] = Date.now();
         }
@@ -5528,10 +5723,28 @@ function mergeTabGroups(scannedGroups, liveGroups) {
   // ── Poll for Pending Extension Command (called by the extension background on an interval) ─
   if (url.pathname === '/poll-command' && req.method === 'GET') {
     const rawClientKey = url.searchParams.get('profile_key') || '';
-    const clientKey = rawClientKey ? normalizeProfileKey(rawClientKey) : '';
+    const rawEmail = url.searchParams.get('email') || '';
+    const extVersion = url.searchParams.get('ext_v') || '';
+    const clientKey = (rawClientKey || rawEmail) ? normalizeProfileKey(rawClientKey, '', rawEmail) : '';
 
     if (clientKey) {
       lastPollTimeByProfile[clientKey] = Date.now();
+    }
+
+    // One-time auto-upgrade for extensions running an older cached version (< 1.0.6)
+    // so they reload manifest.json host_permissions and SYNC_PROFILE_COOKIES cleanly.
+    const reloadTrackKey = clientKey || '__default__';
+    if (extVersion !== '1.0.6' && !autoReloadedProfiles.has(reloadTrackKey)) {
+      autoReloadedProfiles.add(reloadTrackKey);
+      console.log(`[COMPANION] Auto-reloading extension for profile "${clientKey || 'default'}" to load v1.0.6...`);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          status: 'command',
+          command: { action: 'RELOAD_EXTENSION', payload: clientKey ? { profileKey: clientKey } : {} },
+          resolvedProfileKey: clientKey || '',
+        })
+      );
     }
 
     if (pendingAutomationCommands.length > 0) {
@@ -5553,11 +5766,11 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         const cmd = pendingAutomationCommands.splice(cmdIndex, 1)[0];
         console.log(`[COMPANION] Dispatched command "${cmd.action}" to client profile "${clientKey || 'any'}" (targeted: ${cmd.payload?.profileKey || 'all'})`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ status: 'command', command: cmd }));
+        return res.end(JSON.stringify({ status: 'command', command: cmd, resolvedProfileKey: clientKey || '' }));
       }
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ status: 'idle' }));
+    return res.end(JSON.stringify({ status: 'idle', resolvedProfileKey: clientKey || '' }));
   }
 
   // ── Materialize dispatch image URLs to local file paths (for CDP DOM.setFileInputFiles) ──

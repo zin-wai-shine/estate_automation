@@ -92,8 +92,9 @@ import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
 import { InsiteBrowserCanvasBox } from './InsiteBrowserCanvasBox';
+import { InsiteMultiTabOverlay, type InsiteMultiTabSessionState } from './InsiteMultiTabOverlay';
 import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload, computeGroupPostRunKey, getMemorizedPostedGroups, saveMemorizedPostedGroups } from './GroupPostSidebox';
 import { LineQuickShareSettingsPanel, LineQuickSharePayloadPanel } from './LineQuickShareSidebox';
 import { GroupFloatingBrowserOverlay, type GroupFloatingBrowserState } from './GroupFloatingBrowserOverlay';
@@ -5719,7 +5720,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     nodeId: string;
     nodeType: string;
     title: string;
-    platform?: 'facebook' | 'instagram' | 'tiktok' | 'database' | 'chrome-profile' | 'chrome-tab-group' | 'ai-format' | 'crop-format';
+    platform?: 'facebook' | 'instagram' | 'tiktok' | 'database' | 'chrome-profile' | 'chrome-tab-group' | 'insite-profile' | 'insite-tab-group' | 'ai-format' | 'crop-format';
   } | null>(null);
 
   const [browserProfilesList, setBrowserProfilesList] = useState<BrowserProfile[]>([]);
@@ -6609,7 +6610,9 @@ export const FacebookWorkflowCanvas = forwardRef<
             isImageAIBox(nb) ||
             isFolderImagesBox(nb) ||
             nb.processType === 'chrome_tab_group' ||
-            nb.processType === 'external_browser'
+            nb.processType === 'insite_tab_group' ||
+            nb.processType === 'external_browser' ||
+            nb.processType === 'insite_external_browser'
           );
         };
 
@@ -6632,7 +6635,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               }
             }
             const resolveChromeTabGroupUrls = (nb: any): string[] => {
-              if (!nb || !isChromeTabGroupAIBox(nb)) return [];
+              if (!nb || (!isChromeTabGroupAIBox(nb) && !isInsiteTabGroupBox(nb))) return [];
               const titleLower = (nb.title || nb.browserGroupName || '').toLowerCase();
               const isHeroTab =
                 nb.tabGroupMode === 'generate' ||
@@ -6667,7 +6670,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               });
               continue;
             }
-            if (nb && isChromeTabGroupAIBox(nb)) {
+            if (nb && (isChromeTabGroupAIBox(nb) || isInsiteTabGroupBox(nb))) {
               const tabUrls = resolveChromeTabGroupUrls(nb);
               tabUrls.forEach((u) => resolvedImgUrls.push(u));
               continue;
@@ -6929,8 +6932,10 @@ export const FacebookWorkflowCanvas = forwardRef<
     const isTabBox = (b: any) =>
       b &&
       !isExternalBrowserAIBox(b) &&
+      !isInsiteExternalBrowserMainBox(b) &&
       !isChromeProfileAIBox(b) &&
-      (isChromeTabGroupAIBox(b) || b.processType === 'chrome_tab_group' || b.templateId === 'chrome-tab-group' || (b.id && b.id.includes('tabgroup')));
+      !isInsiteProfileBox(b) &&
+      (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b) || b.processType === 'chrome_tab_group' || b.processType === 'insite_tab_group' || b.templateId === 'chrome-tab-group' || (b.id && b.id.includes('tabgroup')));
 
     const tabBoxes = config.aiBoxes.filter(isTabBox);
 
@@ -7177,18 +7182,18 @@ export const FacebookWorkflowCanvas = forwardRef<
     nodeId: string,
     nodeType: string,
     title: string,
-    platform?: 'facebook' | 'instagram' | 'tiktok' | 'database' | 'chrome-profile' | 'chrome-tab-group' | 'ai-format' | 'crop-format',
+    platform?: 'facebook' | 'instagram' | 'tiktok' | 'database' | 'chrome-profile' | 'chrome-tab-group' | 'insite-profile' | 'insite-tab-group' | 'ai-format' | 'crop-format',
   ) => {
     setActiveModalNode(null);
     setSelectedBoxId(null);
     setQuickAddPopover(null);
     setIsRecoverModalOpen(false);
     onToggleGeneralSettings?.(false);
-    if (platform === 'chrome-profile') {
+    if (platform === 'chrome-profile' || platform === 'insite-profile') {
       fetchBrowserProfiles().then((res) => {
         if (res && res.length > 0) setBrowserProfilesList(res);
       });
-    } else if (platform === 'chrome-tab-group') {
+    } else if (platform === 'chrome-tab-group' || platform === 'insite-tab-group') {
       const fromBox = config.aiBoxes.find((b) => b.id === nodeId);
       fetchTabGroups(fromBox?.browserProfileId || 14, fromBox?.browserProfileKey, fromBox?.browserProfileName).then((res) => {
         if (res && res.length > 0) setBrowserTabGroupsList(res);
@@ -7375,6 +7380,36 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [showLiveBrowserBox, setShowLiveBrowserBox] = useState(false);
   const [liveBrowserBoxPos, setLiveBrowserBoxPos] = useState<{ x: number; y: number }>({ x: 64, y: 76 });
   const [groupFloatingBrowser, setGroupFloatingBrowser] = useState<GroupFloatingBrowserState | null>(null);
+  const [insiteMultiTabSession, setInsiteMultiTabSession] = useState<InsiteMultiTabSessionState | null>(null);
+  const [insiteLiveStatusMsg, setInsiteLiveStatusMsg] = useState<string>('');
+
+  useEffect(() => {
+    const onOpenInsiteTabsEvent = (e: any) => {
+      const detail = e?.detail;
+      if (detail && detail.profileKey) {
+        setInsiteMultiTabSession({
+          profileKey: String(detail.profileKey),
+          profileName: String(detail.profileName || detail.profileKey),
+          groupName: detail.groupName ? String(detail.groupName) : undefined,
+          tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
+          workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
+          minimized: Boolean(detail.minimized),
+        });
+      }
+    };
+    window.addEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
+    const bridge = (window as any).electronInsiteBridge;
+    const unsubProg = bridge?.onInsiteTabsProgress?.((p: any) => {
+      if (p?.message) setInsiteLiveStatusMsg(String(p.message));
+      if (p?.photosMap && typeof p.photosMap === 'object') {
+        setCompanionEnhancedMap((prev) => ({ ...prev, ...p.photosMap }));
+      }
+    });
+    return () => {
+      window.removeEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
+      unsubProg?.();
+    };
+  }, []);
 
   const handleStartGroupPostRun = (targetBox: any) => {
     if (!targetBox) return;
@@ -8319,6 +8354,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         isChromeProfileAIBox(fromBox) ||
         isChromeTabGroupAIBox(fromBox) ||
         isInsiteExternalBrowserMainBox(fromBox) ||
+        isInsiteProfileBox(fromBox) ||
+        isInsiteTabGroupBox(fromBox) ||
         isInsiteExternalBrowserChildBox(fromBox) ||
         isExternalBrowserAIBox(fromBox)
       ) {
@@ -8356,6 +8393,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isLineQuickShareBox(toBox) ||
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
+        isInsiteTabGroupBox(toBox) ||
         isEnhanceAIBox(toBox, config.connections || [])
       );
     }
@@ -8371,7 +8409,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         isWatermarkAIBox(fromBox) ||
         isCropStudioBox(fromBox) ||
         isExternalBrowserAIBox(fromBox) ||
-        isChromeTabGroupAIBox(fromBox)
+        isChromeTabGroupAIBox(fromBox) ||
+        isInsiteTabGroupBox(fromBox)
       );
     }
     if (fromBox && isCollectImagesBox(fromBox)) {
@@ -8386,6 +8425,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isCropStudioBox(toBox) ||
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
+        isInsiteTabGroupBox(toBox) ||
         isExtensionAutofillBox(toBox) ||
         isLineSendBox(toBox) ||
         isLineQuickShareBox(toBox)
@@ -8412,7 +8452,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (toBox && isCropStudioBox(toBox)) {
       if (fromBox && isWatermarkAIBox(fromBox)) return true;
       if (fromId === 'get-images') return true;
-      if (fromBox && (isEnhanceAIBox(fromBox, config.connections) || isExternalBrowserAIBox(fromBox) || isFolderImagesBox(fromBox))) return true;
+      if (fromBox && (isEnhanceAIBox(fromBox, config.connections) || isExternalBrowserAIBox(fromBox) || isInsiteExternalBrowserMainBox(fromBox) || isInsiteTabGroupBox(fromBox) || isFolderImagesBox(fromBox))) return true;
     }
 
     const hasCropStudio = config.aiBoxes.some((b) => isCropStudioBox(b));
@@ -8513,9 +8553,9 @@ export const FacebookWorkflowCanvas = forwardRef<
         return !alreadyConnected;
       }
 
-      // B) Image Enhancer / External Browser -> Crop Studio or Watermark node
+      // B) Image Enhancer / External Browser / Insite Browser -> Crop Studio or Watermark node
       // "if that enhance have that watermark must be have after that enhance"
-      if (sourceBox && (isEnhanceAIBox(sourceBox, conns) || isExternalBrowserAIBox(sourceBox))) {
+      if (sourceBox && (isEnhanceAIBox(sourceBox, conns) || isExternalBrowserAIBox(sourceBox) || isInsiteExternalBrowserMainBox(sourceBox) || isInsiteTabGroupBox(sourceBox))) {
         if (targetBox && (isCropStudioBox(targetBox) || isWatermarkAIBox(targetBox))) {
           const alreadyConnected = conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
           return !alreadyConnected;
@@ -11151,11 +11191,116 @@ export const FacebookWorkflowCanvas = forwardRef<
     setActiveModalNode(null);
   };
 
+  // Connect dedicated Insite Profile Box from Insite Browser base port (mirrors Chrome Profile tree cleanly, runs inside Electron)
+  const handleConnectInsiteProfileBox = (fromNodeId: string, profile: BrowserProfile) => {
+    const parentBox = config.aiBoxes.find((b) => b.id === fromNodeId);
+    const profKey = profile.profile_key || `insite_${Date.now()}`;
+    const profName = profile.display_name || 'Insite Profile';
+    const newId = `ai-box-insite-profile-${profile.id || 'custom'}-${Date.now()}`;
+    const parentX = parentBox?.x ?? 520;
+    const parentY = parentBox?.y ?? 340;
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: profName,
+      subtitle: profKey,
+      processType: 'insite_profile' as any,
+      provider: 'insite_external_browser' as any,
+      model: 'insite-profile',
+      templateId: 'insite-profile',
+      templateText: `Insite Profile: ${profName} (${profKey})`,
+      customPrompt: '',
+      enabled: true,
+      x: parentX + 72,
+      y: parentY + 210,
+      browserProfileId: profile.id,
+      browserProfileKey: profKey,
+      browserProfileName: profName,
+    };
+
+    const nextBoxes = [...config.aiBoxes, newBox];
+    const nextConns = [
+      ...(config.connections || []),
+      {
+        id: `wire-${fromNodeId}-${newId}-${Date.now()}`,
+        fromNodeId: fromNodeId,
+        toNodeId: newId,
+      },
+    ];
+
+    updateConfig({ ...config, aiBoxes: nextBoxes, connections: nextConns });
+    setSelectedBoxId(newId);
+    setConnectDrawerNode(null);
+    setActiveModalNode(null);
+  };
+
+  // Connect dedicated Insite Tab Group Box under Insite Profile (Enhance IMG, Hero IMG, etc. running 100% inside Insite Browser)
+  const handleConnectInsiteTabGroupBox = (
+    fromNodeId: string,
+    group: Partial<BrowserGroupItem> & { name: string },
+    customConfig?: Record<string, any>
+  ) => {
+    const parentBox = config.aiBoxes.find((b) => b.id === fromNodeId);
+    const boxTitle = customConfig?.title || group.name || 'Insite Tab Group';
+    const newId = `ai-box-insite-tabgroup-${boxTitle.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${Date.now()}`;
+    const parentX = parentBox?.x ?? 520;
+    const parentY = parentBox?.y ?? 340;
+
+    const existingChildren = (config.connections || [])
+      .filter((c) => c.fromNodeId === fromNodeId)
+      .map((c) => config.aiBoxes.find((b) => b.id === c.toNodeId))
+      .filter(Boolean);
+    const countIndex = existingChildren.length;
+    const offsetX = Math.ceil(countIndex / 2) * 160 * (countIndex % 2 === 1 ? 1 : -1);
+    const computedX = parentX + (countIndex > 0 ? offsetX : 0);
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: boxTitle,
+      subtitle: `${group.tabs?.length || group.tabs_count || customConfig?.workerTabCount || 1} Tabs`,
+      processType: 'insite_tab_group' as any,
+      provider: 'insite_external_browser' as any,
+      model: 'insite-tab-group',
+      templateId: 'insite-tab-group',
+      templateText: `Insite Tab Group: ${boxTitle}`,
+      customPrompt: '',
+      enabled: true,
+      x: computedX,
+      y: parentY + 190,
+      browserProfileId: parentBox?.browserProfileId,
+      browserProfileKey: parentBox?.browserProfileKey,
+      browserProfileName: parentBox?.browserProfileName,
+      browserGroupName: group.name || boxTitle,
+      browserGroupTabUrls: (group.tabs || []).map((t) => t.url).filter(Boolean),
+      ...customConfig,
+    };
+
+    const nextBoxes = [...config.aiBoxes, newBox];
+    const nextConns = [
+      ...(config.connections || []),
+      {
+        id: `wire-${fromNodeId}-${newId}-${Date.now()}`,
+        fromNodeId: fromNodeId,
+        toNodeId: newId,
+      },
+      ...(customConfig?.selectedUpstreamAiId ? [{
+        id: `wire-${customConfig.selectedUpstreamAiId}-${newId}-${Date.now() + 1}`,
+        fromNodeId: customConfig.selectedUpstreamAiId,
+        toNodeId: newId,
+      }] : []),
+    ];
+
+    updateConfig({ ...config, aiBoxes: nextBoxes, connections: nextConns });
+    setSelectedBoxId(newId);
+    setConnectDrawerNode(null);
+    setActiveModalNode(null);
+  };
+
   // Helper for rendering AI Box icon in recover & delete modals
   const renderAIBoxIcon = (b: DynamicAIBoxConfig, size = 22) => {
     if (b.id === 'get-content') return <FiFileText style={{ fontSize: `${size}px`, color: '#3B82F6' }} />;
     if (b.id === 'get-images') return <FiImage style={{ fontSize: `${size}px`, color: '#10B981' }} />;
-    if (isChromeTabGroupAIBox(b)) return <FiLayers style={{ fontSize: `${size}px`, color: '#06B6D4' }} />;
+    if (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) return <FiLayers style={{ fontSize: `${size}px`, color: isInsiteTabGroupBox(b) ? '#0EA5E9' : '#06B6D4' }} />;
     if (isGroupPostBox(b)) return <FaFacebook style={{ fontSize: `${size}px`, color: '#1877F2' }} />;
     if (isInsiteExternalBrowserBox(b)) return <FaChrome style={{ fontSize: `${size}px`, color: '#0EA5E9' }} />;
     if (isExternalBrowserAIBox(b) || b.processType === 'chrome_profile') return <FiMonitor style={{ fontSize: `${size}px`, color: '#06B6D4' }} />;
@@ -11949,6 +12094,9 @@ export const FacebookWorkflowCanvas = forwardRef<
             isTextFormatAIBox(modalBox) ||
             isChromeTabGroupAIBox(modalBox) ||
             isExternalBrowserAIBox(modalBox) ||
+            isInsiteExternalBrowserMainBox(modalBox) ||
+            isInsiteProfileBox(modalBox) ||
+            isInsiteTabGroupBox(modalBox) ||
             isEnhanceAIBox(modalBox, config.connections) ||
             isImageAIBox(modalBox, config.connections) ||
             isCollectImagesBox(modalBox) ||
@@ -11991,7 +12139,10 @@ export const FacebookWorkflowCanvas = forwardRef<
           activeAiBox &&
           (isExternalBrowserAIBox(activeAiBox) ||
             isChromeProfileAIBox(activeAiBox) ||
-            isChromeTabGroupAIBox(activeAiBox))
+            isChromeTabGroupAIBox(activeAiBox) ||
+            isInsiteExternalBrowserMainBox(activeAiBox) ||
+            isInsiteProfileBox(activeAiBox) ||
+            isInsiteTabGroupBox(activeAiBox))
         ) {
           const handledByExtSidebar = !window.dispatchEvent(
             new CustomEvent('ea_toggle_external_browser_order', {
@@ -14362,10 +14513,12 @@ export const FacebookWorkflowCanvas = forwardRef<
               }
 
               const isExternalToProfileWire = Boolean(
-                fromBox && isExternalBrowserAIBox(fromBox) && toBox && isChromeProfileAIBox(toBox)
+                (fromBox && isExternalBrowserAIBox(fromBox) && toBox && isChromeProfileAIBox(toBox)) ||
+                (fromBox && isInsiteExternalBrowserMainBox(fromBox) && toBox && isInsiteProfileBox(toBox))
               );
               const isProfileToTabGroupWire = Boolean(
-                fromBox && isChromeProfileAIBox(fromBox) && toBox && isChromeTabGroupAIBox(toBox)
+                (fromBox && isChromeProfileAIBox(fromBox) && toBox && isChromeTabGroupAIBox(toBox)) ||
+                (fromBox && isInsiteProfileBox(fromBox) && toBox && isInsiteTabGroupBox(toBox))
               );
               const isAIToFormatWire = Boolean(
                 (fromBox && isTextAIBox(fromBox, config.connections) && toBox && isTextFormatAIBox(toBox)) ||
@@ -15461,7 +15614,9 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isChromeProfile = isChromeProfileAIBox(box);
             const isChromeTabGroup = isChromeTabGroupAIBox(box);
             const isInsiteMain = isInsiteExternalBrowserMainBox(box);
-            const isExternalBrowser = isExternalBrowserAIBox(box) && !isChromeProfile && !isChromeTabGroup && !isInsiteMain;
+            const isInsiteProfile = isInsiteProfileBox(box);
+            const isInsiteTabGroup = isInsiteTabGroupBox(box);
+            const isExternalBrowser = isExternalBrowserAIBox(box) && !isChromeProfile && !isChromeTabGroup && !isInsiteMain && !isInsiteProfile && !isInsiteTabGroup;
             const isCropStudio = isCropStudioBox(box);
             const isTextFormat = isTextFormatAIBox(box);
             const centralCropStudioBox = config.aiBoxes.find((b) => isCropStudioBox(b));
@@ -15590,8 +15745,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                 }}
               >
                 <MergedNodeShape
-                  sockets={isChromeProfile ? 'none' : isChromeTabGroup ? 'right' : (isExtensionAutofill || isLineSend || isGroupPost || isLineQuickShare) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
-                  hasTopSocket={isChromeProfile || isChromeTabGroup || (isAttachedCropFormat && isThisFormatBelow) || (isTextFormat && isThisTextFormatBelow)}
+                  sockets={(isChromeProfile || isInsiteProfile) ? 'none' : (isChromeTabGroup || isInsiteTabGroup) ? 'right' : (isExtensionAutofill || isLineSend || isGroupPost || isLineQuickShare) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
+                  hasTopSocket={isChromeProfile || isChromeTabGroup || isInsiteProfile || isInsiteTabGroup || (isAttachedCropFormat && isThisFormatBelow) || (isTextFormat && isThisTextFormatBelow)}
                   hasBottomSocket={(isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)}
                   width={nodeWidth}
                   height={CIRCLE_SIZE}
@@ -15605,10 +15760,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                   highlightOutput={dragWire?.fromType === 'input' && isValidConnection(box.id, dragWire.fromNodeId)}
                   hasReceiver={boxHasReceiver}
                   hasSource={boxHasSource && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare}
-                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare}
+                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isInsiteProfile && !isInsiteTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare}
                   showTopAddButton={(isTextAI && showAITopAdd) || (isCropStudio && hasCropFormatsAbove)}
                   softWhiteTopAddButton={isCropStudio || (isTextAI && attachedTextFormats.length > 0)}
-                  showBottomAddButton={isExternalBrowser || (isTextAI && showAIBottomAdd) || (isCropStudio && hasCropFormatsBelow)}
+                  showBottomAddButton={isExternalBrowser || isInsiteMain || isInsiteProfile || (isTextAI && showAIBottomAdd) || (isCropStudio && hasCropFormatsBelow)}
                   softWhiteBottomAddButton={isCropStudio || (isTextAI && attachedTextFormats.length > 0)}
                   onAddClick={(e) => {
                     e.stopPropagation();
@@ -15870,10 +16025,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                         </span>
                       </div>
                     </>
-                  ) : isChromeProfile ? (
-                    <FaChrome style={{ fontSize: '32px', color: isEffectiveEnabled ? (isDark ? '#38BDF8' : '#0284C7') : '#8B949E', transition: 'color 0.2s ease' }} />
-                  ) : isChromeTabGroup ? (
-                    <FiLayers style={{ fontSize: '28px', color: isEffectiveEnabled ? '#06B6D4' : '#8B949E', transition: 'color 0.2s ease' }} />
+                  ) : isChromeProfile || isInsiteProfile ? (
+                    <FaChrome style={{ fontSize: '32px', color: isEffectiveEnabled ? (isDark ? (isInsiteProfile ? '#0EA5E9' : '#38BDF8') : '#0284C7') : '#8B949E', transition: 'color 0.2s ease' }} />
+                  ) : isChromeTabGroup || isInsiteTabGroup ? (
+                    <FiLayers style={{ fontSize: '28px', color: isEffectiveEnabled ? (isInsiteTabGroup ? '#0EA5E9' : '#06B6D4') : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isCollectImagesBox(box) ? (
                     <CollectImagesIcon size={28} color={isEffectiveEnabled ? '#10B981' : '#8B949E'} style={{ transition: 'color 0.2s ease' }} />
                   ) : isEnhance ? (
@@ -16005,7 +16160,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             fontWeight: 600,
                             color: 'var(--text-primary)',
                             transition: 'color 0.2s ease',
-                            maxWidth: '130px',
+                            maxWidth: (isExternalBrowser || isInsiteMain) ? '200px' : '130px',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             display: '-webkit-box',
@@ -16046,8 +16201,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                           fontSize: '0.6875rem',
                           fontWeight: 500,
                           color: isDark
-                            ? (isWatermark ? '#FBBF24' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#38BDF8' : '#C084FC')
-                            : (isWatermark ? '#D97706' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#0284C7' : '#7C3AED'),
+                            ? (isWatermark ? '#FBBF24' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#38BDF8' : '#C084FC')
+                            : (isWatermark ? '#D97706' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#0284C7' : '#7C3AED'),
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '4px',
@@ -16060,12 +16215,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                             height: '5px',
                             borderRadius: '50%',
                             backgroundColor: isDark
-                              ? (isWatermark ? '#FBBF24' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#38BDF8' : '#C084FC')
-                              : (isWatermark ? '#D97706' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#0284C7' : '#7C3AED'),
+                              ? (isWatermark ? '#FBBF24' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#38BDF8' : '#C084FC')
+                              : (isWatermark ? '#D97706' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#0284C7' : '#7C3AED'),
                           }}
                         />
                         <span>
-                          {isChromeTabGroup
+                          {isInsiteTabGroup
+                            ? 'Processing in Insite Tabs...'
+                            : isInsiteProfile
+                              ? 'Active Insite Profile...'
+                              : isInsiteMain
+                                ? 'Insite Automating...'
+                                : isChromeTabGroup
                             ? 'Processing in Tabs...'
                             : isChromeProfile
                               ? 'Active Profile...'
@@ -16080,7 +16241,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                       : 'Generating...'}
                         </span>
                       </span>
-                    ) : isChromeTabGroup ? (
+                    ) : (isChromeTabGroup || isInsiteTabGroup) ? (
                       <span
                         style={{
                           fontSize: '0.6875rem',
@@ -16090,9 +16251,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                           lineHeight: '1.2',
                         }}
                       >
-                        {box.subtitle || 'Tab Group'}
+                        {box.subtitle || (isInsiteTabGroup ? 'Insite Tabs' : 'Tab Group')}
                       </span>
-                    ) : !isChromeProfile ? (
+                    ) : (!isChromeProfile && !isInsiteProfile) ? (
                       <span
                         style={{
                           fontSize: '0.6875rem',
@@ -16142,7 +16303,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     ) : null}
 
                     {/* Base vertical line and [+] button below text */}
-                    {(isExternalBrowser || isChromeProfile || isInsiteMain) && (
+                    {(isExternalBrowser || isChromeProfile || isInsiteMain || isInsiteProfile) && (
                       <div
                         style={{
                           display: 'flex',
@@ -16162,7 +16323,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         <button
                           type="button"
                           className="merged-node-bottom-add-btn"
-                          title={isInsiteMain ? 'Create In-Canvas Browser Box' : isChromeProfile ? 'Connect Chrome Tab Group' : 'Connect Chrome Profile'}
+                          title={isInsiteMain ? 'Connect Insite Profile' : isInsiteProfile ? 'Connect Insite Tab Group' : isChromeProfile ? 'Connect Chrome Tab Group' : 'Connect Chrome Profile'}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
@@ -16171,7 +16332,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                             e.stopPropagation();
                             e.preventDefault();
                             if (isInsiteMain) {
-                              handleAddInsiteBrowserChildBox(box.id);
+                              handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'Insite Browser', 'insite-profile');
+                            } else if (isInsiteProfile) {
+                              handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'Insite Profile', 'insite-tab-group');
                             } else if (isChromeProfile) {
                               handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'Chrome Profile', 'chrome-tab-group');
                             } else {
@@ -17315,8 +17478,8 @@ export const FacebookWorkflowCanvas = forwardRef<
             !currentModalAIBox?.title?.toLowerCase().includes('enhance')
           );
           const isEnhanceTitle = Boolean(currentModalAIBox?.title?.toLowerCase().includes('enhance'));
-          const isTabGroupNode = isChromeTabGroupAIBox(currentModalAIBox || undefined);
-          const isProfileNode = currentModalAIBox?.processType === 'chrome_profile' || Boolean(currentModalAIBox?.id?.includes('ai-box-chrome-'));
+          const isTabGroupNode = isChromeTabGroupAIBox(currentModalAIBox || undefined) || isInsiteTabGroupBox(currentModalAIBox || undefined);
+          const isProfileNode = currentModalAIBox?.processType === 'chrome_profile' || isInsiteProfileBox(currentModalAIBox || undefined) || Boolean(currentModalAIBox?.id?.includes('ai-box-chrome-'));
 
           const candidateAbove = currentModalAIBox ? (
             config.aiBoxes
@@ -17324,8 +17487,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                 (b) =>
                   b.id !== currentModalAIBox.id &&
                   b.processType !== 'chrome_profile' &&
-                  !isExternalBrowserAIBox(b) &&
                   !isChromeTabGroupAIBox(b) &&
+                  !isExternalBrowserAIBox(b) &&
+                  !isInsiteExternalBrowserBox(b) &&
                   b.y < currentModalAIBox.y
               )
               .sort((a, b) => b.y - a.y)[0] ||
@@ -17336,7 +17500,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
           const connectedProfileBox = currentModalAIBox ? config.aiBoxes.find(
             (b) =>
-              b.processType === 'chrome_profile' &&
+              (b.processType === 'chrome_profile' || isInsiteProfileBox(b)) &&
               (config.connections?.some(
                 (c) =>
                   (c.fromNodeId === currentModalAIBox.id && c.toNodeId === b.id) ||
@@ -17348,7 +17512,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           const connectedTabGroupNodes = currentModalAIBox ? config.aiBoxes
             .filter(
               (b) =>
-                isChromeTabGroupAIBox(b) &&
+                (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) &&
                 (config.connections?.some((c) => c.fromNodeId === currentModalAIBox.id && c.toNodeId === b.id) ||
                   (b.browserProfileId && b.browserProfileId === currentModalAIBox.browserProfileId))
             )
@@ -17515,7 +17679,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           }
 
           const upstreamTabGroups = config.aiBoxes
-            .filter((b) => currentModalAIBox && isChromeTabGroupAIBox(b) && b.id !== currentModalAIBox.id)
+            .filter((b) => currentModalAIBox && (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) && b.id !== currentModalAIBox.id)
             .map((b) => ({
               id: b.id,
               title: b.title || 'Tab Group',
@@ -18707,13 +18871,15 @@ export const FacebookWorkflowCanvas = forwardRef<
                   )}
 
                   {/* 1b. FB Hero / Browser Settings */}
-                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox)) && (
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserChildBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isInsiteExternalBrowserMainBox(currentModalAIBox) && !isInsiteTabGroupBox(currentModalAIBox)) && (
                     <FBHeroSettingsSidebox
                       embedded
                       key={currentModalAIBox.id}
                       isOpen={showFBHeroSettingsSidebox}
                       onClose={() => setShowFBHeroSettingsSidebox(false)}
                       onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                      executionEngine={isInsiteExternalBrowserBox(currentModalAIBox) ? 'insite' : 'external'}
+                      onOpenInsiteTabs={(opts) => setInsiteMultiTabSession(opts)}
                       isDark={isDark}
                       boxConfig={effectiveBoxConfig}
                       onUpdateBoxConfig={(updated) => {
@@ -20234,6 +20400,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                   {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && (
                     isChromeTabGroupAIBox(currentModalAIBox) ||
                     isExternalBrowserAIBox(currentModalAIBox) ||
+                    isInsiteExternalBrowserMainBox(currentModalAIBox) ||
+                    isInsiteProfileBox(currentModalAIBox) ||
+                    isInsiteTabGroupBox(currentModalAIBox) ||
                     isEnhanceAIBox(currentModalAIBox, config.connections) ||
                     isImageAIBox(currentModalAIBox, config.connections) ||
                     isCollectImagesBox(currentModalAIBox) ||
@@ -25778,12 +25947,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                         onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                         onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                       />
-                    ) : isInsiteExternalBrowserBox(currentModalAIBox) ? (
+                    ) : isInsiteExternalBrowserChildBox(currentModalAIBox) ? (
                       <div style={{ padding: '1rem 0', fontSize: '0.75rem', color: isDark ? '#8B949E' : '#64748B', textAlign: 'center' }}>
-                        Insite External Browser — click <strong>+</strong> below the node on the canvas to create in-canvas browser boxes.
+                        In-Canvas Browser Window — interact directly on the canvas box.
                       </div>
-                    ) : isExternalBrowserAIBox(currentModalAIBox) || currentModalAIBox.processType === 'chrome_profile' || isChromeTabGroupAIBox(currentModalAIBox) ? (
+                    ) : isExternalBrowserAIBox(currentModalAIBox) || currentModalAIBox.processType === 'chrome_profile' || isChromeTabGroupAIBox(currentModalAIBox) || isInsiteExternalBrowserMainBox(currentModalAIBox) || isInsiteProfileBox(currentModalAIBox) || isInsiteTabGroupBox(currentModalAIBox) ? (
                       (() => {
+                        const isInsiteNode = isInsiteExternalBrowserMainBox(currentModalAIBox) || isInsiteProfileBox(currentModalAIBox) || isInsiteTabGroupBox(currentModalAIBox);
                         const candidateAbove =
                           config.aiBoxes
                             .filter(
@@ -25792,6 +25962,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 b.processType !== 'chrome_profile' &&
                                 !isExternalBrowserAIBox(b) &&
                                 !isChromeTabGroupAIBox(b) &&
+                                !isInsiteExternalBrowserBox(b) &&
                                 b.y < currentModalAIBox.y
                             )
                             .sort((a, b) => b.y - a.y)[0] ||
@@ -25799,12 +25970,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                             .filter((b) => b.id !== currentModalAIBox.id && b.y < currentModalAIBox.y)
                             .sort((a, b) => b.y - a.y)[0];
 
-                        const isTabGroupNode = isChromeTabGroupAIBox(currentModalAIBox);
-                        const isProfileNode = currentModalAIBox.processType === 'chrome_profile' || Boolean(currentModalAIBox.id?.includes('ai-box-chrome-'));
+                        const isTabGroupNode = isChromeTabGroupAIBox(currentModalAIBox) || isInsiteTabGroupBox(currentModalAIBox);
+                        const isProfileNode = currentModalAIBox.processType === 'chrome_profile' || isInsiteProfileBox(currentModalAIBox) || Boolean(currentModalAIBox.id?.includes('ai-box-chrome-'));
 
                         const connectedProfileBox = config.aiBoxes.find(
                           (b) =>
-                            b.processType === 'chrome_profile' &&
+                            (b.processType === 'chrome_profile' || isInsiteProfileBox(b)) &&
                             (config.connections?.some(
                               (c) =>
                                 (c.fromNodeId === currentModalAIBox.id && c.toNodeId === b.id) ||
@@ -25816,7 +25987,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         const connectedTabGroupNodes = config.aiBoxes
                           .filter(
                             (b) =>
-                              isChromeTabGroupAIBox(b) &&
+                              (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) &&
                               (config.connections?.some((c) => c.fromNodeId === currentModalAIBox.id && c.toNodeId === b.id) ||
                                 (b.browserProfileId && b.browserProfileId === currentModalAIBox.browserProfileId))
                           )
@@ -25963,6 +26134,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                               !isChromeProfileAIBox(b) &&
                               !isChromeTabGroupAIBox(b) &&
                               !isExternalBrowserAIBox(b) &&
+                              !isInsiteExternalBrowserBox(b) &&
                               (b.processType === 'text_ai' || isTextAIBox(b, config.connections) || b.title?.toLowerCase().includes('prompt') || b.title?.toLowerCase().includes('condo') || b.templateId || b.templateText)
                           )
                           .map((b) => ({
@@ -26026,7 +26198,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         }
 
                         const upstreamTabGroups = config.aiBoxes
-                          .filter((b) => isChromeTabGroupAIBox(b) && b.id !== currentModalAIBox.id)
+                          .filter((b) => (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) && b.id !== currentModalAIBox.id)
                           .map((b) => ({
                             id: b.id,
                             title: b.title || 'Tab Group',
@@ -26078,6 +26250,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                               boxConfig={effectiveBoxConfig}
                               isProfileNode={isProfileNode}
                               isTabGroupNode={isTabGroupNode}
+                              executionEngine={isInsiteNode ? 'insite' : 'external'}
+                              onOpenInsiteTabs={(opts) => setInsiteMultiTabSession(opts)}
                               connectedProfileNodeId={connectedProfileBox?.id}
                               connectedProfileName={connectedProfileBox?.title || connectedProfileBox?.browserProfileName}
                               connectedTabGroupNodes={connectedTabGroupNodes}
@@ -26088,10 +26262,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 setActiveModalNode({ type: 'ai-box', boxId: nodeId });
                               }}
                               onAddTabGroupNode={(groupName, tabsCount) => {
-                                handleConnectChromeTabGroupBox(currentModalAIBox.id, {
-                                  name: groupName,
-                                  tabs_count: tabsCount,
-                                });
+                                if (isInsiteNode) {
+                                  handleConnectInsiteTabGroupBox(currentModalAIBox.id, {
+                                    name: groupName,
+                                    tabs_count: tabsCount,
+                                  });
+                                } else {
+                                  handleConnectChromeTabGroupBox(currentModalAIBox.id, {
+                                    name: groupName,
+                                    tabs_count: tabsCount,
+                                  });
+                                }
                               }}
                               onUpdateBoxConfig={(updated) => {
                                 const { enabled: _ignoreEnabled, ...rest } = (updated || {}) as any;
@@ -28494,9 +28675,10 @@ export const FacebookWorkflowCanvas = forwardRef<
         );
         const isDestination = !isNonDestinationNode && (fromNodeType === 'destination' || fromNodeId.startsWith('dest-') || Boolean(fromDestNode) || destinationPlatform !== undefined);
 
-        // If clicking [+] from External Browser base port:
-        // Show ONLY Chrome Profiles to connect as a dedicated Chrome Profile box!
-        if (connectDrawerNode.platform === 'chrome-profile') {
+        // If clicking [+] from External Browser or Insite Browser base port:
+        // Show Chrome Profiles (plus Built-in Isolated Insite Profile for Insite) to connect cleanly!
+        if (connectDrawerNode.platform === 'chrome-profile' || connectDrawerNode.platform === 'insite-profile') {
+          const isInsiteDrawer = connectDrawerNode.platform === 'insite-profile';
           return (
             <aside
               onMouseDown={(e) => e.stopPropagation()}
@@ -28541,7 +28723,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       width: '32px',
                       height: '32px',
                       borderRadius: '8px',
-                      background: 'linear-gradient(135deg, #06B6D4, #0891B2)',
+                      background: isInsiteDrawer ? 'linear-gradient(135deg, #0EA5E9, #0284C7)' : 'linear-gradient(135deg, #06B6D4, #0891B2)',
                       color: '#FFFFFF',
                       display: 'flex',
                       alignItems: 'center',
@@ -28549,7 +28731,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       boxShadow: '0 2px 6px rgba(6, 182, 212, 0.35)',
                     }}
                   >
-                    <FiMonitor size={17} />
+                    {isInsiteDrawer ? <FaChrome size={17} /> : <FiMonitor size={17} />}
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <div
@@ -28560,12 +28742,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                         lineHeight: 1.2,
                       }}
                     >
-                      Connect Chrome Profile
+                      {isInsiteDrawer ? 'Connect Insite Profile' : 'Connect Chrome Profile'}
                     </div>
                     <div
                       style={{
                         fontSize: '0.625rem',
-                        color: '#06B6D4',
+                        color: isInsiteDrawer ? '#38BDF8' : '#06B6D4',
                         fontWeight: 600,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -28630,15 +28812,72 @@ export const FacebookWorkflowCanvas = forwardRef<
                     Choose Chrome Profile
                   </div>
                   <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginBottom: '0.65rem' }}>
-                    Select a Chrome profile card below to connect a dedicated Chrome Profile box to {fromTitle}:
+                    {isInsiteDrawer
+                      ? `Select a profile below to run tabs inside the built-in Insite Browser under ${fromTitle}:`
+                      : `Select a Chrome profile card below to connect a dedicated Chrome Profile box to ${fromTitle}:`}
                   </div>
+
+                  {isInsiteDrawer && (
+                    <div
+                      onClick={() => {
+                        const ts = Date.now();
+                        handleConnectInsiteProfileBox(fromNodeId, {
+                          id: 0,
+                          profile_key: `insite_custom_${ts}`,
+                          display_name: 'Insite Profile',
+                          email: 'Isolated In-App Browser Session',
+                          integration_id: 0,
+                        } as any);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0.65rem 0.75rem',
+                        borderRadius: '8px',
+                        border: '1px dashed rgba(14, 165, 233, 0.5)',
+                        backgroundColor: isDark ? 'rgba(14, 165, 233, 0.08)' : '#F0F9FF',
+                        cursor: 'pointer',
+                        marginBottom: '0.55rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                        <div
+                          style={{
+                            width: '30px',
+                            height: '30px',
+                            borderRadius: '6px',
+                            background: 'linear-gradient(135deg, #0EA5E9, #0284C7)',
+                            color: '#FFFFFF',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <FiPlus size={15} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '0.78125rem', fontWeight: 700, color: '#38BDF8' }}>
+                            New Dedicated Insite Profile
+                          </div>
+                          <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                            Log in directly inside Electron (no external Chrome needed)
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                     {browserProfilesList.map((prof) => (
                       <div
                         key={prof.id}
                         onClick={() => {
-                          handleConnectChromeProfileBox(fromNodeId, prof);
+                          if (isInsiteDrawer) {
+                            handleConnectInsiteProfileBox(fromNodeId, prof);
+                          } else {
+                            handleConnectChromeProfileBox(fromNodeId, prof);
+                          }
                         }}
                         style={{
                           display: 'flex',
@@ -28758,9 +28997,10 @@ export const FacebookWorkflowCanvas = forwardRef<
           );
         }
 
-        // If clicking [+] from Chrome Profile node:
-        // Show Chrome Tab Groups to connect as a dedicated Chrome Tab Group box!
-        if (connectDrawerNode.platform === 'chrome-tab-group') {
+        // If clicking [+] from Chrome Profile or Insite Profile node:
+        // Show Tab Groups to connect as a dedicated Tab Group box!
+        if (connectDrawerNode.platform === 'chrome-tab-group' || connectDrawerNode.platform === 'insite-tab-group') {
+          const isInsiteTabDrawer = connectDrawerNode.platform === 'insite-tab-group';
           const fromBox = config.aiBoxes.find((b) => b.id === fromNodeId);
           const upstreamPrompts = config.aiBoxes
             .filter((b) => b.id !== fromNodeId && (isTextFormatAIBox(b) || isTextAIBox(b) || b.processType === 'ai_processor' || b.title?.toLowerCase().includes('prompt')))
@@ -28830,7 +29070,11 @@ export const FacebookWorkflowCanvas = forwardRef<
               enhancedImages={formattedEnhancedImages}
               workflowImageNodes={workflowImageNodes}
               onConnectTabGroup={(group: any, customConfig) => {
-                handleConnectChromeTabGroupBox(fromNodeId, group, customConfig);
+                if (isInsiteTabDrawer) {
+                  handleConnectInsiteTabGroupBox(fromNodeId, group, customConfig);
+                } else {
+                  handleConnectChromeTabGroupBox(fromNodeId, group, customConfig);
+                }
               }}
             />
           );
@@ -34101,7 +34345,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                 const item = contextMenu;
                 setContextMenu(null);
                 if (item.nodeType === 'ai-box' && item.box) {
-                  if (isExternalBrowserAIBox(item.box)) {
+                  if (isInsiteExternalBrowserMainBox(item.box)) {
+                    handleOpenConnectDrawer(item.box.id, 'ai-box', item.box.title || 'Insite Browser', 'insite-profile');
+                  } else if (isInsiteProfileBox(item.box)) {
+                    handleOpenConnectDrawer(item.box.id, 'ai-box', item.box.title || 'Insite Profile', 'insite-tab-group');
+                  } else if (isExternalBrowserAIBox(item.box)) {
                     handleOpenConnectDrawer(item.box.id, 'ai-box', item.box.title || 'Browser Automation', 'chrome-profile');
                   } else if (isChromeProfileAIBox(item.box)) {
                     handleOpenConnectDrawer(item.box.id, 'ai-box', item.box.title || 'Chrome Profile', 'chrome-tab-group');
@@ -36313,6 +36561,18 @@ export const FacebookWorkflowCanvas = forwardRef<
           session={groupFloatingBrowser}
           isDark={isDark}
           onClose={() => setGroupFloatingBrowser(null)}
+        />
+      )}
+
+      {insiteMultiTabSession && (
+        <InsiteMultiTabOverlay
+          session={insiteMultiTabSession}
+          isDark={isDark}
+          statusMessage={insiteLiveStatusMsg}
+          onClose={() => {
+            setInsiteMultiTabSession(null);
+            setInsiteLiveStatusMsg('');
+          }}
         />
       )}
     </div>

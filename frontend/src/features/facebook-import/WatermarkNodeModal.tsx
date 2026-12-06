@@ -487,6 +487,8 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     return (
       b.processType === 'external_browser' ||
       b.processType === 'chrome_profile' ||
+      b.processType === 'insite_external_browser' ||
+      b.processType === 'insite_profile' ||
       Boolean(b.id?.includes('external-browser')) ||
       Boolean(b.id?.includes('chrome-')) ||
       Boolean(b.title?.toLowerCase().includes('external browser'))
@@ -500,7 +502,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         (b) =>
           b.id !== candidate.id &&
           !isRunnerBox(b) &&
-          (b.processType === 'chrome_tab_group' || b.id?.includes('tabgroup')) &&
+          (b.processType === 'chrome_tab_group' || b.processType === 'insite_tab_group' || b.id?.includes('tabgroup')) &&
           (b.browserGroupName === candidate.browserGroupName ||
             (candidate.browserGroupName && b.title === candidate.browserGroupName) ||
             b.title?.toLowerCase().includes('enhance') ||
@@ -522,6 +524,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         (upBox.tabGroupMode === 'enhance' ||
           upBox.processKind === 'enhance_images' ||
           upBox.processType === 'chrome_tab_group' ||
+          upBox.processType === 'insite_tab_group' ||
           upBox.title?.toLowerCase().includes('enhance') ||
           upBox.browserGroupName?.toLowerCase().includes('enhance'))
       ) {
@@ -542,6 +545,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         (found.tabGroupMode === 'enhance' ||
           found.processKind === 'enhance_images' ||
           found.processType === 'chrome_tab_group' ||
+          found.processType === 'insite_tab_group' ||
           found.title?.toLowerCase().includes('enhance') ||
           found.browserGroupName?.toLowerCase().includes('enhance'))
       ) {
@@ -551,7 +555,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     const directTabGroup = (workflowBoxes || []).find(
       (b) =>
         !isRunnerBox(b) &&
-        (b.processType === 'chrome_tab_group' || b.id?.includes('tabgroup')) &&
+        (b.processType === 'chrome_tab_group' || b.processType === 'insite_tab_group' || b.id?.includes('tabgroup')) &&
         (b.title?.toLowerCase().includes('enhance') ||
           b.browserGroupName?.toLowerCase().includes('enhance') ||
           b.tabGroupMode === 'enhance') &&

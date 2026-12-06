@@ -1097,28 +1097,44 @@ app.whenReady().then(async () => {
   const getGroupPartition = (boxId) => `persist:group-post-${String(boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
   const applyPartitionCookies = async (ses, cookies) => {
-    if (!Array.isArray(cookies) || cookies.length === 0) return;
-    for (const c of cookies) {
-      if (!c || !c.name || c.value === undefined) continue;
-      const dom = String(c.domain || '.facebook.com').replace(/^\./, '');
-      const scheme = c.secure === false ? 'http' : 'https';
-      try {
-        await ses.cookies.set({
-          url: `${scheme}://${dom}${c.path || '/'}`,
-          name: String(c.name),
-          value: String(c.value),
-          domain: c.domain || undefined,
-          path: c.path || '/',
-          secure: c.secure !== undefined ? Boolean(c.secure) : true,
-          httpOnly: Boolean(c.httpOnly),
-          sameSite: ['no_restriction', 'lax', 'strict'].includes(String(c.sameSite).toLowerCase())
+    if (!Array.isArray(cookies) || cookies.length === 0) return 0;
+    let applied = 0;
+    const valid = cookies.filter((c) => c && c.name && c.value !== undefined && c.domain);
+    const BATCH_SIZE = 40;
+    for (let i = 0; i < valid.length; i += BATCH_SIZE) {
+      const batch = valid.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (c) => {
+          const rawDomain = String(c.domain || '');
+          const cleanHost = rawDomain.replace(/^\./, '');
+          if (!cleanHost) return;
+          const cookieName = String(c.name);
+          const sameSite = ['no_restriction', 'lax', 'strict'].includes(String(c.sameSite).toLowerCase())
             ? String(c.sameSite).toLowerCase()
-            : undefined,
-          expirationDate: c.expires && Number(c.expires) > 0 ? Number(c.expires) : c.expirationDate ? Number(c.expirationDate) : undefined,
-        });
-      } catch (_) {}
+            : undefined;
+          const secure = sameSite === 'no_restriction' ? true : (c.secure !== undefined ? Boolean(c.secure) : true);
+          const scheme = secure ? 'https' : 'http';
+          const isHostOnly = Boolean(c.hostOnly) || cookieName.startsWith('__Host-') || !rawDomain.startsWith('.');
+          const cookiePath = cookieName.startsWith('__Host-') ? '/' : (c.path || '/');
+          try {
+            await ses.cookies.set({
+              url: `${scheme}://${cleanHost}${cookiePath}`,
+              name: cookieName,
+              value: String(c.value),
+              domain: isHostOnly ? undefined : rawDomain,
+              path: cookiePath,
+              secure,
+              httpOnly: Boolean(c.httpOnly),
+              sameSite,
+              expirationDate: c.expires && Number(c.expires) > 0 ? Number(c.expires) : c.expirationDate ? Number(c.expirationDate) : undefined,
+            });
+            applied++;
+          } catch (_) {}
+        })
+      );
     }
     await ses.cookies.flushStore().catch(() => {});
+    return applied;
   };
 
   const ensurePartitionPostingIdentity = async (ses, { postAsType, pageId } = {}) => {
@@ -1627,6 +1643,886 @@ app.whenReady().then(async () => {
     return { ok: true, results };
   });
 
+  // ── In-App Multi-Tab Insite Browser Engine & CDP Tab Automation ──────────
+  const getInsitePartition = (profileKey) =>
+    `persist:insite-profile-${String(profileKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+  const getCleanChromeUserAgent = (ses) => {
+    try {
+      const base = (ses && typeof ses.getUserAgent === 'function' ? ses.getUserAgent() : app.userAgentFallback) || '';
+      const cleaned = base
+        .replace(/\s+Electron\/[^\s]+/ig, '')
+        .replace(/\s+bolthaven[^\s]*/ig, '')
+        .replace(/\s+frontend[^\s]*/ig, '');
+      if (cleaned.includes('Chrome/')) return cleaned;
+    } catch (_) {}
+    return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+  };
+
+  const insiteSession = {
+    profileKey: '',
+    partition: '',
+    groupName: '',
+    tabs: [], // [{ id, title, url, isLoading, status, view }]
+    activeTabId: null,
+    bounds: { x: 80, y: 120, width: 1080, height: 680 },
+    visible: false,
+  };
+  let insiteTabSeq = 1;
+  let insiteRunToken = 0;
+  let insiteVisibilityEpoch = 0;
+
+  const emitInsiteTabsState = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('insite-tabs:state-changed', {
+      profileKey: insiteSession.profileKey,
+      groupName: insiteSession.groupName,
+      activeTabId: insiteSession.activeTabId,
+      visible: insiteSession.visible,
+      tabs: insiteSession.tabs.map((t, idx) => ({
+        id: t.id,
+        index: idx + 1,
+        title: t.title || `Tab ${idx + 1}`,
+        url: t.url || '',
+        isLoading: Boolean(t.isLoading),
+        status: t.status || 'idle',
+      })),
+    });
+  };
+
+  const emitInsiteProgress = (payload) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('insite-tabs:progress', payload);
+  };
+
+  const layoutInsiteActiveTab = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    for (const tab of insiteSession.tabs) {
+      if (!tab.view || tab.view.webContents.isDestroyed()) continue;
+      const shouldShow = insiteSession.visible && tab.id === insiteSession.activeTabId;
+      try {
+        mainWindow.contentView.removeChildView(tab.view);
+      } catch (_) {}
+      if (shouldShow) {
+        try {
+          mainWindow.contentView.addChildView(tab.view);
+          tab.view.setBounds({
+            x: Math.round(insiteSession.bounds.x || 80),
+            y: Math.round(insiteSession.bounds.y || 120),
+            width: Math.max(240, Math.round(insiteSession.bounds.width || 1000)),
+            height: Math.max(200, Math.round(insiteSession.bounds.height || 640)),
+          });
+        } catch (_) {}
+      }
+    }
+  };
+
+  const closeAllInsiteTabs = () => {
+    insiteRunToken += 1;
+    insiteVisibilityEpoch += 1;
+    insiteSession.visible = false;
+    insiteSession.activeTabId = null;
+    for (const tab of insiteSession.tabs) {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.contentView.removeChildView(tab.view);
+        }
+        if (tab.view && !tab.view.webContents.isDestroyed()) {
+          if (tab.view.webContents.debugger.isAttached()) {
+            try { tab.view.webContents.debugger.detach(); } catch (_) {}
+          }
+          tab.view.webContents.close();
+        }
+      } catch (_) {}
+    }
+    insiteSession.tabs = [];
+    emitInsiteTabsState();
+  };
+
+  const createInsiteTab = (targetUrl, titleHint) => {
+    const tabId = `it_${insiteTabSeq++}`;
+    const view = new WebContentsView({
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        backgroundThrottling: false,
+        partition: insiteSession.partition,
+      },
+    });
+    view.setBackgroundColor('#0b0f17');
+
+    const tabObj = {
+      id: tabId,
+      title: titleHint || 'New Tab',
+      url: targetUrl || 'https://chatgpt.com/',
+      isLoading: true,
+      status: 'idle',
+      view,
+    };
+
+    const wc = view.webContents;
+    try {
+      wc.setUserAgent(getCleanChromeUserAgent(wc.session));
+    } catch (_) {}
+    wc.setWindowOpenHandler(({ url }) => {
+      if (url && /^https?:\/\//i.test(url)) {
+        const opened = createInsiteTab(url, 'Tab');
+        insiteSession.activeTabId = opened.id;
+        layoutInsiteActiveTab();
+        emitInsiteTabsState();
+      }
+      return { action: 'deny' };
+    });
+
+    wc.on('did-start-loading', () => {
+      tabObj.isLoading = true;
+      emitInsiteTabsState();
+    });
+    wc.on('did-stop-loading', () => {
+      tabObj.isLoading = false;
+      tabObj.url = wc.getURL() || tabObj.url;
+      emitInsiteTabsState();
+    });
+    wc.on('page-title-updated', (_e, title) => {
+      if (title) {
+        tabObj.title = title;
+        emitInsiteTabsState();
+      }
+    });
+    wc.on('did-navigate', (_e, nextUrl) => {
+      if (nextUrl) {
+        tabObj.url = nextUrl;
+        emitInsiteTabsState();
+      }
+    });
+    wc.on('did-navigate-in-page', (_e, nextUrl) => {
+      if (nextUrl) {
+        tabObj.url = nextUrl;
+        emitInsiteTabsState();
+      }
+    });
+
+    insiteSession.tabs.push(tabObj);
+    if (tabObj.url) {
+      wc.loadURL(tabObj.url).catch(() => {});
+    }
+    return tabObj;
+  };
+
+  const applyOriginStorageToInsiteTabs = async (originStorage) => {
+    if (!originStorage || !originStorage.origin || !originStorage.localStorage) return;
+    const entries = Object.entries(originStorage.localStorage);
+    if (entries.length === 0) return;
+    for (const tab of insiteSession.tabs) {
+      if (!tab.view || tab.view.webContents.isDestroyed()) continue;
+      const curUrl = tab.view.webContents.getURL() || tab.url || '';
+      if (!curUrl.startsWith(originStorage.origin)) continue;
+      try {
+        await tab.view.webContents.executeJavaScript(`(() => {
+          const kv = ${JSON.stringify(originStorage.localStorage)};
+          for (const [k, v] of Object.entries(kv)) {
+            try { localStorage.setItem(k, v); } catch (_) {}
+          }
+          return true;
+        })()`);
+      } catch (_) {}
+    }
+  };
+
+  const syncChromeProfileCookiesIfNeeded = async (profileKey, profileName, forceSync = false, targetUrl = '') => {
+    const partition = getInsitePartition(profileKey);
+    const ses = session.fromPartition(partition);
+    try {
+      ses.setUserAgent(getCleanChromeUserAgent(ses));
+    } catch (_) {}
+
+    const activeTabUrl = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId)?.url || insiteSession.tabs[0]?.url || '';
+    const resolvedTargetUrl = String(targetUrl || activeTabUrl || 'https://chatgpt.com/').trim() || 'https://chatgpt.com/';
+
+    if (!forceSync) {
+      const existing = await ses.cookies.get({}).catch(() => []);
+      const hasSessionAuth = existing.some(
+        (c) =>
+          c.value &&
+          (String(c.name || '').includes('session-token') ||
+            c.name === 'c_user' ||
+            c.name === 'SID')
+      );
+      if (hasSessionAuth) return { ok: true, count: existing.length, reused: true };
+
+      // Try persisted companion cookie store on initial open without popping Chrome
+      try {
+        const res = await fetch(
+          `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(profileKey || '')}&profileName=${encodeURIComponent(profileName || '')}`,
+          { signal: AbortSignal.timeout(2500) }
+        );
+        const data = await res.json().catch(() => null);
+        const cookies = Array.isArray(data?.cookies) ? data.cookies : [];
+        if (cookies.length > 0) {
+          const applied = await applyPartitionCookies(ses, cookies);
+          return { ok: true, count: applied || cookies.length, originStorage: data?.originStorage || null, reused: false };
+        }
+      } catch (_) {}
+      return { ok: false, count: 0 };
+    }
+
+    // Explicit 1-click Sync: open external Chrome profile once at a new window, trigger extension sync, and apply cookies back
+    try {
+      const res = await fetch('http://127.0.0.1:9224/sync-profile-cookies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileKey: profileKey || '',
+          profileName: profileName || '',
+          targetUrl: resolvedTargetUrl,
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.ok && Array.isArray(data.cookies) && data.cookies.length > 0) {
+        const applied = await applyPartitionCookies(ses, data.cookies);
+        return {
+          ok: true,
+          count: applied || data.cookies.length,
+          originStorage: data.originStorage || null,
+          profileKey: data.profileKey || profileKey,
+          reused: false,
+        };
+      }
+      return {
+        ok: false,
+        count: 0,
+        extensionMissing: Boolean(data?.extensionMissing),
+        extensionPath: data?.extensionPath || '',
+        error: data?.error || 'Could not retrieve cookies from Chrome profile.',
+      };
+    } catch (err) {
+      return { ok: false, count: 0, error: err?.message || 'Companion service unavailable' };
+    }
+  };
+
+  const ensureInsiteTabsPool = async ({ profileKey, profileName, groupName, tabUrls, workerCount, bounds, cookies, visible = true }) => {
+    const myEpoch = ++insiteVisibilityEpoch;
+    const partition = getInsitePartition(profileKey);
+    const ses = session.fromPartition(partition);
+
+    if (insiteSession.partition && insiteSession.partition !== partition) {
+      closeAllInsiteTabs();
+    }
+
+    insiteSession.profileKey = String(profileKey || 'default');
+    insiteSession.partition = partition;
+    insiteSession.groupName = String(groupName || '');
+    if (bounds) insiteSession.bounds = bounds;
+    insiteSession.visible = Boolean(visible);
+
+    if (Array.isArray(cookies) && cookies.length > 0) {
+      await applyPartitionCookies(ses, cookies);
+    } else {
+      await syncChromeProfileCookiesIfNeeded(profileKey, profileName, false).catch(() => {});
+    }
+
+    if (myEpoch !== insiteVisibilityEpoch) {
+      insiteSession.visible = false;
+      layoutInsiteActiveTab();
+      return insiteSession.tabs;
+    }
+
+    const desiredUrls = (Array.isArray(tabUrls) && tabUrls.length > 0 ? tabUrls : ['https://chatgpt.com/'])
+      .map((u) => String(u || 'https://chatgpt.com/').trim())
+      .filter(Boolean);
+    const targetCount = Math.max(desiredUrls.length, Number(workerCount) || desiredUrls.length || 1);
+    while (desiredUrls.length < targetCount) {
+      desiredUrls.push(desiredUrls[0] || 'https://chatgpt.com/');
+    }
+
+    // Reuse existing tabs cleanly or create missing tabs inside Insite browser
+    while (insiteSession.tabs.length > targetCount) {
+      const removed = insiteSession.tabs.pop();
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(removed.view);
+        if (!removed.view.webContents.isDestroyed()) removed.view.webContents.close();
+      } catch (_) {}
+    }
+
+    for (let i = 0; i < targetCount; i++) {
+      const desiredUrl = desiredUrls[i];
+      if (insiteSession.tabs[i] && !insiteSession.tabs[i].view.webContents.isDestroyed()) {
+        const curUrl = insiteSession.tabs[i].view.webContents.getURL() || '';
+        const sameDomain = curUrl && desiredUrl && (() => {
+          try { return new URL(curUrl).hostname === new URL(desiredUrl).hostname; } catch { return curUrl === desiredUrl; }
+        })();
+        if (!sameDomain && desiredUrl) {
+          insiteSession.tabs[i].url = desiredUrl;
+          insiteSession.tabs[i].view.webContents.loadURL(desiredUrl).catch(() => {});
+        }
+      } else {
+        createInsiteTab(desiredUrl, `Tab ${i + 1}`);
+      }
+    }
+
+    if (!insiteSession.activeTabId || !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
+      insiteSession.activeTabId = insiteSession.tabs[0]?.id || null;
+    }
+
+    layoutInsiteActiveTab();
+    emitInsiteTabsState();
+    return insiteSession.tabs;
+  };
+
+  ipcMain.handle('insite-tabs:open', async (_event, payload) => {
+    try {
+      await ensureInsiteTabsPool(payload || {});
+      return { ok: true, count: insiteSession.tabs.length, activeTabId: insiteSession.activeTabId };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('insite-tabs:switch-tab', async (_event, { tabId }) => {
+    if (insiteSession.tabs.some((t) => t.id === tabId)) {
+      insiteSession.activeTabId = tabId;
+      layoutInsiteActiveTab();
+      emitInsiteTabsState();
+      return { ok: true, activeTabId: tabId };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('insite-tabs:new-tab', async (_event, { url }) => {
+    if (!insiteSession.partition) {
+      insiteSession.partition = getInsitePartition('default');
+      insiteSession.profileKey = 'default';
+    }
+    const created = createInsiteTab(url || 'https://chatgpt.com/', `Tab ${insiteSession.tabs.length + 1}`);
+    insiteSession.activeTabId = created.id;
+    layoutInsiteActiveTab();
+    emitInsiteTabsState();
+    return { ok: true, tabId: created.id };
+  });
+
+  ipcMain.handle('insite-tabs:close-tab', async (_event, { tabId }) => {
+    const idx = insiteSession.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return { ok: false };
+    const [removed] = insiteSession.tabs.splice(idx, 1);
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(removed.view);
+      if (removed.view && !removed.view.webContents.isDestroyed()) removed.view.webContents.close();
+    } catch (_) {}
+    if (insiteSession.activeTabId === tabId) {
+      insiteSession.activeTabId = insiteSession.tabs[Math.min(idx, insiteSession.tabs.length - 1)]?.id || null;
+    }
+    layoutInsiteActiveTab();
+    emitInsiteTabsState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('insite-tabs:nav', async (_event, { tabId, type, url }) => {
+    const target = insiteSession.tabs.find((t) => t.id === (tabId || insiteSession.activeTabId));
+    if (!target || target.view.webContents.isDestroyed()) return { ok: false };
+    const wc = target.view.webContents;
+    try {
+      if (type === 'back' && wc.navigationHistory?.canGoBack?.()) wc.navigationHistory.goBack();
+      else if (type === 'back' && wc.canGoBack()) wc.goBack();
+      else if (type === 'forward' && wc.navigationHistory?.canGoForward?.()) wc.navigationHistory.goForward();
+      else if (type === 'forward' && wc.canGoForward()) wc.goForward();
+      else if (type === 'reload') wc.reload();
+      else if (type === 'goto' && url) {
+        let next = String(url).trim();
+        if (!/^https?:\/\//i.test(next)) next = `https://${next}`;
+        await wc.loadURL(next).catch(() => {});
+      }
+      return { ok: true, url: wc.getURL() };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('insite-tabs:set-bounds', async (_event, bounds) => {
+    if (!bounds) return { ok: false };
+    insiteSession.bounds = bounds;
+    layoutInsiteActiveTab();
+    return { ok: true };
+  });
+
+  ipcMain.handle('insite-tabs:set-visible', async (_event, { visible }) => {
+    insiteVisibilityEpoch += 1;
+    insiteSession.visible = Boolean(visible);
+    layoutInsiteActiveTab();
+    emitInsiteTabsState();
+    return { ok: true, visible: insiteSession.visible };
+  });
+
+  ipcMain.handle('insite-tabs:close-all', async () => {
+    closeAllInsiteTabs();
+    return { ok: true };
+  });
+
+  ipcMain.handle('insite-tabs:clear-session', async (_event, { profileKey }) => {
+    const partition = getInsitePartition(profileKey || insiteSession.profileKey);
+    const ses = session.fromPartition(partition);
+    await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => {});
+    for (const tab of insiteSession.tabs) {
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('insite-tabs:sync-cookies', async (_event, { profileKey, profileName, targetUrl }) => {
+    const res = await syncChromeProfileCookiesIfNeeded(profileKey, profileName, true, targetUrl || '');
+    if (res?.ok) {
+      if (res.originStorage) {
+        await applyOriginStorageToInsiteTabs(res.originStorage);
+      }
+      for (const tab of insiteSession.tabs) {
+        if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.show();
+          mainWindow.focus();
+        } catch (_) {}
+      }
+    }
+    return res;
+  });
+
+  ipcMain.handle('insite-tabs:stop', async () => {
+    insiteRunToken += 1;
+    for (const tab of insiteSession.tabs) {
+      tab.status = 'idle';
+      if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.debugger.isAttached()) {
+        try { tab.view.webContents.debugger.detach(); } catch (_) {}
+      }
+    }
+    emitInsiteTabsState();
+    return { ok: true };
+  });
+
+  // Helper: execute one ChatGPT prompt (+ optional local image uploads) inside an Electron WebContentsView tab using CDP
+  const runChatGptPromptInInsiteTab = async (tabObj, { filePaths = [], prompt = '', expectImage = true, runToken, timeoutMs = 160000 }) => {
+    const wc = tabObj.view.webContents;
+    const isCancelled = () => runToken !== insiteRunToken || wc.isDestroyed();
+    const ses = session.fromPartition(insiteSession.partition);
+    let attached = false;
+
+    const saveResultImage = async (imgSrc, filenameHint) => {
+      let dataUrl = '';
+      if (imgSrc && imgSrc.startsWith('data:')) {
+        dataUrl = imgSrc;
+      } else if (imgSrc) {
+        try {
+          const resp = await ses.fetch(imgSrc, { signal: AbortSignal.timeout(20000) });
+          if (resp.ok) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            if (buf.length > 500) {
+              const ct = (resp.headers.get('content-type') || 'image/png').toLowerCase();
+              dataUrl = `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!dataUrl && imgSrc) {
+        dataUrl = await wc.executeJavaScript(`
+          (async () => {
+            const src = ${JSON.stringify(imgSrc)};
+            const img = Array.from(document.querySelectorAll('img')).find((i) => i.src === src || i.currentSrc === src);
+            if (!img || !img.naturalWidth) return '';
+            try {
+              const c = document.createElement('canvas');
+              c.width = img.naturalWidth;
+              c.height = img.naturalHeight;
+              c.getContext('2d').drawImage(img, 0, 0);
+              return c.toDataURL('image/png');
+            } catch (_) { return ''; }
+          })()
+        `).catch(() => '');
+      }
+
+      if (!dataUrl) return { dataUrl: '', savedUrl: imgSrc || '' };
+
+      const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
+      try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) {}
+      const cleanName = String(filenameHint || `insite_${Date.now()}.png`).replace(/[\/\\]/g, '_');
+      const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+      const localPath = path.join(outDir, cleanName);
+      if (m) {
+        fs.writeFileSync(localPath, Buffer.from(m[2], 'base64'));
+      }
+
+      // Mirror cleanly into mac_companion storage if running so downstream viewers/Crop Studio can load via HTTP URL too
+      let companionUrl = '';
+      try {
+        const compResp = await fetch('http://127.0.0.1:9224/save-generated-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: dataUrl, filename: cleanName }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const compJson = await compResp.json().catch(() => null);
+        if (compJson?.url) companionUrl = compJson.url;
+        else if (compJson?.file_url) companionUrl = compJson.file_url;
+      } catch (_) {}
+
+      return { dataUrl, savedUrl: companionUrl || dataUrl, localPath };
+    };
+
+    try {
+      tabObj.status = 'running';
+      emitInsiteTabsState();
+
+      // Always start a clean conversation on chatgpt.com for predictable output
+      await wc.loadURL('https://chatgpt.com/').catch(() => {});
+      const loadStart = Date.now();
+      while (wc.isLoading() && Date.now() - loadStart < 15000) {
+        if (isCancelled()) return { ok: false, cancelled: true };
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      // Wait up to 14s for ChatGPT composer prompt box to mount
+      let composerReady = false;
+      const compStart = Date.now();
+      while (Date.now() - compStart < 14000) {
+        if (isCancelled()) return { ok: false, cancelled: true };
+        composerReady = await wc.executeJavaScript(`
+          Boolean(
+            document.querySelector('#prompt-textarea') ||
+            document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') ||
+            document.querySelector('textarea[name="prompt-textarea"]') ||
+            document.querySelector('form div[contenteditable="true"]')
+          )
+        `).catch(() => false);
+        if (composerReady) break;
+        await new Promise((r) => setTimeout(r, 400));
+      }
+
+      if (!composerReady) {
+        tabObj.status = 'error';
+        emitInsiteTabsState();
+        return { ok: false, error: 'ChatGPT composer not ready (check login inside Insite tab)' };
+      }
+
+      if (!wc.debugger.isAttached()) {
+        wc.debugger.attach('1.3');
+        attached = true;
+      }
+
+      // Capture baseline assistant turn & image count
+      const baseline = await wc.executeJavaScript(`
+        (() => {
+          const turns = document.querySelectorAll('[data-message-author-role="assistant"]').length;
+          const imgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"] img'))
+            .filter((i) => i.naturalWidth >= 160 && i.naturalHeight >= 160).length;
+          return { turns, imgs };
+        })()
+      `).catch(() => ({ turns: 0, imgs: 0 }));
+
+      // 1. Attach files if any via CDP DOM.setFileInputFiles
+      if (Array.isArray(filePaths) && filePaths.length > 0) {
+        let hasFileInput = await wc.executeJavaScript(`Boolean(document.querySelector('input[type="file"]'))`).catch(() => false);
+        if (!hasFileInput) {
+          await wc.executeJavaScript(`
+            (() => {
+              const btn = document.querySelector('button[aria-label*="Attach"], button[aria-label*="Upload"], button[data-testid*="attach"], form button[aria-haspopup="menu"]');
+              if (btn) btn.click();
+            })()
+          `).catch(() => {});
+          await new Promise((r) => setTimeout(r, 600));
+        }
+        const doc = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1 });
+        const q = await wc.debugger.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: 'input[type="file"]' });
+        if (q?.nodeId) {
+          await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId: q.nodeId, files: filePaths });
+          await new Promise((r) => setTimeout(r, Math.min(4500, 1400 + filePaths.length * 400)));
+        }
+      }
+
+      // 2. Focus composer and insert prompt via CDP
+      const edRect = await wc.executeJavaScript(`
+        (() => {
+          const ed = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') || document.querySelector('form div[contenteditable="true"]') || document.querySelector('textarea');
+          if (!ed) return null;
+          ed.focus();
+          ed.click();
+          const r = ed.getBoundingClientRect();
+          return { x: Math.round(r.left + Math.min(80, r.width / 2)), y: Math.round(r.top + Math.min(20, r.height / 2)) };
+        })()
+      `).catch(() => null);
+
+      if (edRect) {
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
+      }
+
+      if (prompt) {
+        await wc.debugger.sendCommand('Input.insertText', { text: String(prompt) });
+        await new Promise((r) => setTimeout(r, 500));
+      }
+
+      // Wait briefly until Send button is enabled (handles ongoing file uploads cleanly)
+      const sendWait = Date.now();
+      let sent = false;
+      while (Date.now() - sendWait < 12000 && !sent) {
+        if (isCancelled()) return { ok: false, cancelled: true };
+        sent = await wc.executeJavaScript(`
+          (() => {
+            const btn = document.querySelector('button[data-testid="send-button"]') || document.querySelector('button[aria-label*="Send"]');
+            if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+              btn.click();
+              return true;
+            }
+            return false;
+          })()
+        `).catch(() => false);
+        if (!sent) await new Promise((r) => setTimeout(r, 350));
+      }
+      if (!sent) {
+        await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
+        await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
+      }
+
+      // 3. Poll assistant turn completion
+      const pollStart = Date.now();
+      let resultImageSrc = '';
+      let resultText = '';
+      let sawStreaming = false;
+      while (Date.now() - pollStart < timeoutMs) {
+        if (isCancelled()) return { ok: false, cancelled: true };
+        await new Promise((r) => setTimeout(r, 1000));
+        const probe = await wc.executeJavaScript(`
+          (() => {
+            const stopBtn = document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop streaming"], button[aria-label*="Stop generating"]');
+            const turns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+            const imgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"] img'))
+              .filter((i) => i.complete && i.naturalWidth >= 160 && i.naturalHeight >= 160 && !i.closest('button[aria-label*="avatar"]'));
+            const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+            const text = lastTurn ? (lastTurn.innerText || '').trim() : '';
+            const lastImg = imgs.length > 0 ? (imgs[imgs.length - 1].currentSrc || imgs[imgs.length - 1].src || '') : '';
+            return {
+              streaming: Boolean(stopBtn),
+              turnCount: turns.length,
+              imgCount: imgs.length,
+              lastImg,
+              text,
+            };
+          })()
+        `).catch(() => null);
+
+        if (!probe) continue;
+        if (probe.streaming) sawStreaming = true;
+        if (expectImage) {
+          if (probe.imgCount > baseline.imgs && !probe.streaming && probe.lastImg) {
+            await new Promise((r) => setTimeout(r, 800));
+            resultImageSrc = probe.lastImg;
+            resultText = probe.text;
+            break;
+          }
+        } else {
+          if (probe.turnCount > baseline.turns && !probe.streaming && (sawStreaming || Date.now() - pollStart > 3500) && probe.text.length > 5) {
+            resultText = probe.text;
+            break;
+          }
+        }
+      }
+
+      if (expectImage) {
+        if (!resultImageSrc) {
+          tabObj.status = 'error';
+          emitInsiteTabsState();
+          return { ok: false, error: 'Timed out waiting for ChatGPT image generation inside Insite tab' };
+        }
+        const saved = await saveResultImage(resultImageSrc);
+        tabObj.status = 'done';
+        emitInsiteTabsState();
+        return { ok: true, imageUrl: saved.savedUrl, dataUrl: saved.dataUrl, localPath: saved.localPath, text: resultText };
+      }
+
+      tabObj.status = resultText ? 'done' : 'error';
+      emitInsiteTabsState();
+      return { ok: Boolean(resultText), text: resultText };
+    } catch (err) {
+      tabObj.status = 'error';
+      emitInsiteTabsState();
+      return { ok: false, error: err.message };
+    } finally {
+      if (attached && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        try { wc.debugger.detach(); } catch (_) {}
+      }
+    }
+  };
+
+  ipcMain.handle('insite-tabs:run-enhance', async (_event, payload) => {
+    const myRunToken = ++insiteRunToken;
+    const { profileKey, profileName, groupName, tabUrls, workerCount = 4, images = [], prompt = '', listingCode = '' } = payload || {};
+    try {
+      const tabs = await ensureInsiteTabsPool({
+        profileKey,
+        profileName,
+        groupName: groupName || 'Enhance IMG',
+        tabUrls,
+        workerCount: Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, images.length || 1)),
+        visible: insiteSession.visible,
+      });
+      const imageUrls = images.map((im) => im.url || im.stored_url || im.source_url).filter(Boolean);
+      const localPaths = await materializeGroupImages(imageUrls);
+      const photosMap = {};
+      let cursor = 0;
+      let completed = 0;
+
+      await Promise.all(
+        tabs.map(async (tabObj, tIdx) => {
+          while (cursor < localPaths.length && myRunToken === insiteRunToken) {
+            const idx = cursor++;
+            const imgMeta = images[idx] || {};
+            const origPos = Number(imgMeta.original_position ?? (idx + 1)) - 1;
+            const imgPrompt = imgMeta.resolved_prompt || prompt || 'Enhance this real estate photo with realistic natural lighting and crisp clarity.';
+            emitInsiteProgress({
+              kind: 'enhance',
+              groupName,
+              tabIndex: tIdx + 1,
+              completed,
+              total: localPaths.length,
+              message: `Insite Tab #${tIdx + 1}: enhancing image ${idx + 1}/${localPaths.length}...`,
+            });
+            const res = await runChatGptPromptInInsiteTab(tabObj, {
+              filePaths: [localPaths[idx]],
+              prompt: imgPrompt,
+              expectImage: true,
+              runToken: myRunToken,
+            });
+            if (res?.ok && (res.imageUrl || res.dataUrl)) {
+              const outUrl = res.imageUrl || res.dataUrl;
+              photosMap[origPos] = outUrl;
+              completed += 1;
+              emitInsiteProgress({
+                kind: 'enhance',
+                groupName,
+                completed,
+                total: localPaths.length,
+                photosMap: { ...photosMap },
+                message: `Enhanced ${completed}/${localPaths.length} photos in Insite Browser`,
+              });
+            }
+          }
+        })
+      );
+
+      return { ok: myRunToken === insiteRunToken, photosMap, completed, total: localPaths.length, listingCode };
+    } catch (err) {
+      return { ok: false, error: err.message, photosMap: {} };
+    }
+  });
+
+  ipcMain.handle('insite-tabs:run-hero', async (_event, payload) => {
+    const myRunToken = ++insiteRunToken;
+    const {
+      profileKey,
+      profileName,
+      groupName = 'FB Hero',
+      tabUrls,
+      skipTab1 = false,
+      condoName = '',
+      initialPrompt = '',
+      referenceImage = '',
+      images = [],
+      prefix = 'fb_hero',
+    } = payload || {};
+    try {
+      const workerCount = skipTab1 ? 1 : 2;
+      const tabs = await ensureInsiteTabsPool({
+        profileKey,
+        profileName,
+        groupName,
+        tabUrls,
+        workerCount,
+        visible: insiteSession.visible,
+      });
+
+      let stage2Prompt = initialPrompt;
+      if (!skipTab1 && tabs.length >= 2 && initialPrompt) {
+        emitInsiteProgress({
+          kind: 'hero',
+          groupName,
+          step: 'stage1_running',
+          message: `Insite Tab #1: generating prompt for ${condoName || 'Hero'}...`,
+        });
+        const t1Res = await runChatGptPromptInInsiteTab(tabs[0], {
+          filePaths: [],
+          prompt: initialPrompt,
+          expectImage: false,
+          runToken: myRunToken,
+          timeoutMs: 90000,
+        });
+        if (t1Res?.ok && t1Res.text) {
+          stage2Prompt = t1Res.text;
+        }
+      }
+
+      if (myRunToken !== insiteRunToken) return { ok: false, cancelled: true };
+
+      const targetTab = (!skipTab1 && tabs.length >= 2) ? tabs[1] : tabs[0];
+      insiteSession.activeTabId = targetTab.id;
+      layoutInsiteActiveTab();
+      emitInsiteTabsState();
+
+      const rawAttachList = [referenceImage, ...images].filter(Boolean);
+      const attachPaths = await materializeGroupImages(rawAttachList);
+
+      emitInsiteProgress({
+        kind: 'hero',
+        groupName,
+        step: 'generating_image',
+        message: `Insite Tab: attaching ${attachPaths.length} photo(s) & generating Hero image...`,
+      });
+
+      const genRes = await runChatGptPromptInInsiteTab(targetTab, {
+        filePaths: attachPaths,
+        prompt: stage2Prompt || `Generate a luxury real estate hero image for ${condoName || 'condominium'}.`,
+        expectImage: true,
+        runToken: myRunToken,
+        timeoutMs: 180000,
+      });
+
+      if (!genRes?.ok) {
+        return { ok: false, error: genRes?.error || 'Hero generation failed in Insite Browser' };
+      }
+
+      // Also save under mac_companion naming convention if possible
+      const safeCondo = String(condoName || 'Property').replace(/[^a-zA-Z0-9]+/g, '_');
+      const finalFile = `${prefix}_${safeCondo}_${Date.now()}.png`;
+      let finalUrl = genRes.imageUrl || genRes.dataUrl;
+      if (genRes.dataUrl) {
+        try {
+          const r = await fetch('http://127.0.0.1:9224/save-generated-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: genRes.dataUrl, filename: finalFile, condo_name: condoName }),
+            signal: AbortSignal.timeout(10000),
+          }).then((resp) => resp.json()).catch(() => null);
+          if (r?.url || r?.file_url) finalUrl = r.url || r.file_url;
+        } catch (_) {}
+      }
+
+      emitInsiteProgress({
+        kind: 'hero',
+        groupName,
+        step: 'completed',
+        downloaded_image_url: finalUrl,
+        downloaded_data_url: genRes.dataUrl || finalUrl,
+        message: `✓ Hero image generated inside Insite Browser [${groupName}]!`,
+      });
+
+      return {
+        ok: true,
+        downloaded_image_url: finalUrl,
+        downloaded_data_url: genRes.dataUrl || finalUrl,
+      };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
   const electron = require('electron');
   if (electron.nativeTheme) {
     electron.nativeTheme.themeSource = 'dark';
@@ -1641,9 +2537,22 @@ app.whenReady().then(async () => {
 
   await createWindow();
 
+  const attachMainReloadCleanup = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.on('did-start-loading', () => {
+      closeAllInsiteTabs();
+      closeActiveGroupView();
+    });
+    mainWindow.webContents.on('render-process-gone', () => {
+      closeAllInsiteTabs();
+      closeActiveGroupView();
+    });
+  };
+  attachMainReloadCleanup();
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      createWindow().then(attachMainReloadCleanup).catch(() => {});
     } else if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();

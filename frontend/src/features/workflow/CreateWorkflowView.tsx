@@ -44,7 +44,7 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox } from '../facebook-import/aiModelUtils';
 import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
 import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
@@ -3344,7 +3344,7 @@ export const CreateWorkflowView: React.FC = () => {
       // Partition AI boxes into Content Branch vs Images Branch so they execute in parallel
       // Terminal delivery nodes (LINE Send) execute in executeDownstreamWorkflow after both branches & Combine boxes finish
       const topLevelAiBoxes = (cfg.aiBoxes || []).filter(
-        (box) => !isChromeProfileAIBox(box) && !isChromeTabGroupAIBox(box) && !isLineSendBox(box)
+        (box) => !isChromeProfileAIBox(box) && !isChromeTabGroupAIBox(box) && !isInsiteProfileBox(box) && !isInsiteTabGroupBox(box) && !isLineSendBox(box)
       );
 
       const isImageBranchBox = (box: any): boolean => {
@@ -3352,6 +3352,7 @@ export const CreateWorkflowView: React.FC = () => {
           isWatermarkAIBox(box) ||
           isCropStudioBox(box) ||
           isExternalBrowserAIBox(box) ||
+          isInsiteExternalBrowserMainBox(box) ||
           box.processType === 'image_enhance' ||
           box.processType === 'image_upscale' ||
           box.provider === 'runware_ai'
@@ -3460,19 +3461,24 @@ export const CreateWorkflowView: React.FC = () => {
         const isExtensionAutofill = isExtensionAutofillBox(box);
         const isGoogleSheet = isGoogleSheetBox(box);
         const isExternalBrowser = isExternalBrowserAIBox(box);
+        const isInsiteBrowser = isInsiteExternalBrowserMainBox(box);
         const executedProfileIds: string[] = [];
         const executedTabGroupIds: string[] = [];
 
-        // External Browser is active only if the node itself is enabled AND at least one ENABLED
-        // Chrome profile has at least one ENABLED tab group. Disabled profiles are simply skipped.
+        // External Browser / Insite Browser is active only if the node itself is enabled AND at least one ENABLED
+        // profile has at least one ENABLED tab group. Disabled profiles are simply skipped.
         let hasRunnableBrowserTarget = true;
-        if (isExternalBrowser) {
+        if (isExternalBrowser || isInsiteBrowser) {
           const areBoxesConnectedPre = (idA: string, idB: string) =>
             (cfg.connections || []).some(
               (c: any) => (c.fromNodeId === idA && c.toNodeId === idB) || (c.fromNodeId === idB && c.toNodeId === idA)
             );
-          const isTabGroupBox = (b: any) => isChromeTabGroupAIBox(b) || (b as any).processType === 'chrome_tab_group';
-          const isProfileBox = (b: any) => isChromeProfileAIBox(b) || (b as any).processType === 'chrome_profile';
+          const isTabGroupBox = (b: any) => isInsiteBrowser
+            ? (isInsiteTabGroupBox(b) || (b as any).processType === 'insite_tab_group')
+            : (isChromeTabGroupAIBox(b) || (b as any).processType === 'chrome_tab_group');
+          const isProfileBox = (b: any) => isInsiteBrowser
+            ? (isInsiteProfileBox(b) || (b as any).processType === 'insite_profile')
+            : (isChromeProfileAIBox(b) || (b as any).processType === 'chrome_profile');
           const enabledProfilesPre = (cfg.aiBoxes || []).filter(
             (b: any) =>
               areBoxesConnectedPre(box.id, b.id) &&
@@ -3497,9 +3503,12 @@ export const CreateWorkflowView: React.FC = () => {
           !isWatermark &&
           !isCropStudio &&
           !isExternalBrowser &&
+          !isInsiteBrowser &&
+          !isInsiteProfileBox(box) &&
+          !isInsiteTabGroupBox(box) &&
           !isChromeProfileAIBox(box) &&
           !isChromeTabGroupAIBox(box);
-        const isStepActive = isExternalBrowser
+        const isStepActive = (isExternalBrowser || isInsiteBrowser)
           ? (isBoxDirectlyEnabled && hasRunnableBrowserTarget)
           : isBoxDirectlyEnabled;
 
@@ -4625,6 +4634,206 @@ export const CreateWorkflowView: React.FC = () => {
             })
           );
           if (profileResults.some((r) => !r)) return false;
+        } else if (isInsiteBrowser) {
+          // ── INSITE IN-APP MULTI-TAB BROWSER EXECUTION (Zero External Chrome Windows) ──
+          const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+          if (!insiteBridge?.insiteTabsRunEnhance || !insiteBridge?.insiteTabsRunHero) {
+            updateBranchNodes(
+              [],
+              [box.id],
+              [],
+              `⚠️ Insite Browser [${box.title || 'Insite'}] requires BoltHaven Electron Desktop App.`
+            );
+            return false;
+          }
+
+          const propName = projName || (propData as any)?.project_name || 'Featured Property Listing';
+          const areBoxesConnected = (idA: string, idB: string) =>
+            (cfg.connections || []).some(
+              (c: any) => (c.fromNodeId === idA && c.toNodeId === idB) || (c.fromNodeId === idB && c.toNodeId === idA)
+            );
+
+          const enabledInsiteProfiles: any[] = (cfg.aiBoxes || []).filter(
+            (b: any) =>
+              areBoxesConnected(box.id, b.id) &&
+              (isInsiteProfileBox(b) || (b as any).processType === 'insite_profile') &&
+              b.enabled !== false
+          );
+          if (enabledInsiteProfiles.length === 0) {
+            return true;
+          }
+
+          const runInsiteTarget = async (connectedProfileBox: any, connectedTabGroupBox: any): Promise<boolean> => {
+            const isTabGroupEnabled = connectedTabGroupBox ? connectedTabGroupBox.enabled !== false : true;
+            const groupName = connectedTabGroupBox?.browserGroupName || connectedTabGroupBox?.title || 'Enhance IMG';
+            const tabGroupNodeId: string = connectedTabGroupBox?.id || box.id;
+
+            if (!isTabGroupEnabled) {
+              updateBranchNodes([], [tabGroupNodeId], [], `⏸️ [${groupName}] is disabled. Skipped.`);
+              return true;
+            }
+
+            const isTabGroupAutoRun = connectedTabGroupBox
+              ? (connectedTabGroupBox.autoRun === true || (connectedTabGroupBox as any).enableAutoRun === true)
+              : (box.autoRun === true || (box as any).enableAutoRun === true);
+            const isBoxAutoRun = box.autoRun !== false && (box as any).enableAutoRun !== false;
+            const isProfileAutoRun = connectedProfileBox
+              ? connectedProfileBox.autoRun !== false && (connectedProfileBox as any).enableAutoRun !== false
+              : true;
+            if (!isTabGroupAutoRun || !isBoxAutoRun || !isProfileAutoRun) {
+              updateBranchNodes([tabGroupNodeId], [], [], `⏸️ [${groupName}] Auto-Run is Off (Manual click). Skipped.`);
+              return true;
+            }
+
+            const profKey = connectedProfileBox?.browserProfileKey || connectedProfileBox?.browserProfileName || 'default';
+            const profName = connectedProfileBox?.title || connectedProfileBox?.browserProfileName || profKey;
+            if (connectedTabGroupBox?.id) executedTabGroupIds.push(connectedTabGroupBox.id);
+            if (connectedProfileBox?.id) executedProfileIds.push(connectedProfileBox.id);
+
+            const isStagingGroup = groupName.toLowerCase().includes('hero') || groupName.toLowerCase().includes('stage') || (connectedTabGroupBox as any)?.tabGroupMode === 'generate';
+            const isEnhanceGroup = !isStagingGroup;
+            const isDirectStagingGroup =
+              (connectedTabGroupBox as any)?.stagingMode === 'direct_tab2' ||
+              (connectedTabGroupBox as any)?.skipTab1 === true ||
+              (connectedTabGroupBox as any)?.workerTabCount === 1;
+            const workerCount = Number((connectedTabGroupBox as any)?.workerTabCount || (isStagingGroup ? (isDirectStagingGroup ? 1 : 2) : 4));
+            let targetUrls = (connectedTabGroupBox?.browserGroupTabUrls || []).filter(Boolean);
+            if (targetUrls.length === 0) targetUrls = Array(workerCount).fill('https://chatgpt.com/');
+            else if (targetUrls.length > workerCount) targetUrls = targetUrls.slice(0, workerCount);
+
+            // Show interactive Insite Multi-Tab browser inside the app cleanly
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
+                detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
+              }));
+            }
+
+            updateBranchNodes(
+              [box.id, connectedProfileBox.id],
+              [tabGroupNodeId],
+              [box.id, connectedProfileBox.id],
+              `🌐 Running [${groupName}] inside Insite Browser (${workerCount} tabs)...`
+            );
+
+            if (isEnhanceGroup && imageList.length > 0) {
+              let targetImages = imageList;
+              const imgMode = connectedTabGroupBox?.imageSourceMode || 'all';
+              const selIndices: number[] = connectedTabGroupBox?.selectedImageIndices || [];
+              if (imgMode === 'hero_only') targetImages = imageList.slice(0, 1);
+              else if (selIndices.length > 0 && selIndices.length < imageList.length) {
+                targetImages = imageList.filter((_img, i) => selIndices.includes(i + 1));
+                if (targetImages.length === 0) targetImages = imageList.slice(0, 1);
+              }
+              const enhancePrompt = resolvePromptForBrowserNode(connectedTabGroupBox || box, {
+                title: propName,
+                width: (connectedTabGroupBox as any)?.outputWidth || 1080,
+                height: (connectedTabGroupBox as any)?.outputHeight || 1350,
+              });
+              const rawImgs = targetImages.map((img, i) => ({
+                index: i + 1,
+                original_position: (imageList.indexOf(img) >= 0 ? imageList.indexOf(img) : i) + 1,
+                url: img.stored_url || img.source_url,
+                source_url: img.source_url || img.stored_url,
+                stored_url: img.stored_url || img.source_url,
+                resolved_prompt: enhancePrompt,
+              }));
+              const res = await insiteBridge.insiteTabsRunEnhance({
+                profileKey: profKey,
+                profileName: profName,
+                groupName,
+                tabUrls: targetUrls,
+                workerCount,
+                images: rawImgs,
+                prompt: enhancePrompt,
+                listingCode: localCtx.listingCode || initialRunListingCode,
+              });
+              if (isRunStopped(myRunId) || branchFatalError) return false;
+              if (res?.photosMap && Object.keys(res.photosMap).length > 0) {
+                emitEnhanced((prev) => ({ ...prev, ...res.photosMap }));
+                localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...res.photosMap };
+                syncLocalCtxToGlobal();
+              }
+              updateBranchNodes(
+                [tabGroupNodeId],
+                [],
+                [tabGroupNodeId, connectedProfileBox.id, box.id],
+                `✓ Insite Enhance complete (${res?.completed || 0}/${rawImgs.length}) [${groupName}]`
+              );
+            } else if (isStagingGroup) {
+              const targetCondoAiBoxId = (connectedTabGroupBox as any)?.condoNameAiBoxId;
+              const aiExtractedCondo = targetCondoAiBoxId && generatedOutputsMap[targetCondoAiBoxId]
+                ? extractCleanCondoNameFromAiText(generatedOutputsMap[targetCondoAiBoxId])
+                : '';
+              const effectiveCondoName = aiExtractedCondo || (connectedTabGroupBox as any)?.browserCondoName || propName;
+              const targetPromptAiId = (connectedTabGroupBox as any)?.selectedUpstreamAiId;
+              const initialPrompt =
+                (targetPromptAiId && generatedOutputsMap[targetPromptAiId]) ||
+                resolvePromptForBrowserNode(connectedTabGroupBox || box, {
+                  title: effectiveCondoName,
+                  width: (connectedTabGroupBox as any)?.outputWidth || 1080,
+                  height: (connectedTabGroupBox as any)?.outputHeight || 1350,
+                });
+              const useRefImg = (connectedTabGroupBox as any)?.useReferenceImage !== false;
+              const resolvedRefImage = useRefImg
+                ? ((connectedTabGroupBox as any)?.referenceImage || getPersistedReferenceImage(connectedTabGroupBox?.id) || (await loadPersistedReferenceImageAsync(connectedTabGroupBox?.id)) || '')
+                : '';
+              const isTikTokTarget = (groupName || '').toLowerCase().includes('tiktok');
+              const isBoltHavenTarget = (groupName || '').toLowerCase().includes('bolthaven');
+              const isDotTarget = (groupName || '').toLowerCase().includes('dot');
+              const calculatedHeroPrefix = isTikTokTarget ? (isBoltHavenTarget ? 'bolthaven_tiktok_hero' : (isDotTarget ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
+
+              const condoImgs = (Array.isArray((connectedTabGroupBox as any)?.condoImages) ? (connectedTabGroupBox as any).condoImages : [])
+                .map((im: any) => (typeof im === 'string' ? im : (im?.url || im?.data_url || '')))
+                .filter(Boolean);
+              const fallbackImgs = condoImgs.length > 0 ? condoImgs : imageList.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean);
+
+              const heroRes = await insiteBridge.insiteTabsRunHero({
+                profileKey: profKey,
+                profileName: profName,
+                groupName,
+                tabUrls: targetUrls,
+                skipTab1: isDirectStagingGroup,
+                condoName: effectiveCondoName,
+                initialPrompt,
+                referenceImage: resolvedRefImage,
+                images: fallbackImgs,
+                prefix: calculatedHeroPrefix,
+              });
+              if (isRunStopped(myRunId) || branchFatalError) return false;
+              const heroResultUrl = heroRes?.downloaded_image_url || heroRes?.downloaded_data_url;
+              if (heroResultUrl) {
+                try {
+                  localStorage.setItem('bolthaven_last_hero_image', JSON.stringify({ url: heroResultUrl, condoName: effectiveCondoName, timestamp: Date.now() }));
+                  window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroResultUrl, condoName: effectiveCondoName } }));
+                } catch {}
+              }
+              updateBranchNodes(
+                [tabGroupNodeId],
+                [],
+                [tabGroupNodeId, connectedProfileBox.id, box.id],
+                heroRes?.ok ? `✓ Complete: Hero Image generated inside Insite [${groupName}]!` : `⚠️ Insite Hero finished with notice`
+              );
+            }
+            return true;
+          };
+
+          const insiteResults = await Promise.all(
+            enabledInsiteProfiles.map(async (profileBox: any) => {
+              const targets = (cfg.aiBoxes || []).filter(
+                (b: any) =>
+                  areBoxesConnected(profileBox.id, b.id) &&
+                  (isInsiteTabGroupBox(b) || (b as any).processType === 'insite_tab_group') &&
+                  b.enabled !== false
+              );
+              for (const tg of targets) {
+                if (isRunStopped(myRunId) || branchFatalError) return false;
+                const ok = await runInsiteTarget(profileBox, tg);
+                if (!ok) return false;
+              }
+              return true;
+            })
+          );
+          if (insiteResults.some((r) => !r)) return false;
         } else {
           // Resolve upstream text for this text AI or format node
           const inConns = (cfg.connections || []).filter((c) => c.toNodeId === box.id);
@@ -4805,7 +5014,7 @@ export const CreateWorkflowView: React.FC = () => {
 
         const completedBranchIds = [
           box.id,
-          ...(isExternalBrowser ? [...executedTabGroupIds, ...executedProfileIds] : []),
+          ...((isExternalBrowser || isInsiteBrowser) ? [...executedTabGroupIds, ...executedProfileIds] : []),
         ];
 
         updateBranchNodes(
@@ -5292,7 +5501,7 @@ export const CreateWorkflowView: React.FC = () => {
       workflowContextRef.current.listingCode = activeListingCode;
     }
 
-    if ((isEnhanceAIBox(box, cfg.connections) || isCollectImagesBox(box)) && !isWatermarkAIBox(box) && !isCropStudioBox(box) && !isExternalBrowserAIBox(box) && !isChromeTabGroupAIBox(box)) {
+    if ((isEnhanceAIBox(box, cfg.connections) || isCollectImagesBox(box)) && !isWatermarkAIBox(box) && !isCropStudioBox(box) && !isExternalBrowserAIBox(box) && !isChromeTabGroupAIBox(box) && !isInsiteExternalBrowserMainBox(box) && !isInsiteProfileBox(box) && !isInsiteTabGroupBox(box)) {
       if (isCollectImagesBox(box)) {
         const boxCfg: any = box;
         const propImgs = srcImages.map((img: any, i: number) => ({
@@ -6455,6 +6664,120 @@ export const CreateWorkflowView: React.FC = () => {
     // 2. If running an AI Box (Format Preset, AI Model, Prompt Generator, Chrome Tab Group, etc.):
     const targetBox = cfg.aiBoxes?.find((b) => b.id === nodeId);
     if (targetBox) {
+      // 2a-insite. Insite Tab Group node single-step execution (runs 100% inside Electron Insite Browser)
+      if (isInsiteTabGroupBox(targetBox) || (targetBox as any).processType === 'insite_tab_group') {
+        const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+        const areBoxesConnected = (idA: string, idB: string) =>
+          (cfg.connections || []).some(
+            (c: any) => (c.fromNodeId === idA && c.toNodeId === idB) || (c.fromNodeId === idB && c.toNodeId === idA)
+          );
+        const connectedProfile = (cfg.aiBoxes || []).find(
+          (b: any) => areBoxesConnected(targetBox.id, b.id) && (isInsiteProfileBox(b) || (b as any).processType === 'insite_profile')
+        );
+        const profKey = connectedProfile?.browserProfileKey || connectedProfile?.browserProfileName || (targetBox as any).browserProfileKey || 'default';
+        const profName = connectedProfile?.title || connectedProfile?.browserProfileName || profKey;
+        const groupName = targetBox.browserGroupName || targetBox.title || 'Enhance IMG';
+        const imgs = extractedImages.length > 0 ? extractedImages : (workflowContextRef.current?.imageList || []);
+        const isHeroTab = groupName.toLowerCase().includes('hero') || groupName.toLowerCase().includes('stage') || (targetBox as any).tabGroupMode === 'generate';
+        const isDirect = (targetBox as any).stagingMode === 'direct_tab2' || (targetBox as any).skipTab1 === true || (targetBox as any).workerTabCount === 1;
+        const workerCount = Number((targetBox as any).workerTabCount || (isHeroTab ? (isDirect ? 1 : 2) : 4));
+        const targetUrls = ((targetBox.browserGroupTabUrls || []).length > 0
+          ? targetBox.browserGroupTabUrls
+          : Array(workerCount).fill('https://chatgpt.com/'))!.slice(0, workerCount);
+
+        if (!insiteBridge?.insiteTabsRunEnhance) {
+          setExecutionState((prev) => ({
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: false,
+            activeNodeIds: [],
+            failedNodeIds: [nodeId],
+            hasError: true,
+            currentStepMessage: `⚠️ Insite Tab Automation requires BoltHaven Electron Desktop App.`,
+          }));
+          return;
+        }
+
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
+            detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
+          }));
+        }
+
+        setExecutionState((prev) => ({
+          ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+          isRunning: true,
+          activeNodeIds: [nodeId],
+          currentStepMessage: `Executing Insite Tab Group [${groupName}] inside Insite Browser...`,
+        }));
+
+        try {
+          const promptToUse = resolvePromptForBrowserNode(targetBox, {
+            title: projectName || propertyData?.title || 'Featured Property Listing',
+            width: (targetBox as any).outputWidth || 1080,
+            height: (targetBox as any).outputHeight || 1350,
+          });
+          if (isHeroTab) {
+            const heroRes = await insiteBridge.insiteTabsRunHero({
+              profileKey: profKey,
+              profileName: profName,
+              groupName,
+              tabUrls: targetUrls,
+              skipTab1: isDirect,
+              condoName: (targetBox as any).browserCondoName || projectName || '',
+              initialPrompt: promptToUse,
+              referenceImage: (targetBox as any).referenceImage || '',
+              images: imgs.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean),
+            });
+            const heroUrl = heroRes?.downloaded_image_url || heroRes?.downloaded_data_url;
+            if (heroUrl && typeof window !== 'undefined') {
+              localStorage.setItem('bolthaven_last_hero_image', JSON.stringify({ url: heroUrl, condoName: projectName, timestamp: Date.now() }));
+              window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName } }));
+            }
+          } else {
+            const enhanceRes = await insiteBridge.insiteTabsRunEnhance({
+              profileKey: profKey,
+              profileName: profName,
+              groupName,
+              tabUrls: targetUrls,
+              workerCount,
+              images: imgs.map((im, i) => ({
+                index: i + 1,
+                original_position: i + 1,
+                url: im.stored_url || im.source_url,
+                source_url: im.source_url || im.stored_url,
+                stored_url: im.stored_url || im.source_url,
+                resolved_prompt: promptToUse,
+              })),
+              prompt: promptToUse,
+              listingCode: workflowContextRef.current?.listingCode || '',
+            });
+            if (enhanceRes?.photosMap && Object.keys(enhanceRes.photosMap).length > 0 && workflowContextRef.current) {
+              workflowContextRef.current.localWatermarkedMap = {
+                ...(workflowContextRef.current.localWatermarkedMap || {}),
+                ...enhanceRes.photosMap,
+              };
+            }
+          }
+          setExecutionState((prev) => ({
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: false,
+            activeNodeIds: [],
+            completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
+            currentStepMessage: `✓ Finished Insite Tab Group [${groupName}]`,
+          }));
+        } catch (err: any) {
+          setExecutionState((prev) => ({
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: false,
+            activeNodeIds: [],
+            failedNodeIds: [nodeId],
+            hasError: true,
+            currentStepMessage: `❌ Failed Insite Tab Group [${groupName}]: ${err?.message || ''}`,
+          }));
+        }
+        return;
+      }
+
       // 2a. Chrome Tab Group node execution
       if (isChromeTabGroupAIBox(targetBox) || (targetBox as any).processType === 'chrome_tab_group') {
         const areBoxesConnected = (idA: string, idB: string) =>
@@ -6733,6 +7056,9 @@ export const CreateWorkflowView: React.FC = () => {
                 !isWatermarkAIBox(b) &&
                 !isCropStudioBox(b) &&
                 !isExternalBrowserAIBox(b) &&
+                !isInsiteExternalBrowserMainBox(b) &&
+                !isInsiteProfileBox(b) &&
+                !isInsiteTabGroupBox(b) &&
                 !isChromeProfileAIBox(b) &&
                 !isChromeTabGroupAIBox(b)
             );

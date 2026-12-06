@@ -41,4 +41,42 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.on('group-view:url-changed', handler);
     return () => ipcRenderer.removeListener('group-view:url-changed', handler);
   },
+
+  // ── In-App Multi-Tab Insite Browser & Smart Tab Automation ──────────────
+  insiteTabsOpen: (payload) =>
+    ipcRenderer.invoke('insite-tabs:open', payload),
+  insiteTabsSwitch: (tabId) =>
+    ipcRenderer.invoke('insite-tabs:switch-tab', { tabId }),
+  insiteTabsNew: (payload) =>
+    ipcRenderer.invoke('insite-tabs:new-tab', payload),
+  insiteTabsCloseTab: (tabId) =>
+    ipcRenderer.invoke('insite-tabs:close-tab', { tabId }),
+  insiteTabsNav: (payload) =>
+    ipcRenderer.invoke('insite-tabs:nav', payload),
+  insiteTabsSetBounds: (bounds) =>
+    ipcRenderer.invoke('insite-tabs:set-bounds', bounds),
+  insiteTabsSetVisible: (visible) =>
+    ipcRenderer.invoke('insite-tabs:set-visible', { visible }),
+  insiteTabsCloseAll: () =>
+    ipcRenderer.invoke('insite-tabs:close-all'),
+  insiteTabsClearSession: (profileKey) =>
+    ipcRenderer.invoke('insite-tabs:clear-session', { profileKey }),
+  insiteTabsSyncCookies: (payload) =>
+    ipcRenderer.invoke('insite-tabs:sync-cookies', payload),
+  insiteTabsRunEnhance: (payload) =>
+    ipcRenderer.invoke('insite-tabs:run-enhance', payload),
+  insiteTabsRunHero: (payload) =>
+    ipcRenderer.invoke('insite-tabs:run-hero', payload),
+  insiteTabsStop: () =>
+    ipcRenderer.invoke('insite-tabs:stop'),
+  onInsiteTabsStateChanged: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('insite-tabs:state-changed', handler);
+    return () => ipcRenderer.removeListener('insite-tabs:state-changed', handler);
+  },
+  onInsiteTabsProgress: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('insite-tabs:progress', handler);
+    return () => ipcRenderer.removeListener('insite-tabs:progress', handler);
+  },
 });

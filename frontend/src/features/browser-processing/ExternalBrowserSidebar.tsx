@@ -120,6 +120,15 @@ interface ExternalBrowserSidebarProps {
   };
   isProfileNode?: boolean;
   isTabGroupNode?: boolean;
+  executionEngine?: 'external' | 'insite';
+  onOpenInsiteTabs?: (opts: {
+    profileKey: string;
+    profileName: string;
+    groupName?: string;
+    tabUrls: string[];
+    workerCount?: number;
+    minimized?: boolean;
+  }) => void;
   connectedProfileNodeId?: string;
   connectedProfileName?: string;
   connectedTabGroupNodes?: Array<{ id: string; title: string; subtitle?: string; browserGroupName?: string }>;
@@ -145,6 +154,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   propertyContext,
   isProfileNode: propIsProfileNode,
   isTabGroupNode: propIsTabGroupNode,
+  executionEngine = 'external',
+  onOpenInsiteTabs,
   connectedProfileNodeId,
   connectedProfileName,
   connectedTabGroupNodes,
@@ -182,9 +193,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       return () => clearTimeout(timer);
     }
   }, [footerContainer]);
+  const isInsiteEngine = executionEngine === 'insite';
+  const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+
   const isTabGroupNode = Boolean(
     propIsTabGroupNode ||
     boxConfig.processType === 'chrome_tab_group' ||
+    boxConfig.processType === 'insite_tab_group' ||
     boxConfig.id?.includes('tabgroup') ||
     boxConfig.id?.includes('tab-group') ||
     boxConfig.title?.toLowerCase().includes('tab group') ||
@@ -193,7 +208,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     boxConfig.title?.toLowerCase().includes('enhance')
   );
   const isProfileNode = !isTabGroupNode && Boolean(
-    propIsProfileNode ?? (boxConfig.processType === 'chrome_profile' || boxConfig.id?.includes('ai-box-chrome-'))
+    propIsProfileNode ?? (
+      boxConfig.processType === 'chrome_profile' ||
+      boxConfig.processType === 'insite_profile' ||
+      boxConfig.id?.includes('ai-box-chrome-') ||
+      boxConfig.id?.includes('ai-box-insite-profile-')
+    )
   );
 
   // Resolve Condo Name from selected Condo Name AI Box (or auto-detected 'Condo Name' AI box)
@@ -1714,6 +1734,74 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       const effectiveHeroGroupName = (boxConfig.title && boxConfig.title !== 'Tab Group' ? boxConfig.title : (boxConfig.browserGroupName || currentGroup?.name || targetGroupName || 'FB Hero'));
       const isDirectStaging = boxConfig.stagingMode === 'direct_tab2' || boxConfig.skipTab1 === true || (boxConfig.stagingMode !== 'two_stage' && boxConfig.stagingMode !== 'two_stage_tabs' && boxConfig.workerTabCount === 1);
 
+      const isTikTok = (boxConfig.title || '').toLowerCase().includes('tiktok') || effectiveHeroGroupName.toLowerCase().includes('tiktok');
+      const isBoltHaven = (boxConfig.title || '').toLowerCase().includes('bolthaven') || effectiveHeroGroupName.toLowerCase().includes('bolthaven');
+      const isDot = (boxConfig.title || '').toLowerCase().includes('dot') || effectiveHeroGroupName.toLowerCase().includes('dot');
+      const calculatedPrefix = isTikTok ? (isBoltHaven ? 'bolthaven_tiktok_hero' : (isDot ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
+      const resolvedCondo = matchedCondoInfo?.matched_folder || aiExtractedCondoName || condoSearchQuery || condoName;
+
+      if (isInsiteEngine) {
+        if (!insiteBridge?.insiteTabsRunHero) {
+          setIsRunningTwoStage(false);
+          setTwoStageMessage('⚠️ Insite Tab Automation requires the BoltHaven Electron Desktop App.');
+          return;
+        }
+        onOpenInsiteTabs?.({
+          profileKey: profKey,
+          profileName: activeProf?.display_name || boxConfig.browserProfileName || profKey,
+          groupName: effectiveHeroGroupName,
+          tabUrls: ['https://chatgpt.com/'],
+          workerCount: isDirectStaging ? 1 : 2,
+        });
+        setTwoStageMessage(
+          isDirectStaging
+            ? `🚀 Insite Browser (1 Tab): Attaching ${condoImagesToUse.length + enhancedImagesToUse.length + (refImgToUse ? 1 : 0)} photos for "${resolvedCondo || 'Hero'}"...`
+            : `🚀 Insite Browser (2 Tabs): Tab 1 generating prompt for "${resolvedCondo || 'Hero'}"...`
+        );
+        const unsubProg = insiteBridge.onInsiteTabsProgress?.((p: any) => {
+          if (p?.kind === 'hero' && p?.groupName === effectiveHeroGroupName && p?.message) {
+            setTwoStageMessage(p.message);
+          }
+        });
+        try {
+          const heroImages = [...condoImagesToUse, ...enhancedImagesToUse]
+            .map((im) => im.url || im.data_url)
+            .filter(Boolean);
+          const heroRes = await insiteBridge.insiteTabsRunHero({
+            profileKey: profKey,
+            profileName: activeProf?.display_name || boxConfig.browserProfileName || profKey,
+            groupName: effectiveHeroGroupName,
+            tabUrls: ['https://chatgpt.com/'],
+            skipTab1: isDirectStaging,
+            condoName: resolvedCondo,
+            initialPrompt: promptToUse,
+            referenceImage: refImgToUse || '',
+            images: heroImages,
+            prefix: calculatedPrefix,
+          });
+          setIsRunningTwoStage(false);
+          if (heroRes?.ok) {
+            const imgUrl = heroRes.downloaded_image_url || heroRes.downloaded_data_url;
+            if (imgUrl) {
+              updateLatestHeroImage({
+                url: imgUrl,
+                fileName: `${calculatedPrefix}_${Date.now()}.png`,
+                condoName: resolvedCondo,
+                createdAt: new Date().toISOString(),
+                nodeId: boxConfig.id,
+                groupName: effectiveHeroGroupName,
+              });
+            }
+            setTwoStageMessage(`🎉 Complete inside Insite Browser [${effectiveHeroGroupName}]!`);
+          } else {
+            setTwoStageMessage(`⚠️ ${heroRes?.error || 'Hero generation failed inside Insite Browser'}`);
+          }
+        } finally {
+          unsubProg?.();
+        }
+        return;
+      }
+
       // 0. Instantly focus Chrome profile and ChatGPT tab
       focusBrowserTabGroup({
         profileId: activeProf?.id || selectedProfileId,
@@ -1726,11 +1814,6 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         reuseSessionTabs: boxConfig.reuseSessionTabs !== false,
         force: true,
       }).catch(() => { });
-
-      const isTikTok = (boxConfig.title || '').toLowerCase().includes('tiktok') || effectiveHeroGroupName.toLowerCase().includes('tiktok');
-      const isBoltHaven = (boxConfig.title || '').toLowerCase().includes('bolthaven') || effectiveHeroGroupName.toLowerCase().includes('bolthaven');
-      const isDot = (boxConfig.title || '').toLowerCase().includes('dot') || effectiveHeroGroupName.toLowerCase().includes('dot');
-      const calculatedPrefix = isTikTok ? (isBoltHaven ? 'bolthaven_tiktok_hero' : (isDot ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
 
       const resp = await fetch('http://127.0.0.1:9224/start-two-stage-staging', {
         method: 'POST',
@@ -2220,20 +2303,6 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
     setIsAutomating(true);
 
-    // 0. INSTANT BROWSER FOCUS: Bring Chrome and the ChatGPT tab group to front immediately on click
-    focusBrowserTabGroup({
-      profileId: profId,
-      profileKey: profKey,
-      groupName: effectiveGroupName,
-      groupTabUrls: targetUrls,
-      url: targetUrls[0],
-      tabMode: isNewTabsMode ? 'new_tabs' : ((boxConfig as any).workerTabMode || 'existing_tabs'),
-      workerCount: effectiveWorkerCount,
-      reuseSessionTabs: (boxConfig as any).reuseSessionTabs !== false,
-      force: true,
-    }).catch(() => { });
-
-    // Always use the prompt selected in the template preview / dropdown
     const promptToUse = enablePromptEnhance
       ? (resolvedPromptPreview || currentPromptText || resolvePromptForBrowserNode(
         {
@@ -2255,6 +2324,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       const originalPos = typeof img.index === 'number' && img.index > 0 ? img.index : (targetPositions && targetPositions[i] ? targetPositions[i] : i + 1);
       return {
         index: originalPos,
+        original_position: originalPos,
+        url: img.url,
         source_url: img.url,
         stored_url: img.url,
         width: outputWidth,
@@ -2262,6 +2333,65 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         resolved_prompt: promptToUse,
       };
     });
+
+    if (isInsiteEngine) {
+      if (!insiteBridge?.insiteTabsRunEnhance) {
+        setIsAutomating(false);
+        setAutomationMessage('⚠️ Insite Tab Automation requires the BoltHaven Electron Desktop App.');
+        return;
+      }
+      onOpenInsiteTabs?.({
+        profileKey: profKey,
+        profileName: activeProfile?.display_name || boxConfig.browserProfileName || profKey,
+        groupName: effectiveGroupName,
+        tabUrls: targetUrls,
+        workerCount: effectiveWorkerCount,
+      });
+      setAutomationMessage(`⚡ Insite Browser (${effectiveWorkerCount} tabs): Enhancing ${imgs.length} image(s)...`);
+      const unsubProg = insiteBridge.onInsiteTabsProgress?.((p: any) => {
+        if (p?.kind === 'enhance' && p?.groupName === effectiveGroupName) {
+          if (p.message) setAutomationMessage(p.message);
+          if (p.photosMap && typeof p.photosMap === 'object') {
+            onEnhancedPhotosUpdate?.(p.photosMap);
+          }
+        }
+      });
+      try {
+        const res = await insiteBridge.insiteTabsRunEnhance({
+          profileKey: profKey,
+          profileName: activeProfile?.display_name || boxConfig.browserProfileName || profKey,
+          groupName: effectiveGroupName,
+          tabUrls: targetUrls,
+          workerCount: effectiveWorkerCount,
+          images: imgs,
+          prompt: promptToUse,
+          listingCode: effectiveListingCode,
+        });
+        setIsAutomating(false);
+        if (res?.photosMap && Object.keys(res.photosMap).length > 0) {
+          onEnhancedPhotosUpdate?.(res.photosMap);
+          setAutomationMessage(`✓ Enhanced ${Object.keys(res.photosMap).length}/${imgs.length} photos inside Insite Browser!`);
+        } else {
+          setAutomationMessage(res?.error ? `⚠️ ${res.error}` : 'Insite enhance run finished.');
+        }
+      } finally {
+        unsubProg?.();
+      }
+      return;
+    }
+
+    // 0. INSTANT BROWSER FOCUS: Bring Chrome and the ChatGPT tab group to front immediately on click
+    focusBrowserTabGroup({
+      profileId: profId,
+      profileKey: profKey,
+      groupName: effectiveGroupName,
+      groupTabUrls: targetUrls,
+      url: targetUrls[0],
+      tabMode: isNewTabsMode ? 'new_tabs' : ((boxConfig as any).workerTabMode || 'existing_tabs'),
+      workerCount: effectiveWorkerCount,
+      reuseSessionTabs: (boxConfig as any).reuseSessionTabs !== false,
+      force: true,
+    }).catch(() => { });
 
     // Create or refresh batch queue with the active images if prompt enhancement is active
     let createdBatchJobs: ImageProcessingJob[] = [];
@@ -2382,6 +2512,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     try {
       window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
     } catch {}
+    if (isInsiteEngine) {
+      await insiteBridge?.insiteTabsStop?.().catch?.(() => {});
+    }
     await stopAutomation();
     setAutomationMessage('Automation stopped.');
     loadQueue();
@@ -2741,9 +2874,22 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     const profId = activeProfile?.id || selectedProfileId;
     const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro');
     const effectiveGroupName = currentGroup?.name || targetGroupName || selectedGroupName || (isHeroNode ? 'FB Hero' : 'Enhance IMG');
-    if (profId) {
+    const effectiveProfKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default');
+    const effectiveProfName = activeProfile?.display_name || boxConfig.browserProfileName || effectiveProfKey;
+    if (profId || isInsiteEngine) {
       setIsOpeningProfile(true);
       try {
+        if (isInsiteEngine && isProfileNode && onOpenInsiteTabs) {
+          onOpenInsiteTabs({
+            profileKey: effectiveProfKey,
+            profileName: effectiveProfName,
+            groupName: undefined,
+            tabUrls: ['https://www.google.com/'],
+            workerCount: 1,
+          });
+          setSyncMessage(`Opened pure Insite Browser for "${effectiveProfName}"!`);
+          return;
+        }
         const effectiveWorkerCount = isHeroNode
           ? (boxConfig.skipTab1 || boxConfig.stagingMode === 'direct_tab2' || boxConfig.workerTabCount === 1 ? 1 : 2)
           : (boxConfig.workerTabCount || (groupTabs.length || 4));
@@ -2756,24 +2902,35 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         } else if (targetUrls.length > effectiveWorkerCount) {
           targetUrls = targetUrls.slice(0, effectiveWorkerCount);
         }
-        const res = await focusBrowserTabGroup({
-          profileId: profId,
-          profileKey: profKey,
-          groupName: effectiveGroupName,
-          groupTabUrls: targetUrls,
-          url: targetUrls[0],
-          tabMode: isNewTabs ? 'new_tabs' : (boxConfig.workerTabMode || 'existing_tabs'),
-          workerCount: effectiveWorkerCount,
-          reuseSessionTabs: boxConfig.reuseSessionTabs !== false,
-          force: true,
-        });
-        if (res.success) {
-          setSyncMessage(`Chrome "${activeProfile?.display_name || profKey}" & "${effectiveGroupName}" (${effectiveWorkerCount} ${effectiveWorkerCount === 1 ? 'tab' : 'tabs'}) opened!`);
+        if (isInsiteEngine && onOpenInsiteTabs) {
+          onOpenInsiteTabs({
+            profileKey: effectiveProfKey,
+            profileName: effectiveProfName,
+            groupName: effectiveGroupName,
+            tabUrls: targetUrls,
+            workerCount: effectiveWorkerCount,
+          });
+          setSyncMessage(`Opened "${effectiveProfName}" (${effectiveWorkerCount} ${effectiveWorkerCount === 1 ? 'tab' : 'tabs'}) inside Insite Browser!`);
         } else {
-          setSyncMessage(res.message || 'Could not open Chrome profile.');
+          const res = await focusBrowserTabGroup({
+            profileId: profId,
+            profileKey: profKey,
+            groupName: effectiveGroupName,
+            groupTabUrls: targetUrls,
+            url: targetUrls[0],
+            tabMode: isNewTabs ? 'new_tabs' : (boxConfig.workerTabMode || 'existing_tabs'),
+            workerCount: effectiveWorkerCount,
+            reuseSessionTabs: boxConfig.reuseSessionTabs !== false,
+            force: true,
+          });
+          if (res.success) {
+            setSyncMessage(`Chrome "${activeProfile?.display_name || profKey}" & "${effectiveGroupName}" (${effectiveWorkerCount} ${effectiveWorkerCount === 1 ? 'tab' : 'tabs'}) opened!`);
+          } else {
+            setSyncMessage(res.message || 'Could not open Chrome profile.');
+          }
         }
       } catch (err: any) {
-        setSyncMessage(err?.message || 'Error opening Chrome profile.');
+        setSyncMessage(err?.message || 'Error opening browser profile.');
       } finally {
         setTimeout(() => setIsOpeningProfile(false), 800);
         setTimeout(() => setSyncMessage(null), 3500);
@@ -2781,12 +2938,24 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     }
   };
 
-  // Launch URL inside selected Chrome Profile on Mac
+  // Launch URL inside selected Chrome Profile on Mac (or Insite Browser tab)
   const handleOpenTab = async () => {
     const profId = activeProfile?.id || selectedProfileId;
-    const profKey = activeProfile?.profile_key;
+    const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || 'default';
     const active = groupTabs.find((t) => t.id === selectedTabId) || groupTabs[0];
     const targetUrl = active?.url || 'https://chatgpt.com/';
+    if (isInsiteEngine && onOpenInsiteTabs) {
+      onOpenInsiteTabs({
+        profileKey: profKey,
+        profileName: activeProfile?.display_name || boxConfig.browserProfileName || profKey,
+        groupName: currentGroup?.name || targetGroupName,
+        tabUrls: [targetUrl],
+        workerCount: 1,
+      });
+      setSyncMessage(`Tab "${active?.title || 'Selected'}" opened inside Insite Browser!`);
+      setTimeout(() => setSyncMessage(null), 3500);
+      return;
+    }
     if (profId) {
       try {
         const res = await openBrowserTab(profId, targetUrl, profKey);
@@ -4438,7 +4607,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   </>
                 ) : (
                   <>
-                    <FiExternalLink size={11} style={{ marginRight: '4px' }} /> Open Profile in Chrome
+                    <FiExternalLink size={11} style={{ marginRight: '4px' }} /> {isInsiteEngine ? 'Open Profile in Insite' : 'Open Profile in Chrome'}
                   </>
                 )}
               </Button>
@@ -5691,7 +5860,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <FiLayers style={{ color: 'var(--text-muted)' }} /> Tab Groups & Pipelines ({activeProfile?.display_name || 'Chrome'})
+                  <FiLayers style={{ color: 'var(--text-muted)' }} /> {isInsiteEngine ? 'Insite Tab Groups & Pipelines' : 'Tab Groups & Pipelines'} ({activeProfile?.display_name || 'Chrome'})
                 </label>
                 <button
                   type="button"
@@ -5800,16 +5969,27 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               try {
                                 const isHeroGrp = isHeroNode || (group.name || '').toLowerCase().includes('hero') || (group.name || '').toLowerCase().includes('fb');
                                 const grpCount = isHeroGrp ? (boxConfig.stagingMode === 'direct_tab2' ? 1 : 2) : (boxConfig.workerTabCount || tabs.length || 4);
-                                await focusBrowserTabGroup({
-                                  profileId: activeProfile?.id || selectedProfileId,
-                                  profileKey: activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro'),
-                                  groupName: group.name,
-                                  tabId: tabs[0].id,
-                                  groupTabUrls: tabs.map((t) => t.url).filter(Boolean).slice(0, grpCount),
-                                  url: tabs[0].url,
-                                  workerCount: grpCount,
-                                  force: true,
-                                });
+                                const tabUrlsList = tabs.map((t) => t.url).filter(Boolean).slice(0, grpCount);
+                                if (isInsiteEngine && onOpenInsiteTabs) {
+                                  onOpenInsiteTabs({
+                                    profileKey: activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default'),
+                                    profileName: activeProfile?.display_name || boxConfig.browserProfileName || 'Insite Profile',
+                                    groupName: group.name,
+                                    tabUrls: tabUrlsList.length > 0 ? tabUrlsList : ['https://chatgpt.com/'],
+                                    workerCount: grpCount,
+                                  });
+                                } else {
+                                  await focusBrowserTabGroup({
+                                    profileId: activeProfile?.id || selectedProfileId,
+                                    profileKey: activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro'),
+                                    groupName: group.name,
+                                    tabId: tabs[0].id,
+                                    groupTabUrls: tabUrlsList,
+                                    url: tabs[0].url,
+                                    workerCount: grpCount,
+                                    force: true,
+                                  });
+                                }
                               } catch (e) { }
                             }
                           }}
@@ -5838,7 +6018,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           }}
                         >
                           <FiExternalLink size={11} />
-                          <span>Focus Group</span>
+                          <span>{isInsiteEngine ? 'Open in Insite' : 'Focus Group'}</span>
                         </button>
                       </div>
 

@@ -2034,40 +2034,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === 'SYNC_NOW') {
-    getTabGroupsWithTabs().then(async (groups) => {
-      try {
-        const stored = await chrome.storage.local.get(['profileName']);
-        const profileName = stored.profileName || 'Current Profile';
-
-        await fetch(`${COMPANION_URL}/pair-extension`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ profileName, tabGroups: groups }),
-        }).catch(() => {});
-
-        if (chrome.cookies?.getAll) {
-          try {
-            const [fbCookies, cgCookies, oaCookies] = await Promise.all([
-              chrome.cookies.getAll({ domain: 'facebook.com' }).catch(() => []),
-              chrome.cookies.getAll({ domain: 'chatgpt.com' }).catch(() => []),
-              chrome.cookies.getAll({ domain: 'openai.com' }).catch(() => []),
-            ]);
-            const allCookies = [...fbCookies, ...cgCookies, ...oaCookies];
-            if (allCookies.length > 0) {
-              await fetch(`${COMPANION_URL}/profile-cookies`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ profileKey: profileName, profileName, cookies: allCookies }),
-              }).catch(() => {});
-            }
-          } catch (_) {}
-        }
-
-        sendResponse({ success: true, count: groups.length });
-      } catch (err) {
-        sendResponse({ success: false, error: err.message });
-      }
-    });
+    syncProfileCookiesNow({})
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
@@ -2269,6 +2238,18 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onActivated.addListener(() => {
+  pollCompanion();
+});
+
+chrome.tabs.onCreated.addListener(() => {
+  pollCompanion();
+});
+
+chrome.windows.onCreated.addListener(() => {
+  pollCompanion();
+});
+
+chrome.runtime.onStartup?.addListener?.(() => {
   pollCompanion();
 });
 
@@ -2555,10 +2536,107 @@ async function executeTwoStageStaging(payload) {
 let isPollingCompanion = false;
 let pollCycleCount = 0;
 
+async function captureOriginStorageForUrl(targetUrl) {
+  if (!targetUrl) return null;
+  let targetOrigin = '';
+  let targetHost = '';
+  try {
+    const u = new URL(targetUrl);
+    targetOrigin = u.origin;
+    targetHost = u.hostname;
+  } catch {
+    return null;
+  }
+  if (!targetOrigin || !targetHost) return null;
+
+  try {
+    const allTabs = await chrome.tabs.query({});
+    let tab = allTabs.find((t) => {
+      try {
+        return t.url && new URL(t.url).hostname === targetHost;
+      } catch {
+        return false;
+      }
+    });
+    if (tab && tab.status === 'loading') {
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 3000) {
+        await new Promise((r) => setTimeout(r, 250));
+        const updated = await chrome.tabs.get(tab.id).catch(() => null);
+        if (!updated || updated.status !== 'loading') {
+          tab = updated || tab;
+          break;
+        }
+      }
+    }
+    if (!tab || !tab.id) return null;
+    const res = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const out = {};
+        let totalBytes = 0;
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k) continue;
+          const v = localStorage.getItem(k);
+          if (typeof v !== 'string') continue;
+          if (totalBytes + k.length + v.length > 180000) break;
+          out[k] = v;
+          totalBytes += k.length + v.length;
+        }
+        return out;
+      },
+    }).catch(() => null);
+    const kv = res && res[0] ? res[0].result : null;
+    if (kv && Object.keys(kv).length > 0) {
+      return { origin: targetOrigin, localStorage: kv };
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function syncProfileCookiesNow(opts = {}) {
+  const { targetUrl = '', requestId = '', profileKey: hintKey = '', profileName: hintName = '' } = opts || {};
+  const extProf = await getExtensionProfile();
+  const profileKey = extProf.profileKey || hintKey || extProf.profileName || '';
+  const profileName = extProf.profileName || hintName || profileKey || 'Current Profile';
+  const email = extProf.email || '';
+
+  const groups = await getTabGroupsWithTabs().catch(() => []);
+  await fetch(`${COMPANION_URL}/pair-extension`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileName, profileKey, email, tabGroups: groups }),
+  }).catch(() => {});
+
+  const originStorage = targetUrl ? await captureOriginStorageForUrl(targetUrl).catch(() => null) : null;
+  let allCookies = [];
+  if (chrome.cookies?.getAll) {
+    allCookies = await chrome.cookies.getAll({}).catch(() => []);
+  }
+
+  await fetch(`${COMPANION_URL}/profile-cookies`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      profileKey,
+      profileName,
+      email,
+      cookies: allCookies,
+      originStorage,
+      targetUrl,
+      requestId,
+    }),
+  });
+
+  return { success: true, count: groups.length, cookieCount: allCookies.length };
+}
+
 async function getExtensionProfile() {
   // 1. ALWAYS check Google identity email first!
   // If the Chrome profile is signed into Google (e.g. hsuyeenandar417@gmail.com or notezinwai@gmail.com),
   // this is 100% authoritative and will correct any stale or poisoned profileKey!
+  let detectedEmail = '';
   try {
     const userInfo = await new Promise((resolve) => {
       if (chrome.identity && chrome.identity.getProfileUserInfo) {
@@ -2569,25 +2647,32 @@ async function getExtensionProfile() {
     });
     if (userInfo && userInfo.email) {
       const email = userInfo.email.toLowerCase().trim();
+      detectedEmail = email;
       if (email.includes('hsuyeenandar417') || email.includes('hsu')) {
         await chrome.storage.local.set({ profileName: 'Hsu (Profile 14)', profileKey: 'Profile 14', email, userExplicit: true });
-        return { profileName: 'Hsu', profileKey: 'Profile 14' };
+        return { profileName: 'Hsu', profileKey: 'Profile 14', email };
       } else if (email.includes('notezinwai') || email.includes('zin')) {
         await chrome.storage.local.set({ profileName: 'Note Zin Wai (Profile 2)', profileKey: 'Profile 2', email, userExplicit: true });
-        return { profileName: 'Note Zin Wai', profileKey: 'Profile 2' };
+        return { profileName: 'Note Zin Wai', profileKey: 'Profile 2', email };
       }
+      await chrome.storage.local.set({ email });
     }
   } catch (e) {}
 
   // 2. User selection from popup (or existing stored key)
   const stored = await chrome.storage.local.get(['profileName', 'profileKey', 'email', 'userExplicit']);
   if (stored.profileKey) {
-    return { profileName: stored.profileName || stored.profileKey, profileKey: stored.profileKey };
+    return {
+      profileName: stored.profileName || stored.profileKey,
+      profileKey: stored.profileKey,
+      email: detectedEmail || stored.email || '',
+    };
   }
 
   return {
-    profileName: 'Active Chrome Profile',
+    profileName: detectedEmail || stored.profileName || 'Active Chrome Profile',
     profileKey: '',
+    email: detectedEmail || stored.email || '',
   };
 }
 
@@ -2595,7 +2680,7 @@ async function pollCompanion() {
   if (isPollingCompanion) return;
   isPollingCompanion = true;
   try {
-    const { profileKey, profileName } = await getExtensionProfile();
+    const { profileKey, profileName, email } = await getExtensionProfile();
 
     // Every 5th cycle (~4s), push live tab group data to companion so counts stay accurate
     pollCycleCount++;
@@ -2606,15 +2691,18 @@ async function pollCompanion() {
           fetch(`${COMPANION_URL}/pair-extension`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ profileName, profileKey, tabGroups: groups }),
+            body: JSON.stringify({ profileName, profileKey, email, tabGroups: groups }),
           }).catch(() => {});
         }
       } catch (e) {}
     }
 
-    const resp = await fetch(`${COMPANION_URL}/poll-command?profile_key=${encodeURIComponent(profileKey)}`, { signal: AbortSignal.timeout(3000) });
+    const resp = await fetch(`${COMPANION_URL}/poll-command?profile_key=${encodeURIComponent(profileKey)}&email=${encodeURIComponent(email || '')}&ext_v=1.0.6`, { signal: AbortSignal.timeout(3000) });
     if (!resp.ok) return;
     const data = await resp.json();
+    if (data.resolvedProfileKey && !profileKey) {
+      chrome.storage.local.set({ profileKey: data.resolvedProfileKey }).catch(() => {});
+    }
     if (data.status === 'command' && data.command) {
       const { action, payload } = data.command;
       console.log('[BOLTHAVEN EXT] Received command from companion:', action, payload?.groupName || '');
@@ -2908,6 +2996,10 @@ async function pollCompanion() {
         recoverMissingDownloads(payload || {})
           .then((res) => console.log('[BOLTHAVEN EXT] Recover missing images result:', res))
           .catch((err) => console.warn('[BOLTHAVEN EXT] Recover missing images error:', err));
+      } else if (action === 'SYNC_PROFILE_COOKIES') {
+        syncProfileCookiesNow(payload || {})
+          .then((res) => console.log('[BOLTHAVEN EXT] ✓ Auto-synced profile cookies:', res.cookieCount, payload?.profileKey || ''))
+          .catch((err) => console.warn('[BOLTHAVEN EXT] Auto cookie sync error:', err));
       } else if (action === 'OPEN_URL') {
         const { url } = payload || {};
         if (url) {
