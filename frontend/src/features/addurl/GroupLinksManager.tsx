@@ -23,6 +23,8 @@ import {
   bulkDeleteGroupLinks,
   clearAllGroupLinks,
   parseMultipleGroupUrls,
+  splitAllGroupUrlsRaw,
+  extractGroupLinkIdentity,
   type GroupLinkItem,
 } from '../../services/urlGroupService';
 
@@ -64,6 +66,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   const [addCategory, setAddCategory] = useState('General');
   const [addName, setAddName] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [addErrorAlert, setAddErrorAlert] = useState('');
   const [resolvedNamesMap, setResolvedNamesMap] = useState<Record<string, string>>({});
   const [isResolvingNames, setIsResolvingNames] = useState(false);
 
@@ -72,6 +75,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   const [editName, setEditName] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [editUrl, setEditUrl] = useState('');
+  const [editErrorAlert, setEditErrorAlert] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
 
   const notify = (msg: string) => {
@@ -118,7 +122,58 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   }, [links, selectedCategory]);
 
   // Auto-split pasted URLs cleanly inside the single multi-link input
+  const rawInputUrls = useMemo(() => splitAllGroupUrlsRaw(rawGroupInput), [rawGroupInput]);
   const parsedPreviewUrls = useMemo(() => parseMultipleGroupUrls(rawGroupInput), [rawGroupInput]);
+
+  // Detect duplicate Group IDs against already saved links AND within the pasted input itself
+  const duplicateAnalysis = useMemo(() => {
+    const savedByKey = new Map<string, GroupLinkItem>();
+    for (const item of links) {
+      const { key } = extractGroupLinkIdentity(item.url);
+      if (key && !savedByKey.has(key)) {
+        savedByKey.set(key, item);
+      }
+    }
+
+    const seenInInput = new Set<string>();
+    const savedMatches: Array<{ url: string; groupId: string; existing: GroupLinkItem }> = [];
+    const inputDuplicates: Array<{ url: string; groupId: string }> = [];
+    const duplicateKeyReason = new Map<string, string>();
+
+    for (const u of rawInputUrls) {
+      const { key, groupId } = extractGroupLinkIdentity(u);
+      if (!key) continue;
+      const labelId = groupId || u;
+      const existing = savedByKey.get(key);
+      if (existing) {
+        savedMatches.push({ url: u, groupId: labelId, existing });
+        duplicateKeyReason.set(key, `Already saved as "${existing.name || existing.url}"`);
+      } else if (seenInInput.has(key)) {
+        inputDuplicates.push({ url: u, groupId: labelId });
+        duplicateKeyReason.set(key, 'Duplicate Group ID in pasted list');
+      } else {
+        seenInInput.add(key);
+      }
+    }
+
+    const messages: string[] = [];
+    if (savedMatches.length > 0) {
+      const uniqueSavedIds = Array.from(new Set(savedMatches.map((m) => `${m.groupId} (${m.existing.name || 'Saved'})`)));
+      messages.push(`Group ID already exists: ${uniqueSavedIds.join(', ')}`);
+    }
+    if (inputDuplicates.length > 0) {
+      const uniqueDupIds = Array.from(new Set(inputDuplicates.map((d) => d.groupId)));
+      messages.push(`Duplicate Group ID pasted multiple times: ${uniqueDupIds.join(', ')}`);
+    }
+
+    return {
+      hasDuplicates: savedMatches.length > 0 || inputDuplicates.length > 0,
+      savedMatches,
+      inputDuplicates,
+      duplicateKeyReason,
+      alertText: messages.join('\n'),
+    };
+  }, [rawInputUrls, links]);
 
   // Auto-resolve real Facebook group / page names whenever links are pasted into the Add modal
   useEffect(() => {
@@ -146,6 +201,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   }, [isAddOpen, parsedPreviewUrls]);
 
   const handleMultiInputChange = (val: string) => {
+    setAddErrorAlert('');
     if (/([^\s])(https?:\/\/)/i.test(val)) {
       setRawGroupInput(val.replace(/([^\s])(https?:\/\/)/gi, '$1\n$2'));
     } else {
@@ -156,6 +212,15 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   const handleCreateLinks = async (e: React.FormEvent) => {
     e.preventDefault();
     if (parsedPreviewUrls.length === 0 || isSaving) return;
+
+    if (duplicateAnalysis.hasDuplicates) {
+      const msg = `Cannot save: ${duplicateAnalysis.alertText}. Please remove the duplicate Group ID(s).`;
+      setAddErrorAlert(msg);
+      window.alert(msg);
+      return;
+    }
+
+    setAddErrorAlert('');
     setIsSaving(true);
     try {
       const items = parsedPreviewUrls.map((u, idx) => ({
@@ -176,13 +241,16 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
       setIsAddOpen(false);
       setRawGroupInput('');
       setAddName('');
+      setAddErrorAlert('');
       const createdCount = res.created?.length || 0;
       const skippedCount = res.skipped || 0;
       notify(
         `Added ${createdCount} group link${createdCount === 1 ? '' : 's'}${skippedCount > 0 ? ` (${skippedCount} duplicate${skippedCount === 1 ? '' : 's'} skipped)` : ''}.`
       );
     } catch (err: any) {
-      alert(err?.message || 'Failed to save group links');
+      const errMsg = err?.message || 'Failed to save group links';
+      setAddErrorAlert(errMsg);
+      window.alert(errMsg);
     } finally {
       setIsSaving(false);
     }
@@ -193,11 +261,24 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
     setEditName(item.name || '');
     setEditCategory(item.category || 'General');
     setEditUrl(item.url || '');
+    setEditErrorAlert('');
   };
 
   const handleUpdateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingItem || isUpdating) return;
+    const nextIdentity = extractGroupLinkIdentity(editUrl);
+    const conflict = nextIdentity.key
+      ? links.find((l) => l.id !== editingItem.id && extractGroupLinkIdentity(l.url).key === nextIdentity.key)
+      : undefined;
+    if (conflict) {
+      const msg = `Cannot save: Group ID "${nextIdentity.groupId || editUrl.trim()}" already exists in "${conflict.name || conflict.url}".`;
+      setEditErrorAlert(msg);
+      window.alert(msg);
+      return;
+    }
+
+    setEditErrorAlert('');
     setIsUpdating(true);
     try {
       const updated = await updateGroupLink(editingItem.id, {
@@ -207,9 +288,12 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
       });
       setLinks((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setEditingItem(null);
+      setEditErrorAlert('');
       notify(`Updated "${updated.name || updated.url}"`);
     } catch (err: any) {
-      alert(err?.message || 'Failed to update group link');
+      const errMsg = err?.message || 'Failed to update group link';
+      setEditErrorAlert(errMsg);
+      window.alert(errMsg);
     } finally {
       setIsUpdating(false);
     }
@@ -665,6 +749,24 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
             />
           </div>
 
+          {(duplicateAnalysis.hasDuplicates || addErrorAlert) && (
+            <div
+              style={{
+                padding: '0.65rem 0.85rem',
+                borderRadius: '0.5rem',
+                backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+                color: '#F87171',
+                fontSize: '0.78rem',
+                fontWeight: 600,
+                lineHeight: 1.45,
+                whiteSpace: 'pre-line',
+              }}
+            >
+              ⚠️ {addErrorAlert || `Duplicate Group ID found (${duplicateAnalysis.alertText}). Remove the duplicate group link(s) before saving.`}
+            </div>
+          )}
+
           {parsedPreviewUrls.length > 0 && (
             <div
               style={{
@@ -685,12 +787,12 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
                   gap: '0.5rem',
                   fontSize: '0.72rem',
                   fontWeight: 700,
-                  color: '#10B981',
+                  color: duplicateAnalysis.hasDuplicates ? '#F59E0B' : '#10B981',
                   marginBottom: '0.4rem',
                 }}
               >
                 <span>
-                  ✓ {parsedPreviewUrls.length} group link{parsedPreviewUrls.length === 1 ? '' : 's'} broken out &amp; ready to save:
+                  {duplicateAnalysis.hasDuplicates ? '!' : '✓'} {parsedPreviewUrls.length} group link{parsedPreviewUrls.length === 1 ? '' : 's'} broken out{duplicateAnalysis.hasDuplicates ? ' (duplicates detected):' : ' & ready to save:'}
                 </span>
                 {isResolvingNames && (
                   <span style={{ fontSize: '0.6875rem', fontWeight: 500, color: '#60A5FA' }}>
@@ -701,6 +803,8 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
                 {parsedPreviewUrls.map((u, idx) => {
                   const resolvedName = resolvedNamesMap[u];
+                  const { key, groupId } = extractGroupLinkIdentity(u);
+                  const dupReason = key ? duplicateAnalysis.duplicateKeyReason.get(key) : undefined;
                   return (
                     <div
                       key={u}
@@ -712,25 +816,28 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
                         flexShrink: 0,
                         padding: '0.28rem 0.45rem',
                         borderRadius: '0.35rem',
-                        backgroundColor: 'rgba(255,255,255,0.03)',
-                        border: '1px solid var(--border-color)',
+                        backgroundColor: dupReason ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255,255,255,0.03)',
+                        border: dupReason ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid var(--border-color)',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flex: '1 1 auto' }}>
-                        <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent-primary)', fontFamily: 'monospace', flexShrink: 0 }}>
+                        <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: dupReason ? '#F87171' : 'var(--accent-primary)', fontFamily: 'monospace', flexShrink: 0 }}>
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span
                           style={{
                             fontSize: '0.72rem',
                             fontWeight: 600,
-                            color: resolvedName ? 'var(--text-primary)' : 'var(--text-muted)',
+                            color: dupReason ? '#FCA5A5' : resolvedName ? 'var(--text-primary)' : 'var(--text-muted)',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
                           }}
+                          title={dupReason || undefined}
                         >
-                          {resolvedName || (isResolvingNames ? 'Looking up group name...' : 'Facebook Group')}
+                          {dupReason
+                            ? `Duplicate ID ${groupId || ''} — ${dupReason}`
+                            : (resolvedName || (isResolvingNames ? 'Looking up group name...' : 'Facebook Group'))}
                         </span>
                       </div>
                       <span
@@ -827,13 +934,16 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
               <input
                 type="text"
                 value={editUrl}
-                onChange={(e) => setEditUrl(e.target.value)}
+                onChange={(e) => {
+                  setEditUrl(e.target.value);
+                  setEditErrorAlert('');
+                }}
                 required
                 style={{
                   height: '36px',
                   padding: '0 0.75rem',
                   borderRadius: '0.5rem',
-                  border: '1px solid var(--border-color)',
+                  border: editErrorAlert ? '1px solid rgba(239, 68, 68, 0.55)' : '1px solid var(--border-color)',
                   backgroundColor: 'var(--bg-secondary)',
                   color: 'var(--text-primary)',
                   fontSize: '0.8125rem',
@@ -842,6 +952,23 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
                 }}
               />
             </div>
+
+            {editErrorAlert && (
+              <div
+                style={{
+                  padding: '0.55rem 0.75rem',
+                  borderRadius: '0.5rem',
+                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  color: '#F87171',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  lineHeight: 1.4,
+                }}
+              >
+                ⚠️ {editErrorAlert}
+              </div>
+            )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem' }}>
               <Button type="button" variant="outline" size="sm" onClick={() => setEditingItem(null)} disabled={isUpdating}>

@@ -181,7 +181,8 @@ type BulkDeleteGroupLinksRequest struct {
 
 var gluedHTTPRe = regexp.MustCompile(`([^\s])(https?://)`)
 var urlTokenRe = regexp.MustCompile(`https?://[^\s,;]+`)
-var fbGroupSlugRe = regexp.MustCompile(`(?i)facebook\.com/groups/([^/?#]+)`)
+var fbGroupSlugRe = regexp.MustCompile(`(?i)(?:facebook|fb)\.com/groups/([^/?#]+)`)
+var genericGroupPathRe = regexp.MustCompile(`(?i)/groups/([^/?#]+)`)
 var ogTitleRe1 = regexp.MustCompile(`(?is)<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']`)
 var ogTitleRe2 = regexp.MustCompile(`(?is)<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']`)
 var htmlTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
@@ -316,6 +317,19 @@ func parseIndividualGroupUrls(rawText string, explicit []string) []string {
 	return out
 }
 
+func extractGroupCanonicalKey(rawURL string) (string, string) {
+	clean := strings.TrimSpace(rawURL)
+	if clean == "" {
+		return "", ""
+	}
+	if m := genericGroupPathRe.FindStringSubmatch(clean); len(m) > 1 && strings.TrimSpace(m[1]) != "" {
+		gid := strings.TrimSpace(m[1])
+		return gid, "fb_group:" + strings.ToLower(gid)
+	}
+	norm := strings.ToLower(strings.TrimRight(clean, "/"))
+	return "", "url:" + norm
+}
+
 func deriveGroupName(rawURL string, fallback string, idx int) string {
 	if m := fbGroupSlugRe.FindStringSubmatch(rawURL); len(m) > 1 && m[1] != "" {
 		return "Group · " + m[1]
@@ -406,18 +420,81 @@ func CreateGroupLinks(c *fiber.Ctx) error {
 
 	var existing []models.GroupLink
 	database.DB.Find(&existing)
-	existingSet := make(map[string]bool, len(existing))
+	existingByKey := make(map[string]models.GroupLink, len(existing))
 	for _, ex := range existing {
-		existingSet[strings.ToLower(strings.TrimRight(strings.TrimSpace(ex.URL), "/"))] = true
+		if _, key := extractGroupCanonicalKey(ex.URL); key != "" {
+			if _, exists := existingByKey[key]; !exists {
+				existingByKey[key] = ex
+			}
+		}
+	}
+
+	// Reject and stop immediately if any submitted link shares an existing or duplicate Group ID
+	rawTokens := parseIndividualGroupUrls(req.RawText, explicitUrls)
+	if len(rawTokens) == 0 {
+		rawTokens = parsed
+	}
+	seenInReq := make(map[string]bool, len(rawTokens))
+	var dupMsgs []string
+	var dupIds []string
+	seenMsg := make(map[string]bool)
+	for _, u := range append([]string{}, explicitUrls...) {
+		gid, key := extractGroupCanonicalKey(u)
+		if key == "" {
+			continue
+		}
+		label := gid
+		if label == "" {
+			label = strings.TrimSpace(u)
+		}
+		if ex, ok := existingByKey[key]; ok {
+			msg := fmt.Sprintf("%s (%s)", label, ex.Name)
+			if !seenMsg[msg] {
+				seenMsg[msg] = true
+				dupMsgs = append(dupMsgs, msg)
+				dupIds = append(dupIds, label)
+			}
+		} else if seenInReq[key] {
+			msg := fmt.Sprintf("%s (duplicate in input)", label)
+			if !seenMsg[msg] {
+				seenMsg[msg] = true
+				dupMsgs = append(dupMsgs, msg)
+				dupIds = append(dupIds, label)
+			}
+		} else {
+			seenInReq[key] = true
+		}
+	}
+	if len(dupMsgs) == 0 {
+		for _, u := range parsed {
+			gid, key := extractGroupCanonicalKey(u)
+			if key == "" {
+				continue
+			}
+			if ex, ok := existingByKey[key]; ok {
+				label := gid
+				if label == "" {
+					label = strings.TrimSpace(u)
+				}
+				msg := fmt.Sprintf("%s (%s)", label, ex.Name)
+				if !seenMsg[msg] {
+					seenMsg[msg] = true
+					dupMsgs = append(dupMsgs, msg)
+					dupIds = append(dupIds, label)
+				}
+			}
+		}
+	}
+	if len(dupMsgs) > 0 {
+		return c.Status(http.StatusConflict).JSON(fiber.Map{
+			"status":              "error",
+			"error":               fmt.Sprintf("Duplicate Group ID already exists: %s", strings.Join(dupMsgs, ", ")),
+			"duplicate_group_ids": dupIds,
+		})
 	}
 
 	var toCreateUrls []string
-	for _, u := range parsed {
-		normKey := strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/"))
-		if !existingSet[normKey] {
-			toCreateUrls = append(toCreateUrls, u)
-		}
-	}
+	toCreateUrls = append(toCreateUrls, parsed...)
 
 	// Only fetch names for new URLs that do not already have a resolved/custom name
 	var urlsNeedingFetch []string
@@ -439,12 +516,13 @@ func CreateGroupLinks(c *fiber.Ctx) error {
 	skipped := 0
 	now := time.Now()
 	for idx, u := range parsed {
+		_, canonKey := extractGroupCanonicalKey(u)
 		normKey := strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/"))
-		if existingSet[normKey] {
+		if _, exists := existingByKey[canonKey]; exists {
 			skipped++
 			continue
 		}
-		existingSet[normKey] = true
+		existingByKey[canonKey] = models.GroupLink{URL: u}
 
 		rowName := ""
 		if customName != "" && len(parsed) == 1 {
@@ -508,6 +586,23 @@ func UpdateGroupLink(c *fiber.Ctx) error {
 	if nextURL := strings.TrimSpace(req.URL); nextURL != "" {
 		if !strings.HasPrefix(strings.ToLower(nextURL), "http://") && !strings.HasPrefix(strings.ToLower(nextURL), "https://") {
 			nextURL = "https://" + nextURL
+		}
+		gid, canonKey := extractGroupCanonicalKey(nextURL)
+		if canonKey != "" {
+			var others []models.GroupLink
+			database.DB.Where("id <> ?", item.ID).Find(&others)
+			for _, other := range others {
+				if _, okKey := extractGroupCanonicalKey(other.URL); okKey == canonKey {
+					label := gid
+					if label == "" {
+						label = nextURL
+					}
+					return c.Status(http.StatusConflict).JSON(fiber.Map{
+						"status": "error",
+						"error":  fmt.Sprintf("Duplicate Group ID already exists: %s (%s)", label, other.Name),
+					})
+				}
+			}
 		}
 		item.URL = nextURL
 	}

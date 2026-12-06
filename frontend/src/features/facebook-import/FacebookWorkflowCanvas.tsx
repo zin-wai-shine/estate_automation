@@ -2807,6 +2807,9 @@ const CANVAS_NODE_ACTION_CSS = `
 .canvas-node.is-trigger::before {
   border-radius: 41px 20px 20px 41px !important;
 }
+.canvas-node.is-end-receiver::before {
+  border-radius: 20px 41px 41px 20px !important;
+}
 /* No double border on click or hover: only show the inside border */
 .canvas-node.is-selected::before,
 .canvas-node.is-circle.is-selected::before,
@@ -3153,6 +3156,13 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
   const nodeWidth = customWidth || 72;
   const nodeHeight = customHeight || 72;
   const resolvedFillColor = fillColor || (isDark ? 'var(--bg-surface)' : '#FFFFFF');
+  const isEndReceiver =
+    !isTrigger &&
+    !isCircle &&
+    sockets === 'left' &&
+    !hasTopSocket &&
+    !hasBottomSocket &&
+    nodeWidth === nodeHeight;
   const [hoveredSocket, setHoveredSocket] = useState<'input' | 'output' | null>(null);
 
   const isReceptiveInput = Boolean(highlightInput);
@@ -3204,6 +3214,18 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
           // n8n Trigger Node: Distinct D-Shape with curved left side (matching Image 3)
           <path
             d="M 36 1 L 56 1 A 15 15 0 0 1 71 16 L 71 56 A 15 15 0 0 1 56 71 L 36 71 A 35 35 0 0 1 36 1 Z"
+            fill={resolvedFillColor}
+            stroke={effectiveStrokeColor}
+            strokeWidth={isReceptive ? 2.5 : strokeWidth}
+            strokeDasharray={strokeDasharray}
+            style={{
+              transition: 'stroke 0.2s ease, stroke-width 0.2s ease, fill 0.2s ease',
+            }}
+          />
+        ) : isEndReceiver ? (
+          // Mirrored D-Shape for receive-only end nodes: rounded-square left (input port), curved outer right edge
+          <path
+            d={`M 16 1 L ${nodeWidth / 2} 1 A ${nodeWidth / 2 - 1} ${nodeHeight / 2 - 1} 0 0 1 ${nodeWidth / 2} ${nodeHeight - 1} L 16 ${nodeHeight - 1} A 15 15 0 0 1 1 ${nodeHeight - 16} L 1 16 A 15 15 0 0 1 16 1 Z`}
             fill={resolvedFillColor}
             stroke={effectiveStrokeColor}
             strokeWidth={isReceptive ? 2.5 : strokeWidth}
@@ -15691,12 +15713,13 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isThisTextFormatBelow = parentTextAIBox ? (box.y ?? 0) >= (parentTextAIBox.y ?? 0) : false;
             const isWideNode = isExternalBrowser || isInsiteMain || isTextAI || isCropStudio;
             const isChildCircleNode = isInsiteTabGroup || isChromeTabGroup || isTextFormat || isAttachedCropFormat;
+            const isEndReceiverNode = !isChildCircleNode && (isExtensionAutofill || isLineSend || isGroupPost || isLineQuickShare);
             const nodeWidth = isWideNode ? 216 : CIRCLE_SIZE;
 
             return (
               <div
                 key={box.id}
-                className={`canvas-node ${isChildCircleNode ? 'is-circle' : ''} ${isSelected ? 'is-selected' : ''} ${hoveredNodeId === box.id ? 'is-hovered' : ''} ${isBoxReceptive ? 'is-receptive' : ''} ${boxStatus === 'running' ? 'is-running' : ''} ${boxStatus === 'success' ? 'is-completed' : ''}`}
+                className={`canvas-node ${isChildCircleNode ? 'is-circle' : ''} ${isEndReceiverNode ? 'is-end-receiver' : ''} ${isSelected ? 'is-selected' : ''} ${hoveredNodeId === box.id ? 'is-hovered' : ''} ${isBoxReceptive ? 'is-receptive' : ''} ${boxStatus === 'running' ? 'is-running' : ''} ${boxStatus === 'success' ? 'is-completed' : ''}`}
                 onMouseEnter={() => handleNodeMouseEnter(box.id)}
                 onMouseLeave={() => handleNodeMouseLeave(box.id)}
                 onMouseDown={(e) => startDragNode(box.id, e)}
@@ -16054,7 +16077,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FiMessageSquare style={{ fontSize: '28px', color: isEffectiveEnabled ? '#8B5CF6' : '#8B949E', transition: 'color 0.2s ease' }} />
                   )}
                 </div>
-                <NodeExecutionBadge status={boxStatus} isCircle={isChildCircleNode} errorMessage={getNodeErrorMessage(box.id) || undefined} />
+                <NodeExecutionBadge status={boxStatus} isCircle={isChildCircleNode || isEndReceiverNode} errorMessage={getNodeErrorMessage(box.id) || undefined} />
 
                 {/* Label positioning:
                     - Format nodes (in branch ABOVE AI Box or Crop Studio Box) place label ABOVE (bottom: CIRCLE_SIZE + 8px)
@@ -16633,7 +16656,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             return (
               <div
                 key={`node-dest-${destId}`}
-                className={`canvas-node ${isAccountNode ? 'is-circle' : ''} ${isSelected ? 'is-selected' : ''} ${hoveredNodeId === destId ? 'is-hovered' : ''} ${isDestReceptive ? 'is-receptive' : ''
+                className={`canvas-node ${isAccountNode ? 'is-circle' : (!isFb && !isIg && !isTiktok && destNode.targetMode !== 'social_media') ? 'is-end-receiver' : ''} ${isSelected ? 'is-selected' : ''} ${hoveredNodeId === destId ? 'is-hovered' : ''} ${isDestReceptive ? 'is-receptive' : ''
                   } ${isDestRunning ? 'is-running' : ''} ${isDestSuccess ? 'is-completed' : ''}`}
                 onMouseEnter={() => handleNodeMouseEnter(destId)}
                 onMouseLeave={() => handleNodeMouseLeave(destId)}

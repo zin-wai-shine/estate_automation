@@ -1,5 +1,5 @@
 {
-  "timestamp": 1796584429915,
+  "timestamp": 1796593601430,
   "workflow_formats": [
     {
       "config": {
@@ -3445,6 +3445,29 @@
             "toNodeId": "ai-box-extension-autofill-1795693589108-0-ppa1"
           }
         ],
+        "destination": {
+          "enabled": false,
+          "id": "destination",
+          "includeFirstComment": false,
+          "includeHashtags": true,
+          "postToSocialMedia": true,
+          "publishDirectly": true,
+          "selectedIgAccountIds": [
+            "ig-1"
+          ],
+          "selectedPageId": "1287202894475973",
+          "selectedPageIds": [
+            "1287202894475973"
+          ],
+          "selectedTiktokAccountIds": [
+            "tt-1"
+          ],
+          "storeInDatabase": true,
+          "targetMode": "hybrid",
+          "title": "Social \u0026 Database Storage",
+          "x": 960,
+          "y": 248
+        },
         "destinations": [],
         "getContent": {
           "cleanThai": true,
@@ -3809,8 +3832,8 @@
           "y": 308
         },
         "panOffset": {
-          "x": 183,
-          "y": 287
+          "x": 43,
+          "y": 273
         },
         "trigger": {
           "autoClassifyProperty": true,
@@ -3829,7 +3852,7 @@
           "x": 72.00799200799193,
           "y": 197.79770229770244
         },
-        "zoom": 0.91
+        "zoom": 1.1
       },
       "createdAt": 1795974745938,
       "description": "Custom Facebook import extraction with dynamic AI prompt generator",
@@ -3838,7 +3861,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Dot Living Post",
-      "updatedAt": 1796560208898
+      "updatedAt": 1796587993797
     },
     {
       "config": {
@@ -5522,8 +5545,8 @@
             "templateText": "",
             "title": "Auto Post",
             "uploadedImages": [],
-            "x": 958.895908867014,
-            "y": 259.68912561785476
+            "x": 871.6866065414326,
+            "y": 144.57284654808726
           },
           {
             "browserCondoImagesCount": 0,
@@ -5614,7 +5637,7 @@
             ],
             "groupFbConnected": true,
             "groupFbPages": [],
-            "groupFbPostAsType": "page",
+            "groupFbPostAsType": "account",
             "groupFbUserId": "100015683897251",
             "groupImageSourceIds": [
               "get-images"
@@ -5690,8 +5713,7 @@
               "https://www.facebook.com/groups/1694541451024222/",
               "https://www.facebook.com/groups/293278330339510/",
               "https://www.facebook.com/groups/813780623601251/",
-              "https://www.facebook.com/groups/656257794560158/",
-              "https://www.facebook.com/groups/1105083833867530/"
+              "https://www.facebook.com/groups/656257794560158/"
             ],
             "id": "ai-box-group-post-1796491450622-0-tf5j",
             "model": "google:nano-banana@2.1",
@@ -5703,8 +5725,8 @@
             "templateText": "",
             "title": "(HSU)Group Post",
             "uploadedImages": [],
-            "x": 958.3197554262051,
-            "y": 391.38498605934467
+            "x": 871.1104531006238,
+            "y": 278.5942883849264
           },
           {
             "browserCondoImagesCount": 0,
@@ -5780,17 +5802,16 @@
             ],
             "groupProcessMode": "direct_isolated",
             "groupUrls": [
-              "https://www.facebook.com/groups/1894631904309673",
-              "https://www.facebook.com/groups/562216224982995",
-              "https://www.facebook.com/groups/1289857108710058",
-              "https://www.facebook.com/groups/900881220576681",
-              "https://www.facebook.com/groups/2809397735870844/",
-              "https://www.facebook.com/groups/483985558395304/",
-              "https://www.facebook.com/groups/1694541451024222/",
-              "https://www.facebook.com/groups/293278330339510/",
-              "https://www.facebook.com/groups/813780623601251/",
-              "https://www.facebook.com/groups/656257794560158/",
-              "https://www.facebook.com/groups/1105083833867530/"
+              "https://www.facebook.com/groups/1105083833867530/",
+              "https://www.facebook.com/groups/425237845914684/",
+              "https://www.facebook.com/groups/584939074058765/",
+              "https://www.facebook.com/groups/1029468835198446/",
+              "https://www.facebook.com/groups/3280292212187631/",
+              "https://www.facebook.com/groups/2935060096680990/",
+              "https://www.facebook.com/groups/495528843612192/",
+              "https://www.facebook.com/groups/1158441212436610/",
+              "https://www.facebook.com/groups/850122899606253/",
+              "https://www.facebook.com/groups/1688937888877615/"
             ],
             "id": "ai-box-group-post-1796538753856-0-7i96",
             "model": "google:nano-banana@2.1",
@@ -5802,120 +5823,8 @@
             "templateText": "",
             "title": "(SHINE)Group Post",
             "uploadedImages": [],
-            "x": 955.7901655306716,
-            "y": 522.8339824732192
-          },
-          {
-            "browserCondoImagesCount": 0,
-            "browserCondoName": "",
-            "browserMatchedFolder": "",
-            "condoImages": [],
-            "condoPhotos": [],
-            "customPrompt": "",
-            "enabled": true,
-            "generatedImages": [],
-            "groupAutoPublish": false,
-            "groupFbAccountName": "",
-            "groupFbConnected": true,
-            "groupFbPageId": "61568058604134",
-            "groupFbPageName": "Bolt Haven",
-            "groupFbPageUrl": "https://www.facebook.com/profile.php?id=61568058604134",
-            "groupFbPages": [
-              {
-                "id": "61568058604134",
-                "name": "Bolt Haven",
-                "source": "manual",
-                "url": "https://www.facebook.com/profile.php?id=61568058604134"
-              }
-            ],
-            "groupFbPostAsType": "page",
-            "groupFbUserId": "100015683897251",
-            "groupLastResults": [
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1894631904309673"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/562216224982995"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1289857108710058"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/900881220576681"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/2809397735870844/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/483985558395304/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1694541451024222/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/293278330339510/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/813780623601251/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/656257794560158/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1105083833867530/"
-              }
-            ],
-            "groupPostedRunKey": "run_wcbtnl",
-            "groupPostedUrls": [
-              "https://www.facebook.com/groups/1894631904309673",
-              "https://www.facebook.com/groups/562216224982995",
-              "https://www.facebook.com/groups/1289857108710058",
-              "https://www.facebook.com/groups/900881220576681",
-              "https://www.facebook.com/groups/2809397735870844/",
-              "https://www.facebook.com/groups/483985558395304/",
-              "https://www.facebook.com/groups/1694541451024222/",
-              "https://www.facebook.com/groups/293278330339510/",
-              "https://www.facebook.com/groups/813780623601251/",
-              "https://www.facebook.com/groups/656257794560158/",
-              "https://www.facebook.com/groups/1105083833867530/"
-            ],
-            "groupProcessMode": "direct_isolated",
-            "groupUrls": [
-              "https://www.facebook.com/groups/1894631904309673",
-              "https://www.facebook.com/groups/562216224982995",
-              "https://www.facebook.com/groups/1289857108710058",
-              "https://www.facebook.com/groups/900881220576681",
-              "https://www.facebook.com/groups/2809397735870844/",
-              "https://www.facebook.com/groups/483985558395304/",
-              "https://www.facebook.com/groups/1694541451024222/",
-              "https://www.facebook.com/groups/293278330339510/",
-              "https://www.facebook.com/groups/813780623601251/",
-              "https://www.facebook.com/groups/656257794560158/",
-              "https://www.facebook.com/groups/1105083833867530/"
-            ],
-            "id": "ai-box-group-post-1796563349986-pqm",
-            "model": "group-post",
-            "outputCopy": "",
-            "processType": "group_post",
-            "provider": "facebook_group",
-            "subtitle": "FB Groups",
-            "templateId": "group-post",
-            "templateText": "",
-            "title": "Group Post #3",
-            "uploadedImages": [],
-            "x": 960.5183209659682,
-            "y": 127.15723040904365
+            "x": 868.5808632050903,
+            "y": 407.7177034034516
           }
         ],
         "combineBoxes": [],
@@ -5979,21 +5888,6 @@
             "fromNodeId": "ai-box-1796488747425-0-4qg5",
             "id": "conn-1796538772428-gdl6",
             "toNodeId": "ai-box-group-post-1796538753856-0-7i96"
-          },
-          {
-            "fromNodeId": "get-images",
-            "id": "conn-1796563354733-4vg5",
-            "toNodeId": "ai-box-group-post-1796563349986-pqm"
-          },
-          {
-            "fromNodeId": "ai-box-1796488722933-0-mqpl",
-            "id": "conn-1796563359040-0bce",
-            "toNodeId": "ai-box-group-post-1796563349986-pqm"
-          },
-          {
-            "fromNodeId": "ai-box-1796488747425-0-4qg5",
-            "id": "conn-1796563361215-laz4",
-            "toNodeId": "ai-box-group-post-1796563349986-pqm"
           }
         ],
         "destination": {
@@ -6053,8 +5947,8 @@
           "y": 270
         },
         "panOffset": {
-          "x": 156,
-          "y": 239
+          "x": 216,
+          "y": 266
         },
         "trigger": {
           "autoClassifyProperty": true,
@@ -6082,7 +5976,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Share Group",
-      "updatedAt": 1796581221296
+      "updatedAt": 1796593601009
     },
     {
       "config": {
@@ -6319,7 +6213,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Testing",
-      "updatedAt": 1796581604953
+      "updatedAt": 1796593112555
     }
   ]
 }

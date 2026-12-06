@@ -64,24 +64,78 @@ export interface GroupLinkItem {
   updated_at: string;
 }
 
+export interface GroupLinkIdentity {
+  groupId: string;
+  key: string;
+  normalizedUrl: string;
+}
+
+/**
+ * Extracts a canonical Facebook Group ID (when present) and normalized lookup key
+ * so variant URLs (www/m/web, trailing slashes, ?ref=share, /posts/...) match the same Group ID.
+ */
+export function extractGroupLinkIdentity(rawUrl: string): GroupLinkIdentity {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return { groupId: '', key: '', normalizedUrl: '' };
+  const normalizedUrl = (/^https?:\/\//i.test(clean) ? clean : `https://${clean}`).replace(/\/+$/, '');
+  const groupMatch = normalizedUrl.match(/\/groups\/([^/?#]+)/i);
+  if (groupMatch && groupMatch[1]) {
+    const groupId = groupMatch[1].trim();
+    return {
+      groupId,
+      key: `fb_group:${groupId.toLowerCase()}`,
+      normalizedUrl,
+    };
+  }
+  const bareNumeric = clean.match(/^\d{6,}$/);
+  if (bareNumeric) {
+    return {
+      groupId: clean,
+      key: `fb_group:${clean}`,
+      normalizedUrl: `https://www.facebook.com/groups/${clean}`,
+    };
+  }
+  try {
+    const u = new URL(normalizedUrl);
+    const host = u.hostname.replace(/^(www\.|m\.|mbasic\.|web\.)/i, '').toLowerCase();
+    const path = u.pathname.replace(/\/+$/, '').toLowerCase();
+    return { groupId: '', key: `url:${host}${path}`, normalizedUrl };
+  } catch {
+    return { groupId: '', key: `url:${normalizedUrl.toLowerCase()}`, normalizedUrl };
+  }
+}
+
 /**
  * Splits glued ("https://ahttps://b"), newline, comma, semicolon, or whitespace-delimited URLs
- * into normalized unique URLs while preserving input order.
+ * WITHOUT deduplicating so callers can detect duplicate Group IDs in pasted input.
  */
-export function parseMultipleGroupUrls(text: string): string[] {
+export function splitAllGroupUrlsRaw(text: string): string[] {
   if (!text || !text.trim()) return [];
   const separated = text.replace(/([^\s])(https?:\/\/)/gi, '$1\n$2');
   const rawTokens = separated.match(/https?:\/\/[^\s,;]+/gi)
     || separated.split(/[\r\n,;\s]+/).map((s) => s.trim()).filter(Boolean);
 
-  const seen = new Set<string>();
   const out: string[] = [];
   for (const token of rawTokens) {
     const clean = token.trim();
     if (!clean) continue;
     const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
-    const key = normalized.replace(/\/+$/, '').toLowerCase();
-    if (!seen.has(key)) {
+    out.push(normalized);
+  }
+  return out;
+}
+
+/**
+ * Splits glued ("https://ahttps://b"), newline, comma, semicolon, or whitespace-delimited URLs
+ * into normalized unique URLs (by canonical Group ID) while preserving input order.
+ */
+export function parseMultipleGroupUrls(text: string): string[] {
+  const tokens = splitAllGroupUrlsRaw(text);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const normalized of tokens) {
+    const { key } = extractGroupLinkIdentity(normalized);
+    if (key && !seen.has(key)) {
       seen.add(key);
       out.push(normalized);
     }
