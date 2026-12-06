@@ -2045,6 +2045,24 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           body: JSON.stringify({ profileName, tabGroups: groups }),
         }).catch(() => {});
 
+        if (chrome.cookies?.getAll) {
+          try {
+            const [fbCookies, cgCookies, oaCookies] = await Promise.all([
+              chrome.cookies.getAll({ domain: 'facebook.com' }).catch(() => []),
+              chrome.cookies.getAll({ domain: 'chatgpt.com' }).catch(() => []),
+              chrome.cookies.getAll({ domain: 'openai.com' }).catch(() => []),
+            ]);
+            const allCookies = [...fbCookies, ...cgCookies, ...oaCookies];
+            if (allCookies.length > 0) {
+              await fetch(`${COMPANION_URL}/profile-cookies`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ profileKey: profileName, profileName, cookies: allCookies }),
+              }).catch(() => {});
+            }
+          } catch (_) {}
+        }
+
         sendResponse({ success: true, count: groups.length });
       } catch (err) {
         sendResponse({ success: false, error: err.message });
@@ -3066,10 +3084,366 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
           }).catch(() => {});
         };
         const tabUrl = (activeTab.url || '').toLowerCase();
+        const isFacebookGroupTab =
+          payload.platform === 'facebook_group' ||
+          (tabUrl.includes('facebook.com') && tabUrl.includes('/groups/'));
         const isMetaTab =
-          payload.platform === 'meta' ||
-          tabUrl.includes('business.facebook.com') ||
-          tabUrl.includes('facebook.com');
+          !isFacebookGroupTab &&
+          (payload.platform === 'meta' ||
+            tabUrl.includes('business.facebook.com') ||
+            tabUrl.includes('facebook.com'));
+
+        if (isFacebookGroupTab) {
+          try {
+            await chrome.windows.update(activeTab.windowId, { focused: true });
+            await chrome.tabs.update(activeTab.id, { active: true });
+            await delay(300);
+          } catch (_) {}
+
+          const fullText = (payload.description || '').trim();
+          let localPaths = [];
+          if (rawImages.length > 0) {
+            try {
+              const matResp = await fetch(`${COMPANION_URL}/dispatch-image/materialize`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ images: rawImages }),
+              });
+              const matData = await matResp.json();
+              if (matData && Array.isArray(matData.paths)) {
+                localPaths = matData.paths;
+              }
+            } catch (e) {
+              console.warn('[BOLTHAVEN EXT] Group image materialize failed:', e.message);
+            }
+          }
+
+          if (!globalThis.__bolthavenMetaFillLock) {
+            globalThis.__bolthavenMetaFillLock = new Set();
+          }
+          if (globalThis.__bolthavenMetaFillLock.has(activeTab.id)) {
+            return sendResponse({ success: false, error: 'Fill already in progress on this tab' });
+          }
+          globalThis.__bolthavenMetaFillLock.add(activeTab.id);
+
+          const target = { tabId: activeTab.id };
+          const cdp = (method, params = {}) => chrome.debugger.sendCommand(target, method, params);
+          const evalPage = async (expression) => {
+            const r = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+            return r?.result?.value;
+          };
+
+          let attachedCount = 0;
+          let textFilled = false;
+          let debugNote = '';
+
+          try {
+            await chrome.debugger.attach(target, '1.3');
+            await cdp('DOM.enable');
+
+            // 1. Ensure Facebook Group "Create post" dialog is open
+            const dialogOpened = await evalPage(`(async () => {
+              const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+              const findDialog = () =>
+                Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                  const t = (d.innerText || '').toLowerCase();
+                  return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+                }) || null;
+
+              let dlg = findDialog();
+              if (dlg) return true;
+
+              const triggerEl = Array.from(document.querySelectorAll('div[role="button"], button, span')).find((el) => {
+                const t = (el.textContent || '').trim().toLowerCase();
+                return t === 'write something...' || t.startsWith('write something') || t.includes('create a public post');
+              });
+              const btn = triggerEl?.closest('[role="button"], button') || triggerEl;
+              if (btn) {
+                btn.scrollIntoView({ block: 'center' });
+                btn.click();
+              }
+
+              const start = Date.now();
+              while (Date.now() - start < 5500) {
+                if (findDialog()) return true;
+                await sleep(180);
+              }
+              return Boolean(findDialog());
+            })()`);
+
+            if (!dialogOpened) {
+              debugNote = 'Create post dialog did not open';
+            } else {
+              // 2. Attach images via native CDP DOM.setFileInputFiles inside the Create post dialog
+              if (localPaths.length > 0 && !globalThis.__bolthavenFillAborted?.has(activeTab.id)) {
+                const markDialogFileInput = async () => {
+                  return await evalPage(`(async () => {
+                    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                    const findDialog = () =>
+                      Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                        const t = (d.innerText || '').toLowerCase();
+                        return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+                      }) || null;
+                    const dlg = findDialog();
+                    if (!dlg) return false;
+
+                    const pickInput = () => {
+                      const list = Array.from(dlg.querySelectorAll('input[type="file"]'));
+                      return list.find((i) => (i.accept || '').includes('image')) || list[list.length - 1] || null;
+                    };
+
+                    let fi = pickInput();
+                    if (!fi) {
+                      const photoBtn = Array.from(dlg.querySelectorAll('[role="button"], button')).find((el) => {
+                        const a = (el.getAttribute('aria-label') || '').toLowerCase();
+                        return a.includes('photo/video') || a.includes('photo') || a.includes('image');
+                      });
+                      if (photoBtn) {
+                        photoBtn.click();
+                        const t0 = Date.now();
+                        while (Date.now() - t0 < 2800) {
+                          fi = pickInput();
+                          if (fi) break;
+                          await sleep(150);
+                        }
+                      }
+                    }
+                    if (!fi) return false;
+                    document.querySelectorAll('[data-bolthaven-group-file]').forEach((el) => el.removeAttribute('data-bolthaven-group-file'));
+                    fi.setAttribute('data-bolthaven-group-file', '1');
+                    return true;
+                  })()`);
+                };
+
+                const inputReady = await markDialogFileInput();
+                if (inputReady) {
+                  const uploadOrder = payload.uploadOrder || 'one_by_one';
+                  if (uploadOrder === 'all_at_once') {
+                    const doc = await cdp('DOM.getDocument', { depth: -1 });
+                    const q = await cdp('DOM.querySelector', { nodeId: doc.root.nodeId, selector: 'input[data-bolthaven-group-file="1"]' });
+                    if (q?.nodeId) {
+                      await cdp('DOM.setFileInputFiles', { nodeId: q.nodeId, files: localPaths });
+                      attachedCount = localPaths.length;
+                      await delay(800);
+                    }
+                  } else {
+                    for (let i = 0; i < localPaths.length; i++) {
+                      if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) break;
+                      await chrome.storage.local.set({
+                        bolthavenFillingState: {
+                          active: true,
+                          tabId: activeTab.id,
+                          label: `Uploading photo ${i + 1}/${localPaths.length}...`,
+                          dispatchId,
+                          startedAt: Date.now(),
+                        },
+                      }).catch(() => {});
+                      await markDialogFileInput();
+                      const doc = await cdp('DOM.getDocument', { depth: -1 });
+                      const q = await cdp('DOM.querySelector', { nodeId: doc.root.nodeId, selector: 'input[data-bolthaven-group-file="1"]' });
+                      if (q?.nodeId) {
+                        await cdp('DOM.setFileInputFiles', { nodeId: q.nodeId, files: [localPaths[i]] });
+                        attachedCount++;
+                        await delay(550);
+                      }
+                    }
+                  }
+                } else {
+                  debugNote = 'Could not locate photo input inside Create post dialog';
+                }
+              }
+
+              // 3. Fill caption via native CDP Input.insertText so Facebook Lexical stays 100% synced
+              if (fullText && !globalThis.__bolthavenFillAborted?.has(activeTab.id)) {
+                await chrome.storage.local.set({
+                  bolthavenFillingState: {
+                    active: true,
+                    tabId: activeTab.id,
+                    label: 'Filling group caption...',
+                    dispatchId,
+                    startedAt: Date.now(),
+                  },
+                }).catch(() => {});
+
+                const boxCoords = await evalPage(`(() => {
+                  const dlg = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                    const t = (d.innerText || '').toLowerCase();
+                    return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+                  });
+                  if (!dlg) return null;
+                  const ed = dlg.querySelector('div[role="textbox"][contenteditable="true"]') || dlg.querySelector('[contenteditable="true"]');
+                  if (!ed) return null;
+                  ed.scrollIntoView({ block: 'center' });
+                  ed.focus();
+                  const r = ed.getBoundingClientRect();
+                  return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + Math.min(24, r.height / 2)) };
+                })()`);
+
+                if (boxCoords) {
+                  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: boxCoords.x, y: boxCoords.y, button: 'left', clickCount: 1 });
+                  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: boxCoords.x, y: boxCoords.y, button: 'left', clickCount: 1 });
+                  await delay(120);
+                  // Select all & clear any leftover draft text
+                  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 4 });
+                  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 4 });
+                  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+                  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+                  await delay(100);
+
+                  const splitBodyAndHashtags = (txt) => {
+                    const allLines = String(txt || '').split(/\r?\n/);
+                    const hashtags = [];
+                    const seen = new Set();
+                    const isTag = (tok) => /^#[\p{L}\p{M}\p{N}_]+$/u.test(tok) && /\p{L}/u.test(tok);
+                    const keptLines = [];
+                    for (const line of allLines) {
+                      const trimmed = line.trim();
+                      if (!trimmed) {
+                        keptLines.push(line);
+                        continue;
+                      }
+                      const tokens = trimmed.split(/\s+/);
+                      if (tokens.length > 0 && tokens.every((t) => isTag(t.replace(/[,;]+$/, '')))) {
+                        for (const t of tokens) {
+                          const clean = t.replace(/[,;]+$/, '');
+                          const key = clean.toLowerCase();
+                          if (!seen.has(key)) { seen.add(key); hashtags.push(clean); }
+                        }
+                      } else {
+                        const endTokens = [];
+                        const rest = [...tokens];
+                        while (rest.length > 0 && isTag(rest[rest.length - 1].replace(/[,;]+$/, ''))) {
+                          endTokens.unshift(rest.pop().replace(/[,;]+$/, ''));
+                        }
+                        if (endTokens.length >= 2) {
+                          for (const clean of endTokens) {
+                            const key = clean.toLowerCase();
+                            if (!seen.has(key)) { seen.add(key); hashtags.push(clean); }
+                          }
+                          keptLines.push(rest.join(' '));
+                        } else {
+                          keptLines.push(line);
+                        }
+                      }
+                    }
+                    return { body: keptLines.join('\n').trim(), hashtags };
+                  };
+
+                  const { body: bodyText, hashtags } = splitBodyAndHashtags(fullText);
+                  if (bodyText) {
+                    const lines = bodyText.split('\n');
+                    for (let li = 0; li < lines.length; li++) {
+                      if (lines[li]) {
+                        await cdp('Input.insertText', { text: lines[li] });
+                      }
+                      if (li < lines.length - 1) {
+                        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                      }
+                    }
+                    await delay(200);
+                  }
+
+                  if (hashtags.length > 0 && !globalThis.__bolthavenFillAborted?.has(activeTab.id)) {
+                    if (bodyText) {
+                      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                      await delay(100);
+                      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                      await delay(140);
+                    }
+                    for (let hIdx = 0; hIdx < hashtags.length; hIdx++) {
+                      if (globalThis.__bolthavenFillAborted?.has(activeTab.id)) break;
+                      const tag = hashtags[hIdx];
+                      await cdp('Input.insertText', { text: tag });
+                      const optionRect = await evalPage(`(async () => {
+                        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                        const t0 = Date.now();
+                        while (Date.now() - t0 < 2000) {
+                          const options = Array.from(
+                            document.querySelectorAll('[role="listbox"] [role="option"], ul[role="listbox"] li, div[role="listbox"] div[role="option"]')
+                          ).filter((el) => {
+                            const r = el.getBoundingClientRect();
+                            return r.width > 40 && r.height > 16;
+                          });
+                          if (options.length > 0) {
+                            const r = options[0].getBoundingClientRect();
+                            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                          }
+                          await sleep(120);
+                        }
+                        return null;
+                      })()`);
+                      if (optionRect) {
+                        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                        await delay(300);
+                        const stillOpen = await evalPage(`(() => Array.from(
+                          document.querySelectorAll('[role="listbox"] [role="option"], ul[role="listbox"] li, div[role="listbox"] div[role="option"]')
+                        ).some((el) => {
+                          const r = el.getBoundingClientRect();
+                          return r.width > 40 && r.height > 16;
+                        }))()`);
+                        if (stillOpen) {
+                          await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: optionRect.x, y: optionRect.y, button: 'left', clickCount: 1 });
+                          await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: optionRect.x, y: optionRect.y, button: 'left', clickCount: 1 });
+                          await delay(300);
+                        }
+                      } else {
+                        await delay(150);
+                      }
+                      if (hIdx < hashtags.length - 1) {
+                        await cdp('Input.insertText', { text: ' ' });
+                        await delay(160);
+                      }
+                    }
+                  }
+                  await delay(200);
+                  const typedLen = await evalPage(`(() => {
+                    const dlg = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]')));
+                    const ed = dlg?.querySelector('div[role="textbox"][contenteditable="true"]');
+                    return (ed?.innerText || '').trim().length;
+                  })()`);
+                  textFilled = Number(typedLen || 0) >= Math.min(8, fullText.length);
+                }
+              }
+            }
+          } catch (err) {
+            debugNote = err?.message || 'Facebook Group fill error';
+          } finally {
+            await chrome.debugger.detach(target).catch(() => {});
+            globalThis.__bolthavenMetaFillLock.delete(activeTab.id);
+            await chrome.storage.local.remove('bolthavenFillingState').catch(() => {});
+          }
+
+          const overallOk = (localPaths.length === 0 || attachedCount > 0) && (!fullText || textFilled);
+          await chrome.scripting.executeScript({
+            target: { tabId: activeTab.id },
+            func: (msg, ok) => {
+              const old = document.getElementById('bolthaven-autofill-toast');
+              if (old) old.remove();
+              const t = document.createElement('div');
+              t.id = 'bolthaven-autofill-toast';
+              t.style.cssText = `position:fixed;bottom:20px;right:20px;z-index:2147483647;background:${ok ? '#064E3B' : '#7F1D1D'};color:#F8FAFC;border:1px solid ${ok ? '#10B981' : '#EF4444'};border-radius:10px;padding:10px 14px;font-family:-apple-system,sans-serif;font-size:12px;font-weight:600;box-shadow:0 10px 25px rgba(0,0,0,0.45);pointer-events:none;`;
+              t.textContent = `BoltHaven: ${msg}`;
+              document.body.appendChild(t);
+              setTimeout(() => t.remove(), 4500);
+            },
+            args: [
+              overallOk
+                ? `Filled FB Group (${attachedCount}/${localPaths.length} photos${textFilled ? ' + caption' : ''})`
+                : `Group fill issue (${debugNote || 'verify post dialog'})`,
+              overallOk,
+            ],
+          }).catch(() => {});
+
+          if (!overallOk) {
+            return sendResponse({ success: false, error: `Facebook Group fill failed (${debugNote || 'verification failed'})` });
+          }
+          await armTabPublishWatcher();
+          return sendResponse({ success: true, platform: 'facebook_group', attachedCount, textFilled, dispatchId });
+        }
 
         if (isMetaTab) {
           // Give the Meta tab real Chrome focus and wait for popup close to settle

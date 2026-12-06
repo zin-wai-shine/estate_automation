@@ -6,6 +6,8 @@
 
   function detectPlatform() {
     const host = window.location.hostname.toLowerCase();
+    const path = window.location.pathname.toLowerCase();
+    if (host.includes('facebook.com') && path.includes('/groups/')) return 'facebook_group';
     if (host.includes('business.facebook.com') || host.includes('facebook.com')) return 'meta';
     if (host.includes('tiktok.com')) return 'tiktok';
     return 'unknown';
@@ -715,6 +717,125 @@
 
   installPublishClickWatcher();
 
+  async function fillFacebookGroup(payload) {
+    const description = String(payload.description || '').trim();
+    const stagedImgs = Array.isArray(window.__bolthavenStagedImages) ? window.__bolthavenStagedImages : [];
+    const images = (Array.isArray(payload.images) && payload.images.length > 0 ? payload.images : stagedImgs)
+      .filter((i) => i && i.dataUrl);
+
+    const findCreatePostDialog = () => {
+      const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+      return dialogs.find((d) => {
+        const txt = (d.innerText || '').toLowerCase();
+        return txt.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+      }) || null;
+    };
+
+    let dialog = findCreatePostDialog();
+    if (!dialog) {
+      showToast('Opening Create post dialog...', 'info');
+      const triggerCandidates = Array.from(document.querySelectorAll('div[role="button"], button, span')).filter((el) => {
+        const t = (el.textContent || '').trim().toLowerCase();
+        return t === 'write something...' || t.startsWith('write something') || t.includes('create a public post');
+      });
+      const trigger = triggerCandidates[0]?.closest('[role="button"], button') || triggerCandidates[0];
+      if (trigger) {
+        trigger.click();
+      }
+      const start = Date.now();
+      while (Date.now() - start < 5000) {
+        dialog = findCreatePostDialog();
+        if (dialog) break;
+        await sleep(200);
+      }
+    }
+
+    if (!dialog) {
+      throw new Error('Could not open Facebook Group "Create post" dialog. Click "Write something..." and retry.');
+    }
+
+    // 1. Upload images into dialog file input
+    let uploadedCount = 0;
+    if (images.length > 0) {
+      const findDialogFileInput = () =>
+        Array.from(dialog.querySelectorAll('input[type="file"]')).find((i) => (i.accept || '').includes('image') || !i.accept) ||
+        Array.from(document.querySelectorAll('div[role="dialog"] input[type="file"]')).pop() ||
+        null;
+
+      let fileInput = findDialogFileInput();
+      if (!fileInput) {
+        const photoBtn = Array.from(dialog.querySelectorAll('[role="button"], button')).find((el) => {
+          const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+          return aria.includes('photo/video') || aria.includes('photo') || aria.includes('image');
+        });
+        if (photoBtn) {
+          photoBtn.click();
+          const fStart = Date.now();
+          while (Date.now() - fStart < 2500) {
+            fileInput = findDialogFileInput();
+            if (fileInput) break;
+            await sleep(150);
+          }
+        }
+      }
+
+      if (fileInput) {
+        const files = [];
+        for (let idx = 0; idx < images.length; idx++) {
+          files.push(await dataUrlToFile(images[idx].dataUrl, images[idx].name || `group_photo_${idx + 1}.jpg`));
+        }
+        if (payload.uploadOrder === 'one_by_one') {
+          for (const f of files) {
+            const dt = new DataTransfer();
+            dt.items.add(f);
+            fileInput.files = dt.files;
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+            uploadedCount++;
+            await sleep(450);
+          }
+        } else {
+          const dt = new DataTransfer();
+          files.forEach((f) => dt.items.add(f));
+          fileInput.files = dt.files;
+          fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          uploadedCount = files.length;
+          await sleep(500);
+        }
+      }
+    }
+
+    // 2. Fill caption into Create post textbox
+    if (description) {
+      const editor = dialog.querySelector('div[role="textbox"][contenteditable="true"]') ||
+        dialog.querySelector('[contenteditable="true"]');
+      if (editor) {
+        editor.focus();
+        editor.click();
+        await sleep(100);
+        try {
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(editor);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          document.execCommand('delete', false);
+        } catch {}
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', description);
+          editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+        } catch {}
+        if ((editor.innerText || '').trim().length < Math.min(8, description.length)) {
+          document.execCommand('insertText', false, description);
+          editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: description, inputType: 'insertText' }));
+        }
+      }
+    }
+
+    showToast(`Filled Group post (${uploadedCount} photos). Review & click Post!`, 'success');
+    return { success: true, platform: 'facebook_group', imagesUploaded: uploadedCount, descriptionChars: description.length };
+  }
+
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     if (request.action === 'BOLTHAVEN_ARM_PUBLISH_WATCHER') {
       window.__bolthavenActiveDispatch = {
@@ -749,11 +870,19 @@
     }
 
     if (request.action === 'BOLTHAVEN_SOCIAL_FILL') {
-      const platform = request.payload?.platform && request.payload.platform !== 'auto'
-        ? request.payload.platform
-        : detectPlatform();
+      const detected = detectPlatform();
+      const platform = detected === 'facebook_group'
+        ? 'facebook_group'
+        : (request.payload?.platform && request.payload.platform !== 'auto'
+          ? request.payload.platform
+          : detected);
 
-      const runner = platform === 'tiktok' ? fillTikTokStudio : fillMetaBusiness;
+      const runner =
+        platform === 'facebook_group'
+          ? fillFacebookGroup
+          : platform === 'tiktok'
+            ? fillTikTokStudio
+            : fillMetaBusiness;
       runner(request.payload || {})
         .then((res) => sendResponse(res))
         .catch((err) => {

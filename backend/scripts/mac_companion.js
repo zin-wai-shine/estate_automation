@@ -1318,6 +1318,10 @@ function saveDispatchQueue(queue) {
 }
 
 let dispatchQueue = loadDispatchQueue();
+const profileCookiesStore = new Map(); // profileKey/displayName -> { cookies: [], updated_at }
+const interactiveGroupSessions = new Map(); // boxId -> { context, page, cdp, width, height }
+const externalGroupSessions = new Map(); // boxId -> context
+const activeGroupRuns = new Map(); // boxId -> { running, aborted, currentIndex, total, currentUrl, stage, message, results, context }
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1331,6 +1335,1015 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url, `http://localhost:${PORT}`);
+
+  // Profile Cookie Bridge for Insite External Browser auto-login
+  if (url.pathname === '/profile-cookies' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      try {
+        const data = JSON.parse(body || '{}');
+        const key = String(data.profileKey || data.profileName || '').trim();
+        const cookies = Array.isArray(data.cookies) ? data.cookies : [];
+        if (key) {
+          profileCookiesStore.set(key.toLowerCase(), { profileKey: key, cookies, updated_at: Date.now() });
+          if (data.profileName) {
+            profileCookiesStore.set(String(data.profileName).trim().toLowerCase(), { profileKey: key, cookies, updated_at: Date.now() });
+          }
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, count: cookies.length }));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: e.message }));
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/profile-cookies' && req.method === 'GET') {
+    const qKey = String(url.searchParams.get('profileKey') || '').trim().toLowerCase();
+    const qName = String(url.searchParams.get('profileName') || '').trim().toLowerCase();
+    const entry = profileCookiesStore.get(qKey) || profileCookiesStore.get(qName) || null;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: Boolean(entry), cookies: entry ? entry.cookies : [], updated_at: entry ? entry.updated_at : null }));
+  }
+
+  // ── Isolated Per-Node Group Post Browser Login & Multi-Group Runner ────────
+  if (url.pathname.startsWith('/group-post/')) {
+    const getGroupProfileDir = (boxId) => {
+      const safe = String(boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const dir = path.join(os.homedir(), '.bolthaven-group-profiles', safe);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    };
+
+    const loadPlaywrightChromium = () => {
+      try {
+        return require(path.join(__dirname, '..', 'node_modules', 'playwright')).chromium;
+      } catch (_) {
+        return require('playwright').chromium;
+      }
+    };
+
+    const closeOtherSessionsForBox = async (boxId) => {
+      const inter = interactiveGroupSessions.get(boxId);
+      if (inter) {
+        interactiveGroupSessions.delete(boxId);
+        await inter.context.close().catch(() => {});
+      }
+      const ext = externalGroupSessions.get(boxId);
+      if (ext) {
+        externalGroupSessions.delete(boxId);
+        await ext.close().catch(() => {});
+      }
+    };
+
+    const launchIsolatedContext = async (profileDir, { headless = false, width = 1120, height = 820 } = {}) => {
+      const chromium = loadPlaywrightChromium();
+      const opts = {
+        headless,
+        channel: 'chrome',
+        viewport: { width, height },
+        args: ['--no-first-run', '--no-default-browser-check'],
+      };
+      try {
+        return await chromium.launchPersistentContext(profileDir, opts);
+      } catch (err) {
+        const msg = String(err?.message || '');
+        if (msg.includes('SingletonLock') || msg.includes('ProcessSingleton') || msg.includes('Target page, context or browser has been closed')) {
+          try {
+            fs.rmSync(path.join(profileDir, 'SingletonLock'), { force: true });
+            fs.rmSync(path.join(profileDir, 'SingletonSocket'), { force: true });
+            fs.rmSync(path.join(profileDir, 'SingletonCookie'), { force: true });
+          } catch (_) {}
+          return await chromium.launchPersistentContext(profileDir, opts);
+        }
+        throw err;
+      }
+    };
+
+    if (url.pathname === '/group-post/interactive/open' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = String(data.boxId || 'default');
+          const targetUrl = String(data.url || 'https://www.facebook.com/');
+          const width = Math.max(480, Math.min(1600, Number(data.width) || 1080));
+          const height = Math.max(360, Math.min(1000, Number(data.height) || 720));
+
+          let sess = interactiveGroupSessions.get(boxId);
+          if (sess && sess.page && !sess.page.isClosed()) {
+            await sess.page.setViewportSize({ width, height }).catch(() => {});
+            if (targetUrl) {
+              await sess.page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+            }
+            sess.width = width;
+            sess.height = height;
+          } else {
+            await closeOtherSessionsForBox(boxId);
+            const profileDir = getGroupProfileDir(boxId);
+            const context = await launchIsolatedContext(profileDir, { headless: true, width, height });
+            const page = context.pages()[0] || (await context.newPage());
+            const cdp = await context.newCDPSession(page).catch(() => null);
+            await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+            sess = { context, page, cdp, width, height, capturing: false };
+            interactiveGroupSessions.set(boxId, sess);
+          }
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, url: sess.page.url(), width: sess.width, height: sess.height }));
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    const captureFastJpeg = async (sess) => {
+      if (sess.cdp) {
+        try {
+          const { data } = await sess.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 });
+          if (data) return `data:image/jpeg;base64,${data}`;
+        } catch (_) {}
+      }
+      const buf = await sess.page.screenshot({ type: 'jpeg', quality: 60, animations: 'allow' });
+      return `data:image/jpeg;base64,${buf.toString('base64')}`;
+    };
+
+    if (url.pathname === '/group-post/interactive/frame' && req.method === 'GET') {
+      const boxId = String(url.searchParams.get('boxId') || 'default');
+      const sess = interactiveGroupSessions.get(boxId);
+      if (!sess || !sess.page || sess.page.isClosed()) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, active: false }));
+      }
+      try {
+        const screenshot = await captureFastJpeg(sess);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(
+          JSON.stringify({
+            ok: true,
+            active: true,
+            screenshot,
+            url: sess.page.url(),
+            width: sess.width,
+            height: sess.height,
+          })
+        );
+      } catch (e) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, active: true, error: e.message }));
+      }
+    }
+
+    if (url.pathname === '/group-post/interactive/action' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = String(data.boxId || 'default');
+          const sess = interactiveGroupSessions.get(boxId);
+          if (!sess || !sess.page || sess.page.isClosed()) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'Session not open' }));
+          }
+          const { page } = sess;
+          if (data.type === 'click') {
+            await page.mouse.click(Number(data.x) || 0, Number(data.y) || 0);
+          } else if (data.type === 'wheel') {
+            await page.mouse.wheel(Number(data.deltaX) || 0, Number(data.deltaY) || 0);
+          } else if (data.type === 'type' && typeof data.text === 'string') {
+            await page.keyboard.insertText(data.text);
+          } else if (data.type === 'key' && data.key) {
+            await page.keyboard.press(String(data.key));
+          } else if (data.type === 'goto' && data.url) {
+            let next = String(data.url).trim();
+            if (!/^https?:\/\//i.test(next)) next = `https://${next}`;
+            await page.goto(next, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+          } else if (data.type === 'back') {
+            await page.goBack({ waitUntil: 'domcontentloaded', timeout: 10000 }).catch(() => {});
+          } else if (data.type === 'forward') {
+            await page.goForward({ waitUntil: 'domcontentloaded', timeout: 10000 }).catch(() => {});
+          } else if (data.type === 'reload') {
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+          } else if (data.type === 'resize') {
+            const w = Math.max(480, Math.min(1600, Number(data.width) || sess.width));
+            const h = Math.max(360, Math.min(1000, Number(data.height) || sess.height));
+            await page.setViewportSize({ width: w, height: h }).catch(() => {});
+            sess.width = w;
+            sess.height = h;
+          }
+          const screenshot = await captureFastJpeg(sess).catch(() => '');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, url: page.url(), screenshot }));
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    if (url.pathname === '/group-post/interactive/close' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = String(data.boxId || 'default');
+          const sess = interactiveGroupSessions.get(boxId);
+          if (sess) {
+            interactiveGroupSessions.delete(boxId);
+            await sess.context.close().catch(() => {});
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    if (url.pathname === '/group-post/open-external' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = String(data.boxId || 'default');
+          const targetUrl = String(data.url || 'https://www.facebook.com/');
+          // Close any open headless or external session on the same profile first so Chrome doesn't hit profile lock
+          await closeOtherSessionsForBox(boxId);
+          const profileDir = getGroupProfileDir(boxId);
+          const context = await launchIsolatedContext(profileDir, { headless: false, width: 1120, height: 820 });
+          externalGroupSessions.set(boxId, context);
+          context.on('close', () => {
+            if (externalGroupSessions.get(boxId) === context) externalGroupSessions.delete(boxId);
+          });
+          const page = context.pages()[0] || (await context.newPage());
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, url: page.url() }));
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    if (url.pathname === '/group-post/cookies' && req.method === 'GET') {
+      const boxId = url.searchParams.get('boxId') || 'default';
+      const safe = String(boxId).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const metaFile = path.join(os.homedir(), '.bolthaven-group-profiles', safe, 'bolthaven_auth.json');
+      let cookies = [];
+      if (fs.existsSync(metaFile)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+          if (Array.isArray(parsed.cookies)) cookies = parsed.cookies;
+        } catch (_) {}
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: cookies.length > 0, cookies }));
+    }
+
+    if (url.pathname === '/group-post/status' && req.method === 'GET') {
+      const boxId = url.searchParams.get('boxId') || 'default';
+      const safe = String(boxId).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const metaFile = path.join(os.homedir(), '.bolthaven-group-profiles', safe, 'bolthaven_auth.json');
+      let meta = { connected: false, cUser: '' };
+      if (fs.existsSync(metaFile)) {
+        try {
+          meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+        } catch (_) {}
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(meta));
+    }
+
+    if (url.pathname === '/group-post/logout' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const safe = String(data.boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+          const dir = path.join(os.homedir(), '.bolthaven-group-profiles', safe);
+          if (fs.existsSync(dir)) {
+            fs.rmSync(dir, { recursive: true, force: true });
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, connected: false, cUser: '' }));
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    if (url.pathname === '/group-post/open-login' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        let context = null;
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = data.boxId || 'default';
+          const profileDir = getGroupProfileDir(boxId);
+          const metaFile = path.join(profileDir, 'bolthaven_auth.json');
+
+          context = await launchIsolatedContext(profileDir);
+          const page = context.pages()[0] || (await context.newPage());
+          await page.goto('https://www.facebook.com/login', { waitUntil: 'domcontentloaded' }).catch(() => {});
+
+          let connected = false;
+          let cUser = '';
+          const deadline = Date.now() + 180000;
+          while (Date.now() < deadline) {
+            if (!context.pages().length) break;
+            const cookies = await context.cookies('https://www.facebook.com').catch(() => []);
+            const cCookie = cookies.find((c) => c.name === 'c_user' && c.value);
+            const xCookie = cookies.find((c) => c.name === 'xs' && c.value);
+            if (cCookie && xCookie) {
+              connected = true;
+              cUser = String(cCookie.value);
+              fs.writeFileSync(metaFile, JSON.stringify({ connected: true, cUser, cookies, updatedAt: Date.now() }), 'utf8');
+              await new Promise((r) => setTimeout(r, 700));
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 1200));
+          }
+
+          await context.close().catch(() => {});
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, connected, cUser }));
+        } catch (e) {
+          if (context) await context.close().catch(() => {});
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, connected: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    if (url.pathname === '/group-post/run-status' && req.method === 'GET') {
+      const boxId = url.searchParams.get('boxId') || 'default';
+      const st = activeGroupRuns.get(boxId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (!st) {
+        return res.end(JSON.stringify({ ok: true, running: false, stage: 'idle', currentIndex: 0, total: 0, currentUrl: '', message: '', results: [] }));
+      }
+      return res.end(JSON.stringify({
+        ok: true,
+        running: Boolean(st.running),
+        aborted: Boolean(st.aborted),
+        currentIndex: st.currentIndex,
+        total: st.total,
+        currentUrl: st.currentUrl,
+        stage: st.stage,
+        message: st.message,
+        results: st.results,
+      }));
+    }
+
+    if (url.pathname === '/group-post/stop' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = data.boxId || 'default';
+          const st = activeGroupRuns.get(boxId);
+          if (st) {
+            st.aborted = true;
+            st.running = false;
+            st.stage = 'stopped';
+            st.message = 'Stopped by user';
+            if (st.context) {
+              const ctxToClose = st.context;
+              st.context = null;
+              await ctxToClose.close().catch(() => {});
+            }
+          }
+          await closeOtherSessionsForBox(boxId).catch(() => {});
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, stopped: true, results: st?.results || [] }));
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    if (url.pathname === '/group-post/run' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = data.boxId || 'default';
+          const groupUrls = Array.isArray(data.groupUrls) ? data.groupUrls.filter(Boolean) : [];
+          const description = String(data.description || '');
+          const imageUrls = Array.isArray(data.imageUrls) ? data.imageUrls : [];
+          const autoPublish = Boolean(data.autoPublish);
+          const profileDir = getGroupProfileDir(boxId);
+
+          if (groupUrls.length === 0) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'No Group URLs provided.', results: [] }));
+          }
+
+          // Abort any previous active run for this boxId
+          const prevRun = activeGroupRuns.get(boxId);
+          if (prevRun && prevRun.running) {
+            prevRun.aborted = true;
+            prevRun.running = false;
+            if (prevRun.context) {
+              await prevRun.context.close().catch(() => {});
+              prevRun.context = null;
+            }
+          }
+
+          const runState = {
+            boxId,
+            running: true,
+            aborted: false,
+            currentIndex: 0,
+            total: groupUrls.length,
+            currentUrl: groupUrls[0] || '',
+            stage: 'starting',
+            message: `Preparing ${groupUrls.length} group(s)...`,
+            results: [],
+            context: null,
+          };
+          activeGroupRuns.set(boxId, runState);
+
+          // Respond immediately so frontend never times out during multi-group manual posting!
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, started: true, total: groupUrls.length }));
+
+          // Run serial 1-by-1 loop in background: open Group 1 Chrome -> attach & fill -> wait for Post -> close Chrome -> open Group 2 Chrome...
+          (async () => {
+            try {
+              // Materialize images once up front so Playwright setInputFiles bypasses Facebook CSP
+              ensureDispatchImagesDir();
+              const localImagePaths = [];
+              for (let i = 0; i < imageUrls.length; i++) {
+                if (runState.aborted) break;
+                const raw = String(imageUrls[i] || '').trim();
+                if (!raw) continue;
+                try {
+                  if (raw.startsWith('data:')) {
+                    const m = raw.match(/^data:([^;]+);base64,(.+)$/i);
+                    if (m) {
+                      const ext = m[1].includes('png') ? 'png' : m[1].includes('webp') ? 'webp' : 'jpg';
+                      const fp = path.join(DISPATCH_IMAGES_DIR, `gp_run_${Date.now()}_${i}.${ext}`);
+                      fs.writeFileSync(fp, Buffer.from(m[2], 'base64'));
+                      localImagePaths.push(fp);
+                    }
+                  } else if (raw.startsWith('http://') || raw.startsWith('https://')) {
+                    const resp = await fetch(raw, { signal: AbortSignal.timeout(12000) });
+                    if (resp.ok) {
+                      const buf = Buffer.from(await resp.arrayBuffer());
+                      if (buf.length > 100) {
+                        const ct = (resp.headers.get('content-type') || 'image/jpeg').toLowerCase();
+                        const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg';
+                        const fp = path.join(DISPATCH_IMAGES_DIR, `gp_run_${Date.now()}_${i}.${ext}`);
+                        fs.writeFileSync(fp, buf);
+                        localImagePaths.push(fp);
+                      }
+                    }
+                  } else if (fs.existsSync(raw)) {
+                    localImagePaths.push(raw);
+                  }
+                } catch (_) {}
+              }
+
+              console.log(`[GROUP POST] Starting serial run for box=${boxId}, groups=${groupUrls.length}, images=${localImagePaths.length}, descLen=${description.length}, autoPublish=${autoPublish}`);
+
+              for (let idx = 0; idx < groupUrls.length; idx++) {
+                if (runState.aborted) break;
+                const gUrl = groupUrls[idx];
+                runState.currentIndex = idx;
+                runState.currentUrl = gUrl;
+                runState.stage = 'opening';
+                runState.message = `Group ${idx + 1}/${groupUrls.length} · Opening Chrome...`;
+
+                let context = null;
+                try {
+                  await closeOtherSessionsForBox(boxId).catch(() => {});
+                  if (runState.aborted) break;
+
+                  context = await launchIsolatedContext(profileDir);
+                  runState.context = context;
+                  const page = context.pages()[0] || (await context.newPage());
+
+                  const cookies = await context.cookies('https://www.facebook.com').catch(() => []);
+                  const hasAuth = cookies.some((c) => c.name === 'c_user' && c.value) && cookies.some((c) => c.name === 'xs' && c.value);
+                  if (!hasAuth) {
+                    runState.results.push({ url: gUrl, status: 'error', error: 'Facebook account not logged in for this Group Post node.' });
+                    runState.stage = 'error';
+                    runState.message = 'Facebook account not logged in for this Group Post node.';
+                    await context.close().catch(() => {});
+                    runState.context = null;
+                    break;
+                  }
+
+                  if (runState.aborted) break;
+                  await page.goto(gUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+                  await page.waitForTimeout(2200);
+                  if (runState.aborted || page.isClosed()) {
+                    await context.close().catch(() => {});
+                    runState.context = null;
+                    if (runState.aborted) break;
+                    runState.results.push({ url: gUrl, status: 'skipped' });
+                    continue;
+                  }
+
+                  runState.stage = 'filling';
+                  runState.message = `Group ${idx + 1}/${groupUrls.length} · Attaching images & content...`;
+
+                  const showPageBanner = async ({ title, subtitle, step, mode = 'info' }) => {
+                    try {
+                      await page.evaluate(({ t, sub, stp, kind }) => {
+                        if (!document.getElementById('bave-gp-toast-style')) {
+                          const style = document.createElement('style');
+                          style.id = 'bave-gp-toast-style';
+                          style.textContent = '@keyframes baveSpin{to{transform:rotate(360deg)}}@keyframes baveIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}';
+                          document.head.appendChild(style);
+                        }
+                        let el = document.getElementById('bave-gp-ready-banner');
+                        if (!el) {
+                          el = document.createElement('div');
+                          el.id = 'bave-gp-ready-banner';
+                          el.style.cssText = [
+                            'position:fixed',
+                            'top:16px',
+                            'right:20px',
+                            'z-index:2147483647',
+                            'min-width:250px',
+                            'max-width:330px',
+                            'padding:11px 14px',
+                            'border-radius:12px',
+                            'background:rgba(20,23,28,0.92)',
+                            'backdrop-filter:blur(14px)',
+                            '-webkit-backdrop-filter:blur(14px)',
+                            'border:1px solid rgba(255,255,255,0.1)',
+                            'box-shadow:0 16px 40px rgba(0,0,0,0.52),0 1px 0 rgba(255,255,255,0.05) inset',
+                            'font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",Segoe UI,Roboto,sans-serif',
+                            'display:flex',
+                            'align-items:center',
+                            'gap:11px',
+                            'pointer-events:none',
+                            'animation:baveIn 0.22s cubic-bezier(0.16,1,0.3,1)',
+                          ].join(';');
+                          document.body.appendChild(el);
+                        }
+
+                        const palette =
+                          kind === 'ready'
+                            ? { bg: 'rgba(16,185,129,0.14)', border: 'rgba(16,185,129,0.32)', accent: '#10B981' }
+                            : kind === 'posted'
+                              ? { bg: 'rgba(59,130,246,0.16)', border: 'rgba(59,130,246,0.34)', accent: '#38BDF8' }
+                              : { bg: 'rgba(245,158,11,0.14)', border: 'rgba(245,158,11,0.3)', accent: '#F59E0B' };
+
+                        const iconSvg =
+                          kind === 'info'
+                            ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${palette.accent}" stroke-width="2.4" stroke-linecap="round" style="animation:baveSpin 0.9s linear infinite"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`
+                            : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${palette.accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+
+                        el.style.borderColor = kind === 'ready' ? 'rgba(16,185,129,0.28)' : 'rgba(255,255,255,0.1)';
+                        el.innerHTML = `
+                          <div style="width:28px;height:28px;border-radius:8px;background:${palette.bg};border:1px solid ${palette.border};display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                            ${iconSvg}
+                          </div>
+                          <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                              <span style="font-size:12.5px;font-weight:600;color:#F8FAFC;letter-spacing:-0.01em;white-space:nowrap;">${t}</span>
+                              ${stp ? `<span style="font-size:10.5px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:${palette.accent};background:${palette.bg};padding:1px 6px;border-radius:5px;white-space:nowrap;">${stp}</span>` : ''}
+                            </div>
+                            <span style="font-size:11.5px;font-weight:400;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${sub}</span>
+                          </div>
+                        `;
+                      }, { t: title, sub: subtitle, stp: step || '', kind: mode });
+                    } catch (_) {}
+                  };
+
+                  await showPageBanner({
+                    title: 'Preparing Post',
+                    subtitle: 'Attaching photos, content & hashtags...',
+                    step: `${idx + 1} / ${groupUrls.length}`,
+                    mode: 'info',
+                  });
+
+                  // Open Create Post dialog and wait until BOTH dialog AND contenteditable textbox are fully mounted
+              const prep = await page.evaluate(async (needImages) => {
+                const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+                document.querySelectorAll('[data-bave-gp-file]').forEach((el) => el.removeAttribute('data-bave-gp-file'));
+                document.querySelectorAll('[data-bave-gp-editor]').forEach((el) => el.removeAttribute('data-bave-gp-editor'));
+
+                const isVisible = (el) => {
+                  if (!el) return false;
+                  const r = el.getBoundingClientRect();
+                  return r.width > 20 && r.height > 20;
+                };
+
+                const findComposerDialog = () =>
+                  Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                    const r = d.getBoundingClientRect();
+                    if (r.width < 220 || r.height < 160) return false;
+                    const ed = d.querySelector('div[role="textbox"][contenteditable="true"]');
+                    return Boolean(ed && isVisible(ed));
+                  }) || null;
+
+                let dialog = findComposerDialog();
+                if (!dialog) {
+                  const tFind = Date.now();
+                  let lastTryAt = 0;
+                  while (Date.now() - tFind < 12000 && !dialog) {
+                    if (Date.now() - lastTryAt >= 1200) {
+                      lastTryAt = Date.now();
+                      const candidates = Array.from(document.querySelectorAll('div[role="button"], button, span'));
+                      const trigger = candidates.find((el) => {
+                        const t = (el.textContent || '').trim().toLowerCase();
+                        if (!(t === 'write something...' || t === 'write something' || t.startsWith('write something') || t.includes('create a public post'))) {
+                          return false;
+                        }
+                        const btn = el.closest('[role="button"], button') || el;
+                        const r = btn.getBoundingClientRect();
+                        return r.width >= 80 && r.height >= 24;
+                      });
+                      const btn = trigger?.closest('[role="button"], button') || trigger;
+                      if (btn) {
+                        btn.scrollIntoView({ block: 'center' });
+                        btn.click();
+                      }
+                    }
+                    dialog = findComposerDialog();
+                    if (dialog) break;
+                    await sleep(250);
+                  }
+                }
+                if (!dialog) return { ok: false, error: 'Create post dialog did not open or editor did not mount' };
+
+                // Let Facebook finish hydrating dialog buttons/inputs
+                await sleep(500);
+
+                let hasFileInput = false;
+                if (needImages) {
+                  const findFileInput = () => {
+                    const inputs = Array.from(dialog.querySelectorAll('input[type="file"]'));
+                    return (
+                      inputs.find((i) => i.multiple && (i.accept || '').includes('image')) ||
+                      inputs.find((i) => (i.accept || '').includes('image')) ||
+                      inputs[inputs.length - 1] ||
+                      null
+                    );
+                  };
+                  let fi = findFileInput();
+                  if (!fi) {
+                    const pBtn = Array.from(dialog.querySelectorAll('[role="button"], button')).find((el) => {
+                      const a = (el.getAttribute('aria-label') || '').toLowerCase();
+                      return a.includes('photo/video') || a.includes('photo') || a.includes('image');
+                    });
+                    if (pBtn) {
+                      pBtn.click();
+                      const f0 = Date.now();
+                      while (Date.now() - f0 < 3500) {
+                        fi = findFileInput();
+                        if (fi) break;
+                        await sleep(180);
+                      }
+                    }
+                  }
+                  if (fi) {
+                    fi.setAttribute('data-bave-gp-file', '1');
+                    hasFileInput = true;
+                  }
+                }
+                const ed = dialog.querySelector('div[role="textbox"][contenteditable="true"]') || dialog.querySelector('[contenteditable="true"]');
+                if (ed) ed.setAttribute('data-bave-gp-editor', '1');
+                return { ok: true, hasFileInput, hasEditor: Boolean(ed), isMultiple: Boolean(dialog.querySelector('input[data-bave-gp-file="1"]')?.multiple) };
+              }, localImagePaths.length > 0);
+
+              console.log(`[GROUP POST] prep for ${gUrl}:`, JSON.stringify(prep));
+
+              if (!prep?.ok) {
+                runState.results.push({ url: gUrl, status: 'error', error: prep?.error || 'Dialog failed to open' });
+                await context.close().catch(() => {});
+                runState.context = null;
+                continue;
+              }
+
+              if (localImagePaths.length > 0 && prep.hasFileInput) {
+                try {
+                  const fileLoc = page.locator('input[data-bave-gp-file="1"]').first();
+                  if (prep.isMultiple || localImagePaths.length === 1) {
+                    await fileLoc.setInputFiles(localImagePaths, { timeout: 10000 });
+                  } else {
+                    await fileLoc.setInputFiles([localImagePaths[0]], { timeout: 10000 });
+                  }
+                  console.log(`[GROUP POST] Attached ${localImagePaths.length} image(s)`);
+                  await page.waitForTimeout(Math.min(3500, 1000 + localImagePaths.length * 180));
+                } catch (imgErr) {
+                  console.error(`[GROUP POST] setInputFiles error:`, imgErr.message);
+                }
+              }
+
+              if (description && prep.hasEditor) {
+                try {
+                  const splitBodyAndHashtags = (txt) => {
+                    const lines = String(txt || '').split(/\r?\n/);
+                    const hashtags = [];
+                    const seen = new Set();
+                    const isTag = (tok) => /^#[\p{L}\p{M}\p{N}_]+$/u.test(tok) && /\p{L}/u.test(tok);
+                    const keptLines = [];
+                    for (const line of lines) {
+                      const trimmed = line.trim();
+                      if (!trimmed) {
+                        keptLines.push(line);
+                        continue;
+                      }
+                      const tokens = trimmed.split(/\s+/);
+                      if (tokens.length > 0 && tokens.every((t) => isTag(t.replace(/[,;]+$/, '')))) {
+                        for (const t of tokens) {
+                          const clean = t.replace(/[,;]+$/, '');
+                          const key = clean.toLowerCase();
+                          if (!seen.has(key)) { seen.add(key); hashtags.push(clean); }
+                        }
+                      } else {
+                        const endTokens = [];
+                        const rest = [...tokens];
+                        while (rest.length > 0 && isTag(rest[rest.length - 1].replace(/[,;]+$/, ''))) {
+                          endTokens.unshift(rest.pop().replace(/[,;]+$/, ''));
+                        }
+                        if (endTokens.length >= 2) {
+                          for (const clean of endTokens) {
+                            const key = clean.toLowerCase();
+                            if (!seen.has(key)) { seen.add(key); hashtags.push(clean); }
+                          }
+                          keptLines.push(rest.join(' '));
+                        } else {
+                          keptLines.push(line);
+                        }
+                      }
+                    }
+                    return { body: keptLines.join('\n').trim(), hashtags };
+                  };
+
+                  const { body: bodyText, hashtags } = splitBodyAndHashtags(description);
+                  const edLoc = page.locator('[data-bave-gp-editor="1"]').first();
+                  await edLoc.click({ force: true, timeout: 8000 });
+                  await page.waitForTimeout(200);
+
+                  if (bodyText) {
+                    await page.keyboard.insertText(bodyText);
+                    await page.waitForTimeout(350);
+
+                    const len = await page.evaluate(() => {
+                      const ed = document.querySelector('[data-bave-gp-editor="1"]');
+                      return ed ? (ed.innerText || '').trim().length : 0;
+                    });
+                    if (len < Math.min(5, bodyText.length)) {
+                      await page.evaluate((desc) => {
+                        const ed = document.querySelector('[data-bave-gp-editor="1"]');
+                        if (!ed) return;
+                        ed.focus();
+                        const dt = new DataTransfer();
+                        dt.setData('text/plain', desc);
+                        ed.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+                      }, bodyText);
+                      await page.waitForTimeout(250);
+                    }
+                  }
+
+                  if (hashtags.length > 0) {
+                    if (bodyText) {
+                      await page.keyboard.press('Enter');
+                      await page.waitForTimeout(120);
+                      await page.keyboard.press('Enter');
+                      await page.waitForTimeout(150);
+                    }
+
+                    for (let hIdx = 0; hIdx < hashtags.length; hIdx++) {
+                      const tag = hashtags[hIdx];
+                      await page.keyboard.insertText(tag);
+
+                      // Wait up to 2000ms for Facebook's hashtag autocomplete dropdown to appear
+                      const optionRect = await page.evaluate(async () => {
+                        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                        const t0 = Date.now();
+                        while (Date.now() - t0 < 2000) {
+                          const options = Array.from(
+                            document.querySelectorAll('[role="listbox"] [role="option"], ul[role="listbox"] li, div[role="listbox"] div[role="option"]')
+                          ).filter((el) => {
+                            const r = el.getBoundingClientRect();
+                            return r.width > 40 && r.height > 16;
+                          });
+                          if (options.length > 0) {
+                            const r = options[0].getBoundingClientRect();
+                            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                          }
+                          await sleep(120);
+                        }
+                        return null;
+                      });
+
+                      if (optionRect) {
+                        // First suggestion is already highlighted in Facebook's popover -> press real Enter!
+                        await page.keyboard.press('Enter');
+                        await page.waitForTimeout(300);
+
+                        // Verify dropdown closed; if still open, click the first suggestion with a real trusted mouse click
+                        const stillOpen = await page.evaluate(() => {
+                          return Array.from(
+                            document.querySelectorAll('[role="listbox"] [role="option"], ul[role="listbox"] li, div[role="listbox"] div[role="option"]')
+                          ).some((el) => {
+                            const r = el.getBoundingClientRect();
+                            return r.width > 40 && r.height > 16;
+                          });
+                        });
+                        if (stillOpen) {
+                          await page.mouse.click(optionRect.x, optionRect.y);
+                          await page.waitForTimeout(300);
+                        }
+                      } else {
+                        // No dropdown appeared within 2s -> move on with a space
+                        await page.waitForTimeout(150);
+                      }
+
+                      if (hIdx < hashtags.length - 1) {
+                        const needsSpace = await page.evaluate(() => {
+                          const ed = document.querySelector('[data-bave-gp-editor="1"]');
+                          const txt = ed ? (ed.innerText || '') : '';
+                          return txt.length > 0 && !/\s$/.test(txt);
+                        });
+                        if (needsSpace) {
+                          await page.keyboard.insertText(' ');
+                        }
+                        await page.waitForTimeout(160);
+                      }
+                    }
+                  }
+
+                  console.log(`[GROUP POST] Inserted body (${bodyText.length} chars) + ${hashtags.length} hashtag(s)`);
+                } catch (txtErr) {
+                  console.error(`[GROUP POST] description fill error:`, txtErr.message);
+                }
+              }
+
+              if (runState.aborted) {
+                await context.close().catch(() => {});
+                runState.context = null;
+                break;
+              }
+
+              if (autoPublish) {
+                runState.stage = 'auto_posting';
+                runState.message = `Group ${idx + 1}/${groupUrls.length} · Auto-posting...`;
+                const postRes = await page.evaluate(async () => {
+                  const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+                  const findDialog = () =>
+                    Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                      const t = (d.innerText || '').toLowerCase();
+                      return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+                    }) || null;
+                  const t0 = Date.now();
+                  let clicked = false;
+                  while (Date.now() - t0 < 15000) {
+                    const dialog = findDialog();
+                    if (!dialog) return { status: clicked ? 'posted' : 'error' };
+                    if (!clicked) {
+                      const postBtn = Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
+                        const t = (el.textContent || '').trim().toLowerCase();
+                        const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                        const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
+                        return !disabled && (t === 'post' || aria === 'post');
+                      });
+                      if (postBtn) {
+                        postBtn.click();
+                        clicked = true;
+                      }
+                    }
+                    await sleep(450);
+                  }
+                  return { status: clicked ? 'posted' : 'ready', error: clicked ? '' : 'Post button not enabled yet' };
+                });
+                runState.results.push({ url: gUrl, ...(postRes || { status: 'posted' }) });
+                if (postRes?.status === 'posted') {
+                  runState.stage = 'posted';
+                  runState.message = `Group ${idx + 1}/${groupUrls.length} posted ✓`;
+                  await page.waitForTimeout(2400);
+                }
+              } else {
+                // Manual mode: wait for the user to click Post (dialog closes), then close this browser & open next group!
+                runState.stage = 'waiting_post';
+                runState.message = `Group ${idx + 1}/${groupUrls.length} ready — click Post in Chrome`;
+                await showPageBanner({
+                  title: 'Ready to Post',
+                  subtitle: `${localImagePaths.length} photo${localImagePaths.length === 1 ? '' : 's'} & caption attached`,
+                  step: `${idx + 1} / ${groupUrls.length}`,
+                  mode: 'ready',
+                });
+                const waitStart = Date.now();
+                let postedByUser = false;
+                while (!runState.aborted && !page.isClosed() && Date.now() - waitStart < 15 * 60 * 1000) {
+                  const stillOpen = await page.evaluate(() => {
+                    return Boolean(
+                      Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                        const r = d.getBoundingClientRect();
+                        if (r.width < 180 || r.height < 140) return false;
+                        const t = (d.innerText || '').toLowerCase();
+                        return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+                      })
+                    );
+                  }).catch(() => false);
+                  if (!stillOpen) {
+                    postedByUser = true;
+                    break;
+                  }
+                  await page.waitForTimeout(800);
+                }
+                if (runState.aborted) {
+                  await context.close().catch(() => {});
+                  runState.context = null;
+                  break;
+                }
+                if (postedByUser) {
+                  runState.stage = 'posted';
+                  runState.message = `Group ${idx + 1}/${groupUrls.length} posted ✓ — closing & opening next...`;
+                  await showPageBanner({
+                    title: 'Post Published',
+                    subtitle: idx + 1 < groupUrls.length ? `Opening group ${idx + 2} of ${groupUrls.length}...` : 'All groups completed',
+                    step: `${idx + 1} / ${groupUrls.length}`,
+                    mode: 'posted',
+                  });
+                  runState.results.push({ url: gUrl, status: 'posted' });
+                  // Wait 2.4s so Facebook finishes submitting the post request before closing browser
+                  await page.waitForTimeout(2400);
+                } else {
+                  runState.results.push({ url: gUrl, status: 'skipped' });
+                }
+              }
+
+              // Cleanly close Group X's external browser before opening Group X+1!
+              await context.close().catch(() => {});
+              runState.context = null;
+              if (!runState.aborted && idx + 1 < groupUrls.length) {
+                await new Promise((r) => setTimeout(r, 900));
+              }
+            } catch (err) {
+              if (!runState.aborted) {
+                runState.results.push({ url: gUrl, status: 'error', error: err.message });
+              }
+              if (context) {
+                await context.close().catch(() => {});
+                runState.context = null;
+              }
+            }
+          }
+
+          if (runState.context) {
+            await runState.context.close().catch(() => {});
+            runState.context = null;
+          }
+          runState.running = false;
+          if (runState.aborted) {
+            runState.stage = 'stopped';
+            runState.message = 'Stopped by user';
+          } else {
+            const okCount = runState.results.filter((r) => r.status === 'posted').length;
+            runState.stage = 'done';
+            runState.message = `Completed ${okCount}/${groupUrls.length} group(s) ✓`;
+          }
+          console.log(`[GROUP POST] Finished serial run for box=${boxId}: stage=${runState.stage}, results=${runState.results.length}`);
+        } catch (bgErr) {
+          runState.running = false;
+          runState.stage = 'error';
+          runState.message = bgErr.message;
+          if (runState.context) {
+            await runState.context.close().catch(() => {});
+            runState.context = null;
+          }
+        }
+      })();
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: e.message, results: [] }));
+        }
+      });
+      return;
+    }
+  }
 
   // Health and Status
   if (url.pathname === '/health' || url.pathname === '/status') {
@@ -4455,6 +5468,222 @@ function mergeTabGroups(scannedGroups, liveGroups) {
     saveDispatchQueue(dispatchQueue);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ status: 'ok', totalCount: dispatchQueue.length }));
+  }
+
+  // ── Native macOS Clipboard Copy for Multi-Image Sets (LINE / Finder-compatible NSPasteboard) ──
+  const materializeUrlsForClipboard = async (imageUrls) => {
+    ensureDispatchImagesDir();
+    const list = Array.isArray(imageUrls) ? imageUrls : [];
+    const results = new Array(list.length).fill(null);
+    const workers = Math.min(6, Math.max(1, list.length));
+    let cursor = 0;
+
+    const processOne = async (i) => {
+      let raw = String(list[i] || '').trim();
+      if (!raw) return;
+      if (fs.existsSync(raw)) {
+        try {
+          if (fs.statSync(raw).size > 100) results[i] = raw;
+        } catch (_) {}
+        return;
+      }
+      if (raw.startsWith('/')) raw = `http://127.0.0.1:8085${raw}`;
+      try {
+        if (raw.startsWith('data:')) {
+          const m = raw.match(/^data:([^;]+);base64,(.+)$/i);
+          if (m) {
+            const ext = m[1].includes('png') ? 'png' : m[1].includes('webp') ? 'webp' : 'jpg';
+            const fp = path.join(DISPATCH_IMAGES_DIR, `cb_${Date.now()}_${i}.${ext}`);
+            const buf = Buffer.from(m[2], 'base64');
+            if (buf.length > 100) {
+              fs.writeFileSync(fp, buf);
+              results[i] = fp;
+            }
+          }
+        } else if (raw.startsWith('http://') || raw.startsWith('https://')) {
+          const hash = crypto.createHash('md5').update(raw).digest('hex').slice(0, 12);
+          const existing = ['jpg', 'png', 'webp']
+            .map((ext) => path.join(DISPATCH_IMAGES_DIR, `cb_${hash}.${ext}`))
+            .find((p) => {
+              try {
+                return fs.existsSync(p) && fs.statSync(p).size > 100;
+              } catch (_) {
+                return false;
+              }
+            });
+          if (existing) {
+            results[i] = existing;
+            return;
+          }
+          const resp = await fetch(raw);
+          if (resp.ok) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            if (buf.length > 100) {
+              const ct = (resp.headers.get('content-type') || 'image/jpeg').toLowerCase();
+              const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg';
+              const fp = path.join(DISPATCH_IMAGES_DIR, `cb_${hash}.${ext}`);
+              fs.writeFileSync(fp, buf);
+              results[i] = fp;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn(`[COMPANION] Clipboard image #${i + 1} download failed:`, err?.message || err);
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        while (cursor < list.length) {
+          const idx = cursor++;
+          await processOne(idx);
+        }
+      })
+    );
+    return results.filter(Boolean);
+  };
+
+  const copyFilesToMacClipboard = (filePaths) =>
+    new Promise((resolve, reject) => {
+      if (!Array.isArray(filePaths) || filePaths.length === 0) {
+        return reject(new Error('No valid image files to copy'));
+      }
+      // Keep the AppKit run loop alive briefly so pasteboardd commits every NSURL/sandbox extension before osascript exits
+      const flushSec = Math.min(2.5, Math.max(0.8, filePaths.length * 0.1));
+      const jxa = `
+        ObjC.import("AppKit");
+        ObjC.import("Foundation");
+        const paths = ${JSON.stringify(filePaths)};
+        const pb = $.NSPasteboard.generalPasteboard;
+        pb.clearContents;
+        const arr = $.NSMutableArray.array;
+        for (const p of paths) {
+          arr.addObject($.NSURL.fileURLWithPath(p));
+        }
+        const ok = Boolean(pb.writeObjects(arr));
+        $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(${flushSec}));
+        JSON.stringify({ ok, count: Number(pb.pasteboardItems.count) || paths.length });
+      `;
+      execFile('osascript', ['-l', 'JavaScript', '-e', jxa], { timeout: 15000 }, (err, stdout, stderr) => {
+        if (err) return reject(new Error(stderr || err.message));
+        try {
+          const parsed = JSON.parse(String(stdout || '{}').trim() || '{}');
+          resolve(parsed);
+        } catch {
+          resolve({ ok: true, count: filePaths.length });
+        }
+      });
+    });
+
+  const copyTextToMacClipboard = (text) =>
+    new Promise((resolve, reject) => {
+      const child = spawn('pbcopy', [], {
+        stdio: ['pipe', 'ignore', 'pipe'],
+        env: {
+          ...process.env,
+          LANG: 'en_US.UTF-8',
+          LC_ALL: 'en_US.UTF-8',
+          LC_CTYPE: 'UTF-8',
+          __CF_USER_TEXT_ENCODING: '0x1F5:0x08000100:0x0',
+        },
+      });
+      let errStr = '';
+      child.stderr.on('data', (d) => (errStr += d));
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code === 0) resolve(true);
+        else reject(new Error(errStr || `pbcopy exited ${code}`));
+      });
+      child.stdin.write(Buffer.from(String(text || ''), 'utf8'));
+      child.stdin.end();
+    });
+
+  const LINE_HELPER_APP = path.join(__dirname, 'BoltHavenLineHelper.app');
+
+  const triggerLineHelperApp = (actionName) =>
+    new Promise((resolve, reject) => {
+      try { fs.unlinkSync('/tmp/bave_line_err.txt'); } catch (_) {}
+      try {
+        fs.writeFileSync('/tmp/bave_line_action.txt', String(actionName || 'paste'), 'utf8');
+      } catch (_) {}
+      execFile('open', ['-W', '-a', LINE_HELPER_APP], { timeout: 20000 }, (err, _stdout, stderr) => {
+        if (err) return reject(new Error(stderr || err.message));
+        try {
+          if (fs.existsSync('/tmp/bave_line_err.txt')) {
+            const appErr = fs.readFileSync('/tmp/bave_line_err.txt', 'utf8').trim();
+            if (appErr) return reject(new Error(appErr));
+          }
+        } catch (_) {}
+        resolve(true);
+      });
+    });
+
+  if (url.pathname === '/clipboard/copy-images' && req.method === 'POST') {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', async () => {
+      try {
+        const body = Buffer.concat(chunks).toString('utf8');
+        const data = JSON.parse(body || '{}');
+        const imageUrls = Array.isArray(data.imageUrls) ? data.imageUrls : [];
+        const localPaths = await materializeUrlsForClipboard(imageUrls);
+        if (localPaths.length === 0) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: 'Could not materialize any images' }));
+        }
+        const resCopy = await copyFilesToMacClipboard(localPaths);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: Boolean(resCopy.ok), count: localPaths.length }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/line/send-active-chat' && req.method === 'POST') {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', async () => {
+      try {
+        const body = Buffer.concat(chunks).toString('utf8');
+        const data = JSON.parse(body || '{}');
+        const description = String(data.description || '').trim();
+        const imageUrls = Array.isArray(data.imageUrls) ? data.imageUrls : [];
+        const autoSend = Boolean(data.autoSend);
+
+        if (!description && imageUrls.length === 0) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: 'No content or images provided' }));
+        }
+
+        const localPaths = imageUrls.length > 0 ? await materializeUrlsForClipboard(imageUrls) : [];
+
+        // 1. Activate LINE via BoltHavenLineHelper.app and paste all photos
+        if (localPaths.length > 0) {
+          await copyFilesToMacClipboard(localPaths);
+          await triggerLineHelperApp(autoSend || description ? 'paste_enter' : 'paste');
+          if (description) {
+            const settleMs = Math.min(2500, 700 + localPaths.length * 100);
+            await new Promise((r) => setTimeout(r, settleMs));
+          }
+        }
+
+        // 2. Copy clean text content to UTF-8 clipboard and paste into active LINE message input
+        if (description) {
+          await copyTextToMacClipboard(description);
+          await triggerLineHelperApp(autoSend ? 'paste_text_enter' : 'paste');
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, photos: localPaths.length, textSent: Boolean(description), autoSend }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
   }
 
   res.writeHead(404, { 'Content-Type': 'application/json' });

@@ -8,6 +8,7 @@ import {
   FiChevronUp,
   FiCopy,
   FiX,
+  FiSlash,
 } from 'react-icons/fi';
 import { formatBatchItemShortTitle, type BatchLinkItem } from './batchTypes';
 
@@ -61,6 +62,7 @@ export const BatchLinksFloatingBar: React.FC<BatchLinksFloatingBarProps> = ({
   if (!items || items.length === 0) return null;
 
   const doneCount = items.filter((it) => it.status === 'completed').length;
+  const skippedCount = items.filter((it) => it.status === 'skipped').length;
   const failedCount = items.filter((it) => it.status === 'failed').length;
   const runningCount = items.filter((it) => it.status === 'running').length;
   const extDoneCount = items.filter((it) => it.extensionStatus === 'done').length;
@@ -82,6 +84,9 @@ export const BatchLinksFloatingBar: React.FC<BatchLinksFloatingBarProps> = ({
     }
     if (item.status === 'failed') {
       return <FiAlertCircle size={12} style={{ color: '#F85149', flexShrink: 0 }} />;
+    }
+    if (item.status === 'skipped') {
+      return <FiSlash size={12} style={{ color: '#94A3B8', flexShrink: 0 }} />;
     }
     return (
       <span
@@ -224,6 +229,7 @@ export const BatchLinksFloatingBar: React.FC<BatchLinksFloatingBarProps> = ({
             >
               <span style={{ color: textMuted, fontWeight: 500 }}>
                 {doneCount}/{items.length} Completed
+                {skippedCount > 0 ? ` · ${skippedCount} Ignored` : ''}
                 {extDoneCount > 0 ? ` · ${extDoneCount} Published` : ''}
               </span>
 
@@ -358,6 +364,19 @@ export const BatchLinksFloatingBar: React.FC<BatchLinksFloatingBarProps> = ({
                           >
                             Published ✓
                           </span>
+                        ) : item.status === 'skipped' ? (
+                          <span
+                            style={{
+                              fontSize: '0.66rem',
+                              fontWeight: 600,
+                              color: '#94A3B8',
+                              backgroundColor: 'rgba(148, 163, 184, 0.14)',
+                              padding: '1px 6px',
+                              borderRadius: '999px',
+                            }}
+                          >
+                            Ignored · Expired
+                          </span>
                         ) : item.extensionStatus === 'queued' ? (
                           <span style={{ fontSize: '0.67rem', fontWeight: 500, color: textSecondary }}>
                             · Extension Ready
@@ -367,7 +386,7 @@ export const BatchLinksFloatingBar: React.FC<BatchLinksFloatingBarProps> = ({
                       <div
                         style={{
                           fontSize: '0.68rem',
-                          color: item.error ? '#F85149' : textMuted,
+                          color: item.status === 'skipped' ? textMuted : item.error ? '#F85149' : textMuted,
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',

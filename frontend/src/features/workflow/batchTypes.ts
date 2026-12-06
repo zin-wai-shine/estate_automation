@@ -1,6 +1,6 @@
 import type { LinePushResult } from '../../services/lineService';
 
-export type BatchItemStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type BatchItemStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 export type BatchExtensionStatus = 'idle' | 'queued' | 'done';
 
 export interface BatchLinkItem {

@@ -2911,40 +2911,91 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        // 3. Check for privacy / access restrictions
-        const accessCheck = await page.evaluate(() => {
-          const bodyText = document.body ? document.body.innerText : '';
-          if (
-            bodyText.includes("This content isn't available right now") ||
-            bodyText.includes("You must be a member to see this group") ||
-            bodyText.includes('Content not found') ||
-            bodyText.includes('เนื้อหานี้ไม่พร้อมใช้งานในขณะนี้') ||
-            bodyText.includes('คุณต้องเป็นสมาชิกเพื่อดูเนื้อหานี้')
-          ) {
-            return { restricted: true };
+        // Wait for post article/dialog/message hydration before checking access & expanding "See more"
+        await page.waitForSelector('div[role="dialog"], [data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"], div[role="article"], div[role="main"]', { timeout: 5500 }).catch(() => {});
+
+        // 3. Check for expired, deleted, private, or silent-redirected post URLs
+        const accessCheck = await page.evaluate((origUrl) => {
+          const unavailableMarkers = [
+            "this content isn't available right now",
+            "this content isn't available at the moment",
+            "sorry, this content isn't available",
+            "this page isn't available",
+            "the link you followed may be broken",
+            "you must be a member to see this group",
+            "content not found",
+            "when this happens, it's usually because the owner only shared it with a small group of people",
+            "เนื้อหานี้ไม่พร้อมใช้งาน",
+            "หน้านี้ไม่พร้อมใช้งาน",
+            "ลิงก์ที่คุณติดตามอาจเสียหาย",
+            "คุณต้องเป็นสมาชิกเพื่อดูเนื้อหานี้",
+            "ขออภัย เนื้อหานี้ไม่พร้อมใช้งาน",
+            "ဤအကြောင်းအရာကို ယခုလောလောဆယ် မရရှိနိုင်ပါ",
+          ];
+
+          const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+            const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+            if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+            const r = d.getBoundingClientRect();
+            return r.width > 300 && r.height > 140;
+          });
+
+          const mainEl = document.querySelector('div[role="main"]');
+          const scopeText = (dialogs.map((d) => d.innerText || '').join('\n') + '\n' + (mainEl ? mainEl.innerText : (document.body ? document.body.innerText : ''))).toLowerCase();
+
+          for (const marker of unavailableMarkers) {
+            if (scopeText.includes(marker)) {
+              return { restricted: true, reason: `Post expired or unavailable on Facebook (${marker})` };
+            }
           }
+
+          // Check if a specific post/permalink URL silently redirected to home or bare group feed without any post dialog/content
+          const href = location.href || '';
+          const requestedPost = /\/(?:permalink|posts|videos|reel|photo)\/|fbid=|story_fbid=|\/share\/p\//i.test(origUrl || '');
+          const stillHasPost = /\/(?:permalink|posts|videos|reel|photo)\/|fbid=|story_fbid=/i.test(href);
+          if (requestedPost && !stillHasPost && dialogs.length === 0) {
+            const hasMessage = Boolean(mainEl && mainEl.querySelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]'));
+            if (!hasMessage) {
+              return { restricted: true, reason: 'Post link redirected to feed or expired on Facebook' };
+            }
+          }
+
           return { restricted: false };
-        });
+        }, targetUrl);
 
         if (accessCheck.restricted) {
+          console.log(`[FACEBOOK_EXTRACT] Ignoring unavailable/expired post (${targetUrl}): ${accessCheck.reason}`);
           res.writeHead(200);
           res.end(JSON.stringify({
             success: false,
-            session_status: 'ACCESS_RESTRICTED',
-            error_code: 'ACCESS_RESTRICTED',
-            error_message: 'Content is restricted, private, or removed on Facebook',
+            session_status: 'POST_UNAVAILABLE',
+            error_code: 'POST_UNAVAILABLE',
+            skip_post: true,
+            error_message: accessCheck.reason || 'Post expired, removed, or unavailable on Facebook',
           }));
           return;
         }
 
-        // Wait briefly for post article/message hydration before expanding "See more"
-        await page.waitForSelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"], div[role="article"], div[role="main"]', { timeout: 4500 }).catch(() => {});
-
-        // 4. Expand "See more" / "ดูเพิ่มเติม" across the visible post area thoroughly
-        await page.evaluate(() => {
-          const clickAllSeeMore = () => {
-            const clickables = Array.from(document.querySelectorAll('div[role="button"], span[role="button"], a[role="button"], span[dir="auto"], [aria-label*="See more"], [aria-label*="ดูเพิ่มเติม"], [aria-label*="နောက်ထပ်"]'));
+        // 4. Expand "See more" / "ดูเพิ่มเติม" inside the active post dialog or main container
+        const clickSeeMoreInScope = async () => {
+          await page.evaluate(() => {
+            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+              const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+              if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+              const r = d.getBoundingClientRect();
+              return r.width > 360 && r.height > 200;
+            }).sort((a, b) => {
+              const aMsg = Boolean(a.querySelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"]'));
+              const bMsg = Boolean(b.querySelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"]'));
+              if (aMsg !== bMsg) return aMsg ? -1 : 1;
+              const ar = a.getBoundingClientRect();
+              const br = b.getBoundingClientRect();
+              return (ar.width * ar.height) - (br.width * br.height);
+            });
+            const root = dialogs[0] || document.querySelector('div[role="main"]') || document;
+            const clickables = Array.from(root.querySelectorAll('div[role="button"], span[role="button"], a[role="button"], span[dir="auto"], [aria-label*="See more"], [aria-label*="ดูเพิ่มเติม"], [aria-label*="နောက်ထပ်"]'));
             clickables.forEach((btn) => {
+              if (btn.closest('[aria-label*="Comment" i], [aria-label*="Reply" i], [aria-label*="ความคิดเห็น"]')) return;
               const txt = (btn.innerText || btn.getAttribute('aria-label') || '').trim();
               if (
                 txt === 'See more' ||
@@ -2956,26 +3007,18 @@ const server = http.createServer(async (req, res) => {
                 txt.includes('နောက်ထပ်')
               ) {
                 try {
+                  btn.scrollIntoView({ block: 'center' });
                   btn.click();
                 } catch (e) {}
               }
             });
-          };
-          clickAllSeeMore();
-        }).catch(() => {});
-        await page.waitForTimeout(1200);
+          }).catch(() => {});
+        };
 
-        // Second pass in case of nested expansion or delayed DOM render
-        await page.evaluate(() => {
-          const remaining = Array.from(document.querySelectorAll('div[role="button"], span[role="button"], a[role="button"]'));
-          remaining.forEach((btn) => {
-            const txt = (btn.innerText || '').trim();
-            if (txt.includes('See more') || txt.includes('ดูเพิ่มเติม') || txt.includes('နောက်ထပ်')) {
-              try { btn.click(); } catch (e) {}
-            }
-          });
-        }).catch(() => {});
-        await page.waitForTimeout(600);
+        await clickSeeMoreInScope();
+        await page.waitForTimeout(1000);
+        await clickSeeMoreInScope();
+        await page.waitForTimeout(500);
 
         // 5. Identify the TARGET POST container — direct message locator + comment exclusion
         console.log('[FACEBOOK_EXTRACT] Identifying and locking TargetPostContext...');
@@ -3005,14 +3048,34 @@ const server = http.createServer(async (req, res) => {
           let container = null;
           let caption = '';
 
-          // ── Strategy 0: Lock onto the Target Post container matching URL Post ID or top-most main/dialog article ──
+          const MSG_SEL = '[data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]';
+
+          // Find active post modal dialog (prefer innermost visible dialog containing a post message or photos)
+          const postDialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+            const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+            if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+            const r = d.getBoundingClientRect();
+            return r.width > 360 && r.height > 200;
+          }).sort((a, b) => {
+            const aMsg = Boolean(a.querySelector(MSG_SEL));
+            const bMsg = Boolean(b.querySelector(MSG_SEL));
+            if (aMsg !== bMsg) return aMsg ? -1 : 1;
+            const ar = a.getBoundingClientRect();
+            const br = b.getBoundingClientRect();
+            return (ar.width * ar.height) - (br.width * br.height);
+          });
+          const mainDialog = postDialogs[0] || null;
+          const mainFeedEl = document.querySelector('div[role="main"]');
+
+          // ── Strategy 0: Lock onto the Target Post container matching URL Post ID or innermost post dialog/main ──
           const urlPostIdMatch =
             (urlFromServer || '').match(/\/(?:posts|permalink|videos|reel)\/([0-9a-zA-Z_-]+)/) ||
             (urlFromServer || '').match(/[?&](?:story_fbid|fbid|v)=([0-9a-zA-Z_-]+)/);
           const targetPostIdFromUrl = urlPostIdMatch ? urlPostIdMatch[1] : '';
 
+          const articleRoot = mainDialog || mainFeedEl || document;
           const allArticles = Array.from(
-            document.querySelectorAll('div[role="dialog"] div[role="article"], div[role="main"] div[role="article"], div[role="article"], article, div[data-pagelet*="FeedUnit"]')
+            articleRoot.querySelectorAll('div[role="article"], article, div[data-pagelet*="FeedUnit"]')
           ).filter((el) => {
             if (el.parentElement && el.parentElement.closest('div[role="article"], article')) return false;
             if (isCommentOrReply(el)) return false;
@@ -3021,27 +3084,35 @@ const server = http.createServer(async (req, res) => {
           });
 
           let targetScope = null;
-          if (targetPostIdFromUrl) {
+          if (mainDialog) {
+            // Only narrow inside mainDialog if a non-comment article inside it actually holds the post message
+            const dialogArticleWithMsg = allArticles.find(
+              (el) => mainDialog.contains(el) && Boolean(el.querySelector(MSG_SEL))
+            );
+            targetScope = dialogArticleWithMsg || mainDialog;
+          } else if (targetPostIdFromUrl) {
             targetScope =
+              allArticles.find(
+                (el) =>
+                  Boolean(el.querySelector(MSG_SEL)) &&
+                  Array.from(el.querySelectorAll('a[href]')).some((a) => (a.href || '').includes(targetPostIdFromUrl))
+              ) ||
               allArticles.find((el) =>
                 Array.from(el.querySelectorAll('a[href]')).some((a) => (a.href || '').includes(targetPostIdFromUrl))
-              ) || null;
+              ) ||
+              null;
           }
           if (!targetScope) {
-            // Prefer top-most post dialog (excluding notification/chat popups) or first main article near top
-            const mainDialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
-              const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
-              if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
-              const r = d.getBoundingClientRect();
-              return r.width > 360 && r.height > 200;
-            });
+            const firstMsgInMain = mainFeedEl ? Array.from(mainFeedEl.querySelectorAll(MSG_SEL)).find((el) => !isCommentOrReply(el)) : null;
             targetScope =
-              (mainDialog && (mainDialog.querySelector('div[role="article"]') || mainDialog)) ||
+              allArticles.find((el) => Boolean(el.querySelector(MSG_SEL))) ||
+              (firstMsgInMain && (firstMsgInMain.closest('div[role="article"], article, div[data-pagelet*="FeedUnit"]') || mainFeedEl)) ||
               allArticles.find((el) => {
                 const r = el.getBoundingClientRect();
                 return r.top >= -150 && r.top < 950;
               }) ||
               allArticles[0] ||
+              mainFeedEl ||
               null;
           }
 
@@ -3190,6 +3261,22 @@ const server = http.createServer(async (req, res) => {
                 });
                 caption = parts.join('\n');
               }
+            }
+          }
+
+          // ── Strategy C: If container had photos only (e.g. FB group permalink split layout), scan mainDialog / main for the post caption ──
+          if (!caption || caption.trim().length < 8) {
+            const fallbackRoot = mainDialog || mainFeedEl || document.body;
+            const uiNoise = new Set(['Like', 'Comment', 'Share', 'See more', 'ดูเพิ่มเติม', 'See translation', 'ดูคำแปล', 'Write a comment...', 'Sponsored', 'Follow', 'Join', 'Send']);
+            const fbCandidates = Array.from(
+              fallbackRoot.querySelectorAll('[data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"], div[dir="auto"]')
+            )
+              .filter((el) => !isCommentOrReply(el) && !el.closest('h1, h2, h3, h4, [role="heading"], button, [role="button"], nav'))
+              .map((el) => ({ el, txt: (el.innerText || '').trim() }))
+              .filter(({ txt }) => txt.length > 20 && !uiNoise.has(txt))
+              .sort((a, b) => scoreMessageText(b.el, b.txt) - scoreMessageText(a.el, a.txt));
+            if (fbCandidates.length > 0) {
+              caption = fbCandidates[0].txt;
             }
           }
 
@@ -4018,12 +4105,39 @@ const server = http.createServer(async (req, res) => {
     if (!currentBrowserContext || !currentBrowserPage) {
       await launchPersistentBrowser('1');
     }
-    const page = currentBrowserPage;
+    // Prefer the live active extraction tab (if any), then any non-blank tab, then currentBrowserPage
+    let page = null;
+    const activeJobPages = Array.from(activePagesByJobId.values()).filter((p) => p && !p.isClosed());
+    if (activeJobPages.length > 0) {
+      page = activeJobPages[activeJobPages.length - 1];
+    } else if (currentBrowserContext) {
+      const openPages = currentBrowserContext.pages().filter((p) => p && !p.isClosed());
+      page =
+        openPages.slice().reverse().find((p) => {
+          const u = p.url() || '';
+          return u && u !== 'about:blank';
+        }) || currentBrowserPage;
+    } else {
+      page = currentBrowserPage;
+    }
+
     if (!page || page.isClosed()) {
       res.writeHead(200);
       res.end(JSON.stringify({ success: false, error: 'No active browser page open' }));
       return;
     }
+
+    // If idle on about:blank while connected, navigate once to facebook.com so user sees their logged-in account instead of a blank screen
+    try {
+      const curU = page.url() || '';
+      if (curU === 'about:blank' && activeJobPages.length === 0 && !global.__baveOpeningHome) {
+        global.__baveOpeningHome = true;
+        page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 20000 })
+          .catch(() => {})
+          .finally(() => { global.__baveOpeningHome = false; });
+      }
+    } catch (_) {}
+
     try {
       const buffer = await page.screenshot({ type: 'jpeg', quality: 70 });
       const base64Img = buffer.toString('base64');

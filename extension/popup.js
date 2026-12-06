@@ -149,7 +149,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const url = (tab?.url || '').toLowerCase();
-    if (url.includes('business.facebook.com') || url.includes('facebook.com')) {
+    if (url.includes('facebook.com/groups/')) {
+      detectedTabPlatform = 'facebook_group';
+    } else if (url.includes('business.facebook.com') || url.includes('facebook.com')) {
       detectedTabPlatform = 'meta';
     } else if (url.includes('tiktok.com')) {
       detectedTabPlatform = 'tiktok';
@@ -268,9 +270,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   function updatePlatformBadge(itemPlatform) {
     const p = (itemPlatform && itemPlatform !== 'auto') ? itemPlatform : detectedTabPlatform;
     platformBadge.className = 'platform-pill';
-    if (p === 'meta') {
+    if (p === 'meta' || p === 'facebook_group') {
       platformBadge.classList.add('meta');
-      platformBadge.textContent = 'Meta Business';
+      platformBadge.textContent = p === 'facebook_group' ? 'FB Group' : 'Meta Business';
       if (tiktokTitleWrap) tiktokTitleWrap.style.display = 'none';
       if (tiktokHashtagsWrap) tiktokHashtagsWrap.style.display = 'none';
       if (tiktokBatchBar) tiktokBatchBar.style.display = 'flex';
@@ -409,7 +411,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     dispatchItems.forEach((item) => {
       const key = item.boxId || item.id;
       if (!key || seen.has(key)) return;
-      const platTag = item.platform === 'meta' ? 'Meta' : item.platform === 'tiktok' ? 'TikTok' : 'Auto';
+      const platTag = item.platform === 'meta' ? 'Meta' : item.platform === 'facebook_group' ? 'FB Group' : item.platform === 'tiktok' ? 'TikTok' : 'Auto';
       const label = item.boxLabel && item.boxId
         ? `${item.boxId} · ${item.boxLabel} (${platTag})`
         : (item.boxLabel || key);

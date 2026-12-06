@@ -15,7 +15,8 @@
     "clipboardRead",
     "clipboardWrite",
     "identity",
-    "identity.email"
+    "identity.email",
+    "cookies"
   ],
   "host_permissions": [
     "http://localhost:8085/*",
@@ -50,6 +51,7 @@
     {
       "matches": [
         "https://business.facebook.com/*",
+        "https://www.facebook.com/groups/*",
         "https://www.tiktok.com/*"
       ],
       "js": ["social_autofill.js"],

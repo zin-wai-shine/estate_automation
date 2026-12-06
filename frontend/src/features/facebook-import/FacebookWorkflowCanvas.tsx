@@ -92,7 +92,11 @@ import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isFolderImagesBox, isExternalBrowserAIBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
+import { InsiteBrowserCanvasBox } from './InsiteBrowserCanvasBox';
+import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload, computeGroupPostRunKey, getMemorizedPostedGroups, saveMemorizedPostedGroups } from './GroupPostSidebox';
+import { LineQuickShareSettingsPanel, LineQuickSharePayloadPanel } from './LineQuickShareSidebox';
+import { GroupFloatingBrowserOverlay, type GroupFloatingBrowserState } from './GroupFloatingBrowserOverlay';
 import {
   listLineProfiles,
   testLineConnection,
@@ -2087,7 +2091,7 @@ export const checkCropHasSpaceAbove = (
     if (b.id === cropBox.id || isWatermarkAIBox(b)) return false;
     const bx = typeof b.x === 'number' ? b.x : 520;
     const by = typeof b.y === 'number' ? b.y : 200;
-    const isWide = isExternalBrowserAIBox(b) || isTextAIBox(b, connections) || isCropStudioBox(b);
+    const isWide = isExternalBrowserAIBox(b) || isInsiteExternalBrowserMainBox(b) || isTextAIBox(b, connections) || isCropStudioBox(b);
     const bWidth = isWide ? 216 : 72;
     const bCenterX = bx + bWidth / 2;
     const horizontalOverlap = Math.abs(bCenterX - cropCenterX) < 220;
@@ -3728,12 +3732,13 @@ export interface FacebookWorkflowCanvasProps {
   ) => Promise<LinePushResult | void>;
   lineLastResults?: Record<string, LinePushResult>;
   onContinueWorkflow?: (fromBoxId?: string) => void;
-  onRunFromStep?: (nodeId: string) => void;
+  onRunFromStep?: (nodeId: string, options?: { scope?: 'current' | 'all' }) => void;
   onOpenRunModal?: (mode?: 'paste' | 'manual') => void;
   onOpenClearModal?: () => void;
   onReorderImages?: (reorderedImages: any[]) => void;
   onClearManualData?: (type?: 'all' | 'content' | 'images') => void;
   sourceUrl?: string;
+  batchTotalCount?: number;
   activeBatchItem?: {
     id: string;
     index: number;
@@ -3944,6 +3949,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     onReorderImages,
     onClearManualData,
     sourceUrl = '',
+    batchTotalCount = 0,
     activeBatchItem = null,
   },
   ref
@@ -6572,12 +6578,12 @@ export const FacebookWorkflowCanvas = forwardRef<
         const resolvedDesc = joinedConns.length > 0
           ? resolveExtTextFromIds(descSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
           : '';
-        const resolvedHashtags = extPlatform !== 'meta' && hashtagsSrcIds.length > 0
+        const resolvedHashtags = extPlatform !== 'meta' && extPlatform !== 'facebook_group' && hashtagsSrcIds.length > 0
           ? parseHashtagsFromText(resolveExtTextFromIds(hashtagsSrcIds, joinedConns, aiGeneratedOutputs, rawContent))
           : [];
 
         let resolvedTitle = '';
-        if (extPlatform !== 'meta' && joinedConns.length > 0) {
+        if (extPlatform !== 'meta' && extPlatform !== 'facebook_group' && joinedConns.length > 0) {
           const titleText = titleSrcIds.length > 0
             ? resolveExtTextFromIds(titleSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
             : '';
@@ -6736,9 +6742,9 @@ export const FacebookWorkflowCanvas = forwardRef<
             boxLabel: box.title || 'Extension Autofill',
             profileKey: (box as any).extensionProfileKey || '',
             platform: extPlatform,
-            title: extPlatform === 'meta' ? '' : resolvedTitle.slice(0, 90),
+            title: extPlatform === 'meta' || extPlatform === 'facebook_group' ? '' : resolvedTitle.slice(0, 90),
             description: resolvedDesc,
-            hashtags: extPlatform === 'meta' ? [] : resolvedHashtags,
+            hashtags: extPlatform === 'meta' || extPlatform === 'facebook_group' ? [] : resolvedHashtags,
             images: resolvedImgUrls.map((u, idx) => ({
               id: `${box.id}_img_${idx}`,
               name: `photo_${idx + 1}.jpg`,
@@ -7368,6 +7374,159 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Floating Live Browser Process Viewer (for Extract Link / Trigger node)
   const [showLiveBrowserBox, setShowLiveBrowserBox] = useState(false);
   const [liveBrowserBoxPos, setLiveBrowserBoxPos] = useState<{ x: number; y: number }>({ x: 64, y: 76 });
+  const [groupFloatingBrowser, setGroupFloatingBrowser] = useState<GroupFloatingBrowserState | null>(null);
+
+  const handleStartGroupPostRun = (targetBox: any) => {
+    if (!targetBox) return;
+    const urls: string[] = Array.isArray(targetBox.groupUrls) ? targetBox.groupUrls.filter(Boolean) : [];
+    if (urls.length === 0) {
+      // Open settings modal if no groups added yet
+      setActiveModalNode({ type: 'ai-box', boxId: targetBox.id });
+      return;
+    }
+
+    const joinedSources = (config.connections || [])
+      .filter((c) => c.toNodeId === targetBox.id)
+      .filter((c, idx, arr) => arr.findIndex((x) => x.fromNodeId === c.fromNodeId) === idx)
+      .map((c) => {
+        const srcId = c.fromNodeId;
+        const normImg = (im: any): string => {
+          const raw = typeof im === 'string' ? im : String(im?.finalUrl || im?.stored_url || im?.source_url || im?.url || im?.dataUrl || im?.src || '');
+          if (!raw) return '';
+          return raw.startsWith('/') ? `http://localhost:8085${raw}` : raw;
+        };
+        if (srcId === 'get-content') {
+          return { id: srcId, title: 'Get Content', text: String(rawContent || ''), images: [] };
+        }
+        if (srcId === 'get-images') {
+          return { id: srcId, title: 'Get Images', text: '', images: rawExtractedImages.map((im) => im.finalUrl).filter(Boolean) };
+        }
+        const srcBox = config.aiBoxes.find((b) => b.id === srcId);
+        const out = (aiGeneratedOutputs as any)?.[srcId];
+        const directAssets = combineMediaAssets
+          .filter((a) => a.formatId === srcId && a.url)
+          .map((a) => normImg(a.url))
+          .filter(Boolean);
+        const folderAssets = isFolderImagesBox(srcBox)
+          ? (folderImagesMap[srcId]?.images || []).map((fImg) => normImg(fImg)).filter(Boolean)
+          : [];
+        const outImgs: string[] = (
+          directAssets.length > 0
+            ? directAssets
+            : folderAssets.length > 0
+              ? folderAssets
+              : Array.isArray(out?.images)
+                ? out.images
+                : Array.isArray(out)
+                  ? out
+                  : out?.imageUrl
+                    ? [out.imageUrl]
+                    : []
+        ).map(normImg).filter(Boolean);
+        const outText =
+          typeof out === 'string'
+            ? out
+            : String(out?.text || out?.content || out?.caption || '');
+        return {
+          id: srcId,
+          title: srcBox?.title || srcId,
+          text: outText,
+          images: outImgs,
+        };
+      });
+
+    const { combinedDescription, orderedImages } = resolveGroupPostPayload(targetBox, joinedSources);
+    const autoPublish = Boolean(targetBox.groupAutoPublish);
+    const runKey = computeGroupPostRunKey(combinedDescription, orderedImages);
+    const alreadyPosted = getMemorizedPostedGroups(targetBox, runKey);
+    const remainingUrls = urls.filter((u) => !alreadyPosted.includes(u));
+    const targetUrls = remainingUrls.length > 0 ? remainingUrls : urls;
+    if (remainingUrls.length === 0 && alreadyPosted.length > 0) {
+      saveMemorizedPostedGroups(targetBox.id, runKey, [], (p) => handleUpdateAIBox(targetBox.id, p));
+    }
+
+    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+
+    if (bridge?.groupViewOpen) {
+      setGroupFloatingBrowser({
+        boxId: targetBox.id,
+        url: targetUrls[0],
+        title: targetBox.title || 'Group Post',
+        accountLabel: targetBox.groupFbUserId ? `FB · ${targetBox.groupFbUserId}` : undefined,
+        runQueue: {
+          urls: targetUrls,
+          description: combinedDescription,
+          imageUrls: orderedImages,
+          autoPublish,
+          onAutoPublishChange: (next) => handleUpdateAIBox(targetBox.id, { groupAutoPublish: next }),
+          onResultsChange: (results) => {
+            handleUpdateAIBox(targetBox.id, { groupLastResults: results });
+            const postedNow = results.filter((r) => r.status === 'posted').map((r) => r.url);
+            if (postedNow.length > 0) {
+              const cur = getMemorizedPostedGroups(targetBox, runKey);
+              saveMemorizedPostedGroups(targetBox.id, runKey, [...cur, ...postedNow], (p) =>
+                handleUpdateAIBox(targetBox.id, p)
+              );
+            }
+          },
+        },
+      });
+    } else {
+      // Non-Electron web browser: launch serial Playwright runner on mac_companion (:9224)
+      setLocallyRunningNodeIds((prev) => (prev.includes(targetBox.id) ? prev : [...prev, targetBox.id]));
+      fetch('http://127.0.0.1:9224/group-post/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          boxId: targetBox.id,
+          groupUrls: targetUrls,
+          description: combinedDescription,
+          imageUrls: orderedImages,
+          autoPublish,
+        }),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          if (!res?.ok) {
+            setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
+            return;
+          }
+          // Poll until serial run finishes or is stopped, memorizing each posted group immediately
+          const pollDone = () => {
+            fetch(`http://127.0.0.1:9224/group-post/run-status?boxId=${encodeURIComponent(targetBox.id)}`)
+              .then((r) => r.json())
+              .then((st) => {
+                if (Array.isArray(st?.results) && st.results.length > 0) {
+                  const postedNow = st.results.filter((r: any) => r.status === 'posted').map((r: any) => r.url);
+                  if (postedNow.length > 0) {
+                    const cur = getMemorizedPostedGroups(targetBox, runKey);
+                    if (postedNow.some((u: string) => !cur.includes(u))) {
+                      saveMemorizedPostedGroups(targetBox.id, runKey, [...cur, ...postedNow], (p) =>
+                        handleUpdateAIBox(targetBox.id, p)
+                      );
+                    }
+                  }
+                }
+                if (st?.running) {
+                  setTimeout(pollDone, 1200);
+                } else {
+                  setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
+                  if (Array.isArray(st?.results) && st.results.length > 0) {
+                    handleUpdateAIBox(targetBox.id, { groupLastResults: st.results });
+                  }
+                }
+              })
+              .catch(() => {
+                setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
+              });
+          };
+          setTimeout(pollDone, 1200);
+        })
+        .catch(() => {
+          setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
+        });
+    }
+  };
   const [liveBrowserBoxSize, setLiveBrowserBoxSize] = useState<{ width: number; height: number }>({ width: 540, height: 400 });
   const [isLiveBrowserPaused, setIsLiveBrowserPaused] = useState(false);
   const [liveBrowserUrlInput, setLiveBrowserUrlInput] = useState('');
@@ -8122,11 +8281,41 @@ export const FacebookWorkflowCanvas = forwardRef<
     const fromBox = config.aiBoxes.find((b) => b.id === fromId);
     const toBox = config.aiBoxes.find((b) => b.id === toId);
 
-    // Extension Autofill & LINE Send Boxes are terminal hubs: any upstream node can join into them, nothing connects out of them
-    if (fromBox && (isExtensionAutofillBox(fromBox) || isLineSendBox(fromBox))) {
+    // Extension Autofill, LINE Send, Group Post & LINE Share Boxes are terminal hubs: nothing connects out of them
+    if (fromBox && (isExtensionAutofillBox(fromBox) || isLineSendBox(fromBox) || isGroupPostBox(fromBox) || isLineQuickShareBox(fromBox))) {
       return false;
     }
-    if (toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox))) {
+    if (toBox && isLineQuickShareBox(toBox)) {
+      if (fromId === 'trigger') return false;
+      if (fromId === 'get-content' || fromId === 'get-images' || isSourceCombine) return true;
+      if (!fromBox) return false;
+      if (
+        isExtensionAutofillBox(fromBox) ||
+        isLineSendBox(fromBox) ||
+        isGroupPostBox(fromBox) ||
+        isLineQuickShareBox(fromBox) ||
+        isGoogleSheetBox(fromBox) ||
+        isN8NAIBox(fromBox) ||
+        isChromeProfileAIBox(fromBox) ||
+        isChromeTabGroupAIBox(fromBox) ||
+        isInsiteExternalBrowserMainBox(fromBox) ||
+        isInsiteExternalBrowserChildBox(fromBox) ||
+        isExternalBrowserAIBox(fromBox)
+      ) {
+        return false;
+      }
+      return Boolean(
+        isTextFormatAIBox(fromBox) ||
+        isTextAIBox(fromBox, config.connections) ||
+        isWatermarkAIBox(fromBox) ||
+        isCropStudioBox(fromBox) ||
+        isCollectImagesBox(fromBox) ||
+        isFolderImagesBox(fromBox) ||
+        isEnhanceAIBox(fromBox, config.connections) ||
+        isImageAIBox(fromBox, config.connections)
+      );
+    }
+    if (toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox))) {
       return true;
     }
 
@@ -8144,6 +8333,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isCropStudioBox(toBox) ||
         isExtensionAutofillBox(toBox) ||
         isLineSendBox(toBox) ||
+        isLineQuickShareBox(toBox) ||
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
         isEnhanceAIBox(toBox, config.connections || [])
@@ -8177,7 +8367,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
         isExtensionAutofillBox(toBox) ||
-        isLineSendBox(toBox)
+        isLineSendBox(toBox) ||
+        isLineQuickShareBox(toBox)
       );
     }
 
@@ -8223,9 +8414,9 @@ export const FacebookWorkflowCanvas = forwardRef<
       return true;
     }
 
-    // Source is a Combine Box: can connect to destinations, another Combine Box, or External Browser
+    // Source is a Combine Box: can connect to destinations, another Combine Box, External Browser, Insite External Browser, Group Post, or LINE Share
     if (isSourceCombine) {
-      if (toBox && isExternalBrowserAIBox(toBox)) return true;
+      if (toBox && (isExternalBrowserAIBox(toBox) || isInsiteExternalBrowserMainBox(toBox) || isGroupPostBox(toBox) || isLineQuickShareBox(toBox))) return true;
       const activeDests = getNormalizedDestinations(config).filter((d) => d.enabled !== false);
       if (toId === 'destination' || toId.startsWith('dest-')) return activeDests.length > 0;
       if (isTargetCombine && toId !== fromId) return true;
@@ -8250,6 +8441,9 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (!toId.startsWith('ai-box-')) return false;
       const targetBox = config.aiBoxes.find((b) => b.id === toId);
       if (!targetBox) return false;
+      if (isGroupPostBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
+        return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
+      }
       // Cannot connect if already connected to get-images
       const isConnectedToImages = conns.some((c) => c.fromNodeId === 'get-images' && c.toNodeId === toId);
       if (isConnectedToImages) return false;
@@ -8263,6 +8457,9 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (!toId.startsWith('ai-box-')) return false;
       const targetBox = config.aiBoxes.find((b) => b.id === toId);
       if (!targetBox) return false;
+      if (isGroupPostBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
+        return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
+      }
       // Cannot connect if connected to get-content
       const isConnectedToContent = conns.some((c) => c.fromNodeId === 'get-content' && c.toNodeId === toId);
       if (isConnectedToContent) return false;
@@ -8277,9 +8474,12 @@ export const FacebookWorkflowCanvas = forwardRef<
       const sourceBox = config.aiBoxes.find((b) => b.id === fromId);
       const targetBox = config.aiBoxes.find((b) => b.id === toId);
 
-      // Connect to combine box, output or destination (Remaining Posts / Social Media Output)
+      // Connect to combine box, Group Post, output or destination (Remaining Posts / Social Media Output)
       if (toId === 'output' || toId === 'destination' || toId.startsWith('dest-') || isTargetCombine) {
         return true;
+      }
+      if (targetBox && isGroupPostBox(targetBox) && fromId !== toId) {
+        return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
       }
 
       // A) Text AI Model Box -> Text Format Preset Box or Image Enhancer (prompt source)
@@ -8339,7 +8539,8 @@ export const FacebookWorkflowCanvas = forwardRef<
   const handleSocketMouseDown = (
     nodeId: string,
     socketType: 'input' | 'output',
-    e: React.MouseEvent
+    e: React.MouseEvent,
+    overridePos?: { x: number; y: number }
   ) => {
     e.stopPropagation();
     e.preventDefault();
@@ -8363,7 +8564,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             let updatedBoxes = config.aiBoxes;
             if (sourceId === 'get-content') {
               updatedBoxes = config.aiBoxes.map((b) => {
-                if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b)) {
+                if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isGroupPostBox(b) && !isLineQuickShareBox(b)) {
                   const isImg = isImageModel(b.model, b.provider) || b.processType === 'image_enhance';
                   return {
                     ...b,
@@ -8376,7 +8577,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               });
             } else if (sourceId === 'get-images') {
               updatedBoxes = config.aiBoxes.map((b) => {
-                if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b)) {
+                if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b) && !isGroupPostBox(b) && !isLineQuickShareBox(b)) {
                   return {
                     ...b,
                     processType: 'image_enhance',
@@ -8417,7 +8618,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     // Start dragging a new wire from this socket
     setHoveredOutputNodeId(null);
     dragWireStartTime.current = Date.now();
-    const pos = getNodeSocketPos(nodeId, socketType);
+    const pos = overridePos || getNodeSocketPos(nodeId, socketType);
     if (!pos) return;
     setDragWire({
       fromNodeId: nodeId,
@@ -8485,7 +8686,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       let updatedBoxes = config.aiBoxes;
       if (sourceId === 'get-content') {
         updatedBoxes = config.aiBoxes.map((b) => {
-          if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b)) {
+          if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isGroupPostBox(b) && !isLineQuickShareBox(b)) {
             const isImg = isImageModel(b.model, b.provider) || b.processType === 'image_enhance';
             return {
               ...b,
@@ -8498,7 +8699,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         });
       } else if (sourceId === 'get-images') {
         updatedBoxes = config.aiBoxes.map((b) => {
-          if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b)) {
+          if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b) && !isGroupPostBox(b) && !isLineQuickShareBox(b)) {
             return {
               ...b,
               processType: 'image_enhance',
@@ -9973,15 +10174,14 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+
   // Add Dynamic Text Format Preset Box (connects from a Text AI Model Box or fromNodeId)
   const handleAddTextFormatBox = (sourceAIBoxId?: string, templateOverride?: CanvasPromptOption): string => {
-    const prompts = loadAvailablePromptTemplates();
     const formatBoxes = config.aiBoxes.filter((b) => isTextFormatAIBox(b));
     const newCount = formatBoxes.length + 1;
 
-    const chosenTemplate =
-      templateOverride ||
-      (prompts.length > 0 ? prompts[(newCount - 1) % prompts.length] : undefined);
+    // Only apply a saved template when explicitly selected; "+ Custom AI Format" creates a clean blank format rule
+    const chosenTemplate = templateOverride;
 
     const sourceBox = sourceAIBoxId ? config.aiBoxes.find((b) => b.id === sourceAIBoxId) : undefined;
     const fromId = sourceAIBoxId || config.aiBoxes.find((b) => isTextAIBox(b, config.connections))?.id || 'get-content';
@@ -9990,15 +10190,13 @@ export const FacebookWorkflowCanvas = forwardRef<
     const newId = `ai-box-format-${Date.now()}`;
     const newBox: DynamicAIBoxConfig = {
       id: newId,
-      title: chosenTemplate ? chosenTemplate.name : `AI Format ${newCount}`,
+      title: chosenTemplate ? chosenTemplate.name : (newCount === 1 ? 'Custom AI Format' : `Custom AI Format #${newCount}`),
       subtitle: 'AI Format',
       processType: 'text_format',
       provider: sourceBox?.provider || 'google_ai',
       model: sourceBox?.model || 'gemini-flash-latest',
       templateId: chosenTemplate ? String(chosenTemplate.id) : 'custom',
-      templateText: chosenTemplate
-        ? chosenTemplate.templateText
-        : 'Generate optimized marketing copy for this property listing.\nHighlight rent/sale price, transit access, and clear call-to-action.',
+      templateText: chosenTemplate ? chosenTemplate.templateText : '',
       customPrompt: '',
       enabled: true,
       x: coords.x,
@@ -10017,6 +10215,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     setSelectedBoxId(newId);
     return newId;
   };
+
 
   // Add Dynamic Collect Images Box (with smart reorderable AttachmentGroupsManager + Reference Image)
   const handleAddCollectImagesBox = (_sourceId?: string): string => {
@@ -10127,6 +10326,232 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+
+  // Add Insite External Browser Main Node (in-canvas draggable multi-account browser hub)
+  const handleAddInsiteExternalBrowserNodeConnectedFrom = (fromNodeId?: string): string => {
+    const insiteMainBoxes = config.aiBoxes.filter((b) => isInsiteExternalBrowserMainBox(b));
+    const newCount = insiteMainBoxes.length + 1;
+    const newId = `ai-box-insite-main-${Date.now()}`;
+    const coords = getSmartNextNodeCoords(fromNodeId, config);
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: newCount > 1 ? `Insite External Browser #${newCount}` : 'Insite External Browser',
+      subtitle: 'In-Canvas Browser',
+      processType: 'insite_external_browser',
+      provider: 'insite_external_browser' as any,
+      model: 'insite-browser',
+      templateId: 'insite-browser',
+      templateText: 'In-Canvas External Browser Hub',
+      customPrompt: '',
+      enabled: true,
+      x: coords.x,
+      y: coords.y,
+    } as any;
+
+    const nextBoxes = [...config.aiBoxes, newBox];
+    const nextConns = [...(config.connections || [])];
+    if (fromNodeId) {
+      nextConns.push({
+        id: `wire-${fromNodeId}-${newId}-${Date.now()}`,
+        fromNodeId,
+        toNodeId: newId,
+      });
+    }
+
+    updateConfig({
+      ...config,
+      aiBoxes: nextBoxes,
+      connections: nextConns,
+    });
+    setSelectedBoxId(newId);
+    return newId;
+  };
+
+
+  // Create a draggable In-Canvas Browser child box connected under the main Insite External Browser node
+  const handleAddInsiteBrowserChildBox = (fromMainNodeId: string): string => {
+    const parentBox = config.aiBoxes.find((b) => b.id === fromMainNodeId);
+    const existingChildren = config.aiBoxes.filter((b) => isInsiteExternalBrowserChildBox(b));
+    const idx = existingChildren.length + 1;
+    const newId = `ai-box-insite-win-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const parentX = parentBox?.x ?? 520;
+    const parentY = parentBox?.y ?? 340;
+    const offsetCol = (existingChildren.length % 2) * 590;
+    const offsetRow = Math.floor(existingChildren.length / 2) * 490;
+
+    const childBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: `Insite Browser #${idx}`,
+      subtitle: 'In-Canvas Browser',
+      processType: 'insite_browser_window',
+      provider: 'insite_external_browser' as any,
+      model: 'insite-browser-window',
+      templateId: 'insite-browser-window',
+      templateText: '',
+      customPrompt: '',
+      enabled: true,
+      x: Math.max(80, parentX - 200 + offsetCol),
+      y: parentY + 170 + offsetRow,
+      insiteUrl: 'https://www.facebook.com/login',
+      insiteSize: 'md',
+    } as any;
+
+    updateConfig({
+      ...config,
+      aiBoxes: [...config.aiBoxes, childBox],
+      connections: [
+        ...(config.connections || []),
+        {
+          id: `wire-${fromMainNodeId}-${newId}-${Date.now()}`,
+          fromNodeId: fromMainNodeId,
+          toNodeId: newId,
+        },
+      ],
+    });
+    setSelectedBoxId(newId);
+    return newId;
+  };
+
+
+  // Add Facebook Group Post node (supports Chrome Extension per-tab OR isolated multi-group browser posting)
+  const handleAddGroupPostNodeConnectedFrom = (fromNodeId?: string): string => {
+    const groupBoxes = config.aiBoxes.filter((b) => isGroupPostBox(b));
+    const idx = groupBoxes.length + 1;
+    const newId = `ai-box-group-post-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const coords = getSmartNextNodeCoords(fromNodeId, config);
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: idx > 1 ? `Group Post #${idx}` : 'Group Post',
+      subtitle: 'FB Groups',
+      processType: 'group_post',
+      provider: 'facebook_group' as any,
+      model: 'group-post',
+      templateId: 'group-post',
+      templateText: '',
+      customPrompt: '',
+      enabled: true,
+      x: coords.x,
+      y: coords.y,
+      groupProcessMode: 'direct_isolated',
+      groupUrls: [],
+      groupAutoPublish: true,
+    } as any;
+
+    const nextConns = [...(config.connections || [])];
+    if (fromNodeId) {
+      nextConns.push({
+        id: `wire-${fromNodeId}-${newId}-${Date.now()}`,
+        fromNodeId,
+        toNodeId: newId,
+      });
+    }
+
+    updateConfig({
+      ...config,
+      aiBoxes: [...config.aiBoxes, newBox],
+      connections: nextConns,
+    });
+    setSelectedBoxId(newId);
+    return newId;
+  };
+
+  // Resolve unique joined upstream text & image sources for terminal delivery boxes (Group Post, LINE Share)
+  const resolveTerminalJoinedSources = (boxId: string) => {
+    const normImg = (im: any): string => {
+      const raw = typeof im === 'string' ? im : String(im?.finalUrl || im?.stored_url || im?.source_url || im?.url || im?.dataUrl || im?.src || '');
+      if (!raw) return '';
+      return raw.startsWith('/') ? `http://localhost:8085${raw}` : raw;
+    };
+    return (config.connections || [])
+      .filter((c) => c.toNodeId === boxId)
+      .filter((c, idx, arr) => arr.findIndex((x) => x.fromNodeId === c.fromNodeId) === idx)
+      .map((c) => {
+        const srcId = c.fromNodeId;
+        if (srcId === 'get-content') {
+          return { id: srcId, title: 'Get Content', text: String(rawContent || ''), images: [] as string[] };
+        }
+        if (srcId === 'get-images') {
+          return { id: srcId, title: 'Get Images', text: '', images: rawExtractedImages.map((im) => im.finalUrl).filter(Boolean) };
+        }
+        const srcBox = config.aiBoxes.find((b) => b.id === srcId);
+        const out = (aiGeneratedOutputs as any)?.[srcId];
+        const directAssets = combineMediaAssets
+          .filter((a) => a.formatId === srcId && a.url)
+          .map((a) => normImg(a.url))
+          .filter(Boolean);
+        const folderAssets = isFolderImagesBox(srcBox)
+          ? (folderImagesMap[srcId]?.images || []).map((fImg) => normImg(fImg)).filter(Boolean)
+          : [];
+        const outImgs: string[] = (
+          directAssets.length > 0
+            ? directAssets
+            : folderAssets.length > 0
+              ? folderAssets
+              : Array.isArray(out?.images)
+                ? out.images
+                : Array.isArray(out)
+                  ? out
+                  : out?.imageUrl
+                    ? [out.imageUrl]
+                    : []
+        ).map(normImg).filter(Boolean);
+        const outText =
+          typeof out === 'string'
+            ? out
+            : String(out?.text || out?.content || out?.caption || '');
+        return {
+          id: srcId,
+          title: srcBox?.title || srcId,
+          text: outText,
+          images: outImgs,
+        };
+      });
+  };
+
+  // Standalone data-receiver box for 1-click Mac clipboard & open LINE chat paste (connected only via data outputs, never +)
+  const handleAddLineQuickShareNode = (coordsOverride?: { x: number; y: number }): string => {
+    const quickBoxes = config.aiBoxes.filter((b) => isLineQuickShareBox(b));
+    const idx = quickBoxes.length + 1;
+    const newId = `ai-box-line-share-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const coords = coordsOverride || getSmartNextNodeCoords(undefined, config);
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: idx > 1 ? `LINE Share #${idx}` : 'LINE Share',
+      subtitle: 'Clipboard & Open Chat',
+      processType: 'line_quick_share' as any,
+      provider: 'line_quick_share' as any,
+      model: 'line-quick-share',
+      templateId: 'line-quick-share',
+      templateText: '',
+      customPrompt: '',
+      enabled: true,
+      x: coords.x,
+      y: coords.y,
+    } as any;
+
+    updateConfig({
+      ...config,
+      aiBoxes: [...config.aiBoxes, newBox],
+    });
+    setSelectedBoxId(newId);
+    return newId;
+  };
+
+  // Open a floating, draggable, resizable interactive browser overlay (no wire) using that Group Post node's isolated FB account
+  const handleOpenGroupBrowserBoxOnCanvas = (groupPostBoxId: string, url: string, label: string) => {
+    const parentBox = config.aiBoxes.find((b) => b.id === groupPostBoxId) as any;
+    const accountLabel = parentBox?.groupFbUserId ? `FB · ${parentBox.groupFbUserId}` : 'Isolated FB';
+    setGroupFloatingBrowser({
+      boxId: groupPostBoxId,
+      url,
+      title: label || 'Facebook Group',
+      accountLabel,
+    });
+  };
+
   // Add Dynamic Studio Format Node (using saved formats from Crop & Cut Studio)
   const handleAddWatermarkNodeConnectedFromImages = (_sourceId?: string, formatOverride?: CropStudioFormat): string => {
     const savedCropFormats = getSavedCropFormats();
@@ -10197,6 +10622,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+
+
+
   // Add a new Photo Format & Crop (Crop & Cut Studio) main box connected from a source node (e.g. Folder Images)
   const handleAddCropStudioNodeConnectedFrom = (fromNodeId?: string): string => {
     const cropStudios = config.aiBoxes.filter((b) => isCropStudioBox(b));
@@ -10238,6 +10666,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     setSelectedBoxId(newId);
     return newId;
   };
+
+
+
 
   // Add Dynamic AI Box (appears on canvas first, not connected to another until user creates what it is used for and drags string)
   const handleAddAIBox = (templateOverride?: CanvasPromptOption) => {
@@ -10322,6 +10753,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+
+
+
   // Add Dynamic Folder Images Loader Node (standalone, unconnected by default)
   const handleAddFolderImagesNode = (
     options?: { coords?: { x: number; y: number }; anchorNodeId?: string }
@@ -10358,6 +10792,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     setSelectedBoxId(newId);
     return newId;
   };
+
 
   // Add Dynamic Browser Extension Autofill & Dispatch Node
   const handleAddExtensionAutofillNodeConnectedFrom = (
@@ -10407,6 +10842,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+
   // Add Dynamic LINE Messaging API Push Send Node
   const handleAddLineSendNodeConnectedFrom = (
     fromNodeId?: string,
@@ -10455,6 +10891,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+
   // Add Dynamic Google Sheet Sync Node
   const handleAddGoogleSheetNodeConnectedFrom = (fromNodeId?: string): string => {
     const sheetBoxes = config.aiBoxes.filter((b) => isGoogleSheetBox(b));
@@ -10501,6 +10938,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     setSelectedBoxId(newId);
     return newId;
   };
+
+
+
 
   // Add Dynamic External Browser Node (Chrome / ChatGPT multi-worker automation)
   const handleAddExternalBrowserNodeConnectedFrom = (fromNodeId?: string): string => {
@@ -10558,6 +10998,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     setSelectedBoxId(newId);
     return newId;
   };
+
+
+
 
   // Connect dedicated Chrome Profile Box from External Browser base port
   const handleConnectChromeProfileBox = (fromNodeId: string, profile: BrowserProfile) => {
@@ -10680,6 +11123,8 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (b.id === 'get-content') return <FiFileText style={{ fontSize: `${size}px`, color: '#3B82F6' }} />;
     if (b.id === 'get-images') return <FiImage style={{ fontSize: `${size}px`, color: '#10B981' }} />;
     if (isChromeTabGroupAIBox(b)) return <FiLayers style={{ fontSize: `${size}px`, color: '#06B6D4' }} />;
+    if (isGroupPostBox(b)) return <FaFacebook style={{ fontSize: `${size}px`, color: '#1877F2' }} />;
+    if (isInsiteExternalBrowserBox(b)) return <FaChrome style={{ fontSize: `${size}px`, color: '#0EA5E9' }} />;
     if (isExternalBrowserAIBox(b) || b.processType === 'chrome_profile') return <FiMonitor style={{ fontSize: `${size}px`, color: '#06B6D4' }} />;
     const isWatermark = isWatermarkAIBox(b);
     if (isWatermark) return <FiScissors style={{ fontSize: `${size}px`, color: '#8B5CF6' }} />;
@@ -10688,7 +11133,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (isTextFormatAIBox(b)) return <FiFileText style={{ fontSize: `${size}px`, color: '#6366F1' }} />;
     if (isN8NAIBox(b)) return <FiServer style={{ fontSize: `${size}px`, color: '#FF6D5A' }} />;
     if (isExtensionAutofillBox(b)) return <FiSend style={{ fontSize: `${size}px`, color: '#3B82F6' }} />;
-    if (isLineSendBox(b)) return <SiLine style={{ fontSize: `${size}px`, color: '#06C755' }} />;
+    if (isLineSendBox(b) || isLineQuickShareBox(b)) return <SiLine style={{ fontSize: `${size}px`, color: '#06C755' }} />;
     if (isFolderImagesBox(b)) return <FiFolder style={{ fontSize: `${size}px`, color: '#F59E0B' }} />;
     if (isGoogleSheetBox(b)) return <SiGooglesheets style={{ fontSize: `${size}px`, color: '#0F9D58' }} />;
     return <FiMessageSquare style={{ fontSize: `${size}px`, color: '#8B5CF6' }} />;
@@ -11186,28 +11631,58 @@ export const FacebookWorkflowCanvas = forwardRef<
     const newIds: string[] = [];
 
     const pastedAiBoxes: DynamicAIBoxConfig[] = clip.aiBoxes.map((box, idx) => {
-      const prefix = isExtensionAutofillBox(box)
-        ? 'ai-box-extension-autofill'
-        : isLineSendBox(box)
-          ? 'ai-box-line-send'
-          : isFolderImagesBox(box)
-          ? 'ai-box-folder-images'
-          : isGoogleSheetBox(box)
-            ? 'ai-box-google-sheet'
-            : isCropStudioBox(box)
-              ? 'ai-box-crop-studio'
-              : isChromeProfileAIBox(box)
-                ? 'ai-box-chrome-profile'
-                : isChromeTabGroupAIBox(box)
-                  ? 'ai-box-chrome-tab-group'
-                  : isExternalBrowserAIBox(box)
-                    ? 'ai-box-external-browser'
-                    : 'ai-box';
+      const isGp = isGroupPostBox(box);
+      const isInsite = isInsiteExternalBrowserMainBox(box);
+      const isLineQuick = isLineQuickShareBox(box);
+      const prefix = isGp
+        ? 'ai-box-group-post'
+        : isInsite
+          ? 'ai-box-insite-main'
+          : isLineQuick
+            ? 'ai-box-line-share'
+            : isExtensionAutofillBox(box)
+            ? 'ai-box-extension-autofill'
+            : isLineSendBox(box)
+              ? 'ai-box-line-send'
+              : isFolderImagesBox(box)
+                ? 'ai-box-folder-images'
+                : isGoogleSheetBox(box)
+                  ? 'ai-box-google-sheet'
+                  : isCropStudioBox(box)
+                    ? 'ai-box-crop-studio'
+                    : isChromeProfileAIBox(box)
+                      ? 'ai-box-chrome-profile'
+                      : isChromeTabGroupAIBox(box)
+                        ? 'ai-box-chrome-tab-group'
+                        : isExternalBrowserAIBox(box)
+                          ? 'ai-box-external-browser'
+                          : 'ai-box';
       const newId = `${prefix}-${ts}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
       idMap.set(box.id, newId);
       newIds.push(newId);
       return {
         ...box,
+        ...(isGp
+          ? {
+              processType: 'group_post' as any,
+              provider: 'group_post' as any,
+              groupUrls: [],
+              groupFbConnected: false,
+              groupFbUserId: '',
+              groupDescSourceId: undefined,
+              groupDescSourceIds: undefined,
+              groupImageSourceIds: undefined,
+              groupLastResults: [],
+              groupAutoPublish: false,
+            }
+          : {}),
+        ...(isLineQuick
+          ? {
+              processType: 'line_quick_share' as any,
+              provider: 'line_quick_share' as any,
+            }
+          : {}),
+        ...(isInsite ? { processType: 'insite_external_browser' as any } : {}),
         id: newId,
         x: Math.round((box.x ?? 0) + dx),
         y: Math.round((box.y ?? 0) + dy),
@@ -11430,6 +11905,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           const hasHeroSidebox =
             isExtensionAutofillBox(modalBox) ||
             isLineSendBox(modalBox) ||
+            isLineQuickShareBox(modalBox) ||
             isFolderImagesBox(modalBox) ||
             isTextFormatAIBox(modalBox) ||
             isChromeTabGroupAIBox(modalBox) ||
@@ -11988,7 +12464,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
       // Check aiBoxes
       (config.aiBoxes || []).forEach((b) => {
-        const isWide = isExternalBrowserAIBox(b) || (isTextAIBox(b, config.connections) && !isTextFormatAIBox(b)) || isCropStudioBox(b);
+        const isWide = isExternalBrowserAIBox(b) || isInsiteExternalBrowserMainBox(b) || (isTextAIBox(b, config.connections) && !isTextFormatAIBox(b)) || isCropStudioBox(b);
         const w = isWide ? 216 : 72;
         const h = 72;
         if (isNodeIntersecting(b.x, b.y, w, h)) {
@@ -12402,7 +12878,8 @@ export const FacebookWorkflowCanvas = forwardRef<
       setQuickAddPopover(null);
       setViewingPromptTemplate(null);
       setShowPhotoCropSettingsSidebox(false);
-      setShowFBHeroSettingsSidebox(false);
+      const clickedAiBox = node.type === 'ai-box' ? config.aiBoxes.find((b) => b.id === node.boxId) : undefined;
+      setShowFBHeroSettingsSidebox(Boolean(clickedAiBox && isLineQuickShareBox(clickedAiBox)));
       setShowCombineMediaSidebox(false);
       setShowGoogleSheetSettingsSidebox(false);
       setActiveModalNode(node);
@@ -13081,6 +13558,47 @@ export const FacebookWorkflowCanvas = forwardRef<
               </span>
               <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
                 {formatShortcutKey(canvasShortcuts.find((s) => s.id === 'add_extension_autofill')?.key || 'mod+e')}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="ea-soft-menu-item"
+              onClick={() => {
+                let targetCoords: { x: number; y: number } | undefined;
+                if (canvasRef.current && canvasContextMenu) {
+                  const rect = canvasRef.current.getBoundingClientRect();
+                  targetCoords = {
+                    x: Math.round((canvasContextMenu.x - rect.left - config.panOffset.x) / config.zoom - 36),
+                    y: Math.round((canvasContextMenu.y - rect.top - config.panOffset.y) / config.zoom - 36),
+                  };
+                }
+                const newId = handleAddLineQuickShareNode(targetCoords);
+                setSelectedBoxId(newId);
+                setCanvasContextMenu(null);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '7px',
+                width: '100%',
+                padding: '7px 10px',
+                borderRadius: '7px',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: isDark ? '#E2E8F0' : '#0F172A',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                <SiLine size={13} style={{ color: '#06C755' }} />
+                <span>LINE Share</span>
+              </span>
+              <span style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 500 }}>
+                Data In
               </span>
             </button>
             <button
@@ -13784,7 +14302,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
               // 1. Format presets are vertically attached above AI Model only;
               // Never render outgoing wires from format presets to combine boxes, output, or destinations!
-              const isToExtensionAutofill = Boolean(toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox)));
+              const isToExtensionAutofill = Boolean(toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isLineQuickShareBox(toBox)));
               const isToFolderImages = Boolean(toBox && isFolderImagesBox(toBox));
               const isToEnhance = Boolean(toBox && isEnhanceAIBox(toBox, config.connections) && !isCollectImagesBox(toBox));
               const hasCentralTextAI = config.aiBoxes.some((b) => isTextAIBox(b, config.connections) && !isTextFormatAIBox(b));
@@ -13853,6 +14371,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                 }
               }
 
+              const isTopDotDataWire =
+                (conn.fromNodeId === 'get-content' || conn.fromNodeId === 'get-images') &&
+                Boolean(toBox && (isExtensionAutofillBox(toBox) || isGroupPostBox(toBox) || isLineQuickShareBox(toBox)));
+              if (isTopDotDataWire) {
+                const srcNode = conn.fromNodeId === 'get-content' ? config.getContent : config.getImages;
+                fromPos = { x: srcNode.x + HALF_CIRCLE, y: srcNode.y };
+              }
+
               // Safety check: skip any wire with unresolved coordinates to prevent broken loops to (0, 0)
               if (
                 !fromPos ||
@@ -13862,7 +14388,9 @@ export const FacebookWorkflowCanvas = forwardRef<
               ) {
                 return null;
               }
-              const path = isExternalToProfileWire || isProfileToTabGroupWire
+              const path = isTopDotDataWire
+                ? `M ${fromPos.x} ${fromPos.y} C ${fromPos.x} ${fromPos.y - 56}, ${toPos.x - 64} ${toPos.y}, ${toPos.x} ${toPos.y}`
+                : isExternalToProfileWire || isProfileToTabGroupWire
                 ? Math.abs(fromPos.x - toPos.x) < 5
                   ? `M ${fromPos.x} ${fromPos.y} L ${toPos.x} ${toPos.y}`
                   : `M ${fromPos.x} ${fromPos.y} C ${fromPos.x} ${fromPos.y + Math.max((toPos.y - fromPos.y) * 0.45, 20)}, ${toPos.x} ${toPos.y - Math.max((toPos.y - fromPos.y) * 0.45, 20)}, ${toPos.x} ${toPos.y}`
@@ -14430,6 +14958,45 @@ export const FacebookWorkflowCanvas = forwardRef<
                 />
                 <NodeExecutionBadge status={contentStatus} errorMessage={getNodeErrorMessage('get-content') || undefined} />
 
+                {/* Top Socket Dot (matches standard grey socket dot) for bringing data directly into Extension Autofill / Group Post */}
+                {(hoveredNodeId === 'get-content' ||
+                  dragWire?.fromNodeId === 'get-content' ||
+                  (config.connections || []).some(
+                    (c) =>
+                      c.fromNodeId === 'get-content' &&
+                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isLineQuickShareBox(b)))
+                  )) && (
+                  <div
+                    title="Drag to bring Get Content data into Extension Autofill"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      handleSocketMouseDown('get-content', 'output', e, {
+                        x: config.getContent.x + HALF_CIRCLE,
+                        y: config.getContent.y,
+                      });
+                    }}
+                    onMouseUp={(e) => {
+                      e.stopPropagation();
+                      handleSocketMouseUp('get-content', 'output', e);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      position: 'absolute',
+                      top: '-6px',
+                      left: '50%',
+                      transform: 'translateX(-50%)',
+                      width: '12px',
+                      height: '12px',
+                      borderRadius: '50%',
+                      backgroundColor: isDark ? '#8B949E' : '#64748B',
+                      cursor: 'crosshair',
+                      zIndex: 45,
+                      pointerEvents: 'auto',
+                    }}
+                  />
+                )}
+
                 {/* Label below circle */}
                 <div
                   style={{
@@ -14633,6 +15200,45 @@ export const FacebookWorkflowCanvas = forwardRef<
                 />
                 <NodeExecutionBadge status={imagesStatus} errorMessage={getNodeErrorMessage('get-images') || undefined} />
 
+                {/* Top Socket Dot (matches standard grey socket dot) for bringing data directly into Extension Autofill / Group Post */}
+                {(hoveredNodeId === 'get-images' ||
+                  dragWire?.fromNodeId === 'get-images' ||
+                  (config.connections || []).some(
+                    (c) =>
+                      c.fromNodeId === 'get-images' &&
+                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isLineQuickShareBox(b)))
+                  )) && (
+                  <div
+                    title="Drag to bring Get Images data into Extension Autofill"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      handleSocketMouseDown('get-images', 'output', e, {
+                        x: config.getImages.x + HALF_CIRCLE,
+                        y: config.getImages.y,
+                      });
+                    }}
+                    onMouseUp={(e) => {
+                      e.stopPropagation();
+                      handleSocketMouseUp('get-images', 'output', e);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      position: 'absolute',
+                      top: '-6px',
+                      left: '50%',
+                      transform: 'translateX(-50%)',
+                      width: '12px',
+                      height: '12px',
+                      borderRadius: '50%',
+                      backgroundColor: isDark ? '#8B949E' : '#64748B',
+                      cursor: 'crosshair',
+                      zIndex: 45,
+                      pointerEvents: 'auto',
+                    }}
+                  />
+                )}
+
                 {/* Label below circle */}
                 <div
                   style={{
@@ -14738,6 +15344,36 @@ export const FacebookWorkflowCanvas = forwardRef<
           {/* NODE 3: DYNAMIC MULTI-BOX AI PROCESSORS (CIRCLES)        */}
           {/* ======================================================== */}
           {config.aiBoxes.map((box) => {
+            if (isInsiteExternalBrowserChildBox(box)) {
+              const isChildSelected =
+                (activeModalNode?.type === 'ai-box' && activeModalNode.boxId === box.id) ||
+                selectedNodeIds.has(box.id) ||
+                selectedBoxId === box.id;
+              return (
+                <InsiteBrowserCanvasBox
+                  key={`node-insite-win-${box.id}`}
+                  box={box}
+                  isDark={isDark}
+                  isSelected={isChildSelected}
+                  browserProfiles={browserProfilesList}
+                  onStartDrag={(e) => startDragNode(box.id, e)}
+                  onSelect={() => setSelectedBoxId(box.id)}
+                  onUpdateBox={(patch) => {
+                    updateConfig({
+                      ...config,
+                      aiBoxes: config.aiBoxes.map((b) => (b.id === box.id ? { ...b, ...patch } : b)),
+                    });
+                  }}
+                  onDelete={() => {
+                    updateConfig({
+                      ...config,
+                      aiBoxes: config.aiBoxes.filter((b) => b.id !== box.id),
+                      connections: (config.connections || []).filter((c) => c.fromNodeId !== box.id && c.toNodeId !== box.id),
+                    });
+                  }}
+                />
+              );
+            }
             const isEffectiveEnabled = isNodeEffectivelyEnabled(box.id);
             const isSelected =
               (activeModalNode?.type === 'ai-box' && activeModalNode.boxId === box.id) ||
@@ -14746,9 +15382,11 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isWatermark = isWatermarkAIBox(box);
             const isExtensionAutofill = isExtensionAutofillBox(box);
             const isLineSend = isLineSendBox(box);
-            const isImageNode = !isExtensionAutofill && !isLineSend && (isImageAIBox(box, config.connections) || isWatermark);
-            const isGoogle = !isImageNode && !isExtensionAutofill && !isLineSend && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
-            const isLaoZhang = !isImageNode && !isLineSend && box.provider === 'laozhang_ai';
+            const isGroupPost = isGroupPostBox(box);
+            const isLineQuickShare = isLineQuickShareBox(box);
+            const isImageNode = !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare && (isImageAIBox(box, config.connections) || isWatermark);
+            const isGoogle = !isImageNode && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
+            const isLaoZhang = !isImageNode && !isLineSend && !isGroupPost && !isLineQuickShare && box.provider === 'laozhang_ai';
             const isRunware = isImageNode && !isWatermark;
             const themeColor = PRIMARY_NODE_COLOR;
             const isBoxReceptive = Boolean(
@@ -14766,7 +15404,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     ? RECEPTIVE_COLOR
                     : (isDark ? 'var(--border-color)' : '#D0D7DE');
             const strokeDasharray = !isEffectiveEnabled ? '5, 4' : 'none';
-            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill && !isLineSend;
+            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare;
             const isBoxInputConnected = (config.connections || []).some((c) => c.toNodeId === box.id);
             const isBoxOutputConnected = (config.connections || []).some((c) => c.fromNodeId === box.id);
             const boxHasReceiver = isEffectiveEnabled && (
@@ -14783,7 +15421,8 @@ export const FacebookWorkflowCanvas = forwardRef<
 
             const isChromeProfile = isChromeProfileAIBox(box);
             const isChromeTabGroup = isChromeTabGroupAIBox(box);
-            const isExternalBrowser = isExternalBrowserAIBox(box) && !isChromeProfile && !isChromeTabGroup;
+            const isInsiteMain = isInsiteExternalBrowserMainBox(box);
+            const isExternalBrowser = isExternalBrowserAIBox(box) && !isChromeProfile && !isChromeTabGroup && !isInsiteMain;
             const isCropStudio = isCropStudioBox(box);
             const isTextFormat = isTextFormatAIBox(box);
             const centralCropStudioBox = config.aiBoxes.find((b) => isCropStudioBox(b));
@@ -14856,7 +15495,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 )
               : undefined;
             const isThisTextFormatBelow = parentTextAIBox ? (box.y ?? 0) >= (parentTextAIBox.y ?? 0) : false;
-            const isWideNode = isExternalBrowser || isTextAI || isCropStudio;
+            const isWideNode = isExternalBrowser || isInsiteMain || isTextAI || isCropStudio;
             const nodeWidth = isWideNode ? 216 : CIRCLE_SIZE;
 
             return (
@@ -14887,8 +15526,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     nodeType: 'ai-box',
                     title: box.title || 'AI Box',
                     box,
-                    canRun: Boolean(onRunFromStep),
-                    canConnectNext: true,
+                    canRun: Boolean(onRunFromStep) || isGroupPostBox(box),
+                    canConnectNext: !isGroupPostBox(box) && !isLineQuickShareBox(box),
                     canDelete: true,
                     canRevertRow: Boolean(isThisSheetCompleted),
                   });
@@ -14912,7 +15551,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 }}
               >
                 <MergedNodeShape
-                  sockets={isChromeProfile ? 'none' : isChromeTabGroup ? 'right' : (isExtensionAutofill || isLineSend) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
+                  sockets={isChromeProfile ? 'none' : isChromeTabGroup ? 'right' : (isExtensionAutofill || isLineSend || isGroupPost || isLineQuickShare) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
                   hasTopSocket={isChromeProfile || isChromeTabGroup || (isAttachedCropFormat && isThisFormatBelow) || (isTextFormat && isThisTextFormatBelow)}
                   hasBottomSocket={(isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)}
                   width={nodeWidth}
@@ -14926,8 +15565,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                   highlightInput={isBoxReceptive}
                   highlightOutput={dragWire?.fromType === 'input' && isValidConnection(box.id, dragWire.fromNodeId)}
                   hasReceiver={boxHasReceiver}
-                  hasSource={boxHasSource && !isExtensionAutofill && !isLineSend}
-                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill && !isLineSend}
+                  hasSource={boxHasSource && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare}
+                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare}
                   showTopAddButton={(isTextAI && showAITopAdd) || (isCropStudio && hasCropFormatsAbove)}
                   softWhiteTopAddButton={isCropStudio || (isTextAI && attachedTextFormats.length > 0)}
                   showBottomAddButton={isExternalBrowser || (isTextAI && showAIBottomAdd) || (isCropStudio && hasCropFormatsBelow)}
@@ -15092,6 +15731,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                         </span>
                       </div>
                     </>
+                  ) : isInsiteMain ? (
+                    <>
+                      <FaChrome style={{ fontSize: '30px', color: isEffectiveEnabled ? '#0EA5E9' : '#8B949E', transition: 'color 0.2s ease', flexShrink: 0 }} />
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.25, minWidth: 0, flex: 1 }}>
+                        <span style={{ fontSize: '0.84375rem', fontWeight: 700, color: isEffectiveEnabled ? (isDark ? '#F1F5F9' : '#0F172A') : '#8B949E', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
+                          Insite
+                        </span>
+                        <span style={{ fontSize: '0.6875rem', color: isDark ? '#38BDF8' : '#0284C7', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '135px' }}>
+                          Browser
+                        </span>
+                      </div>
+                    </>
                   ) : isTextAI ? (
                     <>
                       <div
@@ -15192,9 +15843,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FiFileText style={{ fontSize: '28px', color: isEffectiveEnabled ? '#6366F1' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isN8NAIBox(box) ? (
                     <FiServer style={{ fontSize: '28px', color: isEffectiveEnabled ? '#FF6D5A' : '#8B949E', transition: 'color 0.2s ease' }} />
+                  ) : isGroupPostBox(box) ? (
+                    <FaFacebook style={{ fontSize: '28px', color: isEffectiveEnabled ? '#1877F2' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isExtensionAutofillBox(box) ? (
                     <FiSend style={{ fontSize: '28px', color: isEffectiveEnabled ? '#3B82F6' : '#8B949E', transition: 'color 0.2s ease' }} />
-                  ) : isLineSendBox(box) ? (
+                  ) : isLineSendBox(box) || isLineQuickShareBox(box) ? (
                     <SiLine style={{ fontSize: '28px', color: isEffectiveEnabled ? '#06C755' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isFolderImagesBox(box) ? (
                     <FiFolder style={{ fontSize: '28px', color: isEffectiveEnabled ? '#F59E0B' : '#8B949E', transition: 'color 0.2s ease' }} />
@@ -15215,12 +15868,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                   <div
                     style={{
                       position: 'absolute',
-                      top: ((isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)) ? 'auto' : isExternalBrowser ? `${CIRCLE_SIZE + 24}px` : `${CIRCLE_SIZE + 8}px`,
+                      top: ((isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)) ? 'auto' : (isExternalBrowser || isInsiteMain) ? `${CIRCLE_SIZE + 24}px` : `${CIRCLE_SIZE + 8}px`,
                       bottom: ((isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)) ? `${CIRCLE_SIZE + 8}px` : 'auto',
                       left: '50%',
                       transform: 'translateX(-50%)',
                       width: 'max-content',
-                      maxWidth: isExternalBrowser ? '240px' : (isTextFormat || isAttachedCropFormat) ? '135px' : '160px',
+                      maxWidth: (isExternalBrowser || isInsiteMain) ? '240px' : (isTextFormat || isAttachedCropFormat) ? '135px' : '160px',
                       textAlign: 'center',
                       whiteSpace: 'normal',
                       lineHeight: '1.25',
@@ -15339,7 +15992,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '3px',
-                          maxWidth: isExternalBrowser ? '200px' : isTextFormat ? '130px' : '140px',
+                          maxWidth: (isExternalBrowser || isInsiteMain) ? '200px' : isTextFormat ? '130px' : '140px',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
@@ -15420,7 +16073,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                               ? `${matchingCropFormat.targetWidth}×${matchingCropFormat.targetHeight} (${matchingCropFormat.aspect || '1:1'})`
                               : (box.subtitle || 'Crop & Watermark');
                           })()
-                          : isExternalBrowserAIBox(box) ? (
+                          : isInsiteMain ? (
+                            'In-Canvas Browser'
+                          ) : isExternalBrowserAIBox(box) ? (
                             'Chrome Automation'
                           ) : (isRunware || isEnhance)
                             ? 'Image Enhancer'
@@ -15437,14 +16092,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         : lineProfiles.find((p) => p.is_default) || lineProfiles[0];
                                       return selProf ? `LINE · ${selProf.profile_name}` : 'LINE Messaging Push';
                                     })()
-                                  : isTextAIBox(box, config.connections)
-                                  ? 'AI Model'
-                                  : 'Copywriter'}
+                                  : isGroupPostBox(box)
+                                    ? 'FB Groups'
+                                    : isLineQuickShareBox(box)
+                                      ? 'LINE · Quick Share'
+                                      : isTextAIBox(box, config.connections)
+                                      ? 'AI Model'
+                                      : 'Copywriter'}
                       </span>
                     ) : null}
 
                     {/* Base vertical line and [+] button below text */}
-                    {(isExternalBrowser || isChromeProfile) && (
+                    {(isExternalBrowser || isChromeProfile || isInsiteMain) && (
                       <div
                         style={{
                           display: 'flex',
@@ -15464,7 +16123,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         <button
                           type="button"
                           className="merged-node-bottom-add-btn"
-                          title={isChromeProfile ? 'Connect Chrome Tab Group' : 'Connect Chrome Profile'}
+                          title={isInsiteMain ? 'Create In-Canvas Browser Box' : isChromeProfile ? 'Connect Chrome Tab Group' : 'Connect Chrome Profile'}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
@@ -15472,7 +16131,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                           onClick={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
-                            if (isChromeProfile) {
+                            if (isInsiteMain) {
+                              handleAddInsiteBrowserChildBox(box.id);
+                            } else if (isChromeProfile) {
                               handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'Chrome Profile', 'chrome-tab-group');
                             } else {
                               handleOpenConnectDrawer(box.id, 'ai-box', box.title || 'External Browser', 'chrome-profile');
@@ -15482,8 +16143,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                             width: '22px',
                             height: '22px',
                             borderRadius: '6px',
-                            border: isExternalBrowser ? '1.5px solid rgba(245, 158, 11, 0.45)' : (isDark ? '1.5px solid #4B5563' : '1.5px solid #94A3B8'),
-                            backgroundColor: isExternalBrowser ? 'rgba(245, 158, 11, 0.16)' : (isDark ? '#1F2937' : '#FFFFFF'),
+                            border: (isExternalBrowser || isInsiteMain) ? '1.5px solid rgba(245, 158, 11, 0.45)' : (isDark ? '1.5px solid #4B5563' : '1.5px solid #94A3B8'),
+                            backgroundColor: (isExternalBrowser || isInsiteMain) ? 'rgba(245, 158, 11, 0.16)' : (isDark ? '#1F2937' : '#FFFFFF'),
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -15495,7 +16156,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             transition: 'all 0.15s ease',
                           }}
                           onMouseEnter={(e) => {
-                            if (isExternalBrowser) {
+                            if (isExternalBrowser || isInsiteMain) {
                               e.currentTarget.style.borderColor = 'rgba(251, 191, 36, 0.75)';
                               e.currentTarget.style.backgroundColor = 'rgba(245, 158, 11, 0.28)';
                             } else {
@@ -15504,14 +16165,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                             }
                           }}
                           onMouseLeave={(e) => {
-                            e.currentTarget.style.borderColor = isExternalBrowser ? 'rgba(245, 158, 11, 0.45)' : (isDark ? '#4B5563' : '#94A3B8');
-                            e.currentTarget.style.backgroundColor = isExternalBrowser ? 'rgba(245, 158, 11, 0.16)' : (isDark ? '#1F2937' : '#FFFFFF');
+                            e.currentTarget.style.borderColor = (isExternalBrowser || isInsiteMain) ? 'rgba(245, 158, 11, 0.45)' : (isDark ? '#4B5563' : '#94A3B8');
+                            e.currentTarget.style.backgroundColor = (isExternalBrowser || isInsiteMain) ? 'rgba(245, 158, 11, 0.16)' : (isDark ? '#1F2937' : '#FFFFFF');
                           }}
                         >
                           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                             <path
                               d="M 6 2 L 6 10 M 2 6 L 10 6"
-                              stroke={isExternalBrowser ? '#FCD34D' : (isDark ? '#9CA3AF' : '#64748B')}
+                              stroke={(isExternalBrowser || isInsiteMain) ? '#FCD34D' : (isDark ? '#9CA3AF' : '#64748B')}
                               strokeWidth="1.75"
                               strokeLinecap="round"
                             />
@@ -17397,6 +18058,74 @@ export const FacebookWorkflowCanvas = forwardRef<
                     />
                   )}
 
+                  {/* 1a-gp. Group Post Settings Panel */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && isGroupPostBox(currentModalAIBox) && (
+                    <GroupPostSettingsPanel
+                      key={currentModalAIBox.id}
+                      box={currentModalAIBox}
+                      isDark={isDark}
+                      joinedSources={(config.connections || [])
+                        .filter((c) => c.toNodeId === currentModalAIBox.id)
+                        .filter((c, idx, arr) => arr.findIndex((x) => x.fromNodeId === c.fromNodeId) === idx)
+                        .map((c) => {
+                          const srcId = c.fromNodeId;
+                          const normImg = (im: any): string => {
+                            const raw = typeof im === 'string' ? im : String(im?.finalUrl || im?.stored_url || im?.source_url || im?.url || im?.dataUrl || im?.src || '');
+                            if (!raw) return '';
+                            return raw.startsWith('/') ? `http://localhost:8085${raw}` : raw;
+                          };
+                          if (srcId === 'get-content') {
+                            return { id: srcId, title: 'Get Content', text: String(rawContent || ''), images: [] };
+                          }
+                          if (srcId === 'get-images') {
+                            return { id: srcId, title: 'Get Images', text: '', images: rawExtractedImages.map((im) => im.finalUrl).filter(Boolean) };
+                          }
+                          const srcBox = config.aiBoxes.find((b) => b.id === srcId);
+                          const out = (aiGeneratedOutputs as any)?.[srcId];
+                          const directAssets = combineMediaAssets
+                            .filter((a) => a.formatId === srcId && a.url)
+                            .map((a) => normImg(a.url))
+                            .filter(Boolean);
+                          const folderAssets = isFolderImagesBox(srcBox)
+                            ? (folderImagesMap[srcId]?.images || []).map((fImg) => normImg(fImg)).filter(Boolean)
+                            : [];
+                          const outImgs: string[] = (
+                            directAssets.length > 0
+                              ? directAssets
+                              : folderAssets.length > 0
+                                ? folderAssets
+                                : Array.isArray(out?.images)
+                                  ? out.images
+                                  : Array.isArray(out)
+                                    ? out
+                                    : out?.imageUrl
+                                      ? [out.imageUrl]
+                                      : []
+                          ).map(normImg).filter(Boolean);
+                          const outText =
+                            typeof out === 'string'
+                              ? out
+                              : String(out?.text || out?.content || out?.caption || '');
+                          return { id: srcId, title: srcBox?.title || srcId, text: outText, images: outImgs };
+                        })}
+                      onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                      onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                      onOpenGroupInCanvas={(url, title) => handleOpenGroupBrowserBoxOnCanvas(currentModalAIBox.id, url, title)}
+                    />
+                  )}
+
+                  {/* 1a-lqs. LINE Quick Share Settings Panel */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && isLineQuickShareBox(currentModalAIBox) && (
+                    <LineQuickShareSettingsPanel
+                      key={currentModalAIBox.id}
+                      box={currentModalAIBox}
+                      isDark={isDark}
+                      joinedSources={resolveTerminalJoinedSources(currentModalAIBox.id)}
+                      onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                      onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                    />
+                  )}
+
                   {/* 1a. Extension Autofill Settings Panel */}
                   {showFBHeroSettingsSidebox && currentModalAIBox && isExtensionAutofillBox(currentModalAIBox) && (
                     <div
@@ -17541,8 +18270,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                           </label>
                           <Select
                             options={[
-                              { value: 'auto', label: 'Auto Detect (Meta / TikTok)' },
+                              { value: 'auto', label: 'Auto Detect (Meta / FB Group / TikTok)' },
                               { value: 'meta', label: 'Meta Business Suite' },
+                              { value: 'facebook_group', label: 'Facebook Group Post' },
                               { value: 'tiktok', label: 'TikTok Studio (2-Step + Hashtags)' },
                             ]}
                             value={(currentModalAIBox as any).extensionPlatform || 'auto'}
@@ -17832,8 +18562,8 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                           return (
                             <>
-                              {/* Title Source (TikTok / Auto only; hidden for Meta) */}
-                              {extPlatform !== 'meta' && (
+                              {/* Title Source (TikTok / Auto only; hidden for Meta & Facebook Group) */}
+                              {extPlatform !== 'meta' && extPlatform !== 'facebook_group' && (
                                 <>
                                   <div style={{ borderTop: isDark ? '1px solid rgba(255,255,255,0.06)' : '1px solid #F1F5F9' }} />
                                   {renderMultiSourcePicker('Title Source (TikTok)', 'extensionTitleSourceIds', 'extensionTitleSourceId', selectedTitleIds, 'text')}
@@ -17845,7 +18575,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                               {/* Description Source */}
                               {renderMultiSourcePicker('Description Source', 'extensionDescriptionSourceIds', 'extensionDescriptionSourceId', selectedDescIds, 'text')}
 
-                              {extPlatform !== 'meta' && (
+                              {extPlatform !== 'meta' && extPlatform !== 'facebook_group' && (
                                 <>
                                   <div style={{ borderTop: isDark ? '1px solid rgba(255,255,255,0.06)' : '1px solid #F1F5F9' }} />
                                   {renderMultiSourcePicker('Hashtags Source (TikTok)', 'extensionHashtagsSourceIds', 'extensionHashtagsSourceId', selectedHashtagsIds, 'text')}
@@ -17894,8 +18624,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                           />
                         </div>
 
-                        {/* TikTok Batch Size (Hidden when Meta is selected) */}
-                        {((currentModalAIBox as any).extensionPlatform || 'auto') !== 'meta' && (
+                        {/* TikTok Batch Size (Hidden when Meta or Facebook Group is selected) */}
+                        {((currentModalAIBox as any).extensionPlatform || 'auto') !== 'meta' &&
+                          ((currentModalAIBox as any).extensionPlatform || 'auto') !== 'facebook_group' && (
                           <>
                             <div style={{ borderTop: isDark ? '1px solid rgba(255,255,255,0.06)' : '1px solid #F1F5F9' }} />
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
@@ -17928,7 +18659,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   )}
 
                   {/* 1b. FB Hero / Browser Settings */}
-                  {showFBHeroSettingsSidebox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox)) && (
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox)) && (
                     <FBHeroSettingsSidebox
                       embedded
                       key={currentModalAIBox.id}
@@ -18302,7 +19033,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   )}
 
                   {/* 1d. Image Enhancer Extra Settings (Runware Model, Strength, Enhancement Prompt) */}
-                  {showFBHeroSettingsSidebox && currentModalAIBox && !isCollectImagesBox(currentModalAIBox) && isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isWatermarkAIBox(currentModalAIBox) && !isCropStudioBox(currentModalAIBox) && (
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isWatermarkAIBox(currentModalAIBox) && !isCropStudioBox(currentModalAIBox) && (
                     <div
                       style={{
                         width: '100%',
@@ -19214,7 +19945,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                               ? 'rgba(245, 158, 11, 0.12)'
                               : isOutput
                                 ? 'rgba(16, 185, 129, 0.12)'
-                                : currentModalAIBox && isLineSendBox(currentModalAIBox)
+                                : currentModalAIBox && (isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox))
                                   ? 'rgba(6, 199, 85, 0.14)'
                                   : currentModalAIBox && isGoogleSheetBox(currentModalAIBox)
                                     ? 'rgba(15, 157, 88, 0.15)'
@@ -19233,7 +19964,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {isCombine && <FiGitMerge size={18} color="#F59E0B" />}
                     {isOutput && <FiCheckCircle size={18} color="#10B981" />}
                     {isAIBox && currentModalAIBox && (() => {
-                      if (isLineSendBox(currentModalAIBox)) return <SiLine size={18} color="#06C755" />;
+                      if (isGroupPostBox(currentModalAIBox)) return <FaFacebook size={18} color="#1877F2" />;
+                      if (isInsiteExternalBrowserBox(currentModalAIBox)) return <FaChrome size={18} color="#0EA5E9" />;
+                      if (isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox)) return <SiLine size={18} color="#06C755" />;
                       if (isGoogleSheetBox(currentModalAIBox)) return <SiGooglesheets size={18} color="#0F9D58" />;
                       if (isFolderImagesBox(currentModalAIBox)) return <FiFolder size={18} color="#F59E0B" />;
                       if (isCollectImagesBox(currentModalAIBox)) return <CollectImagesIcon size={18} color="#10B981" />;
@@ -19354,8 +20087,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {/* Extension Autofill / LINE Send / Folder Images Sidebar Toggle */}
-                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isLineSendBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
+                  {/* Extension Autofill / LINE Send / LINE Share / Folder Images Sidebar Toggle */}
+                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isGroupPostBox(currentModalAIBox) || isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -19365,14 +20098,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                         setShowFBHeroSettingsSidebox((prev) => !prev);
                       }}
                       title={
-                        isLineSendBox(currentModalAIBox)
+                        isLineQuickShareBox(currentModalAIBox)
+                          ? 'LINE Share Source & Send Settings'
+                          : isLineSendBox(currentModalAIBox)
                           ? 'LINE Account & Source Settings'
                           : isFolderImagesBox(currentModalAIBox)
                           ? 'Folder Images Settings'
                           : 'Extension Autofill Settings'
                       }
                       aria-label={
-                        isLineSendBox(currentModalAIBox)
+                        isLineQuickShareBox(currentModalAIBox)
+                          ? 'LINE Share Source & Send Settings'
+                          : isLineSendBox(currentModalAIBox)
                           ? 'LINE Account & Source Settings'
                           : isFolderImagesBox(currentModalAIBox)
                           ? 'Folder Images Settings'
@@ -19446,7 +20183,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && (
+                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && (
                     isChromeTabGroupAIBox(currentModalAIBox) ||
                     isExternalBrowserAIBox(currentModalAIBox) ||
                     isEnhanceAIBox(currentModalAIBox, config.connections) ||
@@ -22527,7 +23264,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {!(
                       isGoogleSheetBox(currentModalAIBox) ||
                       isExtensionAutofillBox(currentModalAIBox) ||
+                      isGroupPostBox(currentModalAIBox) ||
+                      isInsiteExternalBrowserBox(currentModalAIBox) ||
                       isLineSendBox(currentModalAIBox) ||
+                      isLineQuickShareBox(currentModalAIBox) ||
                       isFolderImagesBox(currentModalAIBox) ||
                       isTextFormatAIBox(currentModalAIBox) ||
                       isChromeTabGroupAIBox(currentModalAIBox) ||
@@ -23286,12 +24026,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                           const resolvedDesc = joinedConns.length > 0
                             ? resolveExtTextFromIds(descSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
                             : '';
-                          const resolvedHashtags = extPlatform !== 'meta' && hashtagsSrcIds.length > 0
+                          const resolvedHashtags = extPlatform !== 'meta' && extPlatform !== 'facebook_group' && hashtagsSrcIds.length > 0
                             ? parseHashtagsFromText(resolveExtTextFromIds(hashtagsSrcIds, joinedConns, aiGeneratedOutputs, rawContent))
                             : [];
 
                           let resolvedTitle = '';
-                          if (extPlatform !== 'meta' && joinedConns.length > 0) {
+                          if (extPlatform !== 'meta' && extPlatform !== 'facebook_group' && joinedConns.length > 0) {
                             const titleText = titleSrcIds.length > 0
                               ? resolveExtTextFromIds(titleSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
                               : '';
@@ -23479,7 +24219,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                   <span style={{ fontSize: '0.875rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
-                                    {extPlatform === 'meta' ? 'Meta Post Payload' : 'Staged Post Payload'}
+                                    {extPlatform === 'meta' ? 'Meta Post Payload' : extPlatform === 'facebook_group' ? 'Facebook Group Payload' : 'Staged Post Payload'}
                                   </span>
                                   <span
                                     style={{
@@ -23546,7 +24286,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   </div>
                                 )}
 
-                                {extPlatform !== 'meta' && resolvedTitle && (
+                                {extPlatform !== 'meta' && extPlatform !== 'facebook_group' && resolvedTitle && (
                                   <div style={{ paddingBottom: '12px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
                                     <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)', marginBottom: '5px' }}>Title</div>
                                     <div style={{ fontSize: '0.84375rem', color: isDark ? '#ECEEF0' : 'var(--text-primary)', fontWeight: 600, whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.45 }}>
@@ -23578,7 +24318,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   </div>
                                 </div>
 
-                                {extPlatform !== 'meta' && resolvedHashtags.length > 0 && (
+                                {extPlatform !== 'meta' && extPlatform !== 'facebook_group' && resolvedHashtags.length > 0 && (
                                   <div style={{ paddingBottom: '14px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
                                     <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)', marginBottom: '6px' }}>
                                       Hashtags ({resolvedHashtags.length})
@@ -24914,6 +25654,76 @@ export const FacebookWorkflowCanvas = forwardRef<
                             </div>
                           );
                         })()}
+                      </div>
+                    ) : isGroupPostBox(currentModalAIBox) ? (
+                      <GroupPostPayloadPanel
+                        key={currentModalAIBox.id}
+                        box={currentModalAIBox}
+                        isDark={isDark}
+                        joinedSources={(config.connections || [])
+                          .filter((c) => c.toNodeId === currentModalAIBox.id)
+                          .filter((c, idx, arr) => arr.findIndex((x) => x.fromNodeId === c.fromNodeId) === idx)
+                          .map((c) => {
+                            const srcId = c.fromNodeId;
+                            const normImg = (im: any): string => {
+                              const raw = typeof im === 'string' ? im : String(im?.finalUrl || im?.stored_url || im?.source_url || im?.url || im?.dataUrl || im?.src || '');
+                              if (!raw) return '';
+                              return raw.startsWith('/') ? `http://localhost:8085${raw}` : raw;
+                            };
+                            if (srcId === 'get-content') {
+                              return { id: srcId, title: 'Get Content', text: String(rawContent || ''), images: [] };
+                            }
+                            if (srcId === 'get-images') {
+                              return { id: srcId, title: 'Get Images', text: '', images: rawExtractedImages.map((im) => im.finalUrl).filter(Boolean) };
+                            }
+                            const srcBox = config.aiBoxes.find((b) => b.id === srcId);
+                            const out = (aiGeneratedOutputs as any)?.[srcId];
+                            const directAssets = combineMediaAssets
+                              .filter((a) => a.formatId === srcId && a.url)
+                              .map((a) => normImg(a.url))
+                              .filter(Boolean);
+                            const folderAssets = isFolderImagesBox(srcBox)
+                              ? (folderImagesMap[srcId]?.images || []).map((fImg) => normImg(fImg)).filter(Boolean)
+                              : [];
+                            const outImgs: string[] = (
+                              directAssets.length > 0
+                                ? directAssets
+                                : folderAssets.length > 0
+                                  ? folderAssets
+                                  : Array.isArray(out?.images)
+                                    ? out.images
+                                    : Array.isArray(out)
+                                      ? out
+                                      : out?.imageUrl
+                                        ? [out.imageUrl]
+                                        : []
+                            ).map(normImg).filter(Boolean);
+                            const outText =
+                              typeof out === 'string'
+                                ? out
+                                : String(out?.text || out?.content || out?.caption || '');
+                            return {
+                              id: srcId,
+                              title: srcBox?.title || srcId,
+                              text: outText,
+                              images: outImgs,
+                            };
+                          })}
+                        onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                        onRunGroupPost={() => handleStartGroupPostRun(currentModalAIBox)}
+                      />
+                    ) : isLineQuickShareBox(currentModalAIBox) ? (
+                      <LineQuickSharePayloadPanel
+                        key={currentModalAIBox.id}
+                        box={currentModalAIBox}
+                        isDark={isDark}
+                        joinedSources={resolveTerminalJoinedSources(currentModalAIBox.id)}
+                        onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                        onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                      />
+                    ) : isInsiteExternalBrowserBox(currentModalAIBox) ? (
+                      <div style={{ padding: '1rem 0', fontSize: '0.75rem', color: isDark ? '#8B949E' : '#64748B', textAlign: 'center' }}>
+                        Insite External Browser — click <strong>+</strong> below the node on the canvas to create in-canvas browser boxes.
                       </div>
                     ) : isExternalBrowserAIBox(currentModalAIBox) || currentModalAIBox.processType === 'chrome_profile' || isChromeTabGroupAIBox(currentModalAIBox) ? (
                       (() => {
@@ -26304,7 +27114,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               </div>
 
               {/* Bottom Pinned Footer: Render when node has a Run button (direct or via ExternalBrowserSidebar portal) */}
-              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
+              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
                 <div
                   id="workflow-sidebar-pinned-footer"
                   style={{
@@ -26322,7 +27132,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     gap: '6px',
                   }}
                 >
-                  {(!isAIBox || (currentModalAIBox && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
+                  {(!isAIBox || (currentModalAIBox && !isInsiteExternalBrowserBox(currentModalAIBox) && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -29094,7 +29904,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           pushValidCandidate({ id: 'get-images', title: 'Get Images', subtitle: 'Media & photo pipeline', icon: FiImage, color: '#06B6D4' });
         }
         config.aiBoxes.forEach((box) => {
-          if (box.id !== fromNodeId && !connectedTargetIds.has(box.id)) {
+          if (box.id !== fromNodeId && !connectedTargetIds.has(box.id) && !isLineQuickShareBox(box)) {
             const isCrop = isWatermarkAIBox(box);
             const isExtBrowser = isExternalBrowserAIBox(box);
             const isExtAutofill = isExtensionAutofillBox(box);
@@ -29497,6 +30307,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
+
                   {/* Text Format Preset (available from AI Box) */}
                   {isFromTextAI && (
                     <button
@@ -29553,6 +30364,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
                     </button>
                   )}
+
 
                   {/* Image Enhancer */}
                   {(isImages || isFromEnhance) && (
@@ -29611,6 +30423,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
+
                   {/* External Browser Node (Chrome / ChatGPT Multi-Worker Automation) */}
                   {(isImages || isFromEnhance || isContent || isFromTextAI || isCombine || !fromNodeId) && (
                     <button
@@ -29662,6 +30475,63 @@ export const FacebookWorkflowCanvas = forwardRef<
                         </div>
                         <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                           Chrome / ChatGPT profile &amp; multi-tab auto-processing
+                        </div>
+                      </div>
+                      <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
+                    </button>
+                  )}
+
+                  {/* Insite External Browser (In-Canvas Multi-Account Browser Hub) */}
+                  {(isImages || isFromEnhance || isFromFolderImages || isContent || isCombine || !fromNodeId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newId = handleAddInsiteExternalBrowserNodeConnectedFrom(fromNodeId);
+                        setConnectDrawerNode(null);
+                        setSelectedBoxId(newId);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        padding: '0.55rem 0.65rem',
+                        borderRadius: '7px',
+                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                        backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        transition: 'all 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = '#0EA5E9';
+                        e.currentTarget.style.backgroundColor = isDark ? '#0B2239' : '#F0F9FF';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
+                        e.currentTarget.style.backgroundColor = isDark ? '#25282B' : '#F8FAFC';
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '6px',
+                          background: 'linear-gradient(135deg, #0EA5E9, #2563EB)',
+                          color: '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <FiGlobe size={14} />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.71875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                          + Insite External Browser
+                        </div>
+                        <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                          Open draggable multi-account browser boxes inside canvas
                         </div>
                       </div>
                       <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
@@ -29724,6 +30594,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
                     </button>
                   )}
+
 
                   {/* Studio Format / Watermark (or new Photo Format & Crop main box when connecting from Folder Images) */}
                   {(isImages || isFromEnhance || isFromFolderImages) && (
@@ -29788,6 +30659,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
+
                   {/* Post Output Box retired: Combine Box replaces it */}
                   {false && (
                     <button
@@ -29845,6 +30717,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
+
                   {/* Combine Box (merge any inputs into one view) */}
                   <button
                     type="button"
@@ -29900,7 +30773,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
                   </button>
 
-                  {/* Browser Extension Autofill & Dispatch Node */}
+                  {/* Browser Extension Autofill & Dispatch Node (hidden on Get Content / Get Images '+' — create via Shift+Space and drag from top handle) */}
+                  {!isContent && !isImages && (
                   <button
                     type="button"
                     onClick={() => {
@@ -29950,6 +30824,62 @@ export const FacebookWorkflowCanvas = forwardRef<
                       </div>
                       <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                         Join selected inputs & push to Meta / TikTok Browser Extension
+                      </div>
+                    </div>
+                    <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
+                  </button>
+                  )}
+
+                  {/* Facebook Group Post Node */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newGroupId = handleAddGroupPostNodeConnectedFrom(fromNodeId);
+                      setConnectDrawerNode(null);
+                      setActiveModalNode({ type: 'ai-box', boxId: newGroupId });
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.55rem 0.65rem',
+                      borderRadius: '7px',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                      backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'all 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = '#1877F2';
+                      e.currentTarget.style.backgroundColor = isDark ? '#0F1E36' : '#EFF6FF';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
+                      e.currentTarget.style.backgroundColor = isDark ? '#25282B' : '#F8FAFC';
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '6px',
+                        backgroundColor: '#1877F2',
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <FaFacebook size={14} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.71875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                        + Group Post
+                      </div>
+                      <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                        Post to Facebook Groups (Isolated Account or Extension)
                       </div>
                     </div>
                     <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
@@ -32932,53 +33862,178 @@ export const FacebookWorkflowCanvas = forwardRef<
             {contextMenu.title}
           </div>
 
-          {/* 1. Run / Stop */}
-          {contextMenu.canRun && (
-            <button
-              type="button"
-              className="context-menu-item"
-              onClick={() => {
-                const id = contextMenu.nodeId;
-                const isRunning = Boolean(
-                  locallyRunningNodeIds.includes(id) ||
-                  (executionState?.isRunning && executionState?.activeNodeIds?.includes(id))
-                );
-                setContextMenu(null);
-                if (isRunning) {
-                  window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
-                  stopAutomation().catch(() => {});
-                  setLocallyRunningNodeIds([]);
-                } else {
-                  onRunFromStep?.(id);
-                }
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                width: '100%',
-                padding: '7px 9px',
-                borderRadius: '5px',
-                border: 'none',
-                background: 'transparent',
-                color: isDark ? '#F0F6FC' : '#1E293B',
-                fontSize: '0.75rem',
-                fontWeight: 500,
-                cursor: 'pointer',
-                textAlign: 'left',
-                transition: 'background-color 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'transparent';
-              }}
-            >
-              <FiPlay size={13} style={{ fill: 'currentColor', flexShrink: 0, opacity: 0.85 }} />
-              <span>Run</span>
-            </button>
-          )}
+          {/* 1. Run / Stop (when multi-link batch active, offer Run Current vs Run All for this step) */}
+          {contextMenu.canRun && (() => {
+            const id = contextMenu.nodeId;
+            const ctxBox = contextMenu.box;
+            const isRunningCtx = Boolean(
+              locallyRunningNodeIds.includes(id) ||
+              (executionState?.isRunning && executionState?.activeNodeIds?.includes(id))
+            );
+            const showMultiBatchChoice =
+              !isRunningCtx &&
+              batchTotalCount > 1 &&
+              !(ctxBox && isGroupPostBox(ctxBox)) &&
+              !(ctxBox && isLineQuickShareBox(ctxBox));
+
+            if (showMultiBatchChoice) {
+              const currentLabel = activeBatchItem ? `#${activeBatchItem.index + 1}` : '#1';
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <button
+                    type="button"
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      onRunFromStep?.(id, { scope: 'current' });
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      width: '100%',
+                      padding: '7px 9px',
+                      borderRadius: '5px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: isDark ? '#F0F6FC' : '#1E293B',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'background-color 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <FiPlay size={13} style={{ fill: 'currentColor', flexShrink: 0, opacity: 0.85 }} />
+                      <span>Run Current</span>
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '0.625rem',
+                        fontWeight: 600,
+                        padding: '1px 6px',
+                        borderRadius: '4px',
+                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)',
+                        color: isDark ? '#94A3B8' : '#64748B',
+                      }}
+                    >
+                      {currentLabel}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      onRunFromStep?.(id, { scope: 'all' });
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      width: '100%',
+                      padding: '7px 9px',
+                      borderRadius: '5px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: isDark ? '#34D399' : '#059669',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'background-color 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(16, 185, 129, 0.12)' : 'rgba(16, 185, 129, 0.08)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <FiPlay size={13} style={{ fill: 'currentColor', flexShrink: 0 }} />
+                      <span>Run All</span>
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '0.625rem',
+                        fontWeight: 700,
+                        padding: '1px 6px',
+                        borderRadius: '4px',
+                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.12)',
+                        color: isDark ? '#34D399' : '#059669',
+                      }}
+                    >
+                      {batchTotalCount} links
+                    </span>
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setContextMenu(null);
+                  if (ctxBox && isGroupPostBox(ctxBox)) {
+                    if (isRunningCtx) {
+                      fetch('http://127.0.0.1:9224/group-post/stop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ boxId: id }),
+                      }).catch(() => {});
+                      setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== id));
+                    } else {
+                      handleStartGroupPostRun(ctxBox);
+                    }
+                  } else if (isRunningCtx) {
+                    window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
+                    stopAutomation().catch(() => {});
+                    setLocallyRunningNodeIds([]);
+                  } else {
+                    onRunFromStep?.(id, { scope: 'current' });
+                  }
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  width: '100%',
+                  padding: '7px 9px',
+                  borderRadius: '5px',
+                  border: 'none',
+                  background: 'transparent',
+                  color: isDark ? '#F0F6FC' : '#1E293B',
+                  fontSize: '0.75rem',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'background-color 0.15s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                }}
+              >
+                <FiPlay size={13} style={{ fill: 'currentColor', flexShrink: 0, opacity: 0.85 }} />
+                <span>{isRunningCtx ? 'Stop' : 'Run'}</span>
+              </button>
+            );
+          })()}
 
           {/* 2. Connect Next */}
           {contextMenu.canConnectNext && (
@@ -34784,6 +35839,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             },
           },
           {
+            id: 'insite-external-browser',
+            title: '+ Insite External Browser',
+            subtitle: 'Open draggable multi-account browser boxes inside canvas',
+            accent: '#0EA5E9',
+            iconBg: '#0EA5E9',
+            icon: <FiGlobe size={14} />,
+            onSelect: () => {
+              const newId = handleAddInsiteExternalBrowserNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
             id: 'collect-images',
             title: '+ Collect Images',
             subtitle: 'Collect Reference Layout, Condo Photo Groups & Prompt',
@@ -34831,6 +35898,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             },
           },
           {
+            id: 'group-post',
+            title: '+ Group Post',
+            subtitle: 'Post to Facebook Groups (Isolated Account or Extension)',
+            accent: '#1877F2',
+            iconBg: '#1877F2',
+            icon: <FaFacebook size={14} />,
+            onSelect: () => {
+              const newId = handleAddGroupPostNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
             id: 'line-send',
             title: '+ LINE Send',
             subtitle: 'Push upstream text & images to LINE Group (with multi-account switching)',
@@ -34839,6 +35918,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             icon: <SiLine size={14} />,
             onSelect: () => {
               const newId = handleAddLineSendNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'line-quick-share',
+            title: '+ LINE Share',
+            subtitle: 'Receive text & images via data wire — copy & paste into open LINE chat',
+            accent: '#06C755',
+            iconBg: 'linear-gradient(135deg, #06C755, #10B981)',
+            icon: <SiLine size={14} />,
+            onSelect: () => {
+              const newId = handleAddLineQuickShareNode();
               setSelectedBoxId(newId);
             },
           },
@@ -35159,6 +36250,14 @@ export const FacebookWorkflowCanvas = forwardRef<
           </div>
         );
       })()}
+
+      {groupFloatingBrowser && (
+        <GroupFloatingBrowserOverlay
+          session={groupFloatingBrowser}
+          isDark={isDark}
+          onClose={() => setGroupFloatingBrowser(null)}
+        />
+      )}
     </div>
   );
 });
