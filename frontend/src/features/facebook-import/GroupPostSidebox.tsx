@@ -6,6 +6,7 @@ import {
   FiArrowDown,
   FiPlay,
   FiRefreshCw,
+  FiEye,
   FiLogOut,
   FiExternalLink,
   FiCheckCircle,
@@ -474,6 +475,33 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
     }
   };
 
+  const handleOpenAccountBrowser = () => {
+    if (onOpenGroupInCanvas) {
+      onOpenGroupInCanvas(
+        'https://www.facebook.com/me',
+        accountName || fbStatus.cUser || 'Facebook Account'
+      );
+      return;
+    }
+    setLoginMsg('Opening Facebook account in browser...');
+    fetch('http://127.0.0.1:9224/group-post/open-external', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ boxId: box.id, url: 'https://www.facebook.com/me' }),
+    })
+      .then((r) => r.json())
+      .then((res) => {
+        if (res?.ok) {
+          setLoginMsg('');
+        } else {
+          setLoginMsg(res?.error || 'Could not open browser for this Facebook account.');
+        }
+      })
+      .catch((e: any) => {
+        setLoginMsg(e?.message || 'Failed to open browser.');
+      });
+  };
+
   const handleOpenIsolatedLogin = async () => {
     setIsLoggingIn(true);
     setLoginMsg('Opening isolated Facebook login window...');
@@ -857,6 +885,39 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               >
                 <FiRefreshCw size={12} />
               </button>
+              {fbStatus.connected && (
+                <button
+                  type="button"
+                  onClick={handleOpenAccountBrowser}
+                  title="Open in site (floating canvas browser)"
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '7px',
+                    border: `1px solid ${borderCol}`,
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
+                    color: textMuted,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    transition: 'all 0.15s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.borderColor = 'rgba(50, 110, 230, 0.45)';
+                    e.currentTarget.style.color = '#60A5FA';
+                    e.currentTarget.style.backgroundColor = 'rgba(50, 110, 230, 0.12)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.borderColor = borderCol;
+                    e.currentTarget.style.color = textMuted;
+                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF';
+                  }}
+                >
+                  <FiEye size={13} />
+                </button>
+              )}
               {fbStatus.connected && (
                 <button
                   type="button"

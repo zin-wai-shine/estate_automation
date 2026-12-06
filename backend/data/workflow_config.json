@@ -1,5 +1,5 @@
 {
-  "timestamp": 1796593601430,
+  "timestamp": 1796594165243,
   "workflow_formats": [
     {
       "config": {
@@ -5519,41 +5519,6 @@
             "browserMatchedFolder": "",
             "condoImages": [],
             "condoPhotos": [],
-            "customPrompt": "",
-            "enabled": true,
-            "extensionBatchSize": 5,
-            "extensionBoxId": "Group Post",
-            "extensionDescriptionSourceId": "ai-box-1796488722933-0-mqpl",
-            "extensionDescriptionSourceIds": [
-              "ai-box-1796488722933-0-mqpl",
-              "ai-box-1796488747425-0-4qg5"
-            ],
-            "extensionImageSourceId": "get-images",
-            "extensionImageSourceIds": [
-              "get-images"
-            ],
-            "extensionPlatform": "facebook_group",
-            "extensionProfileKey": "",
-            "generatedImages": [],
-            "id": "ai-box-extension-autofill-1796473143552",
-            "model": "extension-autofill",
-            "outputCopy": "",
-            "processType": "extension_autofill",
-            "provider": "extension_autofill",
-            "subtitle": "Meta \u0026 TikTok Extension",
-            "templateId": "",
-            "templateText": "",
-            "title": "Auto Post",
-            "uploadedImages": [],
-            "x": 871.6866065414326,
-            "y": 144.57284654808726
-          },
-          {
-            "browserCondoImagesCount": 0,
-            "browserCondoName": "",
-            "browserMatchedFolder": "",
-            "condoImages": [],
-            "condoPhotos": [],
             "enabled": true,
             "generatedImages": [],
             "id": "ai-box-1796488305056-0-1mcf",
@@ -5567,8 +5532,8 @@
             "subtitle": "AI Processor",
             "title": "General",
             "uploadedImages": [],
-            "x": 519.381281166091,
-            "y": -90.37092443421548
+            "x": 506.5905834916728,
+            "y": -133.39418024816896
           },
           {
             "browserCondoImagesCount": 0,
@@ -5739,6 +5704,11 @@
             "generatedImages": [],
             "groupAutoPublish": false,
             "groupFbConnected": true,
+            "groupFbPageId": "",
+            "groupFbPageName": "",
+            "groupFbPageUrl": "",
+            "groupFbPages": [],
+            "groupFbPostAsType": "account",
             "groupFbUserId": "61592475885784",
             "groupLastResults": [
               {
@@ -5825,6 +5795,61 @@
             "uploadedImages": [],
             "x": 868.5808632050903,
             "y": 407.7177034034516
+          },
+          {
+            "browserCondoImagesCount": 0,
+            "browserCondoName": "",
+            "browserMatchedFolder": "",
+            "condoImages": [],
+            "condoPhotos": [],
+            "customPrompt": "",
+            "enabled": true,
+            "generatedImages": [],
+            "groupAutoPublish": false,
+            "groupFbAccountName": "",
+            "groupFbConnected": true,
+            "groupFbPageId": "61568058604134",
+            "groupFbPageName": "BoltHaven",
+            "groupFbPageUrl": "https://www.facebook.com/profile.php?id=61568058604134",
+            "groupFbPages": [
+              {
+                "id": "61568058604134",
+                "name": "BoltHaven",
+                "source": "manual",
+                "url": "https://www.facebook.com/profile.php?id=61568058604134"
+              }
+            ],
+            "groupFbPostAsType": "page",
+            "groupFbUserId": "100015683897251",
+            "groupLastResults": [],
+            "groupPostedRunKey": "run_d1v263",
+            "groupPostedUrls": [
+              "https://www.facebook.com/groups/1894631904309673",
+              "https://www.facebook.com/groups/562216224982995",
+              "https://www.facebook.com/groups/1289857108710058",
+              "https://www.facebook.com/groups/900881220576681",
+              "https://www.facebook.com/groups/2809397735870844/",
+              "https://www.facebook.com/groups/483985558395304/",
+              "https://www.facebook.com/groups/1694541451024222/",
+              "https://www.facebook.com/groups/293278330339510/",
+              "https://www.facebook.com/groups/813780623601251/",
+              "https://www.facebook.com/groups/1105083833867530/",
+              "https://www.facebook.com/groups/656257794560158/"
+            ],
+            "groupProcessMode": "direct_isolated",
+            "groupUrls": [],
+            "id": "ai-box-group-post-1796594026868-0-vfa7",
+            "model": "google:nano-banana@2.1",
+            "outputCopy": "",
+            "processType": "group_post",
+            "provider": "group_post",
+            "subtitle": "FB Groups",
+            "templateId": "group-post",
+            "templateText": "",
+            "title": "BoltHaven Group Post",
+            "uploadedImages": [],
+            "x": 871.3255813953498,
+            "y": 136.3023255813953
           }
         ],
         "combineBoxes": [],
@@ -5843,21 +5868,6 @@
             "fromNodeId": "ai-box-1796488747425-0-4qg5",
             "id": "conn-1796488751704-h1ut",
             "toNodeId": "ai-box-1796488305056-0-1mcf"
-          },
-          {
-            "fromNodeId": "get-images",
-            "id": "conn-1796489365548-sbb7",
-            "toNodeId": "ai-box-extension-autofill-1796473143552"
-          },
-          {
-            "fromNodeId": "ai-box-1796488747425-0-4qg5",
-            "id": "conn-1796489375783-on7n",
-            "toNodeId": "ai-box-extension-autofill-1796473143552"
-          },
-          {
-            "fromNodeId": "ai-box-1796488722933-0-mqpl",
-            "id": "conn-1796489388435-gvd1",
-            "toNodeId": "ai-box-extension-autofill-1796473143552"
           },
           {
             "fromNodeId": "ai-box-1796488747425-0-4qg5",
@@ -5888,6 +5898,21 @@
             "fromNodeId": "ai-box-1796488747425-0-4qg5",
             "id": "conn-1796538772428-gdl6",
             "toNodeId": "ai-box-group-post-1796538753856-0-7i96"
+          },
+          {
+            "fromNodeId": "get-images",
+            "id": "conn-1796594062362-0z6p",
+            "toNodeId": "ai-box-group-post-1796594026868-0-vfa7"
+          },
+          {
+            "fromNodeId": "ai-box-1796488722933-0-mqpl",
+            "id": "conn-1796594066985-k204",
+            "toNodeId": "ai-box-group-post-1796594026868-0-vfa7"
+          },
+          {
+            "fromNodeId": "ai-box-1796488747425-0-4qg5",
+            "id": "conn-1796594074018-48ui",
+            "toNodeId": "ai-box-group-post-1796594026868-0-vfa7"
           }
         ],
         "destination": {
@@ -5947,8 +5972,8 @@
           "y": 270
         },
         "panOffset": {
-          "x": 216,
-          "y": 266
+          "x": 104,
+          "y": 279
         },
         "trigger": {
           "autoClassifyProperty": true,
@@ -5976,7 +6001,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Share Group",
-      "updatedAt": 1796593601009
+      "updatedAt": 1796594164813
     },
     {
       "config": {
