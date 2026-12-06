@@ -218,7 +218,7 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
   const bgMain = isDark ? '#14171A' : '#FFFFFF';
   const bgHeader = isDark ? '#1D2126' : '#F1F5F9';
   const borderCol = isSelected
-    ? '#0EA5E9'
+    ? '#F97316'
     : isDark
       ? 'rgba(255, 255, 255, 0.14)'
       : '#CBD5E1';
@@ -241,7 +241,7 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
         backgroundColor: bgMain,
         border: `2px solid ${borderCol}`,
         boxShadow: isSelected
-          ? '0 14px 36px rgba(14, 165, 233, 0.25)'
+          ? '0 14px 36px rgba(249, 115, 22, 0.25)'
           : '0 10px 28px rgba(0, 0, 0, 0.32)',
         zIndex: isSelected ? 42 : 26,
         overflow: 'hidden',
@@ -265,8 +265,8 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
-          <FiMove size={13} style={{ color: '#0EA5E9', flexShrink: 0 }} />
-          <FaChrome size={14} style={{ color: '#38BDF8', flexShrink: 0 }} />
+          <FiMove size={13} style={{ color: '#F97316', flexShrink: 0 }} />
+          <FaChrome size={14} style={{ color: '#FB923C', flexShrink: 0 }} />
           <span
             style={{
               fontSize: '0.75rem',
@@ -286,8 +286,8 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
                 fontWeight: 600,
                 padding: '0.1rem 0.4rem',
                 borderRadius: '999px',
-                backgroundColor: 'rgba(14, 165, 233, 0.16)',
-                color: '#38BDF8',
+                backgroundColor: 'rgba(249, 115, 22, 0.16)',
+                color: '#FB923C',
                 whiteSpace: 'nowrap',
               }}
             >
@@ -317,7 +317,7 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
                 border: 'none',
                 cursor: 'pointer',
                 textTransform: 'uppercase',
-                backgroundColor: sizeMode === sz ? '#0EA5E9' : 'transparent',
+                backgroundColor: sizeMode === sz ? '#F97316' : 'transparent',
                 color: sizeMode === sz ? '#FFFFFF' : textMuted,
               }}
             >
@@ -419,7 +419,7 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
                 padding: '0.22rem 0.5rem',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: box.browserProfileKey ? '#0EA5E9' : isDark ? '#2D333B' : '#E2E8F0',
+                backgroundColor: box.browserProfileKey ? '#F97316' : isDark ? '#2D333B' : '#E2E8F0',
                 color: box.browserProfileKey ? '#FFFFFF' : textMuted,
                 cursor: box.browserProfileKey ? 'pointer' : 'not-allowed',
               }}
@@ -449,7 +449,7 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
             </button>
 
             {syncStatus && (
-              <span style={{ fontSize: '0.5625rem', color: '#38BDF8', width: '100%' }}>
+              <span style={{ fontSize: '0.5625rem', color: '#FB923C', width: '100%' }}>
                 {syncStatus}
               </span>
             )}
@@ -569,7 +569,7 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
                   gap: '0.5rem',
                 }}
               >
-                <FaChrome size={24} style={{ color: '#0EA5E9' }} />
+                <FaChrome size={24} style={{ color: '#F97316' }} />
                 <div style={{ fontWeight: 600, color: '#E2E8F0' }}>
                   In-Canvas Browser Box ({box.title})
                 </div>

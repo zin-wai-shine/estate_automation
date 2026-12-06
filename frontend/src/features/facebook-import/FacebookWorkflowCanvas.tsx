@@ -11300,9 +11300,9 @@ export const FacebookWorkflowCanvas = forwardRef<
   const renderAIBoxIcon = (b: DynamicAIBoxConfig, size = 22) => {
     if (b.id === 'get-content') return <FiFileText style={{ fontSize: `${size}px`, color: '#3B82F6' }} />;
     if (b.id === 'get-images') return <FiImage style={{ fontSize: `${size}px`, color: '#10B981' }} />;
-    if (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) return <FiLayers style={{ fontSize: `${size}px`, color: isInsiteTabGroupBox(b) ? '#0EA5E9' : '#06B6D4' }} />;
+    if (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) return <FiLayers style={{ fontSize: `${size}px`, color: isInsiteTabGroupBox(b) ? '#F97316' : '#06B6D4' }} />;
     if (isGroupPostBox(b)) return <FaFacebook style={{ fontSize: `${size}px`, color: '#1877F2' }} />;
-    if (isInsiteExternalBrowserBox(b)) return <FaChrome style={{ fontSize: `${size}px`, color: '#0EA5E9' }} />;
+    if (isInsiteExternalBrowserBox(b)) return <FaChrome style={{ fontSize: `${size}px`, color: '#F97316' }} />;
     if (isExternalBrowserAIBox(b) || b.processType === 'chrome_profile') return <FiMonitor style={{ fontSize: `${size}px`, color: '#06B6D4' }} />;
     const isWatermark = isWatermarkAIBox(b);
     if (isWatermark) return <FiScissors style={{ fontSize: `${size}px`, color: '#8B5CF6' }} />;
@@ -15690,12 +15690,13 @@ export const FacebookWorkflowCanvas = forwardRef<
               : undefined;
             const isThisTextFormatBelow = parentTextAIBox ? (box.y ?? 0) >= (parentTextAIBox.y ?? 0) : false;
             const isWideNode = isExternalBrowser || isInsiteMain || isTextAI || isCropStudio;
+            const isChildCircleNode = isInsiteTabGroup || isChromeTabGroup || isTextFormat || isAttachedCropFormat;
             const nodeWidth = isWideNode ? 216 : CIRCLE_SIZE;
 
             return (
               <div
                 key={box.id}
-                className={`canvas-node ${isSelected ? 'is-selected' : ''} ${hoveredNodeId === box.id ? 'is-hovered' : ''} ${isBoxReceptive ? 'is-receptive' : ''} ${boxStatus === 'running' ? 'is-running' : ''} ${boxStatus === 'success' ? 'is-completed' : ''}`}
+                className={`canvas-node ${isChildCircleNode ? 'is-circle' : ''} ${isSelected ? 'is-selected' : ''} ${hoveredNodeId === box.id ? 'is-hovered' : ''} ${isBoxReceptive ? 'is-receptive' : ''} ${boxStatus === 'running' ? 'is-running' : ''} ${boxStatus === 'success' ? 'is-completed' : ''}`}
                 onMouseEnter={() => handleNodeMouseEnter(box.id)}
                 onMouseLeave={() => handleNodeMouseLeave(box.id)}
                 onMouseDown={(e) => startDragNode(box.id, e)}
@@ -15732,6 +15733,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   top: `${box.y}px`,
                   width: `${nodeWidth}px`,
                   height: `${CIRCLE_SIZE}px`,
+                  borderRadius: isChildCircleNode ? '50%' : undefined,
                   ['--ring' as any]: isBoxReceptive ? RECEPTIVE_COLOR : (isDark ? 'var(--border-color)' : '#D0D7DE'),
                   ['--receptive-color' as any]: RECEPTIVE_COLOR,
                   opacity: isEffectiveEnabled ? 1 : 0.52,
@@ -15745,6 +15747,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 }}
               >
                 <MergedNodeShape
+                  isCircle={isChildCircleNode}
                   sockets={(isChromeProfile || isInsiteProfile) ? 'none' : (isChromeTabGroup || isInsiteTabGroup) ? 'right' : (isExtensionAutofill || isLineSend || isGroupPost || isLineQuickShare) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
                   hasTopSocket={isChromeProfile || isChromeTabGroup || isInsiteProfile || isInsiteTabGroup || (isAttachedCropFormat && isThisFormatBelow) || (isTextFormat && isThisTextFormatBelow)}
                   hasBottomSocket={(isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)}
@@ -15927,12 +15930,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </>
                   ) : isInsiteMain ? (
                     <>
-                      <FaChrome style={{ fontSize: '30px', color: isEffectiveEnabled ? '#0EA5E9' : '#8B949E', transition: 'color 0.2s ease', flexShrink: 0 }} />
+                      <FaChrome style={{ fontSize: '30px', color: isEffectiveEnabled ? '#F97316' : '#8B949E', transition: 'color 0.2s ease', flexShrink: 0 }} />
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.25, minWidth: 0, flex: 1 }}>
                         <span style={{ fontSize: '0.84375rem', fontWeight: 700, color: isEffectiveEnabled ? (isDark ? '#F1F5F9' : '#0F172A') : '#8B949E', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
                           Insite
                         </span>
-                        <span style={{ fontSize: '0.6875rem', color: isDark ? '#38BDF8' : '#0284C7', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '135px' }}>
+                        <span style={{ fontSize: '0.6875rem', color: isDark ? '#FB923C' : '#EA580C', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '135px' }}>
                           Browser
                         </span>
                       </div>
@@ -16026,9 +16029,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                       </div>
                     </>
                   ) : isChromeProfile || isInsiteProfile ? (
-                    <FaChrome style={{ fontSize: '32px', color: isEffectiveEnabled ? (isDark ? (isInsiteProfile ? '#0EA5E9' : '#38BDF8') : '#0284C7') : '#8B949E', transition: 'color 0.2s ease' }} />
+                    <FaChrome style={{ fontSize: '32px', color: isEffectiveEnabled ? (isDark ? (isInsiteProfile ? '#F97316' : '#38BDF8') : (isInsiteProfile ? '#EA580C' : '#0284C7')) : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isChromeTabGroup || isInsiteTabGroup ? (
-                    <FiLayers style={{ fontSize: '28px', color: isEffectiveEnabled ? (isInsiteTabGroup ? '#0EA5E9' : '#06B6D4') : '#8B949E', transition: 'color 0.2s ease' }} />
+                    <FiLayers style={{ fontSize: '28px', color: isEffectiveEnabled ? (isInsiteTabGroup ? '#F97316' : '#06B6D4') : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isCollectImagesBox(box) ? (
                     <CollectImagesIcon size={28} color={isEffectiveEnabled ? '#10B981' : '#8B949E'} style={{ transition: 'color 0.2s ease' }} />
                   ) : isEnhance ? (
@@ -16051,7 +16054,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FiMessageSquare style={{ fontSize: '28px', color: isEffectiveEnabled ? '#8B5CF6' : '#8B949E', transition: 'color 0.2s ease' }} />
                   )}
                 </div>
-                <NodeExecutionBadge status={boxStatus} errorMessage={getNodeErrorMessage(box.id) || undefined} />
+                <NodeExecutionBadge status={boxStatus} isCircle={isChildCircleNode} errorMessage={getNodeErrorMessage(box.id) || undefined} />
 
                 {/* Label positioning:
                     - Format nodes (in branch ABOVE AI Box or Crop Studio Box) place label ABOVE (bottom: CIRCLE_SIZE + 8px)
@@ -16201,8 +16204,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                           fontSize: '0.6875rem',
                           fontWeight: 500,
                           color: isDark
-                            ? (isWatermark ? '#FBBF24' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#38BDF8' : '#C084FC')
-                            : (isWatermark ? '#D97706' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#0284C7' : '#7C3AED'),
+                            ? (isWatermark ? '#FBBF24' : (isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#FB923C' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#38BDF8' : '#C084FC')
+                            : (isWatermark ? '#D97706' : (isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#EA580C' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#0284C7' : '#7C3AED'),
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '4px',
@@ -16215,8 +16218,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                             height: '5px',
                             borderRadius: '50%',
                             backgroundColor: isDark
-                              ? (isWatermark ? '#FBBF24' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#38BDF8' : '#C084FC')
-                              : (isWatermark ? '#D97706' : (isChromeTabGroup || isChromeProfile || isExternalBrowser || isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#0284C7' : '#7C3AED'),
+                              ? (isWatermark ? '#FBBF24' : (isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#FB923C' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#38BDF8' : '#C084FC')
+                              : (isWatermark ? '#D97706' : (isInsiteTabGroup || isInsiteProfile || isInsiteMain) ? '#EA580C' : (isChromeTabGroup || isChromeProfile || isExternalBrowser) ? '#0284C7' : '#7C3AED'),
                           }}
                         />
                         <span>
@@ -16245,7 +16248,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       <span
                         style={{
                           fontSize: '0.6875rem',
-                          color: isDark ? '#38BDF8' : '#0284C7',
+                          color: isInsiteTabGroup ? (isDark ? '#FB923C' : '#EA580C') : (isDark ? '#38BDF8' : '#0284C7'),
                           fontWeight: 600,
                           textAlign: 'center',
                           lineHeight: '1.2',
@@ -20163,6 +20166,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   ? 'rgba(6, 199, 85, 0.14)'
                                   : currentModalAIBox && isGoogleSheetBox(currentModalAIBox)
                                     ? 'rgba(15, 157, 88, 0.15)'
+                                  : currentModalAIBox && isInsiteExternalBrowserBox(currentModalAIBox)
+                                    ? 'rgba(249, 115, 22, 0.14)'
                                   : currentModalAIBox?.provider === 'google_ai'
                                     ? 'rgba(96, 165, 250, 0.15)'
                                     : 'rgba(16, 185, 129, 0.15)',
@@ -20179,7 +20184,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {isOutput && <FiCheckCircle size={18} color="#10B981" />}
                     {isAIBox && currentModalAIBox && (() => {
                       if (isGroupPostBox(currentModalAIBox)) return <FaFacebook size={18} color="#1877F2" />;
-                      if (isInsiteExternalBrowserBox(currentModalAIBox)) return <FaChrome size={18} color="#0EA5E9" />;
+                      if (isInsiteExternalBrowserBox(currentModalAIBox)) return <FaChrome size={18} color="#F97316" />;
                       if (isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox)) return <SiLine size={18} color="#06C755" />;
                       if (isGoogleSheetBox(currentModalAIBox)) return <SiGooglesheets size={18} color="#0F9D58" />;
                       if (isFolderImagesBox(currentModalAIBox)) return <FiFolder size={18} color="#F59E0B" />;
@@ -28727,12 +28732,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                       width: '32px',
                       height: '32px',
                       borderRadius: '8px',
-                      background: isInsiteDrawer ? 'linear-gradient(135deg, #0EA5E9, #0284C7)' : 'linear-gradient(135deg, #06B6D4, #0891B2)',
+                      background: isInsiteDrawer ? 'linear-gradient(135deg, #F97316, #EA580C)' : 'linear-gradient(135deg, #06B6D4, #0891B2)',
                       color: '#FFFFFF',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      boxShadow: '0 2px 6px rgba(6, 182, 212, 0.35)',
+                      boxShadow: isInsiteDrawer ? '0 2px 6px rgba(249, 115, 22, 0.35)' : '0 2px 6px rgba(6, 182, 212, 0.35)',
                     }}
                   >
                     {isInsiteDrawer ? <FaChrome size={17} /> : <FiMonitor size={17} />}
@@ -28751,7 +28756,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <div
                       style={{
                         fontSize: '0.625rem',
-                        color: isInsiteDrawer ? '#38BDF8' : '#06B6D4',
+                        color: isInsiteDrawer ? '#FB923C' : '#06B6D4',
                         fontWeight: 600,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -28851,7 +28856,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             width: '30px',
                             height: '30px',
                             borderRadius: '6px',
-                            background: 'linear-gradient(135deg, #0EA5E9, #0284C7)',
+                            background: 'linear-gradient(135deg, #F97316, #EA580C)',
                             color: '#FFFFFF',
                             display: 'flex',
                             alignItems: 'center',
@@ -28861,7 +28866,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                           <FiPlus size={15} />
                         </div>
                         <div>
-                          <div style={{ fontSize: '0.78125rem', fontWeight: 700, color: '#38BDF8' }}>
+                          <div style={{ fontSize: '0.78125rem', fontWeight: 700, color: '#FB923C' }}>
                             New Dedicated Insite Profile
                           </div>
                           <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
@@ -36151,8 +36156,8 @@ export const FacebookWorkflowCanvas = forwardRef<
             id: 'insite-external-browser',
             title: '+ Insite External Browser',
             subtitle: 'Open draggable multi-account browser boxes inside canvas',
-            accent: '#0EA5E9',
-            iconBg: '#0EA5E9',
+            accent: '#F97316',
+            iconBg: '#F97316',
             icon: <FiGlobe size={14} />,
             onSelect: () => {
               const newId = handleAddInsiteExternalBrowserNodeConnectedFrom();

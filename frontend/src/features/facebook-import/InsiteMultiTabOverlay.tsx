@@ -311,33 +311,33 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           userSelect: 'none',
         }}
       >
-        <div
-          style={{
-            position: 'relative',
-            width: '28px',
-            height: '28px',
-            borderRadius: '999px',
-            backgroundColor: 'rgba(56, 189, 248, 0.12)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}
-        >
-          <FaChrome size={13} style={{ color: '#38BDF8' }} />
-          <span
+          <div
             style={{
-              position: 'absolute',
-              right: '-1px',
-              bottom: '-1px',
-              width: '8px',
-              height: '8px',
-              borderRadius: '50%',
-              backgroundColor: anyTabActive ? '#38BDF8' : '#10B981',
-              border: `2px solid ${isDark ? '#161B22' : '#FFFFFF'}`,
+              position: 'relative',
+              width: '28px',
+              height: '28px',
+              borderRadius: '999px',
+              backgroundColor: 'rgba(249, 115, 22, 0.14)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
             }}
-          />
-        </div>
+          >
+            <FaChrome size={13} style={{ color: '#F97316' }} />
+            <span
+              style={{
+                position: 'absolute',
+                right: '-1px',
+                bottom: '-1px',
+                width: '8px',
+                height: '8px',
+                borderRadius: '50%',
+                backgroundColor: anyTabActive ? '#F97316' : '#10B981',
+                border: `2px solid ${isDark ? '#161B22' : '#FFFFFF'}`,
+              }}
+            />
+          </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0 }}>
           <span
@@ -382,18 +382,18 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               padding: '0 0.8rem',
               borderRadius: '999px',
               border: 'none',
-              backgroundColor: isDark ? 'rgba(56, 189, 248, 0.16)' : '#0EA5E9',
-              color: isDark ? '#38BDF8' : '#FFFFFF',
+              backgroundColor: isDark ? 'rgba(249, 115, 22, 0.16)' : '#F97316',
+              color: isDark ? '#FB923C' : '#FFFFFF',
               fontSize: '0.71875rem',
               fontWeight: 600,
               cursor: 'pointer',
               transition: 'background-color 0.15s ease, transform 0.12s ease',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = isDark ? 'rgba(56, 189, 248, 0.25)' : '#0284C7';
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(249, 115, 22, 0.25)' : '#EA580C';
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = isDark ? 'rgba(56, 189, 248, 0.16)' : '#0EA5E9';
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(249, 115, 22, 0.16)' : '#F97316';
             }}
           >
             Show Tabs
@@ -476,8 +476,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               padding: '0 0.55rem',
               marginRight: '0.2rem',
               borderRadius: '999px',
-              backgroundColor: 'rgba(56, 189, 248, 0.12)',
-              color: '#38BDF8',
+              backgroundColor: 'rgba(249, 115, 22, 0.14)',
+              color: '#FB923C',
               fontSize: '0.6875rem',
               fontWeight: 600,
               flexShrink: 0,
@@ -808,14 +808,14 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             minWidth: 0,
             height: '29px',
             borderRadius: '999px',
-            border: `1px solid ${isUrlFocused ? 'rgba(56, 189, 248, 0.55)' : borderCol}`,
+            border: `1px solid ${isUrlFocused ? 'rgba(249, 115, 22, 0.55)' : borderCol}`,
             backgroundColor: bgInput,
             display: 'flex',
             alignItems: 'center',
             gap: '0.45rem',
             padding: '0 0.75rem',
             transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
-            boxShadow: isUrlFocused ? '0 0 0 2px rgba(56, 189, 248, 0.14)' : 'none',
+            boxShadow: isUrlFocused ? '0 0 0 2px rgba(249, 115, 22, 0.14)' : 'none',
           }}
         >
           {urlInput.startsWith('https://') ? (
@@ -853,8 +853,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               fontSize: '0.6875rem',
               fontWeight: 600,
-              color: '#38BDF8',
-              backgroundColor: 'rgba(56, 189, 248, 0.1)',
+              color: '#FB923C',
+              backgroundColor: 'rgba(249, 115, 22, 0.12)',
               padding: '0.2rem 0.55rem',
               borderRadius: '999px',
               maxWidth: '210px',
@@ -879,8 +879,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               height: '29px',
               borderRadius: '999px',
               border: 'none',
-              backgroundColor: isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
-              color: isSyncing ? '#38BDF8' : textMuted,
+              backgroundColor: isSyncing ? 'rgba(249, 115, 22, 0.16)' : 'transparent',
+              color: isSyncing ? '#FB923C' : textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -892,8 +892,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               e.currentTarget.style.color = textPrimary;
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent';
-              e.currentTarget.style.color = isSyncing ? '#38BDF8' : textMuted;
+              e.currentTarget.style.backgroundColor = isSyncing ? 'rgba(249, 115, 22, 0.16)' : 'transparent';
+              e.currentTarget.style.color = isSyncing ? '#FB923C' : textMuted;
             }}
           >
             <FiSettings size={14} className={isSyncing ? 'animate-spin' : ''} />
