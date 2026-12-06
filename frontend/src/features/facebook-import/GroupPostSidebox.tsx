@@ -15,9 +15,31 @@ import {
   FiCopy,
   FiCheck,
   FiSquare,
+  FiList,
+  FiSearch,
+  FiUser,
+  FiFlag,
 } from 'react-icons/fi';
 import { FaFacebook } from 'react-icons/fa';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
+import { Select } from '../../components/ui/Select';
+import { fetchGroupLinks, parseMultipleGroupUrls, type GroupLinkItem } from '../../services/urlGroupService';
+
+export interface FbManagedPage {
+  id: string;
+  name: string;
+  url?: string;
+  avatar?: string;
+  source?: string;
+}
+
+export interface OtherConnectedFbAccount {
+  boxId: string;
+  boxTitle: string;
+  cUser: string;
+  accountName?: string;
+  pages?: FbManagedPage[];
+}
 
 export interface GroupPostSourceOption {
   id: string;
@@ -30,6 +52,7 @@ interface GroupPostSharedProps {
   box: any;
   isDark: boolean;
   joinedSources: GroupPostSourceOption[];
+  otherConnectedFbAccounts?: OtherConnectedFbAccount[];
   onUpdateBox: (patch: Record<string, any>) => void;
   onToggleEnabled?: () => void;
   onOpenGroupInCanvas?: (url: string, title: string) => void;
@@ -145,6 +168,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   box,
   isDark,
   joinedSources,
+  otherConnectedFbAccounts = [],
   onUpdateBox,
   onToggleEnabled,
   onOpenGroupInCanvas,
@@ -156,14 +180,43 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   });
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginMsg, setLoginMsg] = useState('');
+  const [isLoadingPages, setIsLoadingPages] = useState(false);
+  const [isManualPageOpen, setIsManualPageOpen] = useState(false);
+  const [manualPageName, setManualPageName] = useState('');
+  const [manualPageIdOrUrl, setManualPageIdOrUrl] = useState('');
   const [copiedUrls, setCopiedUrls] = useState(false);
   const [postedSyncTick, setPostedSyncTick] = useState(0);
+  const [savedGroupLinks, setSavedGroupLinks] = useState<GroupLinkItem[]>([]);
+  const [isSavedPickerOpen, setIsSavedPickerOpen] = useState(false);
+  const [savedPickerSearch, setSavedPickerSearch] = useState('');
+  const [savedPickerCategory, setSavedPickerCategory] = useState('ALL');
+  const [loadingSavedGroups, setLoadingSavedGroups] = useState(false);
+
+  const loadSavedGroups = async () => {
+    setLoadingSavedGroups(true);
+    try {
+      const data = await fetchGroupLinks();
+      setSavedGroupLinks(data);
+    } catch (_) {
+    } finally {
+      setLoadingSavedGroups(false);
+    }
+  };
+
+  useEffect(() => {
+    loadSavedGroups();
+  }, []);
 
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const processMode: 'direct_isolated' | 'extension' = box.groupProcessMode || 'direct_isolated';
   const groupUrls: string[] = Array.isArray(box.groupUrls) ? box.groupUrls : [];
   const autoPublish: boolean = Boolean(box.groupAutoPublish);
   const isEnabled = box.enabled !== false;
+  const postAsType: 'account' | 'page' = box.groupFbPostAsType === 'page' ? 'page' : 'account';
+  const selectedPageId = String(box.groupFbPageId || '');
+  const selectedPageName = String(box.groupFbPageName || '');
+  const managedPages: FbManagedPage[] = Array.isArray(box.groupFbPages) ? box.groupFbPages : [];
+  const accountName = String(box.groupFbAccountName || '');
 
   const textSources = joinedSources.filter(
     (s) => s.id !== 'get-images' && (!Array.isArray(s.images) || s.images.length === 0 || Boolean((s.text || '').trim()))
@@ -210,6 +263,217 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
     refreshLoginStatus();
   }, [box.id]);
 
+  const handleFetchManagedPages = async (silent = false) => {
+    if (isLoadingPages) return;
+    setIsLoadingPages(true);
+    if (!silent) setLoginMsg('Checking managed Facebook Pages with permission...');
+    try {
+      let res: any = null;
+      if (bridge?.groupPostGetPages) {
+        try {
+          res = await bridge.groupPostGetPages(box.id);
+        } catch (_) {
+          res = null;
+        }
+      }
+      if (!res || !res.ok) {
+        const compRes = await fetch(`http://127.0.0.1:9224/group-post/pages?boxId=${encodeURIComponent(box.id)}`)
+          .then((r) => r.json())
+          .catch(() => null);
+        if (compRes?.ok || !res) res = compRes;
+      }
+      if (res?.ok) {
+        const fetched: FbManagedPage[] = Array.isArray(res.pages) ? res.pages : [];
+        const patch: Record<string, any> = {
+          groupFbPages: fetched,
+        };
+        if (res.accountName) patch.groupFbAccountName = String(res.accountName);
+        if (fetched.length > 0 && !selectedPageName && !selectedPageId && postAsType === 'page') {
+          patch.groupFbPageId = fetched[0].id || '';
+          patch.groupFbPageName = fetched[0].name;
+          patch.groupFbPageUrl = fetched[0].url || '';
+        }
+        onUpdateBox(patch);
+        if (!silent) {
+          setLoginMsg(
+            fetched.length > 0
+              ? `Loaded ${fetched.length} managed Page${fetched.length === 1 ? '' : 's'}.`
+              : 'No managed Pages detected automatically — you can add a Page manually below.'
+          );
+        }
+      } else if (!silent) {
+        setLoginMsg(res?.error || 'Could not load Pages');
+      }
+    } catch (e: any) {
+      if (!silent) setLoginMsg(e?.message || 'Failed to load Pages');
+    } finally {
+      setIsLoadingPages(false);
+    }
+  };
+
+  const handleSelectPostAsType = async (nextType: 'account' | 'page') => {
+    onUpdateBox({ groupFbPostAsType: nextType });
+    try {
+      if (bridge?.groupPostSwitchIdentity) {
+        await bridge.groupPostSwitchIdentity({
+          boxId: box.id,
+          postAsType: nextType,
+          pageId: nextType === 'page' ? selectedPageId : '',
+          pageName: nextType === 'page' ? selectedPageName : '',
+        });
+      }
+    } catch (_) {}
+    if (nextType === 'page' && managedPages.length === 0) {
+      handleFetchManagedPages();
+    }
+  };
+
+  const handleSelectManagedPage = async (pageKey: string) => {
+    const found = managedPages.find((p) => (p.id || p.name) === pageKey);
+    if (!found) return;
+    onUpdateBox({
+      groupFbPostAsType: 'page',
+      groupFbPageId: found.id || '',
+      groupFbPageName: found.name,
+      groupFbPageUrl: found.url || '',
+    });
+    setLoginMsg(`Posting identity set to Page: ${found.name}`);
+    try {
+      if (bridge?.groupPostSwitchIdentity) {
+        await bridge.groupPostSwitchIdentity({
+          boxId: box.id,
+          postAsType: 'page',
+          pageId: found.id || '',
+          pageName: found.name,
+        });
+      }
+    } catch (_) {}
+  };
+
+  const handleAddManualPage = async () => {
+    const rawName = manualPageName.trim();
+    const rawIdOrUrl = manualPageIdOrUrl.trim();
+    if (!rawName && !rawIdOrUrl) return;
+    let extractedId = '';
+    let pageUrl = '';
+    if (/^\d{6,22}$/.test(rawIdOrUrl)) {
+      extractedId = rawIdOrUrl;
+      pageUrl = `https://www.facebook.com/profile.php?id=${extractedId}`;
+    } else if (rawIdOrUrl) {
+      pageUrl = rawIdOrUrl.startsWith('http') ? rawIdOrUrl : `https://www.facebook.com/${rawIdOrUrl.replace(/^\/+/, '')}`;
+      const m = pageUrl.match(/[?&]id=(\d{6,22})|\/(\d{6,22})(?:\/|$|\?)/);
+      if (m) extractedId = m[1] || m[2] || '';
+    }
+    const newPage: FbManagedPage = {
+      id: extractedId || rawName,
+      name: rawName || `Page ${extractedId}`,
+      url: pageUrl,
+      source: 'manual',
+    };
+    const nextPages = [...managedPages.filter((p) => (p.id || p.name) !== (newPage.id || newPage.name)), newPage];
+    onUpdateBox({
+      groupFbPages: nextPages,
+      groupFbPostAsType: 'page',
+      groupFbPageId: newPage.id,
+      groupFbPageName: newPage.name,
+      groupFbPageUrl: newPage.url || '',
+    });
+    setManualPageName('');
+    setManualPageIdOrUrl('');
+    setIsManualPageOpen(false);
+    setLoginMsg(`Added & assigned Page: ${newPage.name}`);
+    try {
+      if (bridge?.groupPostSwitchIdentity && /^\d{6,22}$/.test(newPage.id)) {
+        await bridge.groupPostSwitchIdentity({
+          boxId: box.id,
+          postAsType: 'page',
+          pageId: newPage.id,
+          pageName: newPage.name,
+        });
+      }
+    } catch (_) {}
+  };
+
+  const handleReuseConnectedAccount = async (sourceBoxId: string) => {
+    const source = otherConnectedFbAccounts.find((a) => a.boxId === sourceBoxId);
+    if (!source) return;
+    setIsLoggingIn(true);
+    setLoginMsg(`Linking Facebook session from "${source.boxTitle}"...`);
+    try {
+      let ok = false;
+      let missingIpcHandler = false;
+      let cUser = source.cUser;
+      let accName = source.accountName || '';
+      let pages = Array.isArray(source.pages) ? source.pages : [];
+
+      if (bridge?.groupPostGetCookies && bridge?.groupPostSetCookies) {
+        try {
+          const cookieRes = await bridge.groupPostGetCookies(source.boxId);
+          if (cookieRes?.ok && Array.isArray(cookieRes.cookies) && cookieRes.cookies.length > 0) {
+            const setRes = await bridge.groupPostSetCookies(box.id, cookieRes.cookies);
+            if (setRes?.connected) {
+              ok = true;
+              cUser = String(setRes.cUser || source.cUser);
+            }
+          }
+        } catch (ipcErr: any) {
+          if (String(ipcErr?.message || '').includes('No handler registered')) {
+            missingIpcHandler = true;
+          }
+        }
+      }
+      if (!ok) {
+        const compRes = await fetch('http://127.0.0.1:9224/group-post/clone-auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sourceBoxId: source.boxId, targetBoxId: box.id }),
+        }).then((r) => r.json()).catch(() => null);
+        if (compRes?.ok && compRes.connected) {
+          ok = true;
+          cUser = String(compRes.cUser || cUser);
+          if (compRes.accountName) accName = String(compRes.accountName);
+          if (Array.isArray(compRes.pages) && compRes.pages.length > 0) pages = compRes.pages;
+          if (bridge?.groupPostSetCookies) {
+            try {
+              const cData = await fetch(`http://127.0.0.1:9224/group-post/cookies?boxId=${encodeURIComponent(box.id)}`).then((r) => r.json()).catch(() => null);
+              if (Array.isArray(cData?.cookies) && cData.cookies.length > 0) {
+                await bridge.groupPostSetCookies(box.id, cData.cookies).catch(() => {});
+              }
+            } catch (_) {}
+          }
+        }
+      }
+
+      if (ok) {
+        setFbStatus({ connected: true, cUser });
+        onUpdateBox({
+          groupFbConnected: true,
+          groupFbUserId: cUser,
+          groupFbAccountName: accName,
+          groupFbPages: pages,
+          groupFbPostAsType: pages.length > 0 ? 'page' : 'account',
+          groupFbPageId: pages[0]?.id || '',
+          groupFbPageName: pages[0]?.name || '',
+          groupFbPageUrl: pages[0]?.url || '',
+        });
+        setLoginMsg(`Connected (${accName || cUser}) — choose Direct Account or a Page.`);
+        if (pages.length === 0) {
+          setTimeout(() => handleFetchManagedPages(true), 250);
+        }
+      } else {
+        setLoginMsg(
+          missingIpcHandler
+            ? 'Please quit (Cmd+Q) and reopen BoltHaven Desktop so updated Page handlers load.'
+            : 'Could not reuse session cookies — use Login Facebook instead.'
+        );
+      }
+    } catch (e: any) {
+      setLoginMsg(e?.message || 'Failed to reuse session');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
   const handleOpenIsolatedLogin = async () => {
     setIsLoggingIn(true);
     setLoginMsg('Opening isolated Facebook login window...');
@@ -223,8 +487,16 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
           }).then((r) => r.json());
       if (res?.connected) {
         setFbStatus({ connected: true, cUser: String(res.cUser || '') });
-        onUpdateBox({ groupFbConnected: true, groupFbUserId: String(res.cUser || '') });
-        setLoginMsg(`Connected (${res.cUser})`);
+        onUpdateBox({
+          groupFbConnected: true,
+          groupFbUserId: String(res.cUser || ''),
+          groupFbPostAsType: 'account',
+          groupFbPageId: '',
+          groupFbPageName: '',
+          groupFbPageUrl: '',
+        });
+        setLoginMsg(`Connected (${res.cUser}) — loading permitted Pages...`);
+        setTimeout(() => handleFetchManagedPages(false), 300);
       } else {
         setLoginMsg(res?.error || 'Login window closed.');
       }
@@ -247,7 +519,16 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       }
     } catch (_) {}
     setFbStatus({ connected: false, cUser: '' });
-    onUpdateBox({ groupFbConnected: false, groupFbUserId: '' });
+    onUpdateBox({
+      groupFbConnected: false,
+      groupFbUserId: '',
+      groupFbAccountName: '',
+      groupFbPages: [],
+      groupFbPostAsType: 'account',
+      groupFbPageId: '',
+      groupFbPageName: '',
+      groupFbPageUrl: '',
+    });
     setLoginMsg('Disconnected.');
   };
 
@@ -271,18 +552,16 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   };
 
   const handleAddGroupUrl = () => {
-    const raw = groupUrlInput.trim();
-    if (!raw) return;
-    const parts = raw
-      .split(/[\r\n,\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const parts = parseMultipleGroupUrls(groupUrlInput);
+    if (parts.length === 0) return;
+    const normKey = (u: string) => u.trim().replace(/\/+$/, '').toLowerCase();
+    const existingKeys = new Set(groupUrls.map(normKey));
     const next = [...groupUrls];
     let changed = false;
-    for (const part of parts) {
-      const normalized = /^https?:\/\//i.test(part) ? part : `https://${part}`;
-      if (!next.includes(normalized)) {
-        next.push(normalized);
+    for (const url of parts) {
+      if (!existingKeys.has(normKey(url))) {
+        existingKeys.add(normKey(url));
+        next.push(url);
         changed = true;
       }
     }
@@ -290,6 +569,57 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       onUpdateBox({ groupUrls: next });
     }
     setGroupUrlInput('');
+  };
+
+  const savedCategories = React.useMemo(() => {
+    const cats = new Set<string>();
+    savedGroupLinks.forEach((g) => {
+      if (g.category && g.category.trim()) cats.add(g.category.trim());
+    });
+    return ['ALL', ...Array.from(cats)];
+  }, [savedGroupLinks]);
+
+  const filteredSavedGroups = React.useMemo(() => {
+    const q = savedPickerSearch.trim().toLowerCase();
+    return savedGroupLinks.filter((g) => {
+      if (savedPickerCategory !== 'ALL' && (g.category || 'General') !== savedPickerCategory) return false;
+      if (!q) return true;
+      return (
+        (g.name || '').toLowerCase().includes(q) ||
+        (g.category || '').toLowerCase().includes(q) ||
+        (g.url || '').toLowerCase().includes(q)
+      );
+    });
+  }, [savedGroupLinks, savedPickerSearch, savedPickerCategory]);
+
+  const isSavedUrlActive = (url: string) => {
+    const key = url.trim().replace(/\/+$/, '').toLowerCase();
+    return groupUrls.some((u) => u.trim().replace(/\/+$/, '').toLowerCase() === key);
+  };
+
+  const toggleSavedGroupUrl = (url: string) => {
+    const key = url.trim().replace(/\/+$/, '').toLowerCase();
+    const exists = groupUrls.some((u) => u.trim().replace(/\/+$/, '').toLowerCase() === key);
+    const next = exists
+      ? groupUrls.filter((u) => u.trim().replace(/\/+$/, '').toLowerCase() !== key)
+      : [...groupUrls, url];
+    onUpdateBox({ groupUrls: next });
+  };
+
+  const addAllFilteredSavedGroups = () => {
+    if (filteredSavedGroups.length === 0) return;
+    const normKey = (u: string) => u.trim().replace(/\/+$/, '').toLowerCase();
+    const existingKeys = new Set(groupUrls.map(normKey));
+    const next = [...groupUrls];
+    let changed = false;
+    for (const item of filteredSavedGroups) {
+      if (!existingKeys.has(normKey(item.url))) {
+        existingKeys.add(normKey(item.url));
+        next.push(item.url);
+        changed = true;
+      }
+    }
+    if (changed) onUpdateBox({ groupUrls: next });
   };
 
   const moveDescSource = (idx: number, dir: -1 | 1) => {
@@ -462,7 +792,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               gap: '0.45rem',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
               <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>
                 Facebook Account Login
               </span>
@@ -474,9 +804,13 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                   borderRadius: '999px',
                   backgroundColor: fbStatus.connected ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)',
                   color: fbStatus.connected ? '#10B981' : '#F59E0B',
+                  maxWidth: '185px',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                {fbStatus.connected ? `Connected (${fbStatus.cUser || 'Active'})` : 'Not Logged In'}
+                {fbStatus.connected ? `Connected (${accountName || fbStatus.cUser || 'Active'})` : 'Not Logged In'}
               </span>
             </div>
             <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -504,6 +838,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               <button
                 type="button"
                 onClick={refreshLoginStatus}
+                title="Refresh login status"
                 style={{
                   padding: '0.38rem 0.5rem',
                   borderRadius: '6px',
@@ -539,6 +874,231 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                 </button>
               )}
             </div>
+
+            {/* Reuse Connected FB Account from another Group Post node (for multi-node Page assignments) */}
+            {!fbStatus.connected && otherConnectedFbAccounts.length > 0 && (
+              <div
+                style={{
+                  marginTop: '0.2rem',
+                  paddingTop: '0.45rem',
+                  borderTop: `1px dashed ${borderCol}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.35rem',
+                }}
+              >
+                <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: textMuted }}>
+                  Or assign from existing connected FB account:
+                </span>
+                <Select
+                  options={otherConnectedFbAccounts.map((acc) => ({
+                    value: acc.boxId,
+                    label: `${acc.accountName || acc.cUser} (from ${acc.boxTitle})`,
+                  }))}
+                  value=""
+                  onChange={handleReuseConnectedAccount}
+                  placeholder="Choose connected FB account..."
+                  height="32px"
+                />
+              </div>
+            )}
+
+            {/* Post Identity Choice: Use Personal FB Account Directly OR Select Permitted Facebook Page */}
+            {fbStatus.connected && (
+              <div
+                style={{
+                  marginTop: '0.25rem',
+                  paddingTop: '0.5rem',
+                  borderTop: `1px solid ${isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0'}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.45rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: textMuted }}>
+                    Post As Identity
+                  </span>
+                  <span style={{ fontSize: '0.625rem', fontWeight: 600, color: postAsType === 'page' && selectedPageName ? '#60A5FA' : '#10B981' }}>
+                    {postAsType === 'page'
+                      ? (selectedPageName ? `Page · ${selectedPageName}` : 'Select a Page')
+                      : `Direct · ${accountName || fbStatus.cUser}`}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPostAsType('account')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.35rem',
+                      padding: '0.38rem 0.5rem',
+                      borderRadius: '6px',
+                      border: postAsType === 'account'
+                        ? '1px solid #10B981'
+                        : `1px solid ${borderCol}`,
+                      backgroundColor: postAsType === 'account'
+                        ? 'rgba(16,185,129,0.14)'
+                        : 'transparent',
+                      color: postAsType === 'account' ? '#10B981' : textMuted,
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <FiUser size={11} />
+                    <span>Direct Account</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPostAsType('page')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.35rem',
+                      padding: '0.38rem 0.5rem',
+                      borderRadius: '6px',
+                      border: postAsType === 'page'
+                        ? '1px solid #3B82F6'
+                        : `1px solid ${borderCol}`,
+                      backgroundColor: postAsType === 'page'
+                        ? 'rgba(59,130,246,0.14)'
+                        : 'transparent',
+                      color: postAsType === 'page' ? '#60A5FA' : textMuted,
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <FiFlag size={11} />
+                    <span>Select Page {managedPages.length > 0 ? `(${managedPages.length})` : ''}</span>
+                  </button>
+                </div>
+
+                {postAsType === 'page' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <Select
+                          options={managedPages.map((p) => ({
+                            value: p.id || p.name,
+                            label: p.id && p.id !== p.name ? `${p.name} (${p.id})` : p.name,
+                          }))}
+                          value={selectedPageId || selectedPageName}
+                          onChange={handleSelectManagedPage}
+                          placeholder={isLoadingPages ? 'Loading Pages...' : managedPages.length === 0 ? 'Click refresh or add Page' : 'Choose managed Page...'}
+                          height="34px"
+                          isSearchable={managedPages.length > 5}
+                          isDisabled={isLoadingPages}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleFetchManagedPages(false)}
+                        disabled={isLoadingPages}
+                        title="Fetch Facebook Pages this account can manage"
+                        style={{
+                          height: '34px',
+                          width: '34px',
+                          borderRadius: '8px',
+                          border: `1px solid ${borderCol}`,
+                          backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                          color: textPrimary,
+                          cursor: isLoadingPages ? 'wait' : 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          opacity: isLoadingPages ? 0.6 : 1,
+                        }}
+                      >
+                        <FiRefreshCw size={13} />
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <button
+                        type="button"
+                        onClick={() => setIsManualPageOpen((v) => !v)}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: '0.65rem',
+                          fontWeight: 600,
+                          color: '#60A5FA',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {isManualPageOpen ? 'Hide Manual Page Input' : '+ Add Page Manually (Name / ID)'}
+                      </button>
+                    </div>
+
+                    {isManualPageOpen && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', padding: '0.45rem', borderRadius: '6px', backgroundColor: isDark ? '#16191D' : '#F8FAFC', border: `1px solid ${borderCol}` }}>
+                        <input
+                          type="text"
+                          value={manualPageName}
+                          onChange={(e) => setManualPageName(e.target.value)}
+                          placeholder="Page Name (exact match on Facebook)"
+                          style={{
+                            height: '28px',
+                            padding: '0 0.5rem',
+                            borderRadius: '5px',
+                            border: `1px solid ${borderCol}`,
+                            backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                            color: textPrimary,
+                            fontSize: '0.72rem',
+                            outline: 'none',
+                          }}
+                        />
+                        <div style={{ display: 'flex', gap: '0.3rem' }}>
+                          <input
+                            type="text"
+                            value={manualPageIdOrUrl}
+                            onChange={(e) => setManualPageIdOrUrl(e.target.value)}
+                            placeholder="Optional Page ID or URL"
+                            style={{
+                              flex: 1,
+                              height: '28px',
+                              padding: '0 0.5rem',
+                              borderRadius: '5px',
+                              border: `1px solid ${borderCol}`,
+                              backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                              color: textPrimary,
+                              fontSize: '0.72rem',
+                              outline: 'none',
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddManualPage}
+                            style={{
+                              height: '28px',
+                              padding: '0 0.6rem',
+                              borderRadius: '5px',
+                              border: 'none',
+                              backgroundColor: '#2563EB',
+                              color: '#FFFFFF',
+                              fontSize: '0.6875rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Use Page
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {loginMsg && <div style={{ fontSize: '0.625rem', color: '#38BDF8' }}>{loginMsg}</div>}
           </div>
         )}
@@ -587,8 +1147,36 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                 </span>
               )}
             </div>
-            {groupUrls.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isSavedPickerOpen;
+                  setIsSavedPickerOpen(next);
+                  if (next) loadSavedGroups();
+                }}
+                title="Select saved Facebook group links from General URL"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.28rem',
+                  padding: '0.22rem 0.5rem',
+                  borderRadius: '6px',
+                  border: isSavedPickerOpen
+                    ? '1px solid rgba(24, 119, 242, 0.45)'
+                    : (isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1'),
+                  backgroundColor: isSavedPickerOpen ? 'rgba(24, 119, 242, 0.16)' : 'transparent',
+                  color: isSavedPickerOpen ? '#60A5FA' : textPrimary,
+                  fontSize: '0.6875rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <FiList size={11} />
+                <span>Saved ({savedGroupLinks.length})</span>
+              </button>
+              {groupUrls.length > 0 && (
+                <>
                 {postedUrls.filter((u) => groupUrls.includes(u)).length > 0 && (
                   <button
                     type="button"
@@ -643,9 +1231,169 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     Clear all
                   </button>
                 )}
-              </div>
-            )}
+                </>
+              )}
+            </div>
           </div>
+
+          {isSavedPickerOpen && (
+            <div
+              style={{
+                padding: '0.55rem',
+                borderRadius: '8px',
+                border: isDark ? '1px solid rgba(56, 189, 248, 0.25)' : '1px solid #BFDBFE',
+                backgroundColor: isDark ? '#14171C' : '#EFF6FF',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.45rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: '#60A5FA' }}>
+                  Select from General URL
+                </span>
+                {filteredSavedGroups.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={addAllFilteredSavedGroups}
+                    style={{
+                      background: 'rgba(24, 119, 242, 0.16)',
+                      border: '1px solid rgba(24, 119, 242, 0.35)',
+                      borderRadius: '5px',
+                      color: '#60A5FA',
+                      fontSize: '0.625rem',
+                      fontWeight: 700,
+                      padding: '0.15rem 0.45rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Add All ({filteredSavedGroups.length})
+                  </button>
+                )}
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0 0.45rem',
+                  height: '28px',
+                  borderRadius: '6px',
+                  border: `1px solid ${borderCol}`,
+                  backgroundColor: isDark ? '#1D2025' : '#FFFFFF',
+                }}
+              >
+                <FiSearch size={11} style={{ color: textMuted }} />
+                <input
+                  type="text"
+                  value={savedPickerSearch}
+                  onChange={(e) => setSavedPickerSearch(e.target.value)}
+                  placeholder="Filter saved groups..."
+                  style={{
+                    flex: 1,
+                    border: 'none',
+                    background: 'transparent',
+                    color: textPrimary,
+                    fontSize: '0.6875rem',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+
+              {savedCategories.length > 1 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
+                  {savedCategories.map((cat) => {
+                    const active = savedPickerCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSavedPickerCategory(cat)}
+                        style={{
+                          padding: '0.12rem 0.45rem',
+                          borderRadius: '999px',
+                          border: active ? '1px solid #1877F2' : `1px solid ${borderCol}`,
+                          backgroundColor: active ? 'rgba(24,119,242,0.18)' : 'transparent',
+                          color: active ? '#60A5FA' : textMuted,
+                          fontSize: '0.625rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {cat === 'ALL' ? 'All' : cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div style={{ maxHeight: '140px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                {loadingSavedGroups ? (
+                  <div style={{ fontSize: '0.6875rem', color: textMuted, textAlign: 'center', padding: '0.5rem' }}>
+                    Loading saved groups...
+                  </div>
+                ) : filteredSavedGroups.length === 0 ? (
+                  <div style={{ fontSize: '0.6875rem', color: textMuted, textAlign: 'center', padding: '0.5rem' }}>
+                    {savedGroupLinks.length === 0
+                      ? 'No saved groups yet — add them in General URL -> Group Links.'
+                      : 'No matching saved groups.'}
+                  </div>
+                ) : (
+                  filteredSavedGroups.map((g) => {
+                    const selected = isSavedUrlActive(g.url);
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => toggleSavedGroupUrl(g.url)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.45rem',
+                          width: '100%',
+                          padding: '0.32rem 0.45rem',
+                          borderRadius: '6px',
+                          border: selected
+                            ? '1px solid rgba(16, 185, 129, 0.35)'
+                            : `1px solid ${isDark ? 'rgba(255,255,255,0.06)' : '#E2E8F0'}`,
+                          backgroundColor: selected ? 'rgba(16, 185, 129, 0.12)' : (isDark ? '#1D2025' : '#FFFFFF'),
+                          color: textPrimary,
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: '15px',
+                            height: '15px',
+                            borderRadius: '4px',
+                            backgroundColor: selected ? '#10B981' : 'transparent',
+                            border: selected ? 'none' : `1px solid ${borderCol}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: '#FFFFFF',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {selected && <FiCheck size={10} />}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: '0.6875rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {g.name}
+                          </div>
+                          <div style={{ fontSize: '0.5875rem', color: textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {g.url}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
 
           <div
             style={{
@@ -669,7 +1417,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                   handleAddGroupUrl();
                 }
               }}
-              placeholder="Paste Facebook group URL..."
+              placeholder="Paste 1 or many group URL(s)..."
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -723,8 +1471,10 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: '160px', overflowY: 'auto' }}>
               {groupUrls.map((u, idx) => {
+                const normKey = u.trim().replace(/\/+$/, '').toLowerCase();
+                const savedMatch = savedGroupLinks.find((g) => g.url.trim().replace(/\/+$/, '').toLowerCase() === normKey);
                 const slugMatch = u.match(/facebook\.com\/groups\/([^/?#]+)/i);
-                const shortTitle = slugMatch ? `Group · ${slugMatch[1]}` : `Facebook Group #${idx + 1}`;
+                const shortTitle = savedMatch?.name?.trim() || (slugMatch ? `Group · ${slugMatch[1]}` : `Facebook Group #${idx + 1}`);
                 const isDone = postedUrls.includes(u);
                 return (
                   <div
@@ -1388,6 +2138,9 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
           description: combinedDescription,
           imageUrls: orderedImages,
           autoPublish,
+          postAsType: box.groupFbPostAsType === 'page' ? 'page' : 'account',
+          pageId: String(box.groupFbPageId || ''),
+          pageName: String(box.groupFbPageName || ''),
         }),
       }).then((r) => r.json());
       if (!res?.ok) {
@@ -1439,8 +2192,26 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
       </div>
 
       {/* Group Post Payload Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span style={{ fontSize: '0.84375rem', fontWeight: 700, color: textPrimary }}>Group Post Payload</span>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', minWidth: 0 }}>
+          <span style={{ fontSize: '0.84375rem', fontWeight: 700, color: textPrimary }}>Group Post Payload</span>
+          {box.groupFbConnected && (
+            <span
+              style={{
+                fontSize: '0.6875rem',
+                fontWeight: 600,
+                color: box.groupFbPostAsType === 'page' && box.groupFbPageName ? '#60A5FA' : '#10B981',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {box.groupFbPostAsType === 'page' && box.groupFbPageName
+                ? `Posting as Page: ${box.groupFbPageName}`
+                : `Posting as Account: ${box.groupFbAccountName || box.groupFbUserId}`}
+            </span>
+          )}
+        </div>
         <span
           style={{
             fontSize: '0.6875rem',
@@ -1450,6 +2221,7 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
             backgroundColor: cardBg,
             color: textMuted,
             border: `1px solid ${borderCol}`,
+            flexShrink: 0,
           }}
         >
           {processMode === 'extension' ? 'Extension' : `${groupUrls.length} Groups`}

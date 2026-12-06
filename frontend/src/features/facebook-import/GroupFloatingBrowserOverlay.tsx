@@ -6,6 +6,9 @@ export interface GroupPostRunQueue {
   description: string;
   imageUrls: string[];
   autoPublish: boolean;
+  postAsType?: 'account' | 'page';
+  pageId?: string;
+  pageName?: string;
   onAutoPublishChange?: (next: boolean) => void;
   onResultsChange?: (results: Array<{ url: string; status: string; error?: string }>) => void;
 }
@@ -15,6 +18,9 @@ export interface GroupFloatingBrowserState {
   url: string;
   title?: string;
   accountLabel?: string;
+  postAsType?: 'account' | 'page';
+  pageId?: string;
+  pageName?: string;
   runQueue?: GroupPostRunQueue;
 }
 
@@ -178,6 +184,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             url: activeTargetUrl,
             bounds: getNativeBounds(pos, size),
             cookies,
+            postAsType: session.postAsType || runQueue?.postAsType || 'account',
+            pageId: session.pageId || runQueue?.pageId || '',
+            pageName: session.pageName || runQueue?.pageName || '',
           });
           if (cancelled) return;
           if (!res?.ok) {
@@ -204,6 +213,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               description: runQueue!.description,
               imageUrls: runQueue!.imageUrls,
               autoPublish: autoPostModeRef.current,
+              postAsType: session.postAsType || runQueue?.postAsType || 'account',
+              pageId: session.pageId || runQueue?.pageId || '',
+              pageName: session.pageName || runQueue?.pageName || '',
             });
             if (cancelled) return;
 
@@ -261,6 +273,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             url: activeTargetUrl,
             width: Math.max(480, Math.round(size.width)),
             height: Math.max(320, Math.round(size.height - topChromeHeight)),
+            postAsType: session.postAsType || runQueue?.postAsType || 'account',
+            pageId: session.pageId || runQueue?.pageId || '',
+            pageName: session.pageName || runQueue?.pageName || '',
           }),
         });
         const data = await res.json();

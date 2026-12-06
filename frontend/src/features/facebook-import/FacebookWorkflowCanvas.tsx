@@ -7446,18 +7446,35 @@ export const FacebookWorkflowCanvas = forwardRef<
     }
 
     const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    const postAsType: 'account' | 'page' = targetBox.groupFbPostAsType === 'page' ? 'page' : 'account';
+    const pageId = String(targetBox.groupFbPageId || '');
+    const pageName = String(targetBox.groupFbPageName || '');
+    const accountLabel =
+      postAsType === 'page' && pageName
+        ? `Page · ${pageName}`
+        : targetBox.groupFbAccountName
+          ? `FB · ${targetBox.groupFbAccountName}`
+          : targetBox.groupFbUserId
+            ? `FB · ${targetBox.groupFbUserId}`
+            : undefined;
 
     if (bridge?.groupViewOpen) {
       setGroupFloatingBrowser({
         boxId: targetBox.id,
         url: targetUrls[0],
         title: targetBox.title || 'Group Post',
-        accountLabel: targetBox.groupFbUserId ? `FB · ${targetBox.groupFbUserId}` : undefined,
+        accountLabel,
+        postAsType,
+        pageId,
+        pageName,
         runQueue: {
           urls: targetUrls,
           description: combinedDescription,
           imageUrls: orderedImages,
           autoPublish,
+          postAsType,
+          pageId,
+          pageName,
           onAutoPublishChange: (next) => handleUpdateAIBox(targetBox.id, { groupAutoPublish: next }),
           onResultsChange: (results) => {
             handleUpdateAIBox(targetBox.id, { groupLastResults: results });
@@ -7483,6 +7500,9 @@ export const FacebookWorkflowCanvas = forwardRef<
           description: combinedDescription,
           imageUrls: orderedImages,
           autoPublish,
+          postAsType,
+          pageId,
+          pageName,
         }),
       })
         .then((r) => r.json())
@@ -10543,12 +10563,25 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Open a floating, draggable, resizable interactive browser overlay (no wire) using that Group Post node's isolated FB account
   const handleOpenGroupBrowserBoxOnCanvas = (groupPostBoxId: string, url: string, label: string) => {
     const parentBox = config.aiBoxes.find((b) => b.id === groupPostBoxId) as any;
-    const accountLabel = parentBox?.groupFbUserId ? `FB · ${parentBox.groupFbUserId}` : 'Isolated FB';
+    const postAsType: 'account' | 'page' = parentBox?.groupFbPostAsType === 'page' ? 'page' : 'account';
+    const pageId = String(parentBox?.groupFbPageId || '');
+    const pageName = String(parentBox?.groupFbPageName || '');
+    const accountLabel =
+      postAsType === 'page' && pageName
+        ? `Page · ${pageName}`
+        : parentBox?.groupFbAccountName
+          ? `FB · ${parentBox.groupFbAccountName}`
+          : parentBox?.groupFbUserId
+            ? `FB · ${parentBox.groupFbUserId}`
+            : 'Isolated FB';
     setGroupFloatingBrowser({
       boxId: groupPostBoxId,
       url,
       title: label || 'Facebook Group',
       accountLabel,
+      postAsType,
+      pageId,
+      pageName,
     });
   };
 
@@ -11669,6 +11702,12 @@ export const FacebookWorkflowCanvas = forwardRef<
               groupUrls: [],
               groupFbConnected: false,
               groupFbUserId: '',
+              groupFbAccountName: '',
+              groupFbPages: [],
+              groupFbPostAsType: 'account',
+              groupFbPageId: '',
+              groupFbPageName: '',
+              groupFbPageUrl: '',
               groupDescSourceId: undefined,
               groupDescSourceIds: undefined,
               groupImageSourceIds: undefined,
@@ -18108,6 +18147,15 @@ export const FacebookWorkflowCanvas = forwardRef<
                               : String(out?.text || out?.content || out?.caption || '');
                           return { id: srcId, title: srcBox?.title || srcId, text: outText, images: outImgs };
                         })}
+                      otherConnectedFbAccounts={config.aiBoxes
+                        .filter((b: any) => isGroupPostBox(b) && b.id !== currentModalAIBox.id && b.groupFbConnected && b.groupFbUserId)
+                        .map((b: any) => ({
+                          boxId: b.id,
+                          boxTitle: b.title || 'Group Post',
+                          cUser: String(b.groupFbUserId || ''),
+                          accountName: String(b.groupFbAccountName || ''),
+                          pages: Array.isArray(b.groupFbPages) ? b.groupFbPages : [],
+                        }))}
                       onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                       onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                       onOpenGroupInCanvas={(url, title) => handleOpenGroupBrowserBoxOnCanvas(currentModalAIBox.id, url, title)}
@@ -25709,7 +25757,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                               images: outImgs,
                             };
                           })}
-                        onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                        otherConnectedFbAccounts={config.aiBoxes
+                        .filter((b: any) => isGroupPostBox(b) && b.id !== currentModalAIBox.id && b.groupFbConnected && b.groupFbUserId)
+                        .map((b: any) => ({
+                          boxId: b.id,
+                          boxTitle: b.title || 'Group Post',
+                          cUser: String(b.groupFbUserId || ''),
+                          accountName: String(b.groupFbAccountName || ''),
+                          pages: Array.isArray(b.groupFbPages) ? b.groupFbPages : [],
+                        }))}
+                      onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                         onRunGroupPost={() => handleStartGroupPostRun(currentModalAIBox)}
                       />
                     ) : isLineQuickShareBox(currentModalAIBox) ? (

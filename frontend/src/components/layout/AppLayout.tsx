@@ -50,7 +50,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const navigate = useNavigate();
 
   const rawTab = location.pathname.split('/')[1] || 'add-url';
-  let activeTab = rawTab === 'facebook-tokens' ? 'auth-manager' : rawTab;
+  let activeTab = rawTab === 'facebook-tokens' ? 'auth-manager' : rawTab === 'general-url' ? 'add-url' : rawTab;
   if (rawTab === 'facebook-property-finder') {
     const sp = new URLSearchParams(location.search);
     const t = sp.get('tab');
@@ -157,7 +157,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       title: 'Automation & AI',
       items: [
         { id: 'create-workflow', label: 'Create Workflow', icon: <FiGitBranch /> },
-        { id: 'add-url', label: 'Add URL', icon: <FiPlusSquare /> },
+        { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
       ],
     },

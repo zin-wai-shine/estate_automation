@@ -1399,6 +1399,36 @@ const server = http.createServer(async (req, res) => {
       }
     };
 
+    const ensurePlaywrightPostingIdentity = async (context, { postAsType, pageId } = {}) => {
+      try {
+        const cookies = await context.cookies('https://www.facebook.com').catch(() => []);
+        const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+        const curIUser = cookies.find((c) => c.name === 'i_user' && c.value)?.value || '';
+        if (postAsType === 'page' && pageId && String(pageId) !== String(cUser)) {
+          const targetId = String(pageId).trim();
+          if (curIUser !== targetId) {
+            await context.addCookies([{
+              name: 'i_user',
+              value: targetId,
+              domain: '.facebook.com',
+              path: '/',
+              secure: true,
+              httpOnly: false,
+              sameSite: 'None',
+            }]);
+          }
+        } else if (curIUser) {
+          try {
+            await context.clearCookies({ name: 'i_user' });
+          } catch (_) {
+            const kept = cookies.filter((c) => c.name !== 'i_user');
+            await context.clearCookies().catch(() => {});
+            if (kept.length > 0) await context.addCookies(kept).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    };
+
     const launchIsolatedContext = async (profileDir, { headless = false, width = 1120, height = 820 } = {}) => {
       const chromium = loadPlaywrightChromium();
       const opts = {
@@ -1436,6 +1466,7 @@ const server = http.createServer(async (req, res) => {
 
           let sess = interactiveGroupSessions.get(boxId);
           if (sess && sess.page && !sess.page.isClosed()) {
+            await ensurePlaywrightPostingIdentity(sess.context, { postAsType: data.postAsType, pageId: data.pageId });
             await sess.page.setViewportSize({ width, height }).catch(() => {});
             if (targetUrl) {
               await sess.page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
@@ -1446,6 +1477,7 @@ const server = http.createServer(async (req, res) => {
             await closeOtherSessionsForBox(boxId);
             const profileDir = getGroupProfileDir(boxId);
             const context = await launchIsolatedContext(profileDir, { headless: true, width, height });
+            await ensurePlaywrightPostingIdentity(context, { postAsType: data.postAsType, pageId: data.pageId });
             const page = context.pages()[0] || (await context.newPage());
             const cdp = await context.newCDPSession(page).catch(() => null);
             await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
@@ -1694,6 +1726,274 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (url.pathname === '/group-post/pages' && (req.method === 'GET' || req.method === 'POST')) {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        let context = null;
+        try {
+          let boxId = url.searchParams.get('boxId') || 'default';
+          if (body) {
+            try {
+              const parsed = JSON.parse(body);
+              if (parsed?.boxId) boxId = String(parsed.boxId);
+            } catch (_) {}
+          }
+          const profileDir = getGroupProfileDir(boxId);
+          const metaFile = path.join(profileDir, 'bolthaven_auth.json');
+          await closeOtherSessionsForBox(boxId).catch(() => {});
+
+          context = await launchIsolatedContext(profileDir, { headless: true, width: 1280, height: 860 });
+          const cookies = await context.cookies('https://www.facebook.com').catch(() => []);
+          const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+          const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+          const prevIUser = cookies.find((c) => c.name === 'i_user' && c.value)?.value || '';
+
+          if (!cUser || !hasXs) {
+            await context.close().catch(() => {});
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'Facebook account not logged in.', cUser: '', accountName: '', pages: [] }));
+          }
+
+          if (prevIUser) {
+            await ensurePlaywrightPostingIdentity(context, { postAsType: 'account' });
+          }
+
+          const page = context.pages()[0] || (await context.newPage());
+          await page.goto('https://www.facebook.com/pages/?category=your_pages', { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+          await page.waitForTimeout(2200);
+
+          const extracted = await page.evaluate(async (userId) => {
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            let accountName = '';
+            const discovered = new Map();
+            const addCandidate = (id, name, href, avatar, source) => {
+              const cleanName = String(name || '').replace(/\s+/g, ' ').trim();
+              const cleanId = String(id || '').trim();
+              if (!cleanName || cleanName.length < 2) return;
+              if (cleanId && cleanId === String(userId)) {
+                if (!accountName) accountName = cleanName;
+                return;
+              }
+              const bad = ['see all profiles', 'meta business suite', 'create new page', 'create page', 'switch now', 'switch', 'promote', 'view page', 'pages you manage', 'learn more', 'discover', 'liked pages', 'invites'];
+              if (bad.includes(cleanName.toLowerCase())) return;
+              const key = cleanId || cleanName.toLowerCase();
+              const existing = discovered.get(key) || {};
+              discovered.set(key, {
+                id: cleanId || existing.id || '',
+                name: cleanName.length > (existing.name || '').length ? cleanName : (existing.name || cleanName),
+                url: href || existing.url || (cleanId ? `https://www.facebook.com/profile.php?id=${cleanId}` : ''),
+                avatar: avatar || existing.avatar || '',
+                source: existing.source || source || 'dom',
+              });
+            };
+
+            const scripts = Array.from(document.querySelectorAll('script'));
+            for (const s of scripts) {
+              const txt = s.textContent || '';
+              if (!txt || txt.length < 40) continue;
+              const accMatch = txt.match(/"ACCOUNT_ID":"(\d+)"/);
+              const nameMatch = txt.match(/"NAME":"((?:[^"\\]|\\.)*)"/);
+              if (nameMatch && (!accMatch || accMatch[1] === userId) && !accountName) {
+                try { accountName = JSON.parse('"' + nameMatch[1] + '"'); } catch (_) {}
+              }
+              if (txt.includes('additional_profile') || txt.includes('delegate_page') || txt.includes('CometProfileSwitcher') || txt.includes('admined_pages') || txt.includes('profile_switcher')) {
+                const rx = /"__typename":"(?:Page|User|ProfilePlusDelegatePage)"[^{}]*?"id":"(\d+)"[^{}]*?"name":"((?:[^"\\]|\\.)*)"/g;
+                let m;
+                while ((m = rx.exec(txt)) !== null) {
+                  try { addCandidate(m[1], JSON.parse('"' + m[2] + '"'), '', '', 'relay_json'); } catch (_) {}
+                }
+                const rx2 = /"id":"(\d+)"[^{}]{0,220}?"name":"((?:[^"\\]|\\.)*)"[^{}]{0,220}?"__typename":"(?:Page|ProfilePlusDelegatePage)"/g;
+                while ((m = rx2.exec(txt)) !== null) {
+                  try { addCandidate(m[1], JSON.parse('"' + m[2] + '"'), '', '', 'relay_json2'); } catch (_) {}
+                }
+              }
+            }
+
+            const findIdInReactFiber = (el) => {
+              if (!el) return '';
+              const keys = Object.keys(el);
+              const fKey = keys.find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactProps$'));
+              if (!fKey) return '';
+              let node = el[fKey];
+              const visited = new Set();
+              const stack = [{ obj: node, depth: 0 }];
+              while (stack.length > 0) {
+                const { obj, depth } = stack.pop();
+                if (!obj || typeof obj !== 'object' || visited.has(obj) || depth > 8) continue;
+                visited.add(obj);
+                for (const ck of ['profileID', 'profileId', 'pageID', 'pageId', 'targetID', 'additionalProfileID', 'delegatePageID', 'id']) {
+                  const v = obj[ck];
+                  if (typeof v === 'string' && /^\d{6,20}$/.test(v) && v !== userId) return v;
+                }
+                if (obj.memoizedProps) stack.push({ obj: obj.memoizedProps, depth: depth + 1 });
+                if (obj.child) stack.push({ obj: obj.child, depth: depth + 2 });
+                if (obj.return && depth < 4) stack.push({ obj: obj.return, depth: depth + 1 });
+                for (const k of Object.keys(obj)) {
+                  if (k === 'children' || k === 'return' || k === 'alternate' || k === '_owner') continue;
+                  const val = obj[k];
+                  if (val && typeof val === 'object' && depth < 6) stack.push({ obj: val, depth: depth + 1 });
+                }
+              }
+              return '';
+            };
+
+            const mainEl = document.querySelector('div[role="main"]') || document.body;
+            const switchBtns = Array.from(mainEl.querySelectorAll('[role="button"], button, a')).filter((el) => {
+              const t = (el.textContent || '').trim().toLowerCase();
+              return t === 'switch now' || t === 'switch' || (el.getAttribute('aria-label') || '').toLowerCase().includes('switch into');
+            });
+            for (const btn of switchBtns) {
+              const card = btn.closest('div[style], li, article') || btn.parentElement?.parentElement?.parentElement;
+              if (!card) continue;
+              const link = Array.from(card.querySelectorAll('a[href]')).find((a) => !/facebook\.com\/(pages|ads|business|help)/i.test(a.href));
+              const href = link?.href || '';
+              const idMatch = href.match(/[?&]id=(\d+)|\/(\d{8,20})(?:\/|$|\?)/);
+              const id = idMatch ? (idMatch[1] || idMatch[2]) : findIdInReactFiber(btn) || findIdInReactFiber(card);
+              const img = card.querySelector('img[src], image');
+              const avatar = img?.getAttribute('src') || img?.getAttribute('xlink:href') || '';
+              const aria = btn.getAttribute('aria-label') || '';
+              let name = aria.replace(/^switch into\s+/i, '').trim();
+              if (!name || name.length < 2) {
+                const titleNode = link || card.querySelector('h2, h3, strong, span[dir="auto"]');
+                name = (titleNode?.textContent || '').trim();
+              }
+              addCandidate(id, name, href, avatar, 'pages_dom');
+            }
+
+            const profileBtn =
+              document.querySelector('div[role="banner"] [aria-label="Your profile"]') ||
+              document.querySelector('div[role="banner"] [aria-label*="Account controls"]') ||
+              document.querySelector('div[role="banner"] [aria-label*="Account"]');
+            if (profileBtn) {
+              profileBtn.click();
+              await sleep(900);
+              const seeAllBtn = Array.from(document.querySelectorAll('[role="menu"] [role="button"], [role="dialog"] [role="button"], [role="menu"] a, [role="dialog"] [role="menuitem"]')).find((el) => {
+                const t = (el.textContent || '').trim().toLowerCase();
+                return t.includes('see all profiles') || t.includes('switch profile') || t.includes('all profiles');
+              });
+              if (seeAllBtn) {
+                seeAllBtn.click();
+                await sleep(1200);
+              }
+              const switcherItems = Array.from(document.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] [role="menuitemradio"], [role="dialog"] [role="radio"], [role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]'));
+              for (const row of switcherItems) {
+                const r = row.getBoundingClientRect();
+                if (r.width < 120 || r.height < 32) continue;
+                const txtLines = (row.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+                if (txtLines.length === 0) continue;
+                const rowName = txtLines[0];
+                const rowSub = txtLines.slice(1).join(' ').toLowerCase();
+                const looksLikeProfile = Boolean(row.querySelector('img, image')) || rowSub.includes('page') || rowSub.includes('notification') || row.getAttribute('role') === 'menuitemradio' || row.getAttribute('role') === 'radio';
+                if (!looksLikeProfile) continue;
+                if (/settings|privacy|help|support|display|accessibility|feedback|log out|create new profile|meta/i.test(rowName)) continue;
+                const img = row.querySelector('img[src], image');
+                const avatar = img?.getAttribute('src') || img?.getAttribute('xlink:href') || '';
+                const id = findIdInReactFiber(row) || '';
+                addCandidate(id, rowName, '', avatar, 'switcher');
+              }
+            }
+
+            const pages = Array.from(discovered.values()).filter((p) => p.name && (!accountName || p.name !== accountName || (p.id && p.id !== userId)));
+            return { accountName, pages };
+          }, cUser).catch(() => ({ accountName: '', pages: [] }));
+
+          if (prevIUser) {
+            await ensurePlaywrightPostingIdentity(context, { postAsType: 'page', pageId: prevIUser });
+          }
+
+          let existingMeta = {};
+          if (fs.existsSync(metaFile)) {
+            try { existingMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch (_) {}
+          }
+          const updatedMeta = {
+            ...existingMeta,
+            connected: true,
+            cUser,
+            accountName: String(extracted?.accountName || existingMeta.accountName || '').trim(),
+            pages: Array.isArray(extracted?.pages) ? extracted.pages : [],
+            updatedAt: Date.now(),
+          };
+          fs.writeFileSync(metaFile, JSON.stringify(updatedMeta), 'utf8');
+
+          await context.close().catch(() => {});
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({
+            ok: true,
+            cUser,
+            accountName: updatedMeta.accountName,
+            pages: updatedMeta.pages,
+          }));
+        } catch (e) {
+          if (context) await context.close().catch(() => {});
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: e.message, pages: [] }));
+        }
+      });
+      return;
+    }
+
+    if (url.pathname === '/group-post/clone-auth' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        let context = null;
+        try {
+          const data = JSON.parse(body || '{}');
+          const sourceBoxId = String(data.sourceBoxId || '').trim();
+          const targetBoxId = String(data.targetBoxId || '').trim();
+          if (!sourceBoxId || !targetBoxId) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'sourceBoxId and targetBoxId are required' }));
+          }
+          const srcDir = getGroupProfileDir(sourceBoxId);
+          const srcMetaFile = path.join(srcDir, 'bolthaven_auth.json');
+          if (!fs.existsSync(srcMetaFile)) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'Source Facebook session not found' }));
+          }
+          const srcMeta = JSON.parse(fs.readFileSync(srcMetaFile, 'utf8'));
+          const cookies = Array.isArray(srcMeta.cookies) ? srcMeta.cookies.filter((c) => c && c.name !== 'i_user') : [];
+          if (cookies.length === 0) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'Source session has no auth cookies' }));
+          }
+
+          await closeOtherSessionsForBox(targetBoxId).catch(() => {});
+          const dstDir = getGroupProfileDir(targetBoxId);
+          const dstMetaFile = path.join(dstDir, 'bolthaven_auth.json');
+          const nextMeta = {
+            connected: true,
+            cUser: String(srcMeta.cUser || ''),
+            accountName: String(srcMeta.accountName || ''),
+            pages: Array.isArray(srcMeta.pages) ? srcMeta.pages : [],
+            cookies,
+            updatedAt: Date.now(),
+          };
+          fs.writeFileSync(dstMetaFile, JSON.stringify(nextMeta), 'utf8');
+
+          context = await launchIsolatedContext(dstDir, { headless: true, width: 1024, height: 720 });
+          await context.clearCookies().catch(() => {});
+          await context.addCookies(cookies).catch(() => {});
+          await context.close().catch(() => {});
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({
+            ok: true,
+            connected: true,
+            cUser: nextMeta.cUser,
+            accountName: nextMeta.accountName,
+            pages: nextMeta.pages,
+          }));
+        } catch (e) {
+          if (context) await context.close().catch(() => {});
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
     if (url.pathname === '/group-post/run-status' && req.method === 'GET') {
       const boxId = url.searchParams.get('boxId') || 'default';
       const st = activeGroupRuns.get(boxId);
@@ -1755,6 +2055,9 @@ const server = http.createServer(async (req, res) => {
           const description = String(data.description || '');
           const imageUrls = Array.isArray(data.imageUrls) ? data.imageUrls : [];
           const autoPublish = Boolean(data.autoPublish);
+          const postAsType = data.postAsType === 'page' ? 'page' : 'account';
+          const pageId = String(data.pageId || '');
+          const pageName = String(data.pageName || '');
           const profileDir = getGroupProfileDir(boxId);
 
           if (groupUrls.length === 0) {
@@ -1845,6 +2148,7 @@ const server = http.createServer(async (req, res) => {
 
                   context = await launchIsolatedContext(profileDir);
                   runState.context = context;
+                  await ensurePlaywrightPostingIdentity(context, { postAsType, pageId });
                   const page = context.pages()[0] || (await context.newPage());
 
                   const cookies = await context.cookies('https://www.facebook.com').catch(() => []);
@@ -1946,7 +2250,7 @@ const server = http.createServer(async (req, res) => {
                   });
 
                   // Open Create Post dialog and wait until BOTH dialog AND contenteditable textbox are fully mounted
-              const prep = await page.evaluate(async (needImages) => {
+              const prep = await page.evaluate(async ({ needImages, targetPostAsType, targetPageName, targetPageId }) => {
                 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
                 document.querySelectorAll('[data-bave-gp-file]').forEach((el) => el.removeAttribute('data-bave-gp-file'));
                 document.querySelectorAll('[data-bave-gp-editor]').forEach((el) => el.removeAttribute('data-bave-gp-editor'));
@@ -1998,6 +2302,32 @@ const server = http.createServer(async (req, res) => {
                 // Let Facebook finish hydrating dialog buttons/inputs
                 await sleep(500);
 
+                if (targetPostAsType === 'page' && targetPageName) {
+                  const dRect = dialog.getBoundingClientRect();
+                  const headerBtns = Array.from(dialog.querySelectorAll('[role="button"], button')).filter((el) => {
+                    const r = el.getBoundingClientRect();
+                    const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+                    const txt = (el.textContent || '').trim().toLowerCase();
+                    const isNearTop = r.height > 14 && r.top >= dRect.top + 40 && r.top <= dRect.top + 165;
+                    const looksLikeActor = aria.includes('acting as') || aria.includes('posting as') || aria.includes('switch profile') || aria.includes('interact as') || (isNearTop && el.querySelector('svg, img, image') && ['menu', 'listbox', 'dialog'].includes(el.getAttribute('aria-haspopup') || ''));
+                    return looksLikeActor && !txt.includes('close') && !txt.includes('anonymous');
+                  });
+                  if (headerBtns.length > 0 && !(headerBtns[0].textContent || '').trim().toLowerCase().includes(targetPageName)) {
+                    headerBtns[0].click();
+                    await sleep(550);
+                    const menuItems = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"], [role="listbox"] [role="option"], div[role="dialog"] [role="radio"], div[role="dialog"] [role="button"]'));
+                    const match = menuItems.find((item) => {
+                      const t = (item.textContent || '').trim().toLowerCase();
+                      const href = item.getAttribute?.('href') || item.querySelector?.('a')?.getAttribute?.('href') || '';
+                      return t.includes(targetPageName) || (targetPageId && href.includes(targetPageId));
+                    });
+                    if (match) {
+                      match.click();
+                      await sleep(600);
+                    }
+                  }
+                }
+
                 let hasFileInput = false;
                 if (needImages) {
                   const findFileInput = () => {
@@ -2033,7 +2363,12 @@ const server = http.createServer(async (req, res) => {
                 const ed = dialog.querySelector('div[role="textbox"][contenteditable="true"]') || dialog.querySelector('[contenteditable="true"]');
                 if (ed) ed.setAttribute('data-bave-gp-editor', '1');
                 return { ok: true, hasFileInput, hasEditor: Boolean(ed), isMultiple: Boolean(dialog.querySelector('input[data-bave-gp-file="1"]')?.multiple) };
-              }, localImagePaths.length > 0);
+              }, {
+                needImages: localImagePaths.length > 0,
+                targetPostAsType: postAsType,
+                targetPageName: pageName.trim().toLowerCase(),
+                targetPageId: pageId.trim(),
+              });
 
               console.log(`[GROUP POST] prep for ${gUrl}:`, JSON.stringify(prep));
 

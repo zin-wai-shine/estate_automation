@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { type ColumnDef } from '@tanstack/react-table';
 import type { Property } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
+import { DataTable } from '../../components/ui/DataTable';
 import {
   FiPlus,
   FiExternalLink,
@@ -19,8 +21,10 @@ import {
   createUrlGroup,
   deleteUrlGroup,
   clearAllUrlGroups,
+  fetchGroupLinks,
   type UrlGroupItem,
 } from '../../services/urlGroupService';
+import { GroupLinksManager } from './GroupLinksManager';
 
 interface AddUrlViewProps {
   properties?: Property[];
@@ -42,6 +46,8 @@ export const formatOrParseUrls = (text: string): string[] => {
 };
 
 export const AddUrlView: React.FC<AddUrlViewProps> = () => {
+  const [activeSection, setActiveSection] = useState<'property' | 'groups'>('property');
+  const [groupLinksCount, setGroupLinksCount] = useState<number>(0);
   const [urlGroups, setUrlGroups] = useState<UrlGroupItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -67,6 +73,9 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
 
   useEffect(() => {
     loadGroups();
+    fetchGroupLinks()
+      .then((list) => setGroupLinksCount(list.length))
+      .catch(() => {});
   }, []);
 
   const sampleTestUrls = [
@@ -213,8 +222,261 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
     return formatOrParseUrls(group.raw_text);
   };
 
+  const propertyTableColumns = useMemo<ColumnDef<UrlGroupItem, any>[]>(
+    () => [
+      {
+        accessorKey: 'serial',
+        header: 'Serial',
+        meta: { width: '140px', nowrap: true },
+        cell: ({ row }) => {
+          const group = row.original;
+          const serialDisplay = group.serial || String(row.index + 1).padStart(2, '0');
+          const count = group.url_count || 1;
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span
+                style={{
+                  fontSize: '0.875rem',
+                  fontWeight: 700,
+                  color: 'var(--accent-primary)',
+                  fontFamily: 'monospace',
+                  letterSpacing: '0.05em',
+                }}
+              >
+                {serialDisplay}
+              </span>
+              <span
+                style={{
+                  fontSize: '0.6875rem',
+                  color: 'var(--text-muted)',
+                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                  padding: '0.1rem 0.45rem',
+                  borderRadius: '0.25rem',
+                  fontWeight: 500,
+                }}
+              >
+                {count} {count === 1 ? 'link' : 'links'}
+              </span>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'created_at',
+        header: 'Date',
+        meta: { nowrap: true },
+        cell: ({ row }) => {
+          const { formatted, relative } = formatDate(row.original.created_at);
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.125rem' }}>
+              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                {formatted}
+              </span>
+              {relative && (
+                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                  {relative}
+                </span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'view',
+        header: 'View',
+        enableSorting: false,
+        enableGlobalFilter: false,
+        meta: { width: '130px', align: 'center', nowrap: true },
+        cell: ({ row }) => (
+          <button
+            type="button"
+            onClick={() => setViewingGroup(row.original)}
+            style={{
+              height: '30px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.375rem',
+              padding: '0 0.75rem',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              borderRadius: '0.375rem',
+              border: '1px solid var(--border-color)',
+              backgroundColor: 'var(--bg-secondary)',
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+            }}
+          >
+            <FiEye style={{ fontSize: '0.875rem' }} />
+            <span>View</span>
+          </button>
+        ),
+      },
+      {
+        id: 'copy',
+        header: 'Copy',
+        enableSorting: false,
+        enableGlobalFilter: false,
+        meta: { width: '130px', align: 'center', nowrap: true },
+        cell: ({ row }) => {
+          const group = row.original;
+          const isCopied = copiedId === group.id;
+          return (
+            <button
+              type="button"
+              onClick={() => handleCopyLinks(group)}
+              style={{
+                height: '30px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.375rem',
+                padding: '0 0.875rem',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                borderRadius: '0.375rem',
+                border: isCopied ? '1px solid #10B981' : '1px solid var(--border-color)',
+                backgroundColor: isCopied ? 'rgba(16, 185, 129, 0.15)' : 'var(--bg-secondary)',
+                color: isCopied ? '#10B981' : 'var(--text-primary)',
+                cursor: 'pointer',
+              }}
+            >
+              {isCopied ? (
+                <>
+                  <FiCheck style={{ fontSize: '0.875rem' }} />
+                  <span>Copied!</span>
+                </>
+              ) : (
+                <>
+                  <FiCopy style={{ fontSize: '0.875rem' }} />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          );
+        },
+      },
+      {
+        id: 'delete',
+        header: '',
+        enableSorting: false,
+        enableGlobalFilter: false,
+        meta: { width: '60px', align: 'center', nowrap: true },
+        cell: ({ row }) => (
+          <button
+            type="button"
+            onClick={() => handleDeleteGroup(row.original.id)}
+            title="Delete Group"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-muted)',
+              cursor: 'pointer',
+              padding: '0.25rem',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: '0.25rem',
+            }}
+          >
+            <FiTrash2 style={{ fontSize: '0.875rem' }} />
+          </button>
+        ),
+      },
+    ],
+    [copiedId]
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      {/* Section Tabs: Property URLs vs Group Links inside General URL */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.875rem',
+          borderBottom: '1px solid var(--border-color)',
+          paddingBottom: '0.75rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setActiveSection('property')}
+            style={{
+              height: '36px',
+              padding: '0 0.95rem',
+              borderRadius: '0.5rem',
+              border: activeSection === 'property' ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
+              backgroundColor: activeSection === 'property' ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-surface)',
+              color: activeSection === 'property' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+            }}
+          >
+            <FiLink size={14} />
+            <span>Property URLs</span>
+            <span
+              style={{
+                fontSize: '0.6875rem',
+                padding: '0.08rem 0.45rem',
+                borderRadius: '999px',
+                backgroundColor: 'rgba(255,255,255,0.08)',
+                color: activeSection === 'property' ? 'var(--accent-primary)' : 'var(--text-muted)',
+              }}
+            >
+              {urlGroups.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSection('groups')}
+            style={{
+              height: '36px',
+              padding: '0 0.95rem',
+              borderRadius: '0.5rem',
+              border: activeSection === 'groups' ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
+              backgroundColor: activeSection === 'groups' ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-surface)',
+              color: activeSection === 'groups' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+            }}
+          >
+            <span>Group Links</span>
+            <span
+              style={{
+                fontSize: '0.6875rem',
+                padding: '0.08rem 0.45rem',
+                borderRadius: '999px',
+                backgroundColor: 'rgba(255,255,255,0.08)',
+                color: activeSection === 'groups' ? 'var(--accent-primary)' : 'var(--text-muted)',
+              }}
+            >
+              {groupLinksCount}
+            </span>
+          </button>
+        </div>
+
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+          {activeSection === 'property'
+            ? 'Grouped post batches for workflow extraction'
+            : 'Saved Facebook group destinations for Group Post selection'}
+        </div>
+      </div>
+
+      {activeSection === 'groups' ? (
+        <GroupLinksManager onCountChange={setGroupLinksCount} />
+      ) : (
+        <>
       {/* Top Header Toolbar */}
       <div
         style={{
@@ -228,7 +490,7 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
       >
         <div style={{ minWidth: '220px', flex: '1 1 240px' }}>
           <h3 style={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-            Add Property URLs
+            Property URLs
           </h3>
           <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.125rem', marginBottom: 0 }}>
             Collect and store grouped post links. View and copy saved link batches directly.
@@ -283,249 +545,34 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
         </div>
       )}
 
-      {/* Main Table: Strictly Serial, Date, View, and Copy */}
-      <div
-        style={{
-          width: '100%',
-          backgroundColor: 'var(--bg-surface)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
-          boxShadow: 'var(--shadow-sm)',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-        }}
-      >
-        <div style={{ width: '100%', overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '700px' }}>
-            <thead>
-              <tr style={{ backgroundColor: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
-                <th style={{ padding: '0.875rem 1.25rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', width: '120px' }}>
-                  Serial
-                </th>
-                <th style={{ padding: '0.875rem 1.25rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  Date
-                </th>
-                <th style={{ padding: '0.875rem 1.25rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', width: '140px', textAlign: 'center' }}>
-                  View
-                </th>
-                <th style={{ padding: '0.875rem 1.25rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', width: '140px', textAlign: 'center' }}>
-                  Copy
-                </th>
-                <th style={{ padding: '0.875rem 1rem', width: '60px', textAlign: 'center' }}>
-                  {/* Action */}
-                </th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {isLoading ? (
-                <tr>
-                  <td colSpan={5} style={{ padding: '3rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                    Loading saved links...
-                  </td>
-                </tr>
-              ) : urlGroups.length === 0 ? (
-                <tr>
-                  <td colSpan={5} style={{ padding: '3.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
-                      <FiLink style={{ fontSize: '2rem', color: 'var(--text-muted)' }} />
-                      <div>
-                        No saved property URLs yet.
-                      </div>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        leftIcon={<FiPlus />}
-                        onClick={() => setIsModalOpen(true)}
-                        style={{ height: '32px', fontSize: '0.78125rem' }}
-                      >
-                        Add Property URL
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                urlGroups.map((group, idx) => {
-                  const { formatted, relative } = formatDate(group.created_at);
-                  const serialDisplay = group.serial || String(idx + 1).padStart(2, '0');
-                  const count = group.url_count || 1;
-                  const isCopied = copiedId === group.id;
-
-                  return (
-                    <tr
-                      key={group.id}
-                      style={{
-                        borderBottom: '1px solid var(--border-color)',
-                        transition: 'background-color 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.backgroundColor = 'var(--bg-secondary)';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.backgroundColor = 'transparent';
-                      }}
-                    >
-                      {/* Serial */}
-                      <td style={{ padding: '0.875rem 1.25rem', whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <span
-                            style={{
-                              fontSize: '0.875rem',
-                              fontWeight: 700,
-                              color: 'var(--accent-primary)',
-                              fontFamily: 'monospace',
-                              letterSpacing: '0.05em',
-                            }}
-                          >
-                            {serialDisplay}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '0.6875rem',
-                              color: 'var(--text-muted)',
-                              backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                              padding: '0.1rem 0.45rem',
-                              borderRadius: '0.25rem',
-                              fontWeight: 500,
-                            }}
-                          >
-                            {count} {count === 1 ? 'link' : 'links'}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Date */}
-                      <td style={{ padding: '0.875rem 1.25rem', whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.125rem' }}>
-                          <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {formatted}
-                          </span>
-                          {relative && (
-                            <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                              {relative}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* View */}
-                      <td style={{ padding: '0.875rem 1.25rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                        <button
-                          type="button"
-                          onClick={() => setViewingGroup(group)}
-                          style={{
-                            height: '30px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.375rem',
-                            padding: '0 0.75rem',
-                            fontSize: '0.75rem',
-                            fontWeight: 600,
-                            borderRadius: '0.375rem',
-                            border: '1px solid var(--border-color)',
-                            backgroundColor: 'var(--bg-secondary)',
-                            color: 'var(--text-primary)',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                            e.currentTarget.style.color = 'var(--accent-primary)';
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.borderColor = 'var(--border-color)';
-                            e.currentTarget.style.color = 'var(--text-primary)';
-                          }}
-                        >
-                          <FiEye style={{ fontSize: '0.875rem' }} />
-                          <span>View</span>
-                        </button>
-                      </td>
-
-                      {/* Copy */}
-                      <td style={{ padding: '0.875rem 1.25rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyLinks(group)}
-                          style={{
-                            height: '30px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.375rem',
-                            padding: '0 0.875rem',
-                            fontSize: '0.75rem',
-                            fontWeight: 600,
-                            borderRadius: '0.375rem',
-                            border: isCopied ? '1px solid #10B981' : '1px solid var(--border-color)',
-                            backgroundColor: isCopied ? 'rgba(16, 185, 129, 0.15)' : 'var(--bg-secondary)',
-                            color: isCopied ? '#10B981' : 'var(--text-primary)',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                          }}
-                          onMouseEnter={(e) => {
-                            if (!isCopied) {
-                              e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                              e.currentTarget.style.color = 'var(--accent-primary)';
-                            }
-                          }}
-                          onMouseLeave={(e) => {
-                            if (!isCopied) {
-                              e.currentTarget.style.borderColor = 'var(--border-color)';
-                              e.currentTarget.style.color = 'var(--text-primary)';
-                            }
-                          }}
-                        >
-                          {isCopied ? (
-                            <>
-                              <FiCheck style={{ fontSize: '0.875rem' }} />
-                              <span>Copied!</span>
-                            </>
-                          ) : (
-                            <>
-                              <FiCopy style={{ fontSize: '0.875rem' }} />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </td>
-
-                      {/* Delete */}
-                      <td style={{ padding: '0.875rem 1rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteGroup(group.id)}
-                          title="Delete Group"
-                          style={{
-                            background: 'transparent',
-                            border: 'none',
-                            color: 'var(--text-muted)',
-                            cursor: 'pointer',
-                            padding: '0.25rem',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            borderRadius: '0.25rem',
-                            transition: 'color 0.15s ease',
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.color = '#EF4444';
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.color = 'var(--text-muted)';
-                          }}
-                        >
-                          <FiTrash2 style={{ fontSize: '0.875rem' }} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {/* Property URLs Data Table (with Search, Sort & Pagination) */}
+      <DataTable
+        data={urlGroups}
+        columns={propertyTableColumns}
+        getRowId={(g) => String(g.id)}
+        isLoading={isLoading}
+        loadingText="Loading saved links..."
+        searchPlaceholder="Filter by serial, date, or URL..."
+        enableSearch
+        minTableWidth="680px"
+        defaultPageSize={10}
+        pageSizeOptions={[10, 25, 50, 100]}
+        emptyContent={
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+            <FiLink style={{ fontSize: '2rem', color: 'var(--text-muted)' }} />
+            <div>No saved property URLs yet.</div>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<FiPlus />}
+              onClick={() => setIsModalOpen(true)}
+              style={{ height: '32px', fontSize: '0.78125rem' }}
+            >
+              Add Property URL
+            </Button>
+          </div>
+        }
+      />
 
       {/* Add Property URLs Modal */}
       <Modal
@@ -826,6 +873,8 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
             </div>
           </div>
         </Modal>
+      )}
+        </>
       )}
     </div>
   );

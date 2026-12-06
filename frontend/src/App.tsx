@@ -209,6 +209,7 @@ const MainApp: React.FC = () => {
           <Route path="/" element={<Navigate to="/add-url" replace />} />
           <Route path="/dashboard" element={<DashboardView properties={properties} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
           <Route path="/add-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
+          <Route path="/general-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
           <Route path="/facebook-import" element={<FacebookImportView onSaveToInbox={(prop) => handleAddProperty(prop.sourceUrl || '', prop)} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
           <Route path="/facebook-property-finder" element={<FacebookPropertyFinderView />} />
           <Route path="/property-leads" element={<FacebookPropertyFinderView initialTab="leads" />} />

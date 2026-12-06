@@ -181,6 +181,16 @@ func main() {
 	urlGroups.Delete("/:id", handlers.DeleteUrlGroup)
 	urlGroups.Delete("/", handlers.ClearUrlGroups)
 
+	// Saved Group Links CRUD Routes (General URL -> Facebook Group Destinations)
+	groupLinks := app.Group("/api/group-links")
+	groupLinks.Get("/", handlers.GetGroupLinks)
+	groupLinks.Post("/", handlers.CreateGroupLinks)
+	groupLinks.Post("/resolve-names", handlers.ResolveGroupLinkNames)
+	groupLinks.Post("/bulk-delete", handlers.BulkDeleteGroupLinks)
+	groupLinks.Put("/:id", handlers.UpdateGroupLink)
+	groupLinks.Delete("/:id", handlers.DeleteGroupLink)
+	groupLinks.Delete("/", handlers.ClearGroupLinks)
+
 	// Workflow Map Configuration Persistence Routes
 	wf := app.Group("/api/workflow")
 	wf.Get("/config", handlers.GetWorkflowConfig)

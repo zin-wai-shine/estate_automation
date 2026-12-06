@@ -10,6 +10,14 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('group-post:open-login', { boxId }),
   groupPostGetStatus: (boxId) =>
     ipcRenderer.invoke('group-post:get-status', { boxId }),
+  groupPostGetPages: (boxId) =>
+    ipcRenderer.invoke('group-post:get-pages', { boxId }),
+  groupPostGetCookies: (boxId) =>
+    ipcRenderer.invoke('group-post:get-cookies', { boxId }),
+  groupPostSetCookies: (boxId, cookies) =>
+    ipcRenderer.invoke('group-post:set-cookies', { boxId, cookies }),
+  groupPostSwitchIdentity: (payload) =>
+    ipcRenderer.invoke('group-post:switch-identity', payload),
   groupPostLogout: (boxId) =>
     ipcRenderer.invoke('group-post:logout', { boxId }),
   groupPostRun: (payload) =>

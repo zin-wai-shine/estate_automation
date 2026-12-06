@@ -72,6 +72,7 @@ func ConnectDB() *gorm.DB {
 		&models.TikTokAccount{},
 		&models.TikTokPublishPost{},
 		&models.UrlGroup{},
+		&models.GroupLink{},
 		// n8n Integration Tables
 		&models.N8NWorkflowConnection{},
 		&models.N8NExecutionRecord{},

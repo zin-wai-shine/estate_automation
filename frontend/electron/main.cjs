@@ -332,7 +332,7 @@ app.whenReady().then(async () => {
     activeGroupEmbeddedView = null;
   };
 
-  ipcMain.handle('group-view:open', async (_event, { boxId, url, bounds, cookies }) => {
+  ipcMain.handle('group-view:open', async (_event, { boxId, url, bounds, cookies, postAsType, pageId, pageName }) => {
     try {
       if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Main window unavailable' };
       activeGroupFillToken += 1;
@@ -342,27 +342,11 @@ app.whenReady().then(async () => {
       const needCookieSync = !activeGroupEmbeddedView || activeGroupEmbeddedView.boxId !== boxId;
       // Sync cookies from mac_companion only on initial open for this box so Next Group transitions stay instant
       if (needCookieSync && Array.isArray(cookies) && cookies.length > 0) {
-        for (const c of cookies) {
-          if (!c || !c.name || c.value === undefined) continue;
-          const dom = String(c.domain || '.facebook.com').replace(/^\./, '');
-          const scheme = c.secure === false ? 'http' : 'https';
-          try {
-            await ses.cookies.set({
-              url: `${scheme}://${dom}${c.path || '/'}`,
-              name: String(c.name),
-              value: String(c.value),
-              domain: c.domain || undefined,
-              path: c.path || '/',
-              secure: c.secure !== undefined ? Boolean(c.secure) : true,
-              httpOnly: Boolean(c.httpOnly),
-              sameSite: ['no_restriction', 'lax', 'strict'].includes(String(c.sameSite).toLowerCase())
-                ? String(c.sameSite).toLowerCase()
-                : undefined,
-              expirationDate: c.expires && Number(c.expires) > 0 ? Number(c.expires) : c.expirationDate ? Number(c.expirationDate) : undefined,
-            });
-          } catch (_) {}
-        }
-        await ses.cookies.flushStore().catch(() => {});
+        await applyPartitionCookies(ses, cookies);
+      }
+
+      if (postAsType !== undefined || pageId !== undefined) {
+        await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => {});
       }
 
       if (activeGroupEmbeddedView && activeGroupEmbeddedView.boxId !== boxId) {
@@ -573,7 +557,7 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('group-view:fill-current', async (_event, { description, imageUrls, autoPublish }) => {
+  ipcMain.handle('group-view:fill-current', async (_event, { description, imageUrls, autoPublish, postAsType, pageId, pageName }) => {
     if (!activeGroupEmbeddedView || activeGroupEmbeddedView.view.webContents.isDestroyed()) {
       return { ok: false, status: 'error', error: 'Native group browser view is not open.' };
     }
@@ -688,6 +672,50 @@ app.whenReady().then(async () => {
 
       if (!dialogReady) {
         return { ok: false, status: 'error', error: 'Create post dialog did not open (check if joined or logged in)' };
+      }
+
+      // 1a. If posting as a specific managed Facebook Page & the Group dialog shows an in-group "Posting as" / actor switcher, ensure Page is selected
+      if (postAsType === 'page' && pageName) {
+        await wc.executeJavaScript(`
+          (async () => {
+            const targetName = ${JSON.stringify(String(pageName || '').trim().toLowerCase())};
+            const targetId = ${JSON.stringify(String(pageId || '').trim())};
+            if (!targetName) return;
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            const dialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+              const r = d.getBoundingClientRect();
+              return r.width >= 220 && r.height >= 140 && Boolean(d.querySelector('div[role="textbox"][contenteditable="true"], [contenteditable="true"]'));
+            });
+            if (!dialog) return;
+            // Look for an actor/identity selector button near the top of the Create Post dialog
+            const headerBtns = Array.from(dialog.querySelectorAll('[role="button"], button')).filter((el) => {
+              const r = el.getBoundingClientRect();
+              const dRect = dialog.getBoundingClientRect();
+              const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+              const txt = (el.textContent || '').trim().toLowerCase();
+              const isNearTop = r.height > 14 && r.top >= dRect.top + 40 && r.top <= dRect.top + 165;
+              const looksLikeActor = aria.includes('acting as') || aria.includes('posting as') || aria.includes('switch profile') || aria.includes('interact as') || (isNearTop && (el.querySelector('svg, img, image') && (el.getAttribute('aria-haspopup') === 'menu' || el.getAttribute('aria-haspopup') === 'listbox' || el.getAttribute('aria-haspopup') === 'dialog')));
+              return looksLikeActor && !txt.includes('close') && !txt.includes('anonymous');
+            });
+            if (headerBtns.length === 0) return;
+            const curText = (headerBtns[0].textContent || '').trim().toLowerCase();
+            if (curText.includes(targetName)) return;
+            headerBtns[0].click();
+            await sleep(550);
+            const menuItems = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"], [role="listbox"] [role="option"], div[role="dialog"] [role="radio"], div[role="dialog"] [role="button"]'));
+            const match = menuItems.find((item) => {
+              const t = (item.textContent || '').trim().toLowerCase();
+              const href = item.getAttribute?.('href') || item.querySelector?.('a')?.getAttribute?.('href') || '';
+              return t.includes(targetName) || (targetId && href.includes(targetId));
+            });
+            if (match) {
+              match.click();
+              await sleep(600);
+            } else {
+              document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            }
+          })()
+        `).catch(() => {});
       }
 
       // 1b. Hydrate dialog buttons, click Photo/video if file input isn't in DOM yet, and mark file + editor nodes
@@ -1068,15 +1096,314 @@ app.whenReady().then(async () => {
   // ── Isolated Group Post Per-Node Facebook Login & Multi-Group Runner ────────
   const getGroupPartition = (boxId) => `persist:group-post-${String(boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
+  const applyPartitionCookies = async (ses, cookies) => {
+    if (!Array.isArray(cookies) || cookies.length === 0) return;
+    for (const c of cookies) {
+      if (!c || !c.name || c.value === undefined) continue;
+      const dom = String(c.domain || '.facebook.com').replace(/^\./, '');
+      const scheme = c.secure === false ? 'http' : 'https';
+      try {
+        await ses.cookies.set({
+          url: `${scheme}://${dom}${c.path || '/'}`,
+          name: String(c.name),
+          value: String(c.value),
+          domain: c.domain || undefined,
+          path: c.path || '/',
+          secure: c.secure !== undefined ? Boolean(c.secure) : true,
+          httpOnly: Boolean(c.httpOnly),
+          sameSite: ['no_restriction', 'lax', 'strict'].includes(String(c.sameSite).toLowerCase())
+            ? String(c.sameSite).toLowerCase()
+            : undefined,
+          expirationDate: c.expires && Number(c.expires) > 0 ? Number(c.expires) : c.expirationDate ? Number(c.expirationDate) : undefined,
+        });
+      } catch (_) {}
+    }
+    await ses.cookies.flushStore().catch(() => {});
+  };
+
+  const ensurePartitionPostingIdentity = async (ses, { postAsType, pageId } = {}) => {
+    const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+    const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+    const currentIUser = cookies.find((c) => c.name === 'i_user' && c.value)?.value || '';
+
+    if (postAsType === 'page' && pageId && String(pageId) !== String(cUser)) {
+      const targetId = String(pageId).trim();
+      if (currentIUser === targetId) return { ok: true, activePageId: targetId, switched: false };
+      await ses.cookies.set({
+        url: 'https://www.facebook.com',
+        name: 'i_user',
+        value: targetId,
+        domain: '.facebook.com',
+        path: '/',
+        secure: true,
+        httpOnly: false,
+        sameSite: 'no_restriction',
+      }).catch(() => {});
+      await ses.cookies.flushStore().catch(() => {});
+      return { ok: true, activePageId: targetId, switched: true };
+    }
+
+    // Direct Personal Account mode -> clear any active Page i_user cookie
+    if (currentIUser) {
+      for (const removeUrl of ['https://www.facebook.com', 'https://facebook.com', 'https://m.facebook.com', 'https://web.facebook.com']) {
+        await ses.cookies.remove(removeUrl, 'i_user').catch(() => {});
+      }
+      await ses.cookies.flushStore().catch(() => {});
+      return { ok: true, activePageId: '', switched: true };
+    }
+    return { ok: true, activePageId: '', switched: false };
+  };
+
+  const discoverFacebookAccountAndPages = async (partition) => {
+    const ses = session.fromPartition(partition);
+    const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+    const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+    const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+    const activePageId = cookies.find((c) => c.name === 'i_user' && c.value)?.value || '';
+    if (!cUser || !hasXs) {
+      return { ok: false, error: 'Facebook account not logged in.', cUser: '', accountName: '', pages: [] };
+    }
+
+    // Temporarily inspect under personal account if i_user is active so /pages/?category=your_pages renders managed pages cleanly, then restore i_user
+    if (activePageId) {
+      await ensurePartitionPostingIdentity(ses, { postAsType: 'account' }).catch(() => {});
+    }
+
+    const win = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 860,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        partition,
+      },
+    });
+
+    try {
+      await win.loadURL('https://www.facebook.com/pages/?category=your_pages').catch(() => {});
+      await new Promise((r) => setTimeout(r, 2200));
+
+      const pageExtract = await win.webContents.executeJavaScript(`
+        (async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const cUser = ${JSON.stringify(cUser)};
+          let accountName = '';
+          const discovered = new Map();
+          const addCandidate = (id, name, url, avatar, source) => {
+            const cleanName = String(name || '').replace(/\\s+/g, ' ').trim();
+            const cleanId = String(id || '').trim();
+            if (!cleanName || cleanName.length < 2) return;
+            if (cleanId && cleanId === String(cUser)) {
+              if (!accountName) accountName = cleanName;
+              return;
+            }
+            const bad = ['see all profiles', 'meta business suite', 'create new page', 'create page', 'switch now', 'switch', 'promote', 'view page', 'pages you manage', 'learn more', 'discover', 'liked pages', 'invites'];
+            if (bad.includes(cleanName.toLowerCase())) return;
+            const key = cleanId || cleanName.toLowerCase();
+            const existing = discovered.get(key) || {};
+            discovered.set(key, {
+              id: cleanId || existing.id || '',
+              name: cleanName.length > (existing.name || '').length ? cleanName : (existing.name || cleanName),
+              url: url || existing.url || (cleanId ? ('https://www.facebook.com/profile.php?id=' + cleanId) : ''),
+              avatar: avatar || existing.avatar || '',
+              source: existing.source || source || 'dom',
+            });
+          };
+
+          // 1. Scan embedded Relay/JSON scripts for CurrentUserInitialData & managed profiles/pages
+          const scripts = Array.from(document.querySelectorAll('script'));
+          for (const s of scripts) {
+            const txt = s.textContent || '';
+            if (!txt || txt.length < 40) continue;
+            const accMatch = txt.match(/"ACCOUNT_ID":"(\\d+)"/);
+            const nameMatch = txt.match(/"NAME":"((?:[^"\\\\]|\\\\.)*)"/);
+            if (nameMatch && (!accMatch || accMatch[1] === cUser) && !accountName) {
+              try { accountName = JSON.parse('"' + nameMatch[1] + '"'); } catch (_) {}
+            }
+            if (txt.includes('additional_profile') || txt.includes('delegate_page') || txt.includes('CometProfileSwitcher') || txt.includes('admined_pages') || txt.includes('profile_switcher')) {
+              const rx = /"__typename":"(?:Page|User|ProfilePlusDelegatePage)"[^{}]*?"id":"(\\d+)"[^{}]*?"name":"((?:[^"\\\\]|\\\\.)*)"/g;
+              let m;
+              while ((m = rx.exec(txt)) !== null) {
+                try {
+                  const nm = JSON.parse('"' + m[2] + '"');
+                  addCandidate(m[1], nm, '', '', 'relay_json');
+                } catch (_) {}
+              }
+              const rx2 = /"id":"(\\d+)"[^{}]{0,220}?"name":"((?:[^"\\\\]|\\\\.)*)"[^{}]{0,220}?"__typename":"(?:Page|ProfilePlusDelegatePage)"/g;
+              while ((m = rx2.exec(txt)) !== null) {
+                try {
+                  const nm = JSON.parse('"' + m[2] + '"');
+                  addCandidate(m[1], nm, '', '', 'relay_json2');
+                } catch (_) {}
+              }
+            }
+          }
+
+          // Helper to walk React fiber props for profile/page id attached to a DOM node
+          const findIdInReactFiber = (el) => {
+            if (!el) return '';
+            const keys = Object.keys(el);
+            const fKey = keys.find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactProps$'));
+            if (!fKey) return '';
+            let node = el[fKey];
+            const visited = new Set();
+            const stack = [{ obj: node, depth: 0 }];
+            while (stack.length > 0) {
+              const { obj, depth } = stack.pop();
+              if (!obj || typeof obj !== 'object' || visited.has(obj) || depth > 8) continue;
+              visited.add(obj);
+              const candidateKeys = ['profileID', 'profileId', 'pageID', 'pageId', 'targetID', 'additionalProfileID', 'delegatePageID', 'id'];
+              for (const ck of candidateKeys) {
+                const v = obj[ck];
+                if (typeof v === 'string' && /^\\d{6,20}$/.test(v) && v !== cUser) return v;
+              }
+              if (obj.memoizedProps) stack.push({ obj: obj.memoizedProps, depth: depth + 1 });
+              if (obj.child) stack.push({ obj: obj.child, depth: depth + 2 });
+              if (obj.return && depth < 4) stack.push({ obj: obj.return, depth: depth + 1 });
+              for (const k of Object.keys(obj)) {
+                if (k === 'children' || k === 'return' || k === 'alternate' || k === '_owner') continue;
+                const val = obj[k];
+                if (val && typeof val === 'object' && depth < 6) stack.push({ obj: val, depth: depth + 1 });
+              }
+            }
+            return '';
+          };
+
+          // 2. Parse /pages/?category=your_pages DOM list cards
+          const mainEl = document.querySelector('div[role="main"]') || document.body;
+          const switchBtns = Array.from(mainEl.querySelectorAll('[role="button"], button, a')).filter((el) => {
+            const t = (el.textContent || '').trim().toLowerCase();
+            return t === 'switch now' || t === 'switch' || (el.getAttribute('aria-label') || '').toLowerCase().includes('switch into');
+          });
+          for (const btn of switchBtns) {
+            const card = btn.closest('div[style], li, article') || btn.parentElement?.parentElement?.parentElement;
+            if (!card) continue;
+            const link = Array.from(card.querySelectorAll('a[href]')).find((a) => !/facebook\\.com\\/(pages|ads|business|help)/i.test(a.href));
+            const href = link?.href || '';
+            const idMatch = href.match(/[?&]id=(\\d+)|\\/(\\d{8,20})(?:\\/|$|\\?)/);
+            const id = idMatch ? (idMatch[1] || idMatch[2]) : findIdInReactFiber(btn) || findIdInReactFiber(card);
+            const img = card.querySelector('img[src], image');
+            const avatar = img?.getAttribute('src') || img?.getAttribute('xlink:href') || '';
+            const aria = btn.getAttribute('aria-label') || '';
+            let name = aria.replace(/^switch into\\s+/i, '').trim();
+            if (!name || name.length < 2) {
+              const titleNode = link || card.querySelector('h2, h3, strong, span[dir="auto"]');
+              name = (titleNode?.textContent || '').trim();
+            }
+            addCandidate(id, name, href, avatar, 'pages_dom');
+          }
+
+          // 3. Also inspect Facebook's top-right Profile Switcher ("Your profile" -> "See all profiles") for New Pages Experience profiles
+          const profileBtn =
+            document.querySelector('div[role="banner"] [aria-label="Your profile"]') ||
+            document.querySelector('div[role="banner"] [aria-label*="Account controls"]') ||
+            document.querySelector('div[role="banner"] [aria-label*="Account"]');
+          if (profileBtn) {
+            profileBtn.click();
+            await sleep(900);
+            const seeAllBtn = Array.from(document.querySelectorAll('[role="menu"] [role="button"], [role="dialog"] [role="button"], [role="menu"] a, [role="dialog"] [role="menuitem"]')).find((el) => {
+              const t = (el.textContent || '').trim().toLowerCase();
+              return t.includes('see all profiles') || t.includes('switch profile') || t.includes('all profiles');
+            });
+            if (seeAllBtn) {
+              seeAllBtn.click();
+              await sleep(1200);
+            }
+            const switcherItems = Array.from(document.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] [role="menuitemradio"], [role="dialog"] [role="radio"], [role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]'));
+            for (const row of switcherItems) {
+              const r = row.getBoundingClientRect();
+              if (r.width < 120 || r.height < 32) continue;
+              const txtLines = (row.innerText || '').split('\\n').map((s) => s.trim()).filter(Boolean);
+              if (txtLines.length === 0) continue;
+              const rowName = txtLines[0];
+              const rowSub = txtLines.slice(1).join(' ').toLowerCase();
+              const looksLikeProfile = Boolean(row.querySelector('img, image')) || rowSub.includes('page') || rowSub.includes('notification') || row.getAttribute('role') === 'menuitemradio' || row.getAttribute('role') === 'radio';
+              if (!looksLikeProfile) continue;
+              if (/settings|privacy|help|support|display|accessibility|feedback|log out|create new profile|meta/i.test(rowName)) continue;
+              const img = row.querySelector('img[src], image');
+              const avatar = img?.getAttribute('src') || img?.getAttribute('xlink:href') || '';
+              const id = findIdInReactFiber(row) || '';
+              if (!accountName && !rowSub.includes('page') && rowName === txtLines[0] && switcherItems.indexOf(row) <= 1) {
+                // Keep first personal account label as fallback accountName if needed
+              }
+              addCandidate(id, rowName, '', avatar, 'switcher');
+            }
+          }
+
+          const pages = Array.from(discovered.values()).filter((p) => p.name && (!accountName || p.name !== accountName || (p.id && p.id !== cUser)));
+          return { accountName, pages };
+        })()
+      `).catch(() => ({ accountName: '', pages: [] }));
+
+      return {
+        ok: true,
+        cUser,
+        accountName: String(pageExtract?.accountName || '').trim(),
+        activePageId,
+        pages: Array.isArray(pageExtract?.pages) ? pageExtract.pages : [],
+      };
+    } catch (err) {
+      return { ok: false, error: err.message, cUser, accountName: '', pages: [] };
+    } finally {
+      if (activePageId) {
+        await ensurePartitionPostingIdentity(ses, { postAsType: 'page', pageId: activePageId }).catch(() => {});
+      }
+      if (!win.isDestroyed()) win.close();
+    }
+  };
+
   ipcMain.handle('group-post:get-status', async (_event, { boxId }) => {
     try {
       const ses = session.fromPartition(getGroupPartition(boxId));
       const cookies = await ses.cookies.get({ domain: 'facebook.com' });
       const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const iUser = cookies.find((c) => c.name === 'i_user' && c.value)?.value || '';
       const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
-      return { connected: Boolean(cUser && hasXs), cUser };
+      return { connected: Boolean(cUser && hasXs), cUser, iUser };
     } catch (err) {
-      return { connected: false, cUser: '', error: err.message };
+      return { connected: false, cUser: '', iUser: '', error: err.message };
+    }
+  });
+
+  ipcMain.handle('group-post:get-pages', async (_event, { boxId }) => {
+    return await discoverFacebookAccountAndPages(getGroupPartition(boxId));
+  });
+
+  ipcMain.handle('group-post:get-cookies', async (_event, { boxId }) => {
+    try {
+      const ses = session.fromPartition(getGroupPartition(boxId));
+      const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+      const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+      return { ok: Boolean(cUser && hasXs), cUser, cookies };
+    } catch (err) {
+      return { ok: false, error: err.message, cookies: [] };
+    }
+  });
+
+  ipcMain.handle('group-post:set-cookies', async (_event, { boxId, cookies }) => {
+    try {
+      const ses = session.fromPartition(getGroupPartition(boxId));
+      await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => {});
+      // Copy auth cookies without any leftover i_user from another node so each node starts cleanly as the base account or picks its own page
+      const filtered = Array.isArray(cookies) ? cookies.filter((c) => c && c.name !== 'i_user') : [];
+      await applyPartitionCookies(ses, filtered);
+      const nextCookies = await ses.cookies.get({ domain: 'facebook.com' });
+      const cUser = nextCookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const hasXs = nextCookies.some((c) => c.name === 'xs' && c.value);
+      return { ok: Boolean(cUser && hasXs), connected: Boolean(cUser && hasXs), cUser };
+    } catch (err) {
+      return { ok: false, connected: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('group-post:switch-identity', async (_event, { boxId, postAsType, pageId, pageName }) => {
+    try {
+      const ses = session.fromPartition(getGroupPartition(boxId));
+      return await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName });
+    } catch (err) {
+      return { ok: false, error: err.message };
     }
   });
 
@@ -1145,7 +1472,7 @@ app.whenReady().then(async () => {
     });
   });
 
-  ipcMain.handle('group-post:run', async (_event, { boxId, groupUrls, description, imageUrls, autoPublish }) => {
+  ipcMain.handle('group-post:run', async (_event, { boxId, groupUrls, description, imageUrls, autoPublish, postAsType, pageId, pageName }) => {
     const partition = getGroupPartition(boxId);
     const ses = session.fromPartition(partition);
     const cookies = await ses.cookies.get({ domain: 'facebook.com' });
@@ -1153,6 +1480,8 @@ app.whenReady().then(async () => {
     if (!hasAuth) {
       return { ok: false, error: 'Facebook account not logged in for this Group Post box.', results: [] };
     }
+
+    await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => {});
 
     const urls = Array.isArray(groupUrls) ? groupUrls.filter(Boolean) : [];
     if (urls.length === 0) {
