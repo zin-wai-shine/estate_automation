@@ -597,9 +597,11 @@ export interface MemorizedTabItem {
   updatedAt?: string;
 }
 
-export const fetchMemorizedTabs = async (groupName: string, _profileKey?: string): Promise<MemorizedTabItem[]> => {
+export const fetchMemorizedTabs = async (groupName: string, profileKey?: string): Promise<MemorizedTabItem[]> => {
   try {
-    const res = await fetch(`http://127.0.0.1:9224/memorized-tabs?group_name=${encodeURIComponent(groupName || 'Enhance IMG')}`);
+    const q = new URLSearchParams({ group_name: groupName || 'Enhance IMG' });
+    if (profileKey) q.set('profile_key', profileKey);
+    const res = await fetch(`http://127.0.0.1:9224/memorized-tabs?${q.toString()}`);
     if (res.ok) {
       const data = await res.json();
       return Array.isArray(data.tabs) ? data.tabs : [];
@@ -608,12 +610,12 @@ export const fetchMemorizedTabs = async (groupName: string, _profileKey?: string
   return [];
 };
 
-export const clearMemorizedTabs = async (groupName: string): Promise<boolean> => {
+export const clearMemorizedTabs = async (groupName: string, profileKey?: string): Promise<boolean> => {
   try {
     const res = await fetch('http://127.0.0.1:9224/clear-memorized-tabs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group_name: groupName }),
+      body: JSON.stringify({ group_name: groupName, ...(profileKey ? { profile_key: profileKey } : {}) }),
     });
     return res.ok;
   } catch (e) {

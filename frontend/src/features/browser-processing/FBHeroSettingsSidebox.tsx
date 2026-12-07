@@ -98,28 +98,6 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
   });
 
   // ── 3. Prompt Configuration & Preview State ───────────────────────────────
-  const [promptSourceMode, setPromptSourceMode] = useState<'upstream_ai' | 'preset' | 'custom'>(() => {
-    if (boxConfig.promptSourceMode) return boxConfig.promptSourceMode;
-    if (propertyContext?.upstreamPrompts && propertyContext.upstreamPrompts.length > 0) return 'upstream_ai';
-    return 'preset';
-  });
-
-  const [selectedUpstreamAiId, setSelectedUpstreamAiId] = useState<string>(() => {
-    if (boxConfig.selectedUpstreamAiId) return boxConfig.selectedUpstreamAiId;
-    return propertyContext?.upstreamPrompts?.[0]?.id || '';
-  });
-
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(() => {
-    return boxConfig.browserPromptTemplateKey || 'photo_retouch';
-  });
-
-  const [customPrompt, setCustomPrompt] = useState<string>(() => {
-    return boxConfig.browserCustomPrompt || boxConfig.customPrompt || '';
-  });
-
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
-
-  // ── 4. Dynamic Action Mode & Classification ──────────────────────────
   const nodeTitle = (boxConfig.title || boxConfig.browserGroupName || '').toLowerCase();
   const initialMode: 'generate' | 'enhance' =
     boxConfig.tabGroupMode === 'generate'
@@ -130,6 +108,29 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
           ? 'enhance'
           : 'generate';
 
+  const [promptSourceMode, setPromptSourceMode] = useState<'upstream_ai' | 'preset' | 'custom'>(() => {
+    if (boxConfig.promptSourceMode) return boxConfig.promptSourceMode;
+    if (initialMode === 'generate' && propertyContext?.upstreamPrompts && propertyContext.upstreamPrompts.length > 0) return 'upstream_ai';
+    return 'preset';
+  });
+
+  const [selectedUpstreamAiId, setSelectedUpstreamAiId] = useState<string>(() => {
+    if (boxConfig.selectedUpstreamAiId !== undefined) return boxConfig.selectedUpstreamAiId;
+    return initialMode === 'generate' ? (propertyContext?.upstreamPrompts?.[0]?.id || '') : '';
+  });
+
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(() => {
+    if (boxConfig.browserPromptTemplateKey !== undefined) return boxConfig.browserPromptTemplateKey;
+    return initialMode === 'generate' ? 'fb_hero_master' : 'photo_retouch';
+  });
+
+  const [customPrompt, setCustomPrompt] = useState<string>(() => {
+    return boxConfig.browserCustomPrompt || boxConfig.customPrompt || '';
+  });
+
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  // ── 4. Dynamic Action Mode & Classification ──────────────────────────
   const [tabGroupMode, setTabGroupMode] = useState<'generate' | 'enhance'>(initialMode);
   const isEnhance = tabGroupMode === 'enhance';
   const isHero = !isEnhance;
@@ -357,7 +358,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
       const effectiveCount = isHero && stagingMode === 'direct_tab2' ? 1 : workerTabCount;
 
       if (executionEngine === 'insite') {
-        await clearMemorizedTabs(resolvedGroup).catch(() => {});
+        await clearMemorizedTabs(resolvedGroup, profKey).catch(() => {});
         setMemorizedTabs([]);
         const freshUrls = Array(effectiveCount).fill('https://chatgpt.com/');
         if (onOpenInsiteTabs) {
@@ -456,10 +457,18 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
     }
     setPromptSourceMode(
       boxConfig.promptSourceMode ||
-      (propertyContext?.upstreamPrompts && propertyContext.upstreamPrompts.length > 0 ? 'upstream_ai' : 'preset')
+      (isHero && propertyContext?.upstreamPrompts && propertyContext.upstreamPrompts.length > 0 ? 'upstream_ai' : 'preset')
     );
-    setSelectedUpstreamAiId(boxConfig.selectedUpstreamAiId || propertyContext?.upstreamPrompts?.[0]?.id || '');
-    setSelectedPresetId(boxConfig.browserPromptTemplateKey || (isHero ? 'fb_hero_master' : 'photo_retouch'));
+    setSelectedUpstreamAiId(
+      boxConfig.selectedUpstreamAiId !== undefined
+        ? boxConfig.selectedUpstreamAiId
+        : (isHero ? (propertyContext?.upstreamPrompts?.[0]?.id || '') : '')
+    );
+    setSelectedPresetId(
+      boxConfig.browserPromptTemplateKey !== undefined
+        ? boxConfig.browserPromptTemplateKey
+        : (isHero ? 'fb_hero_master' : 'photo_retouch')
+    );
     setCustomPrompt(boxConfig.browserCustomPrompt || boxConfig.customPrompt || '');
     setUsePromptConfig(resolvedPrompt);
     setShowEnhancementPrompt(resolvedPrompt);
@@ -553,6 +562,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
   // ── Effective Preset ID within Current Category ──────────────────────────
   const effectivePresetId = React.useMemo(() => {
+    if (selectedPresetId === '') return '';
     if (filteredPresetOptions.some((o) => o.value === selectedPresetId)) {
       return selectedPresetId;
     }
@@ -975,9 +985,12 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
             type="button"
             onClick={() => {
               setTabGroupMode('generate');
+              const curTitle = String(boxConfig.title || '');
+              const renameToHero = !curTitle || curTitle.toLowerCase().includes('enhance') || curTitle === 'Tab Group' || curTitle === 'Insite Tab Group';
               updateSettings({
                 tabGroupMode: 'generate',
                 processKind: 'generate_image',
+                ...(renameToHero ? { title: 'FB Hero', browserGroupName: 'FB Hero' } : {}),
               });
             }}
             style={{
@@ -1010,9 +1023,12 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
             type="button"
             onClick={() => {
               setTabGroupMode('enhance');
+              const curTitle = String(boxConfig.title || '');
+              const renameToEnhance = !curTitle || curTitle.toLowerCase().includes('hero') || curTitle === 'Tab Group' || curTitle === 'Insite Tab Group';
               updateSettings({
                 tabGroupMode: 'enhance',
                 processKind: 'enhance_images',
+                ...(renameToEnhance ? { title: 'Enhance IMG', browserGroupName: 'Enhance IMG' } : {}),
               });
             }}
             style={{
@@ -1552,6 +1568,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                         </span>
                         <Select
                           value={effectivePresetId}
+                          placeholder="Select Prompt Template..."
                           onChange={(val) => {
                             setSelectedPresetId(val);
                             const chosen = promptList.find((p) => String(p.id) === val || p.name === val);
@@ -1961,7 +1978,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          await clearMemorizedTabs(resolvedGroupName);
+                          await clearMemorizedTabs(resolvedGroupName, boxConfig.browserProfileKey);
                           setMemorizedTabs([]);
                         }}
                         style={{

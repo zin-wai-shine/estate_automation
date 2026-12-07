@@ -2200,8 +2200,38 @@ try {
   });
 } catch (e) {}
 
+const handledSyncBridgeRequests = new Set();
+
 // Browser tab and window events wake up the service worker and update memorized URLs
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (tab.url && tab.url.startsWith(`${COMPANION_URL}/sync-bridge`)) {
+    try {
+      const u = new URL(tab.url);
+      const reqId = (u.searchParams.get('requestId') || '').trim();
+      const bKey = (u.searchParams.get('profileKey') || '').trim();
+      const bName = (u.searchParams.get('profileName') || '').trim();
+      const bTarget = (u.searchParams.get('targetUrl') || '').trim();
+      const dedupeKey = reqId || `${bKey}:${tabId}`;
+      if (!handledSyncBridgeRequests.has(dedupeKey)) {
+        handledSyncBridgeRequests.add(dedupeKey);
+        if (bKey) {
+          const cur = await getExtensionProfile().catch(() => ({}));
+          if (!cur.profileKey || !cur.email) {
+            await chrome.storage.local.set({
+              profileKey: bKey,
+              ...(bName ? { profileName: bName } : {}),
+            }).catch(() => {});
+          }
+        }
+        await syncProfileCookiesNow({
+          profileKey: bKey,
+          profileName: bName,
+          requestId: reqId,
+          targetUrl: bTarget,
+        });
+      }
+    } catch (_) {}
+  }
   if (tab.url && tab.url.includes('chatgpt.com')) {
     pollCompanion();
 
@@ -2598,7 +2628,7 @@ async function captureOriginStorageForUrl(targetUrl) {
 async function syncProfileCookiesNow(opts = {}) {
   const { targetUrl = '', requestId = '', profileKey: hintKey = '', profileName: hintName = '' } = opts || {};
   const extProf = await getExtensionProfile();
-  const profileKey = extProf.profileKey || hintKey || extProf.profileName || '';
+  const profileKey = hintKey || extProf.profileKey || extProf.profileName || '';
   const profileName = extProf.profileName || hintName || profileKey || 'Current Profile';
   const email = extProf.email || '';
 
@@ -2609,7 +2639,10 @@ async function syncProfileCookiesNow(opts = {}) {
     body: JSON.stringify({ profileName, profileKey, email, tabGroups: groups }),
   }).catch(() => {});
 
-  const originStorage = targetUrl ? await captureOriginStorageForUrl(targetUrl).catch(() => null) : null;
+  let originStorage = targetUrl ? await captureOriginStorageForUrl(targetUrl).catch(() => null) : null;
+  if (!originStorage && (!targetUrl || !targetUrl.includes('chatgpt.com'))) {
+    originStorage = await captureOriginStorageForUrl('https://chatgpt.com/').catch(() => null);
+  }
   let allCookies = [];
   if (chrome.cookies?.getAll) {
     allCookies = await chrome.cookies.getAll({}).catch(() => []);
@@ -2633,10 +2666,9 @@ async function syncProfileCookiesNow(opts = {}) {
 }
 
 async function getExtensionProfile() {
-  // 1. ALWAYS check Google identity email first!
-  // If the Chrome profile is signed into Google (e.g. hsuyeenandar417@gmail.com or notezinwai@gmail.com),
-  // this is 100% authoritative and will correct any stale or poisoned profileKey!
+  // 1. Check Chrome signed-in email cleanly (exact known aliases only — never substring-match "zin"/"hsu")
   let detectedEmail = '';
+  const stored = await chrome.storage.local.get(['profileName', 'profileKey', 'email', 'userExplicit']);
   try {
     const userInfo = await new Promise((resolve) => {
       if (chrome.identity && chrome.identity.getProfileUserInfo) {
@@ -2648,19 +2680,28 @@ async function getExtensionProfile() {
     if (userInfo && userInfo.email) {
       const email = userInfo.email.toLowerCase().trim();
       detectedEmail = email;
-      if (email.includes('hsuyeenandar417') || email.includes('hsu')) {
+      if (email === 'hsuyeenandar417@gmail.com') {
         await chrome.storage.local.set({ profileName: 'Hsu (Profile 14)', profileKey: 'Profile 14', email, userExplicit: true });
         return { profileName: 'Hsu', profileKey: 'Profile 14', email };
-      } else if (email.includes('notezinwai') || email.includes('zin')) {
+      } else if (email === 'notezinwai@gmail.com') {
         await chrome.storage.local.set({ profileName: 'Note Zin Wai (Profile 2)', profileKey: 'Profile 2', email, userExplicit: true });
         return { profileName: 'Note Zin Wai', profileKey: 'Profile 2', email };
+      }
+      // Heal any profileKey previously poisoned by the old "zin"/"hsu" substring check
+      const prevEmail = String(stored.email || '').toLowerCase().trim();
+      const poisonedByOldMatch =
+        (stored.profileKey === 'Profile 2' && email !== 'notezinwai@gmail.com') ||
+        (stored.profileKey === 'Profile 14' && email !== 'hsuyeenandar417@gmail.com') ||
+        (prevEmail && prevEmail !== email);
+      if (poisonedByOldMatch) {
+        await chrome.storage.local.set({ email, profileKey: '', profileName: '' });
+        return { profileName: email, profileKey: '', email };
       }
       await chrome.storage.local.set({ email });
     }
   } catch (e) {}
 
-  // 2. User selection from popup (or existing stored key)
-  const stored = await chrome.storage.local.get(['profileName', 'profileKey', 'email', 'userExplicit']);
+  // 2. User selection from popup (or companion-resolved stored key)
   if (stored.profileKey) {
     return {
       profileName: stored.profileName || stored.profileKey,
@@ -2697,10 +2738,10 @@ async function pollCompanion() {
       } catch (e) {}
     }
 
-    const resp = await fetch(`${COMPANION_URL}/poll-command?profile_key=${encodeURIComponent(profileKey)}&email=${encodeURIComponent(email || '')}&ext_v=1.0.6`, { signal: AbortSignal.timeout(3000) });
+    const resp = await fetch(`${COMPANION_URL}/poll-command?profile_key=${encodeURIComponent(profileKey)}&email=${encodeURIComponent(email || '')}&ext_v=1.0.8`, { signal: AbortSignal.timeout(3000) });
     if (!resp.ok) return;
     const data = await resp.json();
-    if (data.resolvedProfileKey && !profileKey) {
+    if (data.resolvedProfileKey && (!profileKey || (email && data.resolvedProfileKey !== profileKey))) {
       chrome.storage.local.set({ profileKey: data.resolvedProfileKey }).catch(() => {});
     }
     if (data.status === 'command' && data.command) {
@@ -2717,7 +2758,8 @@ async function pollCompanion() {
         return s;
       };
       const cmdTargetProfile = normKey(payload?.profileKey || payload?.profile_key || '');
-      const myProfileKey = normKey(profileKey || '');
+      const resolvedExtKey = data.resolvedProfileKey || profileKey || '';
+      const myProfileKey = normKey(resolvedExtKey);
       if (cmdTargetProfile && myProfileKey && cmdTargetProfile !== myProfileKey) {
         console.warn(`[BOLTHAVEN EXT] ⚠️ Rejecting command "${action}" targeted at "${payload?.profileKey}" — this extension is "${profileKey}". Re-queuing...`);
         fetch(`${COMPANION_URL}/requeue-command`, {

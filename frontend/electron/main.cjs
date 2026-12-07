@@ -1130,10 +1130,16 @@ app.whenReady().then(async () => {
           const cleanHost = rawDomain.replace(/^\./, '');
           if (!cleanHost) return;
           const cookieName = String(c.name);
+          const nowSec = Date.now() / 1000;
+          const rawExp = c.expires && Number(c.expires) > 0 ? Number(c.expires) : c.expirationDate ? Number(c.expirationDate) : undefined;
+          if (rawExp && rawExp <= nowSec) return;
           const sameSite = ['no_restriction', 'lax', 'strict'].includes(String(c.sameSite).toLowerCase())
             ? String(c.sameSite).toLowerCase()
             : undefined;
-          const secure = sameSite === 'no_restriction' ? true : (c.secure !== undefined ? Boolean(c.secure) : true);
+          const secure =
+            cookieName.startsWith('__Host-') || cookieName.startsWith('__Secure-') || sameSite === 'no_restriction'
+              ? true
+              : (c.secure !== undefined ? Boolean(c.secure) : true);
           const scheme = secure ? 'https' : 'http';
           const isHostOnly = Boolean(c.hostOnly) || cookieName.startsWith('__Host-') || !rawDomain.startsWith('.');
           const cookiePath = cookieName.startsWith('__Host-') ? '/' : (c.path || '/');
@@ -1147,7 +1153,7 @@ app.whenReady().then(async () => {
               secure,
               httpOnly: Boolean(c.httpOnly),
               sameSite,
-              expirationDate: c.expires && Number(c.expires) > 0 ? Number(c.expires) : c.expirationDate ? Number(c.expirationDate) : undefined,
+              expirationDate: rawExp,
             });
             applied++;
           } catch (_) {}
@@ -1862,6 +1868,14 @@ app.whenReady().then(async () => {
     }
   };
 
+  const lastSyncedCookieTsByPartition = new Map();
+  let insitePoolLock = Promise.resolve();
+  const withInsitePoolLock = (fn) => {
+    const next = insitePoolLock.then(fn, fn);
+    insitePoolLock = next.catch(() => {});
+    return next;
+  };
+
   const syncChromeProfileCookiesIfNeeded = async (profileKey, profileName, forceSync = false, targetUrl = '') => {
     const partition = getInsitePartition(profileKey);
     const ses = session.fromPartition(partition);
@@ -1881,9 +1895,9 @@ app.whenReady().then(async () => {
             c.name === 'c_user' ||
             c.name === 'SID')
       );
-      if (hasSessionAuth) return { ok: true, count: existing.length, reused: true };
+      const prevAppliedTs = Number(lastSyncedCookieTsByPartition.get(partition) || 0);
 
-      // Try persisted companion cookie store on initial open without popping Chrome
+      // Always check persisted companion cookie store so freshly synced Chrome profile cookies update even if partial auth existed
       try {
         const res = await fetch(
           `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(profileKey || '')}&profileName=${encodeURIComponent(profileName || '')}`,
@@ -1891,11 +1905,14 @@ app.whenReady().then(async () => {
         );
         const data = await res.json().catch(() => null);
         const cookies = Array.isArray(data?.cookies) ? data.cookies : [];
-        if (cookies.length > 0) {
+        const remoteTs = Number(data?.updated_at || 0);
+        if (cookies.length > 0 && (!hasSessionAuth || (remoteTs > 0 && remoteTs > prevAppliedTs))) {
           const applied = await applyPartitionCookies(ses, cookies);
+          lastSyncedCookieTsByPartition.set(partition, remoteTs || Date.now());
           return { ok: true, count: applied || cookies.length, originStorage: data?.originStorage || null, reused: false };
         }
       } catch (_) {}
+      if (hasSessionAuth) return { ok: true, count: existing.length, reused: true };
       return { ok: false, count: 0 };
     }
 
@@ -1914,6 +1931,7 @@ app.whenReady().then(async () => {
       const data = await res.json().catch(() => null);
       if (data?.ok && Array.isArray(data.cookies) && data.cookies.length > 0) {
         const applied = await applyPartitionCookies(ses, data.cookies);
+        lastSyncedCookieTsByPartition.set(partition, Number(data.updated_at || Date.now()));
         return {
           ok: true,
           count: applied || data.cookies.length,
@@ -1934,7 +1952,8 @@ app.whenReady().then(async () => {
     }
   };
 
-  const ensureInsiteTabsPool = async ({ profileKey, profileName, groupName, tabUrls, workerCount, bounds, cookies, visible = true }) => {
+  const ensureInsiteTabsPool = ({ profileKey, profileName, groupName, tabUrls, workerCount, bounds, cookies, visible = true, preserveExistingTabs = false }) =>
+    withInsitePoolLock(async () => {
     const partition = getInsitePartition(profileKey);
     const ses = session.fromPartition(partition);
 
@@ -1970,12 +1989,14 @@ app.whenReady().then(async () => {
     }
 
     // Reuse existing tabs cleanly or create missing tabs inside Insite browser
-    while (insiteSession.tabs.length > targetCount) {
-      const removed = insiteSession.tabs.pop();
-      try {
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(removed.view);
-        if (!removed.view.webContents.isDestroyed()) removed.view.webContents.close();
-      } catch (_) {}
+    if (!preserveExistingTabs) {
+      while (insiteSession.tabs.length > targetCount) {
+        const removed = insiteSession.tabs.pop();
+        try {
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(removed.view);
+          if (!removed.view.webContents.isDestroyed()) removed.view.webContents.close();
+        } catch (_) {}
+      }
     }
 
     for (let i = 0; i < targetCount; i++) {
@@ -2012,7 +2033,7 @@ app.whenReady().then(async () => {
     layoutInsiteActiveTab();
     emitInsiteTabsState();
     return insiteSession.tabs;
-  };
+  });
 
   ipcMain.handle('insite-tabs:open', async (_event, payload) => {
     try {
@@ -2248,7 +2269,7 @@ app.whenReady().then(async () => {
         await fetch('http://127.0.0.1:9224/report-memorized-tabs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ groupName, tabs: tabsPayload }),
+          body: JSON.stringify({ groupName, profileKey: insiteSession.profileKey || 'default', tabs: tabsPayload }),
           signal: AbortSignal.timeout(4000),
         }).catch(() => {});
       }
@@ -2470,6 +2491,7 @@ app.whenReady().then(async () => {
               document.querySelector('form div[contenteditable="true"]');
             const bodyTxt = document.body?.innerText || '';
             const hasAccountErr = bodyTxt.includes('Your account changed');
+            const wasStoppedErr = bodyTxt.includes('You stopped') && Array.from(document.querySelectorAll('button')).some((b) => (b.innerText || '').trim() === 'Resume');
             const notFoundErr = bodyTxt.includes('Unable to load conversation') || bodyTxt.includes("Conversation not found");
             const newBtn = document.querySelector('[data-testid="create-new-chat-button"], a[href="/"]');
             return {
@@ -2477,6 +2499,7 @@ app.whenReady().then(async () => {
               turns,
               hasEd: Boolean(ed),
               hasAccountErr,
+              wasStoppedErr,
               notFoundErr,
               hasNewBtn: Boolean(newBtn),
             };
@@ -2484,7 +2507,7 @@ app.whenReady().then(async () => {
         `).catch(() => null);
 
         if (state) {
-          if (state.notFoundErr || state.hasAccountErr) {
+          if (state.notFoundErr || state.hasAccountErr || (forceFreshChat && state.wasStoppedErr)) {
             if (!clickedNewChatReset) {
               clickedNewChatReset = true;
               await wc.loadURL('https://chatgpt.com/').catch(() => {});
@@ -2494,9 +2517,15 @@ app.whenReady().then(async () => {
           }
           if (useExistingThread) {
             const historyReady = !state.path.startsWith('/c/') || state.path.includes('local-chatgpt') || state.turns > 0 || (Date.now() - compStart > 3500);
-            if (state.hasEd && !state.hasAccountErr && !state.notFoundErr && historyReady) {
+            if (state.hasEd && !state.hasAccountErr && !state.notFoundErr && !state.wasStoppedErr && historyReady) {
               composerReady = true;
               break;
+            }
+            if (!clickedNewChatReset && state.wasStoppedErr) {
+              clickedNewChatReset = true;
+              await wc.loadURL('https://chatgpt.com/').catch(() => {});
+              await new Promise((r) => setTimeout(r, 700));
+              continue;
             }
           } else {
             if (state.hasEd && state.turns === 0 && !state.hasAccountErr && (state.path === '/' || state.path === '')) {
@@ -2537,17 +2566,10 @@ app.whenReady().then(async () => {
       const sentTurnToken = `bh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const preRunToken = `pre_${sentTurnToken}`;
 
-      // Sequential setup-and-send lock: only one tab at a time cleans composer, attaches file(s), inserts prompt & clicks Send;
-      // generation polling & download run in full parallel once Send succeeds.
-      const setupOutcome = await withInsiteSetupLock(async () => {
+      // Parallel per-tab setup & Send across all Insite worker tabs (every tab has its own isolated WebContentsView & CDP debugger).
+      // Only brief CDP keyboard/focus fallbacks use withInsiteSetupLock so all tabs attach, prompt & submit simultaneously!
+      const performSetupAndSend = async () => {
         if (isCancelled()) return { ok: false, cancelled: true };
-        if (insiteSession.visible && insiteSession.activeTabId !== tabObj.id) {
-          insiteSession.activeTabId = tabObj.id;
-          layoutInsiteActiveTab();
-          emitInsiteTabsState();
-          await new Promise((r) => setTimeout(r, 180));
-        }
-        try { wc.focus(); } catch (_) {}
 
         // 0a. If this tab still has a leftover active generation (Stop button visible from a prior aborted run), cancel it cleanly first
         const hadActiveStop = await wc.executeJavaScript(`
@@ -2601,7 +2623,6 @@ app.whenReady().then(async () => {
                 };
                 const curCount = getComposerCount();
                 if (curCount > maxKeep) {
-                  // Trigger hover on thumbnail tiles so hidden close buttons reveal
                   const tiles = Array.from(form.querySelectorAll('[data-testid*="attachment" i], [data-testid*="file" i], div[class*="relative"]')).filter((el) =>
                     Boolean(el.querySelector('img, canvas')) && !el.closest('header, nav')
                   );
@@ -2611,7 +2632,6 @@ app.whenReady().then(async () => {
                       t.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
                     } catch (_) {}
                   });
-                  // Collect explicit remove buttons first, then small close buttons inside attachment tiles
                   const isSafeAction = (b) => {
                     const aria = (b.getAttribute('aria-label') || '').toLowerCase();
                     const tid = (b.getAttribute('data-testid') || '').toLowerCase();
@@ -2663,10 +2683,9 @@ app.whenReady().then(async () => {
           }
         };
         await pruneComposerAttachments(0);
-        await new Promise((r) => setTimeout(r, 150));
+        await new Promise((r) => setTimeout(r, 120));
 
-        // Mark all pre-existing conversation turns, buttons & images so stale turns can never match later,
-        // and capture baseline counts & URLs right before attach/send
+        // Capture baseline counts & URLs right before attach/send
         const baseline = await wc.executeJavaScript(`
           (() => {
             const preTok = ${JSON.stringify(preRunToken)};
@@ -2687,7 +2706,7 @@ app.whenReady().then(async () => {
           return { userTurns: 0, assistantTurns: 0, preUrls: [] };
         });
 
-        // 1. Attach files reliably via CDP DOM.setFileInputFiles and WAIT until exact count finishes uploading
+        // 1. Attach files reliably in parallel via this tab's CDP DOM.setFileInputFiles
         if (validFiles.length > 0) {
           const attachFilesOnce = async () => {
             await wc.executeJavaScript(`
@@ -2703,7 +2722,7 @@ app.whenReady().then(async () => {
                   if (btn) btn.click();
                 })()
               `).catch(() => {});
-              await new Promise((r) => setTimeout(r, 600));
+              await new Promise((r) => setTimeout(r, 500));
             }
             const doc = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1 });
             const allInputs = await wc.debugger.sendCommand('DOM.querySelectorAll', { nodeId: doc.root.nodeId, selector: 'input[type="file"]' }).catch(() => ({ nodeIds: [] }));
@@ -2750,45 +2769,18 @@ app.whenReady().then(async () => {
               retriedAttach = true;
               attachSet = await attachFilesOnce();
             }
-            await new Promise((r) => setTimeout(r, 350));
+            await new Promise((r) => setTimeout(r, 300));
           }
           if (!attachSet || !attachVerified) {
             await pruneComposerAttachments(0);
             return { ok: false, retryable: true, error: 'Image attachment did not finish uploading inside ChatGPT composer' };
           }
           if (lastAttachmentCount > validFiles.length) {
-            console.warn(`[INSITE ATTACH] Detected ${lastAttachmentCount} attachments (expected ${validFiles.length}); pruning extras...`);
             await pruneComposerAttachments(validFiles.length);
           }
         }
 
-        // 2. Focus composer, clear any stale text, insert prompt reliably so React updates state
-        const edRect = await wc.executeJavaScript(`
-          (() => {
-            const ed = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') || document.querySelector('form div[contenteditable="true"]') || document.querySelector('textarea');
-            if (!ed) return null;
-            ed.focus();
-            ed.click();
-            const r = ed.getBoundingClientRect();
-            return {
-              x: Math.round(r.left + Math.min(80, Math.max(12, r.width / 2))),
-              y: Math.round(r.top + Math.min(20, Math.max(10, r.height / 2))),
-              hasText: Boolean((ed.innerText || ed.value || '').trim()),
-            };
-          })()
-        `).catch(() => null);
-
-        if (edRect) {
-          await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
-          await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
-          if (edRect.hasText) {
-            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: process.platform === 'darwin' ? 4 : 2, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }).catch(() => {});
-            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: process.platform === 'darwin' ? 4 : 2, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }).catch(() => {});
-            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }).catch(() => {});
-            await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }).catch(() => {});
-          }
-        }
-
+        // 2. Insert prompt directly into this tab's composer in parallel (brief focus fallback only if DOM insert fails)
         if (prompt) {
           const insertedInDom = await wc.executeJavaScript(`
             (() => {
@@ -2802,6 +2794,7 @@ app.whenReady().then(async () => {
                 ed.dispatchEvent(new Event('input', { bubbles: true }));
                 return true;
               }
+              ed.innerHTML = '<p><br></p>';
               const ok = document.execCommand('insertText', false, ${JSON.stringify(String(prompt))});
               if (!ok || !(ed.innerText || '').trim()) {
                 return false;
@@ -2812,12 +2805,49 @@ app.whenReady().then(async () => {
           `).catch(() => false);
 
           if (!insertedInDom) {
-            await wc.debugger.sendCommand('Input.insertText', { text: String(prompt) });
+            await withInsiteSetupLock(async () => {
+              const edRect = await wc.executeJavaScript(`
+                (() => {
+                  const ed = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"][id="prompt-textarea"]') || document.querySelector('form div[contenteditable="true"]') || document.querySelector('textarea');
+                  if (!ed) return null;
+                  ed.focus();
+                  ed.click();
+                  const r = ed.getBoundingClientRect();
+                  return { x: Math.round(r.left + Math.min(80, Math.max(12, r.width / 2))), y: Math.round(r.top + Math.min(20, Math.max(10, r.height / 2))) };
+                })()
+              `).catch(() => null);
+              if (edRect) {
+                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
+                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
+              }
+              await wc.debugger.sendCommand('Input.insertText', { text: String(prompt) }).catch(() => {});
+            });
           }
-          await new Promise((r) => setTimeout(r, 450));
+          await new Promise((r) => setTimeout(r, 300));
         }
 
-        // 3. Click enabled Send button & confirm user turn creation
+        // 3. Click enabled Send button in parallel via DOM first (avoid blind double-clicking onto the Stop button!)
+        const checkTurnSubmitted = () =>
+          wc.executeJavaScript(`
+            (() => {
+              const userTurns = document.querySelectorAll('[data-message-author-role="user"]').length;
+              const allTurns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], article[data-testid*="conversation-turn"]'))
+                .filter((t) => t.getAttribute('data-message-author-role') !== 'user' && !t.querySelector('[data-message-author-role="user"]')).length;
+              const stopBtn = Array.from(document.querySelectorAll('button')).find((b) => {
+                const r = b.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) return false;
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+                if (tid.includes('stop') || aria.includes('stop') || aria.includes('cancel')) return true;
+                if (b.closest('form') && b.querySelector('svg rect')) return true;
+                return false;
+              });
+              const ed = document.querySelector('#prompt-textarea, form div[contenteditable="true"], div[contenteditable="true"], textarea');
+              const remainingTxt = (ed?.innerText || ed?.value || '').trim();
+              return userTurns > ${baseline.userTurns} || allTurns > ${baseline.assistantTurns} || Boolean(stopBtn) || remainingTxt.length === 0;
+            })()
+          `).catch(() => false);
+
         const sendWait = Date.now();
         let sent = false;
         let sendAttempts = 0;
@@ -2839,15 +2869,17 @@ app.whenReady().then(async () => {
                 const tid = (b.getAttribute('data-testid') || '').toLowerCase();
                 const txt = (b.innerText || '').trim().toLowerCase();
                 const hasPopup = Boolean(b.getAttribute('aria-haspopup'));
+                const hasStopRect = Boolean(b.querySelector('svg rect'));
                 return (
                   hasPopup ||
-                  txt === 'instant' || txt.includes('instant') || txt.includes('model') || txt.includes('share') ||
-                  aria.includes('stop') || aria.includes('attach') || aria.includes('plus') || aria.includes('add') ||
+                  hasStopRect ||
+                  txt === 'instant' || txt === 'stop' || txt === 'cancel' || txt.includes('instant') || txt.includes('model') || txt.includes('share') ||
+                  aria.includes('stop') || aria.includes('cancel') || aria.includes('attach') || aria.includes('plus') || aria.includes('add') ||
                   aria.includes('mic') || aria.includes('voice') || aria.includes('dictat') || aria.includes('speech') ||
                   aria.includes('model') || aria.includes('switch') || aria.includes('share') || aria.includes('copy') ||
                   aria.includes('remove') || aria.includes('search') || aria.includes('record') || aria.includes('expand') ||
                   aria.includes('fullscreen') || aria.includes('menu') || aria.includes('temporary') ||
-                  tid.includes('plus') || tid.includes('attach') || tid.includes('model') || tid.includes('share') || tid.includes('voice') || tid.includes('speech')
+                  tid.includes('stop') || tid.includes('plus') || tid.includes('attach') || tid.includes('model') || tid.includes('share') || tid.includes('voice') || tid.includes('speech')
                 );
               };
               const isGoodBtn = (b) => {
@@ -2869,7 +2901,6 @@ app.whenReady().then(async () => {
 
               let btn = explicitCandidates.find(isGoodBtn) || null;
               if (!btn && explicitCandidates.length > 0) {
-                // Explicit Send button exists in composer but is temporarily disabled (uploads/state settling)
                 return { found: false, waitingEnabled: true, hasEd: Boolean(ed) };
               }
               if (!btn && scope !== document) {
@@ -2888,78 +2919,84 @@ app.whenReady().then(async () => {
                 }
               }
               if (!btn) {
-                const allScopeBtns = Array.from(scope.querySelectorAll('button')).map((b) => ({
-                  tid: b.getAttribute('data-testid') || '',
-                  aria: b.getAttribute('aria-label') || '',
-                  dis: b.disabled || b.getAttribute('aria-disabled') === 'true',
-                  w: Math.round(b.getBoundingClientRect().width),
-                }));
-                return { found: false, hasEd: Boolean(ed), btns: allScopeBtns.slice(0, 8) };
+                return { found: false, hasEd: Boolean(ed) };
               }
               btn.scrollIntoView({ block: 'nearest' });
               const r = btn.getBoundingClientRect();
               const coords = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+              const btnSig = (btn.getAttribute('aria-label') || '') + '|' + (btn.getAttribute('data-testid') || '') + '|' + Boolean(btn.querySelector('svg rect'));
               btn.click();
-              return { found: true, ...coords, tid: btn.getAttribute('data-testid') || '', aria: btn.getAttribute('aria-label') || '' };
+              return { found: true, ...coords, btnSig };
             })()
           `).catch(() => null);
 
           if (btnInfo?.found) {
-            await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
-            await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
-            await new Promise((r) => setTimeout(r, 950));
-
-            const confirmedSent = await wc.executeJavaScript(`
-              (() => {
-                const userTurns = document.querySelectorAll('[data-message-author-role="user"]').length;
-                const allTurns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], article[data-testid*="conversation-turn"]'))
-                  .filter((t) => t.getAttribute('data-message-author-role') !== 'user' && !t.querySelector('[data-message-author-role="user"]')).length;
-                const stopBtn = document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]');
-                const ed = document.querySelector('#prompt-textarea, form div[contenteditable="true"], div[contenteditable="true"], textarea');
-                const remainingTxt = (ed?.innerText || ed?.value || '').trim();
-                return userTurns > ${baseline.userTurns} || allTurns > ${baseline.assistantTurns} || Boolean(stopBtn) || remainingTxt.length === 0;
-              })()
-            `).catch(() => false);
-
-            if (confirmedSent) {
+            // Wait long enough for ChatGPT React UI to mount streaming/Stop state so fallback NEVER clicks the newly-swapped Stop button at the same (x, y)
+            await new Promise((r) => setTimeout(r, 1200));
+            if (await checkTurnSubmitted()) {
               sent = true;
               break;
             }
-
-            if (sendAttempts >= 2) {
-              await wc.executeJavaScript(`
+            const verifyCanSendAtPoint = () =>
+              wc.executeJavaScript(`
                 (() => {
-                  const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea');
-                  if (ed) ed.focus();
+                  const stopEl = Array.from(document.querySelectorAll('button'))
+                    .find((b) => {
+                      const r = b.getBoundingClientRect();
+                      if (r.width <= 0 || r.height <= 0) return false;
+                      const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                      const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+                      const txt = (b.innerText || '').trim().toLowerCase();
+                      return tid.includes('stop') || aria.includes('stop') || aria.includes('cancel') || txt === 'stop' || txt === 'cancel' || Boolean(b.closest('form') && b.querySelector('svg rect'));
+                    });
+                  if (stopEl) return { safe: false, reason: 'stop_visible' };
+                  const hit = document.elementFromPoint(${btnInfo.x}, ${btnInfo.y});
+                  const hitBtn = hit?.closest ? hit.closest('button') : null;
+                  if (hitBtn) {
+                    const aria = (hitBtn.getAttribute('aria-label') || '').toLowerCase();
+                    const tid = (hitBtn.getAttribute('data-testid') || '').toLowerCase();
+                    const txt = (hitBtn.innerText || '').trim().toLowerCase();
+                    const hitSig = (hitBtn.getAttribute('aria-label') || '') + '|' + (hitBtn.getAttribute('data-testid') || '') + '|' + Boolean(hitBtn.querySelector('svg rect'));
+                    if (aria.includes('stop') || aria.includes('cancel') || tid.includes('stop') || txt === 'stop' || txt === 'cancel' || Boolean(hitBtn.querySelector('svg rect')) || hitSig !== ${JSON.stringify(btnInfo.btnSig || '')}) {
+                      return { safe: false, reason: 'btn_changed_or_stop' };
+                    }
+                  }
+                  const ed = document.querySelector('#prompt-textarea, form div[contenteditable="true"], div[contenteditable="true"], textarea');
+                  const remainingTxt = (ed?.innerText || ed?.value || '').trim();
+                  return { safe: remainingTxt.length > 0, reason: remainingTxt.length > 0 ? 'unsent' : 'composer_empty' };
                 })()
-              `).catch(() => {});
+              `).catch(() => ({ safe: false, reason: 'err' }));
+
+            // Brief fallback under lock ONLY if DOM btn.click() didn't trigger React submission and Stop button is confirmed absent
+            const fallbackOk = await withInsiteSetupLock(async () => {
+              if (await checkTurnSubmitted()) return true;
+              const checkMouse = await verifyCanSendAtPoint();
+              if (!checkMouse.safe) return await checkTurnSubmitted();
+              await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
+              await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
+              await new Promise((r) => setTimeout(r, 850));
+              if (await checkTurnSubmitted()) return true;
+              const checkEnter = await verifyCanSendAtPoint();
+              if (!checkEnter.safe) return await checkTurnSubmitted();
+              await wc.executeJavaScript(`(() => { const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea'); if (ed) ed.focus(); })()`).catch(() => {});
               await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
               await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
-              await new Promise((r) => setTimeout(r, 700));
-              const afterEnter = await wc.executeJavaScript(`
-                (() => {
-                  const userTurns = document.querySelectorAll('[data-message-author-role="user"]').length;
-                  const stopBtn = document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]');
-                  const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea');
-                  return userTurns > ${baseline.userTurns} || Boolean(stopBtn) || !((ed?.innerText || ed?.value || '').trim());
-                })()
-              `).catch(() => false);
-              if (afterEnter) {
-                sent = true;
-                break;
-              }
+              await new Promise((r) => setTimeout(r, 850));
+              return await checkTurnSubmitted();
+            });
+            if (fallbackOk) {
+              sent = true;
+              break;
             }
-          } else if (sendAttempts === 1 || sendAttempts === 15) {
-            console.log(`[INSITE SEND DEBUG] attempt=${sendAttempts}`, JSON.stringify(btnInfo || {}));
           }
-          await new Promise((r) => setTimeout(r, 450));
+          await new Promise((r) => setTimeout(r, 350));
         }
 
         if (!sent) {
           return { ok: false, retryable: true, error: 'Could not click enabled Send button inside ChatGPT' };
         }
 
-        // Wait briefly for the new user turn to mount, tag it with data-bh-sent-turn, and snapshot uploaded image URLs
+        // Wait briefly for the new user turn to mount and tag it with data-bh-sent-turn
         let taggedSentTurn = false;
         for (let k = 0; k < 8; k++) {
           taggedSentTurn = await wc.executeJavaScript(`
@@ -3005,7 +3042,9 @@ app.whenReady().then(async () => {
           sentUploadUrls,
           taggedSentTurn,
         };
-      });
+      };
+
+      const setupOutcome = await performSetupAndSend();
 
       if (!setupOutcome?.ok) {
         if (setupOutcome?.cancelled) return { ok: false, cancelled: true };
@@ -3027,6 +3066,9 @@ app.whenReady().then(async () => {
       let retryableErr = '';
       let calmChecks = 0;
       let pollIter = 0;
+      let resumeAttempts = 0;
+      let lastResumeClickAt = 0;
+      let stoppedNoticeSince = 0;
       const preUrlSetJson = JSON.stringify(combinedPreUrls);
       const sentTokenJson = JSON.stringify(sentTurnToken);
       const preTokenJson = JSON.stringify(preRunToken);
@@ -3079,10 +3121,15 @@ app.whenReady().then(async () => {
               }
             }
 
-            const stopBtn = Array.from(document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop streaming" i], button[aria-label*="Stop generating" i]'))
+            const stopBtn = Array.from(document.querySelectorAll('button'))
               .find((b) => {
                 const r = b.getBoundingClientRect();
-                return r.width > 0 && r.height > 0;
+                if (r.width <= 0 || r.height <= 0) return false;
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+                if (tid.includes('stop') || aria.includes('stop') || aria.includes('cancel')) return true;
+                if (b.closest('form') && b.querySelector('svg rect')) return true;
+                return false;
               });
             const streaming = Boolean(stopBtn);
 
@@ -3191,6 +3238,16 @@ app.whenReady().then(async () => {
             const lastImg = genImg ? (genImg.currentSrc || genImg.src || '') : '';
             const accountChanged = bodyTxt.includes('Your account changed. Send your message again');
             const retryBtns = Array.from(document.querySelectorAll('button')).some((b) => !isPreRunNode(b) && (b.innerText || '').trim() === 'Retry' && b.getBoundingClientRect().width > 0);
+            const hasResumeBtn = Array.from(document.querySelectorAll('button')).some((b) => !isPreRunNode(b) && (b.innerText || '').trim() === 'Resume' && !b.disabled && b.getBoundingClientRect().width > 0);
+            const hasStoppedNotice = Boolean(
+              hasResumeBtn ||
+              Array.from(document.querySelectorAll('article, [data-message-author-role], div, span')).some((el) => {
+                if (isPreRunNode(el)) return false;
+                if (sentUserEl && !isNodeAfterSentTurn(el)) return false;
+                const t = (el.innerText || '').trim();
+                return t === 'You stopped' || t === 'Generation stopped';
+              })
+            );
             return {
               streaming,
               turnCount: turns.length,
@@ -3202,6 +3259,8 @@ app.whenReady().then(async () => {
               text,
               accountChanged,
               retryBtns,
+              hasResumeBtn,
+              hasStoppedNotice,
             };
           })()
         `).catch((err) => {
@@ -3217,6 +3276,36 @@ app.whenReady().then(async () => {
           retryableErr = probe.accountChanged ? 'ChatGPT session rotated ("Your account changed")' : 'ChatGPT requested Retry';
           console.warn(`[INSITE TAB] Retryable ChatGPT error on ${filenameHint || 'prompt'}: ${retryableErr}`);
           break;
+        }
+        if ((probe.hasStoppedNotice || probe.hasResumeBtn) && !probe.streaming && !probe.hasImg) {
+          if (!stoppedNoticeSince) stoppedNoticeSince = Date.now();
+          if (probe.hasResumeBtn && resumeAttempts < 2 && Date.now() - lastResumeClickAt > 4000) {
+            resumeAttempts += 1;
+            lastResumeClickAt = Date.now();
+            const clicked = await wc.executeJavaScript(`
+              (() => {
+                const preTok = ${preTokenJson};
+                const btn = Array.from(document.querySelectorAll('button')).find((b) => {
+                  if (b.closest('[data-bh-pre-run="' + preTok + '"]')) return false;
+                  return (b.innerText || '').trim() === 'Resume' && !b.disabled && b.getBoundingClientRect().width > 0;
+                });
+                if (btn) { btn.click(); return true; }
+                return false;
+              })()
+            `).catch(() => false);
+            if (clicked) {
+              console.log(`[INSITE TAB] Auto-clicked "Resume" for stopped turn (${filenameHint || 'prompt'}, attempt ${resumeAttempts}/2)`);
+              calmChecks = 0;
+              continue;
+            }
+          }
+          if (Date.now() - stoppedNoticeSince > 10000) {
+            retryableErr = 'ChatGPT stopped generation ("You stopped")';
+            console.warn(`[INSITE TAB] Stopping wait on ${filenameHint || 'prompt'}: ${retryableErr}`);
+            break;
+          }
+        } else if (probe.streaming || probe.hasImg) {
+          stoppedNoticeSince = 0;
         }
         if (probe.streaming) {
           sawStreaming = true;
@@ -3340,37 +3429,54 @@ app.whenReady().then(async () => {
         }))
         .filter((t) => Boolean(t.localPath));
 
-      const tabs = await ensureInsiteTabsPool({
+      const allPoolTabs = await ensureInsiteTabsPool({
         profileKey,
         profileName,
         groupName: groupName || 'Enhance IMG',
         tabUrls,
         workerCount: Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1)),
         visible: insiteSession.visible,
+        preserveExistingTabs: Boolean(isResume),
       });
+      const desiredWorkers = Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1));
+      const healthyFirst = [
+        ...allPoolTabs.filter((t) => t.status !== 'error'),
+        ...allPoolTabs.filter((t) => t.status === 'error'),
+      ];
+      const tabs = healthyFirst.slice(0, desiredWorkers);
 
       const photosMap = {};
       const enhancedList = [];
       let completed = 0;
       const total = taskQueue.length;
+      const activeByTab = new Map();
+
+      const formatParallelProgress = () => {
+        const activeNums = Array.from(activeByTab.values())
+          .map((n) => `#${n}`)
+          .join(', ');
+        return activeNums
+          ? `Enhancing ${activeNums} in ${tabs.length} parallel tabs (${completed}/${total} done)...`
+          : `Enhanced ${completed}/${total} photos in Insite Browser`;
+      };
+
+      // Strictly lock initial round 1:1 by serial order: Tab #1 -> Image #1, Tab #2 -> Image #2, ...
+      const initialTasks = tabs.map(() => taskQueue.shift() || null);
 
       await Promise.all(
         tabs.map(async (tabObj, tIdx) => {
-          if (tIdx > 0) {
-            await new Promise((r) => setTimeout(r, tIdx * 350));
-          }
-          while (taskQueue.length > 0 && myRunToken === insiteRunToken) {
-            const task = taskQueue.shift();
-            if (!task) break;
+          let task = initialTasks[tIdx];
+          while (task && myRunToken === insiteRunToken) {
             task.attempts += 1;
             const posNum = task.posNum;
+            activeByTab.set(tIdx + 1, posNum);
             emitInsiteProgress({
               kind: 'enhance',
               groupName,
               tabIndex: tIdx + 1,
               completed,
               total,
-              message: `Insite Tab #${tIdx + 1}: enhancing image #${posNum} (${completed}/${total} done)${task.attempts > 1 ? ' [Retry]' : ''}...`,
+              message: formatParallelProgress(),
             });
             const hintName = cleanListingCode
               ? `${cleanListingCode}-${posNum}.png`
@@ -3383,7 +3489,7 @@ app.whenReady().then(async () => {
               filenameHint: hintName,
               listingCode: cleanListingCode,
               reuseSessionTabs,
-              forceFreshChat: !reuseSessionTabs && task.attempts > 1,
+              forceFreshChat: task.attempts > 1 || Boolean(isResume) || tabObj.status === 'error',
               groupName: groupName || 'Enhance IMG',
             });
             if (myRunToken !== insiteRunToken) break;
@@ -3401,6 +3507,7 @@ app.whenReady().then(async () => {
               else enhancedList.push(itemObj);
               completed = Object.keys(photosMap).length;
               console.log(`[INSITE WORKER #${tIdx + 1}] ✓ Image #${posNum} downloaded as ${itemObj.filename} (${completed}/${total})`);
+              activeByTab.delete(tIdx + 1);
               emitInsiteProgress({
                 kind: 'enhance',
                 groupName,
@@ -3408,14 +3515,16 @@ app.whenReady().then(async () => {
                 total,
                 photosMap: { ...photosMap },
                 enhancedList: [...enhancedList].sort((a, b) => a.position - b.position),
-                message: `Enhanced ${completed}/${total} photos in Insite Browser`,
+                message: formatParallelProgress(),
               });
             } else {
               console.warn(`[INSITE WORKER #${tIdx + 1}] ✕ Image #${posNum} attempt ${task.attempts} failed:`, res?.error || 'unknown');
               if (task.attempts < 3 && res?.retryable !== false && myRunToken === insiteRunToken) {
                 taskQueue.push(task);
               }
+              activeByTab.delete(tIdx + 1);
             }
+            task = taskQueue.shift() || null;
           }
         })
       );

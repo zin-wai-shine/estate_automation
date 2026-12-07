@@ -4670,7 +4670,7 @@ export const CreateWorkflowView: React.FC = () => {
           const enabledInsiteProfiles: any[] = (cfg.aiBoxes || []).filter(
             (b: any) =>
               areBoxesConnected(box.id, b.id) &&
-              (isInsiteProfileBox(b) || (b as any).processType === 'insite_profile') &&
+              (isInsiteProfileBox(b) || (b as any).processType === 'insite_profile' || (b as any).processType === 'chrome_profile') &&
               b.enabled !== false
           );
           if (enabledInsiteProfiles.length === 0) {
@@ -4851,7 +4851,7 @@ export const CreateWorkflowView: React.FC = () => {
               const targets = (cfg.aiBoxes || []).filter(
                 (b: any) =>
                   areBoxesConnected(profileBox.id, b.id) &&
-                  (isInsiteTabGroupBox(b) || (b as any).processType === 'insite_tab_group') &&
+                  (isInsiteTabGroupBox(b) || isChromeTabGroupAIBox(b) || (b as any).processType === 'insite_tab_group' || (b as any).processType === 'chrome_tab_group') &&
                   b.enabled !== false
               );
               for (const tg of targets) {
@@ -6693,18 +6693,35 @@ export const CreateWorkflowView: React.FC = () => {
     // 2. If running an AI Box (Format Preset, AI Model, Prompt Generator, Chrome Tab Group, etc.):
     const targetBox = cfg.aiBoxes?.find((b) => b.id === nodeId);
     if (targetBox) {
-      // 2a-insite. Insite Tab Group node single-step execution (runs 100% inside Electron Insite Browser)
-      if (isInsiteTabGroupBox(targetBox) || (targetBox as any).processType === 'insite_tab_group') {
-        const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
-        const areBoxesConnected = (idA: string, idB: string) =>
+      // 2a-insite. Child Tab Group node single-step execution — run inside above connected parent Browser/Profile
+      const parentConnectedProfile = (cfg.aiBoxes || []).find(
+        (b: any) =>
           (cfg.connections || []).some(
-            (c: any) => (c.fromNodeId === idA && c.toNodeId === idB) || (c.fromNodeId === idB && c.toNodeId === idA)
-          );
-        const connectedProfile = (cfg.aiBoxes || []).find(
-          (b: any) => areBoxesConnected(targetBox.id, b.id) && (isInsiteProfileBox(b) || (b as any).processType === 'insite_profile')
-        );
+            (c: any) => (c.fromNodeId === b.id && c.toNodeId === targetBox.id) || (c.fromNodeId === targetBox.id && c.toNodeId === b.id)
+          ) &&
+          (isInsiteProfileBox(b) || isChromeProfileAIBox(b) || (b as any).processType === 'insite_profile' || (b as any).processType === 'chrome_profile')
+      );
+      const grandparentBrowserBox = parentConnectedProfile
+        ? (cfg.aiBoxes || []).find(
+            (b: any) =>
+              (cfg.connections || []).some((c: any) => c.fromNodeId === b.id && c.toNodeId === parentConnectedProfile.id) &&
+              (isInsiteExternalBrowserMainBox(b) || isExternalBrowserAIBox(b))
+          )
+        : null;
+      const shouldRunInsiteForTabGroup = parentConnectedProfile
+        ? (grandparentBrowserBox
+            ? isInsiteExternalBrowserMainBox(grandparentBrowserBox)
+            : (isInsiteProfileBox(parentConnectedProfile) || (parentConnectedProfile as any).processType === 'insite_profile'))
+        : (isInsiteTabGroupBox(targetBox) || (targetBox as any).processType === 'insite_tab_group');
+
+      if (
+        (isInsiteTabGroupBox(targetBox) || isChromeTabGroupAIBox(targetBox) || (targetBox as any).processType === 'insite_tab_group' || (targetBox as any).processType === 'chrome_tab_group') &&
+        shouldRunInsiteForTabGroup
+      ) {
+        const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+        const connectedProfile = parentConnectedProfile;
         const profKey = connectedProfile?.browserProfileKey || connectedProfile?.browserProfileName || (targetBox as any).browserProfileKey || 'default';
-        const profName = connectedProfile?.title || connectedProfile?.browserProfileName || profKey;
+        const profName = connectedProfile?.browserProfileName || connectedProfile?.title || profKey;
         const groupName = targetBox.browserGroupName || targetBox.title || 'Enhance IMG';
         const imgs = extractedImages.length > 0 ? extractedImages : (workflowContextRef.current?.imageList || []);
         const isHeroTab = groupName.toLowerCase().includes('hero') || groupName.toLowerCase().includes('stage') || (targetBox as any).tabGroupMode === 'generate';

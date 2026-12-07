@@ -72,6 +72,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState<string>(session.tabUrls?.[0] || 'https://chatgpt.com/');
   const [notice, setNotice] = useState<string>('');
+  const [syncBanner, setSyncBanner] = useState<string>('');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isUrlFocused, setIsUrlFocused] = useState<boolean>(false);
   const [showFallbackMenu, setShowFallbackMenu] = useState<boolean>(false);
@@ -81,7 +82,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
 
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const hasNative = Boolean(bridge?.insiteTabsOpen);
-  const topChromeHeight = 82;
+  const topChromeHeight = syncBanner ? 118 : 82;
 
   const getNativeBounds = (p: { x: number; y: number }, s: { width: number; height: number }) => ({
     x: Math.round(p.x + 1),
@@ -148,7 +149,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     if (!isMinimized) {
       bridge.insiteTabsSetBounds?.(getNativeBounds(pos, size)).catch?.(() => {});
     }
-  }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative]);
+  }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative, syncBanner]);
 
   // Hide native view on unmount (do NOT kill running background tabs if closed only via minimize, only closeAll on explicit Close)
   useEffect(() => {
@@ -245,13 +246,19 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         targetUrl: currentUrl,
       });
       if (res?.ok) {
+        setSyncBanner('');
         setNotice(`Synced ${res.count} cookies ✓`);
         setTimeout(() => setNotice(''), 3000);
       } else if (res?.extensionMissing) {
-        setNotice('Chrome opened — enable BoltHaven extension & click Sync again');
-        setTimeout(() => setNotice(''), 6000);
+        setNotice('Extension needed in Chrome');
+        setSyncBanner(
+          res?.error ||
+            'Extension missing in this Chrome profile. Path copied — in Chrome open chrome://extensions → Developer mode → Load unpacked → Cmd+V → Retry Sync.'
+        );
+        setTimeout(() => setNotice(''), 4500);
       } else {
-        setNotice(res?.error || 'Log in inside Chrome window, then click Sync');
+        setNotice('Sync failed');
+        setSyncBanner(res?.error || 'Log in inside Chrome window, then click Retry Sync');
         setTimeout(() => setNotice(''), 4500);
       }
     } finally {
@@ -970,6 +977,71 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           )}
         </div>
       </div>
+
+      {syncBanner && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            height: '36px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            padding: '0 0.75rem',
+            backgroundColor: isDark ? 'rgba(249, 115, 22, 0.14)' : '#FFF7ED',
+            borderBottom: `1px solid ${borderCol}`,
+            color: isDark ? '#FDBA74' : '#9A3412',
+            fontSize: '0.72rem',
+            flexShrink: 0,
+          }}
+        >
+          <FiAlertCircle size={13} style={{ flexShrink: 0, color: '#F97316' }} />
+          <span
+            title={syncBanner}
+            style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}
+          >
+            {syncBanner}
+          </span>
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={handleSyncCookies}
+            style={{
+              height: '22px',
+              padding: '0 0.55rem',
+              borderRadius: '6px',
+              border: 'none',
+              backgroundColor: '#F97316',
+              color: '#FFFFFF',
+              fontSize: '0.6875rem',
+              fontWeight: 600,
+              cursor: isSyncing ? 'wait' : 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            {isSyncing ? 'Syncing...' : 'Retry Sync'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSyncBanner('')}
+            title="Dismiss"
+            style={{
+              width: '20px',
+              height: '20px',
+              borderRadius: '5px',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: isDark ? '#FDBA74' : '#9A3412',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <FiX size={12} />
+          </button>
+        </div>
+      )}
 
       {/* Native WebContentsView sits in this viewport area */}
       <div

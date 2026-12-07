@@ -197,24 +197,32 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   const isInsiteEngine = executionEngine === 'insite';
   const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
 
-  const isTabGroupNode = Boolean(
-    propIsTabGroupNode ||
+  const isExplicitTabGroup = Boolean(
+    propIsTabGroupNode === true ||
     boxConfig.processType === 'chrome_tab_group' ||
     boxConfig.processType === 'insite_tab_group' ||
     boxConfig.id?.includes('tabgroup') ||
-    boxConfig.id?.includes('tab-group') ||
-    boxConfig.title?.toLowerCase().includes('tab group') ||
-    boxConfig.subtitle?.toLowerCase().includes('tabs') ||
-    boxConfig.title?.toLowerCase().includes('hero') ||
-    boxConfig.title?.toLowerCase().includes('enhance')
+    boxConfig.id?.includes('tab-group')
   );
-  const isProfileNode = !isTabGroupNode && Boolean(
+  const isProfileNode = !isExplicitTabGroup && Boolean(
     propIsProfileNode ?? (
       boxConfig.processType === 'chrome_profile' ||
       boxConfig.processType === 'insite_profile' ||
       boxConfig.id?.includes('ai-box-chrome-') ||
       boxConfig.id?.includes('ai-box-insite-profile-')
     )
+  );
+  const isTabGroupNode = !isProfileNode && Boolean(
+    propIsTabGroupNode ?? (
+      isExplicitTabGroup ||
+      boxConfig.title?.toLowerCase().includes('tab group') ||
+      boxConfig.subtitle?.toLowerCase().includes('tabs') ||
+      boxConfig.title?.toLowerCase().includes('hero') ||
+      boxConfig.title?.toLowerCase().includes('enhance')
+    )
+  );
+  const hasAssignedProfile = !isProfileNode || Boolean(
+    boxConfig.browserProfileId || boxConfig.browserProfileKey || boxConfig.browserProfileName
   );
 
   // Resolve Condo Name from selected Condo Name AI Box (or auto-detected 'Condo Name' AI box)
@@ -373,11 +381,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       return 'fb_hero_master';
     }
     if (isEnhanceNode) {
+      if (boxConfig.browserPromptTemplateKey === '') return '';
       if (boxConfig.browserPromptTemplateKey && !boxConfig.browserPromptTemplateKey.includes('hero') && !boxConfig.browserPromptTemplateKey.includes('fb')) {
         return boxConfig.browserPromptTemplateKey;
       }
       return 'photo_retouch';
     }
+    if (boxConfig.browserPromptTemplateKey === '') return '';
     if (boxConfig.browserPromptTemplateKey) return boxConfig.browserPromptTemplateKey;
     if (boxConfig.templateId && boxConfig.templateId !== 'chrome-tab-group') return boxConfig.templateId;
     return 'photo_retouch';
@@ -404,7 +414,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   });
 
   const [selectedImageIndices, setSelectedImageIndices] = useState<number[]>(() => {
-    if (Array.isArray(boxConfig.selectedImageIndices) && boxConfig.selectedImageIndices.length > 0) {
+    if (Array.isArray(boxConfig.selectedImageIndices)) {
       return boxConfig.selectedImageIndices;
     }
     return receivedImages.length > 0 ? receivedImages.map((_, i) => i + 1) : [1];
@@ -424,7 +434,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   });
 
   const [selectedUpstreamAiId, setSelectedUpstreamAiId] = useState<string>(() => {
-    if (boxConfig.selectedUpstreamAiId) return boxConfig.selectedUpstreamAiId;
+    if (boxConfig.selectedUpstreamAiId !== undefined) return boxConfig.selectedUpstreamAiId;
     // 1. Direct match by node keyword (e.g. 'tiktok', 'hero', 'content')
     const nodeKw = (boxConfig.title || '').toLowerCase();
     if (nodeKw && propertyContext?.upstreamPrompts && propertyContext.upstreamPrompts.length > 0) {
@@ -1270,6 +1280,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
   // Re-get and sync all enhanced images from local drive / downloads
   const handleRegetEnhancedImages = async () => {
+    if (boxConfig.isFreshNode) updateMultiConfig({ isFreshNode: false });
     setIsRegettingImages(true);
     try {
       // 1. Trigger companion to re-scan persistent folders & downloads
@@ -1674,7 +1685,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     setTwoStageMessage('Initiating Two-Stage Staging via companion...');
     try {
       const activeProf = profiles.find((p) => p.id === selectedProfileId);
-      const profKey = activeProf?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro');
+      const profKey = isTabGroupNode
+        ? (boxConfig.browserProfileKey || activeProf?.profile_key || (profiles[0]?.profile_key || 'Pro'))
+        : (activeProf?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro'));
+      if (isTabGroupNode && connectedProfileNodeId && !boxConfig.browserProfileKey && !boxConfig.browserProfileId && !boxConfig.browserProfileName) {
+        setIsRunningTwoStage(false);
+        setTwoStageMessage('⚠️ Assign a profile on the connected parent node above first.');
+        return;
+      }
 
       // 1. Reference Photo (1st Attached)
       const shouldAttachRef = useReferenceImage && boxConfig.useReferenceImage !== false;
@@ -2018,9 +2036,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     fetchBrowserProfiles().then((data) => {
       if (data && data.length > 0) {
         setProfiles(data);
+        const hasConfigProf = Boolean(
+          boxConfig.browserProfileKey || boxConfig.browserProfileId || boxConfig.browserProfileName
+        );
+        if (isProfileNode && !hasConfigProf) {
+          setSelectedProfileId('');
+          return;
+        }
         const matched =
           data.find((p) =>
             (boxConfig.browserProfileKey && p.profile_key === boxConfig.browserProfileKey) ||
+            (boxConfig.browserProfileId && p.id === boxConfig.browserProfileId) ||
             (boxConfig.browserProfileName && (p.display_name === boxConfig.browserProfileName || boxConfig.browserProfileName.includes(p.display_name))) ||
             (selectedProfileId && p.id === selectedProfileId)
           ) ||
@@ -2062,8 +2088,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     }
     if (boxConfig.browserProfileId) {
       setSelectedProfileId(boxConfig.browserProfileId);
+      return;
     }
-  }, [boxConfig.browserProfileId, boxConfig.browserProfileKey, boxConfig.browserProfileName, profiles]);
+    if (isTabGroupNode && !boxConfig.browserProfileKey && !boxConfig.browserProfileName) {
+      setSelectedProfileId('');
+    }
+  }, [boxConfig.browserProfileId, boxConfig.browserProfileKey, boxConfig.browserProfileName, profiles, isTabGroupNode]);
 
   // When profile changes, automatically reload and bind tab groups & tabs
   useEffect(() => {
@@ -2083,7 +2113,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
       fetchTabGroups(selectedProfileId, profKey, profName).then((groups) => {
         setTabGroups(groups);
-        if (groups && groups.length > 0) {
+        if (isTabGroupNode && groups && groups.length > 0) {
           const myTarget = (
             boxConfig.title && boxConfig.title !== 'Tab Group' && !boxConfig.title.startsWith('External Browser')
               ? boxConfig.title
@@ -2116,7 +2146,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               _liveGroupTabs: tabs.map((t) => ({ id: t.id, title: t.title, url: t.url })),
               subtitle: `${tabs.length} Tabs`,
             });
-          } else if (isTabGroupNode) {
+          } else {
             setSelectedGroupName(boxConfig.title || targetGroupName);
           }
         } else if (!isTabGroupNode) {
@@ -2231,6 +2261,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             return '';
           }
         })();
+        if (boxConfig.isFreshNode && !isAutomating) {
+          return;
+        }
         if (!propertyContext?.id && !effectiveListingCode) {
           if (!isInsiteEngine && lastEnhancedSigRef.current !== '' && !lastEnhancedSigRef.current.startsWith('insite:')) {
             lastEnhancedSigRef.current = '';
@@ -2301,11 +2334,18 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       clearTimeout(autoRunTimerRef.current);
       autoRunTimerRef.current = null;
     }
+    if (boxConfig.isFreshNode) updateMultiConfig({ isFreshNode: false });
     isSidebarStoppedRef.current = false;
     hasAutoStartedRef.current = true;
     setAutoRunCountdown(null);
     const profId = activeProfile?.id || selectedProfileId;
-    const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro');
+    const profKey = isTabGroupNode
+      ? (boxConfig.browserProfileKey || activeProfile?.profile_key || (profiles[0]?.profile_key || 'Pro'))
+      : (activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro'));
+    if (isTabGroupNode && connectedProfileNodeId && !boxConfig.browserProfileKey && !boxConfig.browserProfileId && !boxConfig.browserProfileName) {
+      setAutomationMessage('⚠️ Assign a profile on the connected parent node above first.');
+      return;
+    }
     const propId = propertyContext?.id || `PROP-${Date.now()}`;
     const effectiveGroupName = currentGroup?.name || targetGroupName || selectedGroupName || (isHeroNode ? 'FB Hero' : 'Enhance IMG');
 
@@ -2404,6 +2444,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           const p = Number(oldItem?.position || 0);
           if (p > 0) insiteMergedByPos.set(p, oldItem);
         }
+        const existingSig = Array.from(insiteMergedByPos.values())
+          .sort((a, b) => (a.position || 0) - (b.position || 0))
+          .map((img) => `${img.position}:${img.filename}`)
+          .join('|');
+        lastEnhancedSigRef.current = existingSig ? `insite:${existingSig}` : 'insite:pending';
       }
       const applyInsiteEnhancedResults = (_photosMap: any, enhancedList: any) => {
         if (Array.isArray(enhancedList) && enhancedList.length > 0) {
@@ -2785,6 +2830,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
   // Active selected Chrome profile
   const activeProfile = useMemo(() => {
+    if (isProfileNode && !hasAssignedProfile) return undefined;
     if (boxConfig.browserProfileKey) {
       const match = profiles.find((p) => p.profile_key === boxConfig.browserProfileKey);
       if (match) return match;
@@ -2799,8 +2845,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       );
       if (match) return match;
     }
+    if (isProfileNode) return undefined;
     return profiles.find((p) => p.id === selectedProfileId) || profiles[0];
-  }, [profiles, selectedProfileId, boxConfig.browserProfileKey, boxConfig.browserProfileId, boxConfig.browserProfileName]);
+  }, [profiles, selectedProfileId, boxConfig.browserProfileKey, boxConfig.browserProfileId, boxConfig.browserProfileName, isProfileNode, hasAssignedProfile]);
 
   // Target group for this node (Strict Group Isolation across all flows)
   const currentGroup: BrowserGroupItem = useMemo(() => {
@@ -2986,10 +3033,16 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   // Launch / Focus Chrome Profile & Tab Group on Mac
   const handleOpenProfile = async () => {
     const profId = activeProfile?.id || selectedProfileId;
-    const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro');
+    const profKey = isTabGroupNode
+      ? (boxConfig.browserProfileKey || activeProfile?.profile_key || (profiles[0]?.profile_key || 'Pro'))
+      : (activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro'));
     const effectiveGroupName = currentGroup?.name || targetGroupName || selectedGroupName || (isHeroNode ? 'FB Hero' : 'Enhance IMG');
-    const effectiveProfKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default');
-    const effectiveProfName = activeProfile?.display_name || boxConfig.browserProfileName || effectiveProfKey;
+    const effectiveProfKey = isTabGroupNode
+      ? (boxConfig.browserProfileKey || activeProfile?.profile_key || (profiles[0]?.profile_key || 'default'))
+      : (activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default'));
+    const effectiveProfName = isTabGroupNode
+      ? (boxConfig.browserProfileName || activeProfile?.display_name || effectiveProfKey)
+      : (activeProfile?.display_name || boxConfig.browserProfileName || effectiveProfKey);
     if (profId || isInsiteEngine) {
       setIsOpeningProfile(true);
       try {
@@ -3109,8 +3162,46 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     }
   };
 
+  // Assign a single profile to this node (enforces 1 profile per node)
+  const handleAssignSingleProfile = (profile: BrowserProfile) => {
+    setSelectedProfileId(profile.id);
+    setIsAddProfileOpen(false);
+    updateMultiConfig({
+      ...(isProfileNode
+        ? {
+            title: profile.display_name || profile.profile_key,
+            subtitle: profile.profile_key,
+          }
+        : {}),
+      browserProfileId: profile.id,
+      browserProfileName: profile.display_name,
+      browserProfileKey: profile.profile_key,
+    });
+  };
+
+  // Remove/unlink current profile from this Profile node so a new one can be added/configured
+  const handleRemoveCurrentProfile = () => {
+    setSelectedProfileId('');
+    setTabGroups([]);
+    setIsAddProfileOpen(false);
+    setSaveProfileError(null);
+    updateMultiConfig({
+      title: isInsiteEngine ? 'Insite Profile' : 'Chrome Profile',
+      subtitle: 'No profile',
+      browserProfileId: '',
+      browserProfileName: '',
+      browserProfileKey: '',
+    });
+    setSyncMessage('Current profile removed. Select or add 1 profile below.');
+    setTimeout(() => setSyncMessage(null), 3500);
+  };
+
   // Register a custom profile manually
   const handleRegisterProfile = async () => {
+    if (isProfileNode && hasAssignedProfile) {
+      setSaveProfileError('Remove the current profile first — only 1 profile can be set on this node.');
+      return;
+    }
     if (!newProfileDisplayName.trim() || !newProfileKey.trim()) {
       setSaveProfileError('Display Name and Profile Directory are required.');
       return;
@@ -3126,16 +3217,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       if (created) {
         const freshProfiles = await fetchBrowserProfiles();
         setProfiles(freshProfiles);
-        setSelectedProfileId(created.id);
-        updateMultiConfig({
-          browserProfileId: created.id,
-          browserProfileName: created.display_name,
-        });
-        setIsAddProfileOpen(false);
+        handleAssignSingleProfile(created);
         setNewProfileDisplayName('');
         setNewProfileKey('');
         setNewProfileEmail('');
-        setSyncMessage(`Profile "${created.display_name}" added and selected!`);
+        setSyncMessage(`Profile "${created.display_name}" added and set up!`);
         setTimeout(() => setSyncMessage(null), 3000);
       } else {
         setSaveProfileError('Failed to register profile. Please check your inputs.');
@@ -4019,7 +4105,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       <FiArrowLeft size={9} /> View
                     </button>
                   )}
-                  {boxConfig.reuseSessionTabs !== false && (
+                  {boxConfig.reuseSessionTabs !== false && !boxConfig.isFreshNode && (Array.isArray(boxConfig.browserGroupTabUrls) && boxConfig.browserGroupTabUrls.some((u: string) => String(u).includes('/c/'))) && (
                     <span
                       title="Memorized worker tabs bound to this group"
                       style={{
@@ -4231,48 +4317,65 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 <span
                   style={{
                     fontSize: '0.625rem',
-                    color: '#10B981',
+                    color: hasAssignedProfile ? '#10B981' : '#F59E0B',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '4px',
                   }}
                 >
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }} />
-                  Connected
+                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: hasAssignedProfile ? '#10B981' : '#F59E0B' }} />
+                  {hasAssignedProfile ? 'Connected' : 'No Profile'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsAddProfileOpen(!isAddProfileOpen)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  padding: '2px 4px',
-                  borderRadius: '4px',
-                  fontSize: '0.6875rem',
-                  fontWeight: 600,
-                  color: isAddProfileOpen ? '#EF4444' : 'var(--text-secondary)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '3px',
-                  transition: 'opacity 0.15s ease',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.75')}
-                onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
-              >
-                {isAddProfileOpen ? <FiX size={12} /> : <FiPlus size={12} />}
-                <span>{isAddProfileOpen ? 'Close' : '+ Add'}</span>
-              </button>
+              {isProfileNode && hasAssignedProfile ? (
+                <span
+                  style={{
+                    fontSize: '0.625rem',
+                    fontWeight: 600,
+                    color: 'var(--text-muted)',
+                    padding: '2px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#E2E8F0',
+                  }}
+                  title="Only 1 profile can be attached per Profile node. Remove the current profile to set up a new one."
+                >
+                  1 / 1 Profile
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsAddProfileOpen(!isAddProfileOpen)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: '2px 4px',
+                    borderRadius: '4px',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    color: isAddProfileOpen ? '#EF4444' : 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                    transition: 'opacity 0.15s ease',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.75')}
+                  onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
+                >
+                  {isAddProfileOpen ? <FiX size={12} /> : <FiPlus size={12} />}
+                  <span>{isAddProfileOpen ? 'Close' : isProfileNode ? 'Add New' : 'Add'}</span>
+                </button>
+              )}
             </div>
 
             {/* Chrome Profile Card Box Selection */}
-            {isProfileNode ? (
+            {isProfileNode && hasAssignedProfile ? (
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  gap: '0.5rem',
                   padding: '0.65rem 0.75rem',
                   borderRadius: '6px',
                   border: '1px solid var(--border-color)',
@@ -4307,21 +4410,23 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {activeProfile?.display_name || boxConfig.browserProfileName || 'Hsu'}
+                        {activeProfile?.display_name || boxConfig.browserProfileName || boxConfig.browserProfileKey}
                       </span>
-                      <span
-                        style={{
-                          fontSize: '0.5625rem',
-                          padding: '1px 5px',
-                          borderRadius: '4px',
-                          backgroundColor: isDark ? '#374151' : '#E2E8F0',
-                          color: isDark ? '#9CA3AF' : '#64748B',
-                          fontWeight: 600,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro')}
-                      </span>
+                      {(activeProfile?.profile_key || boxConfig.browserProfileKey) && (
+                        <span
+                          style={{
+                            fontSize: '0.5625rem',
+                            padding: '1px 5px',
+                            borderRadius: '4px',
+                            backgroundColor: isDark ? '#374151' : '#E2E8F0',
+                            color: isDark ? '#9CA3AF' : '#64748B',
+                            fontWeight: 600,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {activeProfile?.profile_key || boxConfig.browserProfileKey}
+                        </span>
+                      )}
                     </div>
                     {activeProfile?.email && (
                       <div
@@ -4339,34 +4444,65 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     )}
                   </div>
                 </div>
-                <span style={{ color: '#10B981', display: 'flex', alignItems: 'center' }}>
-                  <FiCheckCircle size={16} />
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
+                  <span style={{ color: '#10B981', display: 'flex', alignItems: 'center' }}>
+                    <FiCheckCircle size={15} />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRemoveCurrentProfile}
+                    title="Remove current profile from this node"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '4px 8px',
+                      borderRadius: '5px',
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                      color: '#F87171',
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.18)';
+                      e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.6)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.08)';
+                      e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.35)';
+                    }}
+                  >
+                    <FiTrash2 size={11} />
+                    <span>Remove</span>
+                  </button>
+                </div>
               </div>
             ) : (
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.45rem',
-                  maxHeight: '240px',
-                  overflowY: 'auto',
-                  paddingRight: '2px',
-                }}
-              >
-                {profiles.map((p) => {
-                  const isSelected = selectedProfileId === p.id;
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => {
-                        setSelectedProfileId(p.id);
-                        updateMultiConfig({
-                          browserProfileId: p.id,
-                          browserProfileName: p.display_name,
-                          browserProfileKey: p.profile_key,
-                        });
-                      }}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                {isProfileNode && !hasAssignedProfile && (
+                  <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                    Select 1 profile below or click &ldquo;Add New&rdquo; to set up a new profile:
+                  </div>
+                )}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.45rem',
+                    maxHeight: '240px',
+                    overflowY: 'auto',
+                    paddingRight: '2px',
+                  }}
+                >
+                  {profiles.map((p) => {
+                    const isSelected = selectedProfileId === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => handleAssignSingleProfile(p)}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -4480,6 +4616,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
             {profiles.length === 0 && (
@@ -4517,8 +4654,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               </div>
             )}
 
-            {/* Expandable Add / Discover Profile Card */}
-            {isAddProfileOpen && (
+            {/* Expandable Add / Discover Profile Card (locked once 1 profile is assigned on Profile node) */}
+            {isAddProfileOpen && !(isProfileNode && hasAssignedProfile) && (
               <div
                 style={{
                   padding: '0.75rem',
@@ -4685,7 +4822,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               </div>
             )}
 
-            {activeProfile && (
+            {hasAssignedProfile && activeProfile && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.6875rem', color: '#94A3B8' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Integration ID:</span>
@@ -4709,23 +4846,25 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               >
                 <FiRefreshCw size={11} style={{ marginRight: '4px' }} /> Refresh
               </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={handleOpenProfile}
-                disabled={isOpeningProfile}
-                style={{ flex: 1, fontSize: '0.6875rem' }}
-              >
-                {isOpeningProfile ? (
-                  <>
-                    <FiRefreshCw size={11} className="animate-spin" style={{ marginRight: '4px' }} /> Opening...
-                  </>
-                ) : (
-                  <>
-                    <FiExternalLink size={11} style={{ marginRight: '4px' }} /> {isInsiteEngine ? 'Open Profile in Insite' : 'Open Profile in Chrome'}
-                  </>
-                )}
-              </Button>
+              {hasAssignedProfile && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={handleOpenProfile}
+                  disabled={isOpeningProfile}
+                  style={{ flex: 1, fontSize: '0.6875rem' }}
+                >
+                  {isOpeningProfile ? (
+                    <>
+                      <FiRefreshCw size={11} className="animate-spin" style={{ marginRight: '4px' }} /> Opening...
+                    </>
+                  ) : (
+                    <>
+                      <FiExternalLink size={11} style={{ marginRight: '4px' }} /> {isInsiteEngine ? 'Open Profile in Insite' : 'Open Profile in Chrome'}
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           </div>
 
@@ -5756,7 +5895,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                             {promptSourceMode === 'custom'
                               ? 'Custom Prompt Override'
-                              : `${promptOptions.find((p) => String(p.id).toLowerCase() === selectedPromptKey.toLowerCase())?.name || 'Preset Enhancement Template'}`}
+                              : selectedPromptKey
+                                ? `${promptOptions.find((p) => String(p.id).toLowerCase() === selectedPromptKey.toLowerCase())?.name || 'Preset Enhancement Template'}`
+                                : 'Select template in Settings'}
                           </div>
                         </div>
                       </div>
@@ -5796,7 +5937,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {promptSourceMode === 'custom'
                           ? (customPromptText || 'Custom Prompt')
-                          : (promptOptions.find((p) => String(p.id).toLowerCase() === selectedPromptKey.toLowerCase())?.name || 'Enhance Image')}
+                          : selectedPromptKey
+                            ? (promptOptions.find((p) => String(p.id).toLowerCase() === selectedPromptKey.toLowerCase())?.name || 'Enhance Image')
+                            : 'Select Prompt Template in Settings...'}
                       </span>
                     </div>
 
@@ -5975,7 +6118,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <FiLayers style={{ color: 'var(--text-muted)' }} /> {isInsiteEngine ? 'Insite Tab Groups & Pipelines' : 'Tab Groups & Pipelines'} ({activeProfile?.display_name || 'Chrome'})
+                  <FiLayers style={{ color: 'var(--text-muted)' }} /> {isInsiteEngine ? 'Insite Tab Groups & Pipelines' : 'Tab Groups & Pipelines'} ({(isTabGroupNode ? (boxConfig.browserProfileName || activeProfile?.display_name) : activeProfile?.display_name) || 'Chrome'})
                 </label>
                 <button
                   type="button"
@@ -6086,11 +6229,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 const grpCount = isHeroGrp ? (boxConfig.stagingMode === 'direct_tab2' ? 1 : 2) : (boxConfig.workerTabCount || tabs.length || 4);
                                 const tabUrlsList = tabs.map((t) => t.url).filter(Boolean).slice(0, grpCount);
                                 if (isInsiteEngine && onOpenInsiteTabs) {
-                                  const insiteProfKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default');
+                                  const insiteProfKey = isTabGroupNode
+                                    ? (boxConfig.browserProfileKey || activeProfile?.profile_key || (profiles[0]?.profile_key || 'default'))
+                                    : (activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'default'));
                                   const resolvedUrls = await resolveInsiteTabUrls(group.name, grpCount, insiteProfKey, tabUrlsList);
                                   onOpenInsiteTabs({
                                     profileKey: insiteProfKey,
-                                    profileName: activeProfile?.display_name || boxConfig.browserProfileName || 'Insite Profile',
+                                    profileName: (isTabGroupNode ? (boxConfig.browserProfileName || activeProfile?.display_name) : (activeProfile?.display_name || boxConfig.browserProfileName)) || 'Insite Profile',
                                     groupName: group.name,
                                     tabUrls: resolvedUrls,
                                     workerCount: grpCount,
@@ -6098,7 +6243,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 } else {
                                   await focusBrowserTabGroup({
                                     profileId: activeProfile?.id || selectedProfileId,
-                                    profileKey: activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro'),
+                                    profileKey: isTabGroupNode
+                                      ? (boxConfig.browserProfileKey || activeProfile?.profile_key || (profiles[0]?.profile_key || 'Pro'))
+                                      : (activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro')),
                                     groupName: group.name,
                                     tabId: tabs[0].id,
                                     groupTabUrls: tabUrlsList,
@@ -6761,7 +6908,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setSelectedGroupName(currentGroup.name || boxConfig.browserGroupName || 'Enhance IMG');
+                                setSelectedGroupName(currentGroup?.name || boxConfig.browserGroupName || targetGroupName || 'Enhance IMG');
                                 handleStartGroupAutomation([item.position]);
                               }}
                               disabled={isAutomating || isRunningTwoStage}

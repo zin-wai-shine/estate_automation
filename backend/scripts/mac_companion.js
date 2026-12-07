@@ -218,7 +218,6 @@ let twoStageState = {
 
 function getAllImageCandidateDirs() {
   const dirs = [
-    path.join(os.homedir(), 'Downloads'),
     canvasCacheDir,
     defaultProcessingDir,
   ];
@@ -228,13 +227,6 @@ function getAllImageCandidateDirs() {
 function findImageFileOnDisk(filename) {
   if (!filename) return null;
   const safeName = path.basename(filename);
-  const downloadsDir = path.join(os.homedir(), 'Downloads');
-  // ~/Downloads is user's primary source of truth
-  const dlPath = path.join(downloadsDir, safeName);
-  if (fs.existsSync(dlPath)) {
-    return { path: dlPath, name: safeName, dir: downloadsDir };
-  }
-  // Fall back to temporary canvas cache
   const cachePath = path.join(canvasCacheDir, safeName);
   if (fs.existsSync(cachePath)) {
     return { path: cachePath, name: safeName, dir: canvasCacheDir };
@@ -267,7 +259,7 @@ function pushPendingCommand(cmd) {
           return targetGroup !== existingGroup; // Keep commands for different groups!
         }
       }
-      return false;
+      return true;
     });
     if (beforeCount !== pendingAutomationCommands.length) {
       console.log(`[COMPANION] ℹ️ Replaced previous pending ${cmd.action} for profile "${targetProfile}" group "${targetGroup}" with latest command.`);
@@ -732,12 +724,78 @@ function activateChromeWindow(pid, fallbackUrl, matchQuery, profileKey) {
 }
 
 // 2. Focus / Open Chrome Profile on macOS
+function isExtensionInstalledInProfile(profileKey) {
+  if (!profileKey) return false;
+  const chromeDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
+  const extensionDir = path.resolve(__dirname, '..', '..', 'extension');
+  for (const fname of ['Secure Preferences', 'Preferences']) {
+    const fpath = path.join(chromeDir, profileKey, fname);
+    if (!fs.existsSync(fpath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(fpath, 'utf8'));
+      const settings = parsed?.extensions?.settings || {};
+      for (const [eid, edata] of Object.entries(settings)) {
+        if (!edata || typeof edata !== 'object') continue;
+        const p = String(edata.path || '');
+        const isOurs =
+          eid === 'accfleoiinlpejkjfmcblaklcilieegd' ||
+          p === extensionDir ||
+          p.endsWith('/Project_EA/extension');
+        if (isOurs) {
+          const disabled = edata.state === 0 || (Number(edata.disable_reasons || 0) > 0);
+          return !disabled;
+        }
+      }
+    } catch (_) {}
+  }
+  return false;
+}
+
+function copyToClipboardMac(text) {
+  try {
+    execFile('pbcopy', [], { timeout: 2000 }, () => {}).stdin?.end(String(text || ''));
+  } catch (_) {}
+}
+
 function normalizeProfileKey(profileKey, profileName, email) {
   if (!profileKey && !profileName && !email) {
     return '';
   }
 
-  // Authoritative fast-path: Pro / Profile 2 / Profile 14 mappings
+  const chromeDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
+  const profiles = getLocalChromeProfiles();
+
+  // 1. Authoritative exact email match against Local State (e.g. zinwaishine9@gmail.com -> Default)
+  const targetEmail = (email || '').toLowerCase().trim();
+  if (targetEmail) {
+    const emailMatch = profiles.find((p) => p.email && p.email.toLowerCase().trim() === targetEmail);
+    if (emailMatch) return emailMatch.profile_key;
+  }
+
+  // 2. Exact directory / Local State profile_key match (e.g. Default, Profile 1, Profile 14)
+  if (profileKey && fs.existsSync(path.join(chromeDir, profileKey))) {
+    return profileKey;
+  }
+  const exactKeyMatch = profileKey
+    ? profiles.find((p) => p.profile_key.toLowerCase() === String(profileKey).trim().toLowerCase())
+    : null;
+  if (exactKeyMatch) return exactKeyMatch.profile_key;
+
+  const m = String(profileKey || profileName || '').match(/(Profile\s*\d+|Default)/i);
+  if (m) {
+    const key = m[1].replace(/\s+/, ' ');
+    if (fs.existsSync(path.join(chromeDir, key))) return key;
+  }
+
+  // 3. Exact display_name match in Local State (e.g. "Zin Wai" -> "Default") before legacy shortcuts
+  if (profileName) {
+    const exactNameMatch = profiles.find(
+      (p) => p.display_name && p.display_name.toLowerCase().trim() === String(profileName).trim().toLowerCase()
+    );
+    if (exactNameMatch) return exactNameMatch.profile_key;
+  }
+
+  // 4. Legacy BoltHaven fast-path aliases
   const raw = String(profileKey || '').trim().toLowerCase();
   if (raw === 'pro' || raw === 'profile 2' || raw === 'profile2') {
     return 'Profile 2';
@@ -746,41 +804,20 @@ function normalizeProfileKey(profileKey, profileName, email) {
     return 'Profile 14';
   }
 
-  const chromeDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
-  if (profileKey && fs.existsSync(path.join(chromeDir, profileKey))) {
-    return profileKey;
-  }
-  const m = String(profileKey || profileName || '').match(/(Profile\s*\d+|Default)/i);
-  if (m) {
-    const key = m[1].replace(/\s+/, ' ');
-    if (fs.existsSync(path.join(chromeDir, key))) return key;
-  }
-  const profiles = getLocalChromeProfiles();
-
-  // High Priority: Match by email (notezinwai@gmail.com -> Profile 2, etc.)
-  const targetEmail = (email || '').toLowerCase().trim();
-  if (targetEmail) {
-    const emailMatch = profiles.find((p) => p.email && p.email.toLowerCase().trim() === targetEmail);
-    if (emailMatch) return emailMatch.profile_key;
-  }
-
-  // Known keyword matching for profiles configured in BoltHaven
   const combined = `${profileKey || ''} ${profileName || ''}`.toLowerCase();
-  if (combined.includes('notezinwai') || combined.includes('note zin wai') || combined.includes('zin wai') || combined.includes('pro') || combined.includes('profile 2')) {
-    const zinMatch = profiles.find((p) => (p.email || '').toLowerCase().includes('notezinwai') || p.profile_key === 'Profile 2');
+  if (combined.includes('notezinwai') || combined.includes('note zin wai') || combined.includes('profile 2')) {
+    const zinMatch = profiles.find((p) => (p.email || '').toLowerCase() === 'notezinwai@gmail.com' || p.profile_key === 'Profile 2');
     if (zinMatch) return zinMatch.profile_key;
     return 'Profile 2';
   }
   if (combined.includes('hsuyeenandar417') || (combined.includes('hsu') && !combined.includes('yee')) || combined.includes('profile 14') || combined.includes('pro 14')) {
-    const hsuMatch = profiles.find((p) => p.profile_key === 'Profile 14' || (p.email || '').toLowerCase().includes('hsuyeenandar417'));
+    const hsuMatch = profiles.find((p) => p.profile_key === 'Profile 14' || (p.email || '').toLowerCase() === 'hsuyeenandar417@gmail.com');
     if (hsuMatch) return hsuMatch.profile_key;
     return 'Profile 14';
   }
 
   const match = profiles.find(
     (p) =>
-      (profileName && p.display_name.toLowerCase() === profileName.toLowerCase()) ||
-      (profileKey && p.profile_key.toLowerCase() === profileKey.toLowerCase()) ||
       (profileKey && p.display_name.toLowerCase().includes(profileKey.toLowerCase())) ||
       (profileName && p.display_name.toLowerCase().includes(profileName.toLowerCase())) ||
       (profileName && profileName.toLowerCase().includes(p.display_name.toLowerCase()))
@@ -1436,7 +1473,7 @@ const server = http.createServer(async (req, res) => {
     req.on('end', () => {
       try {
         const data = JSON.parse(body || '{}');
-        const resolvedKey = normalizeProfileKey(data.profileKey, data.profileName, data.email);
+        const resolvedKey = normalizeProfileKey('', data.profileName, data.email) || normalizeProfileKey(data.profileKey, data.profileName, data.email);
         if (resolvedKey) {
           lastPollTimeByProfile[resolvedKey] = Date.now();
         }
@@ -1483,6 +1520,132 @@ const server = http.createServer(async (req, res) => {
     );
   }
 
+  // Browser-side sync bridge page opened inside Chrome profile during 1-click Sync
+  if (url.pathname === '/sync-bridge-status' && req.method === 'GET') {
+    const requestId = String(url.searchParams.get('requestId') || '').trim();
+    const rawKey = String(url.searchParams.get('profileKey') || '').trim();
+    const rawName = String(url.searchParams.get('profileName') || '').trim();
+    const startedAt = Number(url.searchParams.get('startedAt') || 0);
+    const resolvedKey = normalizeProfileKey(rawKey, rawName) || rawKey || 'Default';
+    const candidate =
+      profileCookiesStore.get(resolvedKey.toLowerCase()) ||
+      profileCookiesStore.get(rawKey.toLowerCase()) ||
+      profileCookiesStore.get(rawName.toLowerCase()) ||
+      null;
+    const synced = Boolean(
+      candidate &&
+      Array.isArray(candidate.cookies) &&
+      candidate.cookies.length > 0 &&
+      ((requestId && candidate.requestId === requestId) || (startedAt > 0 && Number(candidate.updated_at || 0) >= startedAt))
+    );
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(
+      JSON.stringify({
+        ok: synced,
+        count: synced ? candidate.cookies.length : 0,
+        installed: isExtensionInstalledInProfile(resolvedKey) || isProfileLive(resolvedKey),
+        profileKey: resolvedKey,
+      })
+    );
+  }
+
+  if (url.pathname === '/sync-bridge' && req.method === 'GET') {
+    const rawKey = String(url.searchParams.get('profileKey') || '').trim();
+    const rawName = String(url.searchParams.get('profileName') || rawKey || 'Chrome Profile').trim();
+    const requestId = String(url.searchParams.get('requestId') || '').trim();
+    const installed = url.searchParams.get('installed') === '1';
+    const targetUrl = String(url.searchParams.get('targetUrl') || 'https://chatgpt.com/').trim();
+    const extensionPath = path.resolve(__dirname, '..', '..', 'extension');
+    const esc = (s) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>BoltHaven Profile Sync — ${esc(rawName)}</title>
+<style>
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#0b0f17; color:#e6edf3; display:flex; align-items:center; justify-content:center; min-height:100vh; }
+  .card { width:min(540px,92vw); background:#161b22; border:1px solid rgba(255,255,255,0.1); border-radius:16px; padding:24px; box-shadow:0 20px 50px rgba(0,0,0,0.45); }
+  .badge { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; background:rgba(249,115,22,0.16); color:#fb923c; margin-bottom:12px; }
+  .badge.ok { background:rgba(16,185,129,0.16); color:#34d399; }
+  h1 { margin:0 0 8px; font-size:20px; }
+  p { margin:0 0 16px; color:#8b949e; font-size:14px; line-height:1.5; }
+  .steps { background:#0d1117; border:1px solid rgba(255,255,255,0.08); border-radius:12px; padding:14px 16px; font-size:13px; line-height:1.7; margin-bottom:16px; }
+  code { background:#1f242c; padding:2px 6px; border-radius:6px; color:#93c5fd; font-size:12px; word-break:break-all; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  button { border:none; border-radius:10px; padding:10px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+  .primary { background:#f97316; color:#fff; }
+  .secondary { background:#21262d; color:#e6edf3; border:1px solid rgba(255,255,255,0.12); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div id="statusBadge" class="badge">${installed ? 'Syncing cookies to BoltHaven Insite...' : 'Extension Required in This Chrome Profile'}</div>
+    <h1 id="title">${esc(rawName)} (${esc(rawKey)})</h1>
+    <p id="desc">${
+      installed
+        ? 'BoltHaven Chrome extension is waking up to sync your logged-in cookies back into BoltHaven Insite.'
+        : 'This Chrome profile does not have the BoltHaven extension loaded yet, so Chrome could not send cookies back to BoltHaven Insite.'
+    }</p>
+    ${
+      installed
+        ? ''
+        : `<div class="steps">
+      1. Copy the extension folder path (already copied to your clipboard):<br/>
+         <code>${esc(extensionPath)}</code><br/>
+      2. Open a new tab and go to <code>chrome://extensions</code><br/>
+      3. Turn ON <b>Developer mode</b> (top-right) → click <b>Load unpacked</b> → press <b>Cmd+V</b> → Enter.<br/>
+      4. Leave this tab open — sync will finish automatically once loaded.
+    </div>`
+    }
+    <div class="row">
+      <button class="secondary" onclick="copyPath()">Copy Extension Path</button>
+      <button class="primary" onclick="location.reload()">Retry Sync</button>
+    </div>
+  </div>
+<script>
+const extPath = ${JSON.stringify(extensionPath)};
+const reqId = ${JSON.stringify(requestId)};
+const profKey = ${JSON.stringify(rawKey)};
+const profName = ${JSON.stringify(rawName)};
+const targetUrl = ${JSON.stringify(targetUrl)};
+const startedAt = Date.now() - 3000;
+function copyPath() {
+  navigator.clipboard?.writeText(extPath).catch(() => {});
+}
+copyPath();
+setInterval(async () => {
+  try {
+    const r = await fetch('/sync-bridge-status?requestId=' + encodeURIComponent(reqId) + '&profileKey=' + encodeURIComponent(profKey) + '&profileName=' + encodeURIComponent(profName) + '&startedAt=' + startedAt);
+    const d = await r.json();
+    if (d.ok) {
+      const b = document.getElementById('statusBadge');
+      b.className = 'badge ok';
+      b.textContent = 'Synced ' + d.count + ' cookies ✓';
+      document.getElementById('desc').textContent = 'Session cookies synced to BoltHaven Insite! You can return to BoltHaven (or close this tab).';
+      if (targetUrl && targetUrl.startsWith('http') && !targetUrl.includes('127.0.0.1:9224')) {
+        setTimeout(() => { window.close(); }, 1200);
+      }
+    } else if (d.installed && !${JSON.stringify(installed)}) {
+      fetch('/sync-profile-cookies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileKey: profKey, profileName: profName, targetUrl }),
+      }).catch(() => {});
+    }
+  } catch (e) {}
+}, 1200);
+</script>
+</body>
+</html>`;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(html);
+  }
+
   // Trigger 1-click Chrome profile open + live extension cookie sync back into Insite
   if (url.pathname === '/sync-profile-cookies' && req.method === 'POST') {
     let body = '';
@@ -1496,6 +1659,26 @@ const server = http.createServer(async (req, res) => {
         const resolvedKey = normalizeProfileKey(rawKey, rawName) || rawKey || 'Default';
         const requestId = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         const syncStartedAt = Date.now();
+        const extensionPath = path.resolve(__dirname, '..', '..', 'extension');
+        const alreadyLive = isProfileLive(resolvedKey);
+        const extInstalled = alreadyLive || isExtensionInstalledInProfile(resolvedKey);
+
+        // If the profile doesn't have the BoltHaven extension installed yet, copy its path & open the setup bridge immediately
+        if (!extInstalled) {
+          copyToClipboardMac(extensionPath);
+          const bridgeUrl = `http://127.0.0.1:${PORT}/sync-bridge?profileKey=${encodeURIComponent(resolvedKey)}&profileName=${encodeURIComponent(rawName || resolvedKey)}&requestId=${encodeURIComponent(requestId)}&installed=0&targetUrl=${encodeURIComponent(targetUrl)}`;
+          openChromeProfileWindowOnce(resolvedKey, bridgeUrl, rawName);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(
+            JSON.stringify({
+              ok: false,
+              profileKey: resolvedKey,
+              extensionMissing: true,
+              extensionPath,
+              error: `Chrome "${rawName || resolvedKey}" (${resolvedKey}) needs BoltHaven extension loaded (path copied — chrome://extensions → Developer mode → Load unpacked → Cmd+V).`,
+            })
+          );
+        }
 
         pushPendingCommand({
           action: 'SYNC_PROFILE_COOKIES',
@@ -1508,8 +1691,13 @@ const server = http.createServer(async (req, res) => {
           created_at: new Date().toISOString(),
         });
 
-        // Always open external Chrome profile one time at a new window on targetUrl so its extension wakes up and syncs
-        openChromeProfileWindowOnce(resolvedKey, targetUrl, rawName);
+        // If extension is already live and polling, let it sync silently without popping open an external Chrome window first
+        let openedWindow = false;
+        if (!alreadyLive) {
+          const bridgeUrl = `http://127.0.0.1:${PORT}/sync-bridge?profileKey=${encodeURIComponent(resolvedKey)}&profileName=${encodeURIComponent(rawName || resolvedKey)}&requestId=${encodeURIComponent(requestId)}&installed=1&targetUrl=${encodeURIComponent(targetUrl)}`;
+          openChromeProfileWindowOnce(resolvedKey, bridgeUrl, rawName);
+          openedWindow = true;
+        }
 
         // Wait until extension responds with synced cookies (up to 14s)
         const deadline = syncStartedAt + 14000;
@@ -1523,6 +1711,12 @@ const server = http.createServer(async (req, res) => {
           if (candidate && (candidate.requestId === requestId || Number(candidate.updated_at || 0) >= syncStartedAt)) {
             syncedEntry = candidate;
             break;
+          }
+          // Fallback: if extension was considered live but didn't respond within 2.5s, open the bridge tab to wake/identify it
+          if (!openedWindow && Date.now() - syncStartedAt > 2500) {
+            openedWindow = true;
+            const bridgeUrl = `http://127.0.0.1:${PORT}/sync-bridge?profileKey=${encodeURIComponent(resolvedKey)}&profileName=${encodeURIComponent(rawName || resolvedKey)}&requestId=${encodeURIComponent(requestId)}&installed=1&targetUrl=${encodeURIComponent(targetUrl)}`;
+            openChromeProfileWindowOnce(resolvedKey, bridgeUrl, rawName);
           }
           await new Promise((r) => setTimeout(r, 200));
         }
@@ -1542,7 +1736,6 @@ const server = http.createServer(async (req, res) => {
         }
 
         const extensionResponding = (lastPollTimeByProfile[resolvedKey] || 0) >= syncStartedAt;
-        const extensionPath = path.resolve(__dirname, '..', '..', 'extension');
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(
           JSON.stringify({
@@ -1552,7 +1745,7 @@ const server = http.createServer(async (req, res) => {
             extensionPath,
             error: extensionResponding
               ? 'Sync timed out waiting for Chrome cookies response.'
-              : `Chrome profile "${resolvedKey}" opened, but BoltHaven extension was not active in that profile.`,
+              : `Chrome "${rawName || resolvedKey}" opened, but BoltHaven extension did not respond. Open chrome://extensions in that profile and reload/enable BoltHaven.`,
           })
         );
       } catch (e) {
@@ -3697,10 +3890,15 @@ function mergeTabGroups(scannedGroups, liveGroups) {
   // ── Memorized Tabs Endpoints ──────────────────────────────────────────
   if (url.pathname === '/memorized-tabs' && req.method === 'GET') {
     const rawGroupName = url.searchParams.get('group_name') || 'Enhance IMG';
+    const rawProfileKey = (url.searchParams.get('profile_key') || url.searchParams.get('profileKey') || '').trim();
+    const resolvedProfKey = rawProfileKey ? (normalizeProfileKey(rawProfileKey) || rawProfileKey).toLowerCase() : '';
     const groupKey = rawGroupName.toLowerCase().trim();
-    const tabs = memorizedTabsByGroup[groupKey] || [];
+    const scopedKey = resolvedProfKey ? `${resolvedProfKey}::${groupKey}` : groupKey;
+    const tabs = resolvedProfKey
+      ? (memorizedTabsByGroup[scopedKey] || [])
+      : (memorizedTabsByGroup[groupKey] || []);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ status: 'success', group_name: rawGroupName, tabs }));
+    return res.end(JSON.stringify({ status: 'success', group_name: rawGroupName, profile_key: resolvedProfKey, tabs }));
   }
 
   if (url.pathname === '/report-memorized-tabs' && req.method === 'POST') {
@@ -3710,12 +3908,15 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       try {
         const payload = JSON.parse(body || '{}');
         const rawGroupName = payload.groupName || payload.group_name || 'Enhance IMG';
-        const groupKey = rawGroupName.toLowerCase().trim();
         const tabs = Array.isArray(payload.tabs) ? payload.tabs : [];
+        const rawProfileKey = String(payload.profileKey || payload.profile_key || tabs[0]?.profileKey || '').trim();
+        const resolvedProfKey = rawProfileKey ? (normalizeProfileKey(rawProfileKey) || rawProfileKey).toLowerCase() : '';
+        const groupKey = rawGroupName.toLowerCase().trim();
+        const storeKey = resolvedProfKey ? `${resolvedProfKey}::${groupKey}` : groupKey;
         if (tabs.length > 0) {
-          memorizedTabsByGroup[groupKey] = tabs;
+          memorizedTabsByGroup[storeKey] = tabs;
           saveMemorizedTabsToDisk();
-          console.log(`[COMPANION] 💾 Memorized ${tabs.length} tabs for "${rawGroupName}":`, tabs.map((t) => t.url || t.id).join(', '));
+          console.log(`[COMPANION] 💾 Memorized ${tabs.length} tabs for "${storeKey}":`, tabs.map((t) => t.url || t.id).join(', '));
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'success', saved: tabs.length }));
@@ -3734,15 +3935,21 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       try {
         const payload = JSON.parse(body || '{}');
         const rawGroupName = payload.groupName || payload.group_name || 'Enhance IMG';
+        const rawProfileKey = String(payload.profileKey || payload.profile_key || '').trim();
+        const resolvedProfKey = rawProfileKey ? (normalizeProfileKey(rawProfileKey) || rawProfileKey).toLowerCase() : '';
         const groupKey = rawGroupName.toLowerCase().trim();
-        delete memorizedTabsByGroup[groupKey];
+        if (resolvedProfKey) {
+          delete memorizedTabsByGroup[`${resolvedProfKey}::${groupKey}`];
+        } else {
+          delete memorizedTabsByGroup[groupKey];
+        }
         saveMemorizedTabsToDisk();
         pushPendingCommand({
           action: 'CLEAR_MEMORIZED_TABS',
-          payload: { groupName: rawGroupName },
+          payload: { groupName: rawGroupName, ...(resolvedProfKey ? { profileKey: resolvedProfKey } : {}) },
           created_at: new Date().toISOString(),
         });
-        console.log(`[COMPANION] ✕ Cleared memorized tabs for "${rawGroupName}"`);
+        console.log(`[COMPANION] ✕ Cleared memorized tabs for "${resolvedProfKey ? `${resolvedProfKey}::` : ''}${rawGroupName}"`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'success', cleared: true }));
       } catch (e) {
@@ -4090,7 +4297,10 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         const payload = JSON.parse(body || '{}');
         const imageUrl = payload.url || '';
         let filename = (payload.filename || `fb_hero_${Date.now()}.png`).replace(/[\/\\]/g, '_').trim();
-        const incomingListingCode = (payload.listingCode || payload.listing_code || lastActiveListingCode || '').trim();
+        const hasExplicitListingCode = Object.prototype.hasOwnProperty.call(payload, 'listingCode') || Object.prototype.hasOwnProperty.call(payload, 'listing_code');
+        const incomingListingCode = hasExplicitListingCode
+          ? String(payload.listingCode ?? payload.listing_code ?? '').trim()
+          : (lastActiveListingCode || '').trim();
         if (incomingListingCode) lastActiveListingCode = incomingListingCode;
         if (incomingListingCode) {
           if (filename.match(/^enhanced_(\d+)_/i)) {
@@ -4109,7 +4319,8 @@ function mergeTabGroups(scannedGroups, liveGroups) {
 
         console.log(`[COMPANION] 📥 Direct save request for generated image: ${filename} (URL: ${imageUrl.slice(0, 80)}...)`);
 
-        // Target directories: ~/Downloads and temporary Canvas Cache (do NOT save permanently into project repository)
+        // Keep generated/enhanced images in internal site cache only (do NOT clutter user's ~/Downloads unless explicitly requested)
+        const saveToDownloads = payload.saveToDownloads === true;
         const downloadsDir = path.join(os.homedir(), 'Downloads');
         const downloadFilePath = path.join(downloadsDir, filename);
         const canvasCacheFilePath = path.join(canvasCacheDir, filename);
@@ -4144,15 +4355,17 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         }
 
         if (buffer && buffer.length > 0) {
-          try { fs.writeFileSync(downloadFilePath, buffer); } catch (e) {}
+          if (saveToDownloads) {
+            try { fs.writeFileSync(downloadFilePath, buffer); } catch (e) {}
+          }
           try { fs.writeFileSync(canvasCacheFilePath, buffer); } catch (e) {}
           persistCanvasImage(canvasCacheFilePath, filename);
-          console.log(`[COMPANION] ✓ Saved generated image:\n  - ${downloadFilePath} (${buffer.length} bytes)\n  - ${canvasCacheFilePath}`);
+          console.log(`[COMPANION] ✓ Saved generated image in app cache:\n  - ${canvasCacheFilePath} (${buffer.length} bytes)`);
 
           // ONLY update twoStageState if this is an actual Hero image download, NOT a normal Enhance photo!
           const isHeroDownload = filename.toLowerCase().startsWith('fb_hero') || filename.toLowerCase().includes('hero') || (twoStageState && twoStageState.is_running && twoStageState.step === 'downloading_image');
           if (isHeroDownload) {
-            const actualFilePath = fs.existsSync(downloadFilePath) ? downloadFilePath : canvasCacheFilePath;
+            const actualFilePath = (saveToDownloads && fs.existsSync(downloadFilePath)) ? downloadFilePath : canvasCacheFilePath;
             const heroStateUpdate = {
               is_running: false,
               step: 'completed',
@@ -4191,7 +4404,7 @@ function mergeTabGroups(scannedGroups, liveGroups) {
             filename,
             url: servedUrl,
             file_url: servedUrl,
-            download_path: downloadFilePath,
+            download_path: saveToDownloads ? downloadFilePath : canvasCacheFilePath,
             processing_path: canvasCacheFilePath,
             size: buffer.length,
           }));
@@ -5194,10 +5407,10 @@ function mergeTabGroups(scannedGroups, liveGroups) {
 
     // Check multiple persistent storage locations; prioritize the NEWEST copy on disk
     const candidatePaths = [
-      safeName ? path.join(downloadsDir, safeName) : '',
-      safeName ? path.join(defaultProcessingDir, safeName) : '',
       safeName ? path.join(canvasCacheDir, safeName) : '',
+      safeName ? path.join(defaultProcessingDir, safeName) : '',
       safeName ? path.join(backendStorageEnhancedDir, safeName) : '',
+      safeName ? path.join(downloadsDir, safeName) : '',
     ].filter(Boolean);
 
     const existingCandidates = candidatePaths
@@ -5294,22 +5507,8 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       const reqListingCode = (url.searchParams.get('listing_code') || '').trim();
       const downloadsDir = path.join(os.homedir(), 'Downloads');
 
-      // Auto-persist: if any enhanced images are in ~/Downloads, immediately copy to temporary canvasCacheDir
-      try {
-        if (fs.existsSync(downloadsDir)) {
-          const dlFiles = fs.readdirSync(downloadsDir);
-          for (const f of dlFiles) {
-            const lower = f.toLowerCase();
-            if (!lower.endsWith('.png') && !lower.endsWith('.jpg') && !lower.endsWith('.jpeg') && !lower.endsWith('.webp')) continue;
-            if (f.match(/^enhanced_(\d+)_/i) || f.match(/[-_](\d+)\.(?:png|jpg|jpeg|webp)$/i)) {
-              persistCanvasImage(path.join(downloadsDir, f), f);
-            }
-          }
-        }
-      } catch (e) {}
-
-      // Scan locations: downloadsDir (user source of truth), canvasCacheDir, defaultProcessingDir (do NOT use project repo directory)
-      const dirsToScan = [downloadsDir, canvasCacheDir, defaultProcessingDir].filter((d) => fs.existsSync(d));
+      // Scan internal app cache directories (do not require or clutter user ~/Downloads)
+      const dirsToScan = [canvasCacheDir, defaultProcessingDir].filter((d) => fs.existsSync(d));
       
       // Step 1: Collect all candidate enhanced files with metadata
       const allCandidates = [];
@@ -5362,45 +5561,6 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         activeListingFilter = lastActiveListingCode.trim();
       }
 
-      // Sync with ~/Downloads:
-      // If ~/Downloads currently holds files for activeListingFilter, ~/Downloads is the user source of truth!
-      // If the user deleted any file from ~/Downloads, remove it from cache and backend storage so it is not resurrected!
-      let dlListingFiles = [];
-      if (activeListingFilter && fs.existsSync(downloadsDir)) {
-        try {
-          const allDl = fs.readdirSync(downloadsDir);
-          dlListingFiles = allDl.filter((f) => {
-            const lower = f.toLowerCase();
-            return (
-              (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp')) &&
-              lower.includes(activeListingFilter.toLowerCase())
-            );
-          });
-
-          if (dlListingFiles.length > 0) {
-            const dlFileSet = new Set(dlListingFiles.map((f) => f.toLowerCase()));
-            const cacheDirs = [backendStorageEnhancedDir, canvasCacheDir, defaultProcessingDir].filter((d) => fs.existsSync(d));
-            for (const cDir of cacheDirs) {
-              try {
-                const cFiles = fs.readdirSync(cDir);
-                for (const cf of cFiles) {
-                  const cfLower = cf.toLowerCase();
-                  if (cfLower.includes(activeListingFilter.toLowerCase())) {
-                    if (!dlFileSet.has(cfLower)) {
-                      // Deleted by user from ~/Downloads! Unlink from cache
-                      try {
-                        fs.unlinkSync(path.join(cDir, cf));
-                        console.log(`[COMPANION] 🗑️ Cleaned up deleted enhanced image from cache: ${cf}`);
-                      } catch (e) {}
-                    }
-                  }
-                }
-              } catch (e) {}
-            }
-          }
-        } catch (e) {}
-      }
-
       if (!activeListingFilter && !reqPropertyId) {
         // No listing code or property specified, and no active automation — return empty!
         res.writeHead(200, {
@@ -5429,14 +5589,6 @@ function mergeTabGroups(scannedGroups, liveGroups) {
             if (listingPrefix.toLowerCase() !== filterLower) continue;
           } else if (!lower.includes(filterLower)) {
             if (!reqPropertyId || !lower.includes(reqPropertyId.toLowerCase())) continue;
-          }
-
-          // If ~/Downloads has files for this listing, but this file is NOT in Downloads, skip it!
-          if (dlListingFiles.length > 0) {
-            const isPresentInDownloads = dlListingFiles.some((dlf) => dlf.toLowerCase() === lower);
-            if (!isPresentInDownloads) {
-              continue;
-            }
           }
         } else if (reqPropertyId && !f.includes(reqPropertyId)) {
           continue;
@@ -5745,23 +5897,25 @@ function mergeTabGroups(scannedGroups, liveGroups) {
     const rawClientKey = url.searchParams.get('profile_key') || '';
     const rawEmail = url.searchParams.get('email') || '';
     const extVersion = url.searchParams.get('ext_v') || '';
-    const clientKey = (rawClientKey || rawEmail) ? normalizeProfileKey(rawClientKey, '', rawEmail) : '';
+    // Prefer exact email match in Chrome Local State first so stale client profileKey cannot hijack another profile
+    const emailResolvedKey = rawEmail ? normalizeProfileKey('', '', rawEmail) : '';
+    const clientKey = emailResolvedKey || ((rawClientKey || rawEmail) ? normalizeProfileKey(rawClientKey, '', rawEmail) : '');
 
     if (clientKey) {
       lastPollTimeByProfile[clientKey] = Date.now();
     }
 
-    // One-time auto-upgrade for extensions running an older cached version (< 1.0.6)
-    // so they reload manifest.json host_permissions and SYNC_PROFILE_COOKIES cleanly.
-    const reloadTrackKey = clientKey || '__default__';
-    if (extVersion !== '1.0.6' && !autoReloadedProfiles.has(reloadTrackKey)) {
+    // One-time auto-upgrade for extensions running an older cached version (< 1.0.8)
+    // so they reload manifest.json & background.js profile resolution cleanly.
+    const reloadTrackKey = `${clientKey || '__default__'}@${extVersion || '0'}`;
+    if (extVersion !== '1.0.8' && !autoReloadedProfiles.has(reloadTrackKey)) {
       autoReloadedProfiles.add(reloadTrackKey);
-      console.log(`[COMPANION] Auto-reloading extension for profile "${clientKey || 'default'}" to load v1.0.6...`);
+      console.log(`[COMPANION] Auto-reloading extension for profile "${clientKey || 'default'}" to load v1.0.8...`);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(
         JSON.stringify({
           status: 'command',
-          command: { action: 'RELOAD_EXTENSION', payload: clientKey ? { profileKey: clientKey } : {} },
+          command: { action: 'RELOAD_EXTENSION', payload: {} },
           resolvedProfileKey: clientKey || '',
         })
       );

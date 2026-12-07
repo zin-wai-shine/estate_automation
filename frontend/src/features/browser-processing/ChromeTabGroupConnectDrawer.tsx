@@ -30,6 +30,7 @@ import { Select } from '../../components/ui/Select';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
 import type { BrowserGroupItem } from './types';
 import { AttachmentGroupsManager, type AttachmentStep } from './AttachmentGroupsManager';
+import { isEnhanceCategory } from './browserPromptUtils';
 
 export interface WorkflowImageSource {
   id: string;
@@ -54,6 +55,8 @@ interface ChromeTabGroupConnectDrawerProps {
   propertyImages?: Array<{ url: string; index?: number; filename?: string }>;
   enhancedImages?: Array<{ url: string; index?: number; filename?: string }>;
   workflowImageNodes?: WorkflowImageSource[];
+  availablePrompts?: Array<{ id: string | number; name: string; category?: string; instructions?: string; templateText?: string }>;
+  isInsiteMode?: boolean;
   onConnectTabGroup: (
     group: Partial<BrowserGroupItem> & { name: string },
     customConfig?: Record<string, any>
@@ -73,6 +76,8 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
   propertyImages = [],
   enhancedImages = [],
   workflowImageNodes = [],
+  availablePrompts = [],
+  isInsiteMode = false,
   onConnectTabGroup,
 }) => {
   // Navigation: 'custom_flow' vs 'discovered_groups'
@@ -123,10 +128,10 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
     }));
   }, [activeWorkflowSources]);
 
-  // Custom Flow Configuration State
-  const [flowName, setFlowName] = useState<string>(() => `Flow-${Math.floor(1000 + Math.random() * 9000)}`);
+  // Custom Flow Configuration State (matches Image 3 Enhance IMG / FB Hero inspector defaults)
+  const [flowName, setFlowName] = useState<string>('Enhance IMG');
   const [showTemplatesDropdown, setShowTemplatesDropdown] = useState<boolean>(false);
-  const [tabGroupMode, setTabGroupMode] = useState<'generate' | 'enhance'>('generate');
+  const [tabGroupMode, setTabGroupMode] = useState<'generate' | 'enhance'>('enhance');
 
   // Generate Mode Settings
   const [useReferenceImage, setUseReferenceImage] = useState<boolean>(true);
@@ -474,10 +479,46 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
     boxShadow: isActive ? (isDark ? '0 1px 3px rgba(0,0,0,0.5)' : '0 1px 2px rgba(0,0,0,0.15)') : 'none',
   });
 
-  // Enhance Mode Settings
+  // Enhance Mode Settings (aligned with FBHeroSettingsSidebox & ExternalBrowserSidebar)
+  const enhancePromptOptions = useMemo(() => {
+    const mapped = (availablePrompts || [])
+      .filter((p) => isEnhanceCategory(p.category, p.name))
+      .map((p) => ({
+        label: p.name,
+        value: String(p.id),
+        instructions: p.instructions || p.templateText || '',
+      }));
+    if (mapped.length > 0) return mapped;
+    return [
+      {
+        label: 'Enhance Image',
+        value: 'photo_retouch',
+        instructions: 'Edit the attached original interior photograph into ONE clean, detailed, professional architectural real-estate image.',
+      },
+    ];
+  }, [availablePrompts]);
+
   const [workerTabsCount, setWorkerTabsCount] = useState<number>(4);
-  const [enhancePromptPreset, setEnhancePromptPreset] = useState<string>('photo_retouch');
-  const [enhancePhotoSource, setEnhancePhotoSource] = useState<'all' | 'hero_only'>('all');
+  const [workerTabMode, setWorkerTabMode] = useState<'existing_tabs' | 'new_tabs'>('existing_tabs');
+  const [reuseSessionTabs, setReuseSessionTabs] = useState<boolean>(true);
+  const [enhancePromptType, setEnhancePromptType] = useState<'preset' | 'upstream_ai' | 'custom'>('preset');
+  const [enhancePromptPreset, setEnhancePromptPreset] = useState<string>(() => enhancePromptOptions[0]?.value || 'photo_retouch');
+  const [enhanceCustomPrompt, setEnhanceCustomPrompt] = useState<string>('');
+  const [enhancePhotoSource, setEnhancePhotoSource] = useState<'all' | 'selected' | 'hero_only'>('all');
+  const [selectedEnhanceIndices, setSelectedEnhanceIndices] = useState<number[]>(() =>
+    propertyImages.slice(0, 5).map((img, i) => (typeof img.index === 'number' && img.index > 0 ? img.index : i + 1))
+  );
+
+  useEffect(() => {
+    if (enhancePromptOptions.length > 0 && !enhancePromptOptions.some((o) => o.value === enhancePromptPreset)) {
+      setEnhancePromptPreset(enhancePromptOptions[0].value);
+    }
+  }, [enhancePromptOptions, enhancePromptPreset]);
+
+  const selectedEnhancePromptObj = useMemo(
+    () => enhancePromptOptions.find((o) => o.value === enhancePromptPreset) || enhancePromptOptions[0],
+    [enhancePromptOptions, enhancePromptPreset]
+  );
 
   // Quick preset templates for flow name
   const flowNamePresets = [
@@ -521,8 +562,17 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
     const primaryFolderStep = enabledSteps.find((s) => s.sourceType === 'folder');
     const primaryWorkflowStep = enabledSteps.find((s) => s.sourceType === 'workflow' || s.sourceType === 'enhanced');
 
+    const isEnhanceMode = tabGroupMode === 'enhance';
     const isDirect = stagingMode === 'direct_tab2';
     const effectiveWorkerCount = tabGroupMode === 'generate' ? (isDirect ? 1 : 2) : workerTabsCount;
+    const resolvedPromptMode = isEnhanceMode ? enhancePromptType : selectedPromptSource;
+    const resolvedEnhanceText = isEnhanceMode
+      ? (enhancePromptType === 'custom'
+          ? enhanceCustomPrompt
+          : enhancePromptType === 'upstream_ai'
+            ? (selectedAiBox?.generatedOutput || selectedAiBox?.text || '')
+            : (selectedEnhancePromptObj?.instructions || ''))
+      : (selectedPromptSource === 'custom' ? customPromptText : '');
 
     const customConfig: Record<string, any> = {
       title: finalName,
@@ -531,10 +581,20 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
       processKind: tabGroupMode === 'generate' ? 'generate_image' : 'enhance_images',
       workerTabCount: effectiveWorkerCount,
       workerCount: effectiveWorkerCount,
+      browserWorkerCount: effectiveWorkerCount,
+      workerTabMode: isEnhanceMode ? workerTabMode : 'existing_tabs',
+      reuseSessionTabs: isEnhanceMode ? reuseSessionTabs : true,
       stagingMode: tabGroupMode === 'generate' ? stagingMode : undefined,
       skipTab1: tabGroupMode === 'generate' ? isDirect : false,
       subtitle: `${effectiveWorkerCount} ${effectiveWorkerCount === 1 ? 'Tab' : 'Tabs'}`,
+      showImagesToEnhance: isEnhanceMode,
+      showEnhancementPrompt: isEnhanceMode,
       showTabGroupsPipelines,
+      usePromptConfig: true,
+      imageSourceMode: isEnhanceMode ? enhancePhotoSource : undefined,
+      selectedImageIndices: isEnhanceMode && enhancePhotoSource === 'selected' ? selectedEnhanceIndices : undefined,
+      browserPromptTemplateKey: isEnhanceMode && enhancePromptType === 'preset' ? enhancePromptPreset : undefined,
+      browserPromptText: resolvedEnhanceText || undefined,
       useReferenceImage: tabGroupMode === 'generate' ? useReferenceImage : false,
       referenceImage: referenceImageUrl || undefined,
       referenceImageName: referenceImageName || undefined,
@@ -544,14 +604,13 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
       // Backwards-compatible fields:
       useCondoImages: tabGroupMode === 'generate' ? useCondoImages : false,
       condoImagesCount: tabGroupMode === 'generate' ? (primaryFolderStep ? primaryFolderStep.count : 0) : 0,
-      condoFolderName: tabGroupMode === 'generate' ? (primaryFolderStep?.folderName || condoName || 'Regent Home Bangna') : undefined,
+      condoFolderName: tabGroupMode === 'generate' ? (primaryFolderStep?.folderName || condoName || 'Active Project') : undefined,
       useEnhancedImages: tabGroupMode === 'generate' ? Boolean(primaryWorkflowStep) : false,
       enhancedImagesSource: primaryWorkflowStep?.workflowSourceId || 'workflow',
       enhancedImagesCount: tabGroupMode === 'generate' ? (primaryWorkflowStep ? primaryWorkflowStep.count : 0) : 0,
-      selectedUpstreamAiId: selectedPromptSource === 'upstream_ai' ? selectedUpstreamAiId : undefined,
-      promptSourceMode: selectedPromptSource,
-      browserCustomPrompt: selectedPromptSource === 'custom' ? customPromptText : undefined,
-      reuseSessionTabs: true,
+      selectedUpstreamAiId: resolvedPromptMode === 'upstream_ai' ? selectedUpstreamAiId : undefined,
+      promptSourceMode: resolvedPromptMode,
+      browserCustomPrompt: resolvedPromptMode === 'custom' ? (isEnhanceMode ? enhanceCustomPrompt : customPromptText) : undefined,
     };
 
     onConnectTabGroup(
@@ -946,7 +1005,10 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                 >
                   <button
                     type="button"
-                    onClick={() => setTabGroupMode('generate')}
+                    onClick={() => {
+                      setTabGroupMode('generate');
+                      if (!flowName.trim() || flowName === 'Enhance IMG') setFlowName('FB Hero');
+                    }}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -977,7 +1039,10 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
 
                   <button
                     type="button"
-                    onClick={() => setTabGroupMode('enhance')}
+                    onClick={() => {
+                      setTabGroupMode('enhance');
+                      if (!flowName.trim() || flowName === 'FB Hero') setFlowName('Enhance IMG');
+                    }}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -1604,9 +1669,9 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                   </div>
                 </div>
               ) : (
-                /* ENHANCE MODE PIPELINE */
+                /* ENHANCE MODE PIPELINE (Matches Enhance IMG Settings + Inspector) */
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                  {/* Worker Tabs Card */}
+                  {/* 1. Image(s) to Enhance */}
                   <div
                     style={{
                       display: 'flex',
@@ -1626,59 +1691,97 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                             width: '28px',
                             height: '28px',
                             borderRadius: '7px',
-                            backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                            color: '#3B82F6',
+                            backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                            color: '#10B981',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             flexShrink: 0,
                           }}
                         >
-                          <FiSliders size={14} />
+                          <FiImage size={14} />
                         </div>
                         <div>
                           <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            Worker Tabs
+                            1. Image(s) to Enhance
                           </div>
                           <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
-                            Parallel tabs for processing
+                            Select photos from Get Images
                           </div>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        {[1, 2, 4, 6].map((count) => {
-                          const isSel = workerTabsCount === count;
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        {[
+                          { id: 'all' as const, label: `All (${propertyImages.length})` },
+                          { id: 'selected' as const, label: `Pick (${selectedEnhanceIndices.length})` },
+                          { id: 'hero_only' as const, label: 'Hero' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setEnhancePhotoSource(opt.id)}
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: '5px',
+                              fontSize: '0.625rem',
+                              fontWeight: enhancePhotoSource === opt.id ? 600 : 400,
+                              backgroundColor: enhancePhotoSource === opt.id
+                                ? (isDark ? '#326EE6' : '#0F172A')
+                                : 'transparent',
+                              color: enhancePhotoSource === opt.id
+                                ? '#FFFFFF'
+                                : (isDark ? '#8B949E' : '#64748B'),
+                              border: enhancePhotoSource === opt.id
+                                ? 'none'
+                                : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {propertyImages.length > 0 && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '5px', maxHeight: '150px', overflowY: 'auto' }}>
+                        {propertyImages.map((img, i) => {
+                          const pos = typeof img.index === 'number' && img.index > 0 ? img.index : i + 1;
+                          const isActive =
+                            enhancePhotoSource === 'all' ||
+                            (enhancePhotoSource === 'hero_only' && i === 0) ||
+                            (enhancePhotoSource === 'selected' && selectedEnhanceIndices.includes(pos));
                           return (
-                            <button
-                              key={count}
-                              type="button"
-                              onClick={() => setWorkerTabsCount(count)}
+                            <div
+                              key={pos}
+                              onClick={() => {
+                                setEnhancePhotoSource('selected');
+                                setSelectedEnhanceIndices((prev) =>
+                                  prev.includes(pos) ? prev.filter((p) => p !== pos) : [...prev, pos].sort((a, b) => a - b)
+                                );
+                              }}
                               style={{
-                                padding: '4px 10px',
-                                borderRadius: '4px',
-                                fontSize: '0.65625rem',
-                                fontWeight: isSel ? 600 : 400,
-                                backgroundColor: isSel
-                                  ? (isDark ? '#2B2F33' : '#E2E8F0')
-                                  : 'transparent',
-                                color: isSel
-                                  ? (isDark ? '#F0F6FC' : '#0F172A')
-                                  : (isDark ? '#8B949E' : '#64748B'),
-                                border: isSel
-                                  ? (isDark ? '1px solid #6E7681' : '1px solid #94A3B8')
-                                  : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                                position: 'relative',
+                                aspectRatio: '4 / 3',
+                                borderRadius: '5px',
+                                overflow: 'hidden',
+                                border: isActive ? '1.5px solid #10B981' : '1px solid rgba(255,255,255,0.08)',
+                                opacity: isActive ? 1 : 0.45,
                                 cursor: 'pointer',
                               }}
                             >
-                              {count} {count === 1 ? 'Tab' : 'Tabs'}
-                            </button>
+                              <img src={img.url} alt={`#${pos}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                              <span style={{ position: 'absolute', bottom: '2px', right: '2px', fontSize: '8px', fontWeight: 700, padding: '1px 3px', borderRadius: '3px', backgroundColor: 'rgba(0,0,0,0.75)', color: '#fff' }}>
+                                #{pos}
+                              </span>
+                            </div>
                           );
                         })}
                       </div>
-                    </div>
+                    )}
                   </div>
 
-                  {/* Enhancement Template Card */}
+                  {/* 2. Enhancement Prompt */}
                   <div
                     style={{
                       display: 'flex',
@@ -1709,26 +1812,79 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                       </div>
                       <div>
                         <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          Enhance Preset
+                          2. Enhancement Prompt
                         </div>
                         <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
-                          Prompt sent to each worker tab
+                          Template preset &amp; instructions
                         </div>
                       </div>
                     </div>
-                    <Select
-                      options={[
-                        { label: 'Photo Retouch & Straightening', value: 'photo_retouch' },
-                        { label: 'Clean & Bright Interior', value: 'clean_interior' },
-                        { label: 'Architectural Exterior', value: 'architectural' },
-                      ]}
-                      value={enhancePromptPreset}
-                      onChange={(val) => setEnhancePromptPreset(String(val))}
-                      height="34px"
-                    />
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-muted)' }}>Prompt Type:</span>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        {[
+                          { id: 'preset' as const, label: 'Prompt Template' },
+                          { id: 'upstream_ai' as const, label: 'AI Generate' },
+                          { id: 'custom' as const, label: 'Custom' },
+                        ].map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setEnhancePromptType(m.id)}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              fontSize: '0.65625rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              backgroundColor: enhancePromptType === m.id ? (isDark ? '#326EE6' : '#0F172A') : 'transparent',
+                              color: enhancePromptType === m.id ? '#FFFFFF' : 'var(--text-muted)',
+                            }}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {enhancePromptType === 'preset' ? (
+                      <Select
+                        options={enhancePromptOptions.map((o) => ({ label: o.label, value: o.value }))}
+                        value={enhancePromptPreset}
+                        onChange={(val) => setEnhancePromptPreset(String(val))}
+                        height="34px"
+                      />
+                    ) : enhancePromptType === 'upstream_ai' ? (
+                      <Select
+                        options={cleanPromptOptions.length > 0 ? cleanPromptOptions : [{ label: 'No upstream AI prompt box', value: '' }]}
+                        value={selectedUpstreamAiId}
+                        onChange={(val) => setSelectedUpstreamAiId(String(val))}
+                        height="34px"
+                      />
+                    ) : (
+                      <textarea
+                        value={enhanceCustomPrompt}
+                        onChange={(e) => setEnhanceCustomPrompt(e.target.value)}
+                        rows={3}
+                        placeholder="Enter enhancement prompt instructions..."
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          borderRadius: '8px',
+                          border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
+                          backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          boxSizing: 'border-box',
+                          resize: 'vertical',
+                        }}
+                      />
+                    )}
                   </div>
 
-                  {/* Input Source Card */}
+                  {/* Tab Groups & Pipelines Card */}
                   <div
                     style={{
                       display: 'flex',
@@ -1741,78 +1897,93 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                       boxShadow: isDark ? '0 1px 3px rgba(0,0,0,0.2)' : '0 1px 3px rgba(0,0,0,0.05)',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-                        <div
-                          style={{
-                            width: '28px',
-                            height: '28px',
-                            borderRadius: '7px',
-                            backgroundColor: 'rgba(249, 115, 22, 0.12)',
-                            color: '#F97316',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0,
-                          }}
-                        >
-                          <FiFolder size={14} />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                      <div
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '7px',
+                          backgroundColor: 'rgba(59, 130, 246, 0.12)',
+                          color: '#3B82F6',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <FiLayers size={14} />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          Tab Groups &amp; Pipelines
                         </div>
-                        <div>
-                          <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            Input Photos
-                          </div>
-                          <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
-                            Photos from Get Images
-                          </div>
+                        <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                          Worker tabs source &amp; parallel workers
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                      {[
+                        { id: 'existing_tabs' as const, label: 'Existing Group Tabs' },
+                        { id: 'new_tabs' as const, label: 'Open Fresh Tabs' },
+                      ].map((modeOpt) => (
                         <button
+                          key={modeOpt.id}
                           type="button"
-                          onClick={() => setEnhancePhotoSource('all')}
+                          onClick={() => setWorkerTabMode(modeOpt.id)}
                           style={{
-                            padding: '4px 12px',
-                            borderRadius: '4px',
-                            fontSize: '0.65625rem',
-                            fontWeight: enhancePhotoSource === 'all' ? 600 : 400,
-                            backgroundColor: enhancePhotoSource === 'all'
-                              ? (isDark ? '#2B2F33' : '#E2E8F0')
+                            padding: '6px 8px',
+                            borderRadius: '6px',
+                            fontSize: '0.6875rem',
+                            fontWeight: 600,
+                            border: workerTabMode === modeOpt.id
+                              ? '1px solid #326EE6'
+                              : (isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #CBD5E1'),
+                            backgroundColor: workerTabMode === modeOpt.id
+                              ? (isDark ? '#326EE6' : '#0F172A')
                               : 'transparent',
-                            color: enhancePhotoSource === 'all'
-                              ? (isDark ? '#F0F6FC' : '#0F172A')
-                              : (isDark ? '#8B949E' : '#64748B'),
-                            border: enhancePhotoSource === 'all'
-                              ? (isDark ? '1px solid #6E7681' : '1px solid #94A3B8')
-                              : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                            color: workerTabMode === modeOpt.id ? '#FFFFFF' : 'var(--text-secondary)',
                             cursor: 'pointer',
                           }}
                         >
-                          All ({propertyImages.length})
+                          {modeOpt.label}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setEnhancePhotoSource('hero_only')}
-                          style={{
-                            padding: '4px 12px',
-                            borderRadius: '4px',
-                            fontSize: '0.65625rem',
-                            fontWeight: enhancePhotoSource === 'hero_only' ? 600 : 400,
-                            backgroundColor: enhancePhotoSource === 'hero_only'
-                              ? (isDark ? '#2B2F33' : '#E2E8F0')
-                              : 'transparent',
-                            color: enhancePhotoSource === 'hero_only'
-                              ? (isDark ? '#F0F6FC' : '#0F172A')
-                              : (isDark ? '#8B949E' : '#64748B'),
-                            border: enhancePhotoSource === 'hero_only'
-                              ? (isDark ? '1px solid #6E7681' : '1px solid #94A3B8')
-                              : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Hero Only
-                        </button>
-                      </div>
+                      ))}
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
+                      {[1, 2, 3, 4].map((count) => {
+                        const isSel = workerTabsCount === count;
+                        return (
+                          <button
+                            key={count}
+                            type="button"
+                            onClick={() => setWorkerTabsCount(count)}
+                            style={{
+                              padding: '5px 0',
+                              borderRadius: '6px',
+                              fontSize: '0.6875rem',
+                              fontWeight: isSel ? 600 : 500,
+                              backgroundColor: isSel
+                                ? (isDark ? '#326EE6' : '#0F172A')
+                                : (isDark ? 'rgba(0, 0, 0, 0.25)' : '#FFFFFF'),
+                              color: isSel ? '#FFFFFF' : 'var(--text-secondary)',
+                              border: isSel ? 'none' : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {count} {count === 1 ? 'tab' : 'tabs'}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '2px' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                        Reuse Tabs on Next Run
+                      </span>
+                      <ToggleSwitch checked={reuseSessionTabs} onChange={setReuseSessionTabs} activeColor="#326EE6" size="sm" />
                     </div>
                   </div>
                 </div>
@@ -1880,7 +2051,7 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                   textOverflow: 'ellipsis',
                 }}
               >
-                Connect Chrome Tab Group
+                {isInsiteMode ? 'Connect Insite Tab Group' : 'Connect Chrome Tab Group'}
               </h3>
               <p style={{ margin: '2px 0 0', fontSize: '0.6875rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 Profile: {browserProfileName || fromTitle}
@@ -2343,7 +2514,7 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                     <span>Batch Workers ({workerTabsCount} Tabs)</span>
                   </div>
                   <div style={{ color: isDark ? '#8B949E' : '#64748B', fontSize: '0.625rem', lineHeight: 1.4 }}>
-                    Each tab in profile "{browserProfileName || fromTitle}" receives 1 photo with "{enhancePromptPreset.replace(/_/g, ' ')}" template.
+                    Each tab in profile &ldquo;{browserProfileName || fromTitle}&rdquo; receives 1 photo with &ldquo;{enhancePromptType === 'custom' ? 'Custom Prompt' : enhancePromptType === 'upstream_ai' ? (selectedAiBox?.title || 'AI Prompt') : (selectedEnhancePromptObj?.label || 'Enhance Image')}&rdquo; template.
                   </div>
                 </div>
               )}
@@ -2383,7 +2554,7 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <FiCheck size={11} style={{ color: isDark ? '#3FB950' : '#166534' }} />
-              <span>Condo Context: <strong style={{ color: isDark ? '#F0F6FC' : '#0F172A' }}>{condoName}</strong></span>
+              <span>Condo Context: <strong style={{ color: isDark ? '#F0F6FC' : '#0F172A' }}>{condoName || 'Active Project'}</strong></span>
             </div>
           </div>
         </div>
