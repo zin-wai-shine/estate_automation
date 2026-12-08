@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { isEditableEventTarget } from '../workflow/canvasShortcuts';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   FiShare2,
   FiUploadCloud,
@@ -2478,12 +2479,18 @@ DM or contact Line: @estatebangkok for private viewings`
     });
   }, [history, historyFilter, historySearch]);
 
+  const [pendingDeleteHistoryId, setPendingDeleteHistoryId] = useState<string | null>(null);
+
   const handleDeleteHistoryItem = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirm('Are you sure you want to delete this post from history?')) {
-      deleteAutoPostItem(id);
-      showToast('Deleted post record');
-    }
+    setPendingDeleteHistoryId(id);
+  };
+
+  const handleConfirmDeleteHistoryItem = () => {
+    if (!pendingDeleteHistoryId) return;
+    deleteAutoPostItem(pendingDeleteHistoryId);
+    showToast('Deleted post record');
+    setPendingDeleteHistoryId(null);
   };
 
   return (
@@ -6643,6 +6650,15 @@ DM or contact Line: @estatebangkok for private viewings`
           onConnectFacebook={handleConnectFacebookOAuth}
         />
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingDeleteHistoryId)}
+        onClose={() => setPendingDeleteHistoryId(null)}
+        onConfirm={handleConfirmDeleteHistoryItem}
+        title="Delete Post Record"
+        message="Are you sure you want to delete this post from history?"
+        confirmLabel="Confirm Delete"
+      />
     </div>
   );
 };

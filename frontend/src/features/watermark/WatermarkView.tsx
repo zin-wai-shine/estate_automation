@@ -41,6 +41,7 @@ import JSZip from 'jszip';
 import { useTheme } from '../../context/ThemeContext';
 import { SwitchToggle } from '../autopost/SwitchToggle';
 import { Select } from '../../components/ui/Select';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   type WatermarkConfig,
   type WatermarkLayoutMode,
@@ -1084,20 +1085,27 @@ export const WatermarkView: React.FC = () => {
     showToast(`✨ Duplicated format as "${duplicated.name}"`);
   };
 
+  const [pendingDeleteFormat, setPendingDeleteFormat] = useState<{ id: string; name: string } | null>(null);
+
   // Delete format with user confirmation
   const handleDeleteStudioFormatWithConfirm = (formatId: string, formatName: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (window.confirm(`Are you sure you want to delete format "${formatName}"?`)) {
-      setCropStudioFormats((prev) => {
-        const next = prev.filter((f) => f.id !== formatId);
-        saveCropFormatsList(next);
-        return next;
-      });
-      if (selectedStudioFormatId === formatId) {
-        setSelectedStudioFormatId('');
-      }
-      showToast(`🗑️ Deleted format "${formatName}"`);
+    setPendingDeleteFormat({ id: formatId, name: formatName });
+  };
+
+  const handleConfirmDeleteStudioFormat = () => {
+    if (!pendingDeleteFormat) return;
+    const { id: formatId, name: formatName } = pendingDeleteFormat;
+    setCropStudioFormats((prev) => {
+      const next = prev.filter((f) => f.id !== formatId);
+      saveCropFormatsList(next);
+      return next;
+    });
+    if (selectedStudioFormatId === formatId) {
+      setSelectedStudioFormatId('');
     }
+    showToast(`🗑️ Deleted format "${formatName}"`);
+    setPendingDeleteFormat(null);
   };
 
   // Use format & switch to Studio Canvas
@@ -9420,6 +9428,21 @@ export const WatermarkView: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingDeleteFormat)}
+        onClose={() => setPendingDeleteFormat(null)}
+        onConfirm={handleConfirmDeleteStudioFormat}
+        title="Delete Watermark Format"
+        message={
+          pendingDeleteFormat ? (
+            <>
+              Are you sure you want to delete format <strong>"{pendingDeleteFormat.name}"</strong>?
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm Delete"
+      />
     </div>
   );
 };

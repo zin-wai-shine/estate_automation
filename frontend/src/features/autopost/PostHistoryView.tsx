@@ -23,6 +23,7 @@ import {
   type AutoPostItem,
 } from './autoPostStorage';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { Button } from '../../components/ui/Button';
 import { apiUrl } from '../../services/apiClient';
 import { fetchTikTokPosts } from '../../services/tiktokService';
@@ -354,38 +355,53 @@ const PostHistoryViewContent: React.FC<PostHistoryViewProps> = ({ onNavigateTab 
     }
   };
 
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
+
   const handleDeleteItem = (id: string | number, e: React.MouseEvent) => {
     e.stopPropagation();
     const idStr = String(id || '');
     if (!idStr) return;
-    if (confirm('Delete this record from history?')) {
-      if (idStr.startsWith('FB-DB-')) {
-        const dbId = idStr.replace('FB-DB-', '');
-        fetch(apiUrl(`/api/facebook/posts/${dbId}`), { method: 'DELETE' }).catch(() => {});
-      }
-      deleteAutoPostItem(idStr);
-      setHistory((prev) => prev.filter((i) => i && String(i.id) !== idStr));
-      showToast('Record deleted.');
-      if (historyDetailItem && String(historyDetailItem.id) === idStr) setHistoryDetailItem(null);
-    }
+    setPendingConfirmAction({
+      title: 'Delete History Record',
+      message: 'Are you sure you want to delete this record from history?',
+      confirmLabel: 'Confirm Delete',
+      onConfirm: () => {
+        if (idStr.startsWith('FB-DB-')) {
+          const dbId = idStr.replace('FB-DB-', '');
+          fetch(apiUrl(`/api/facebook/posts/${dbId}`), { method: 'DELETE' }).catch(() => {});
+        }
+        deleteAutoPostItem(idStr);
+        setHistory((prev) => prev.filter((i) => i && String(i.id) !== idStr));
+        showToast('Record deleted.');
+        if (historyDetailItem && String(historyDetailItem.id) === idStr) setHistoryDetailItem(null);
+      },
+    });
   };
 
-  const handleDeleteAll = async () => {
-    if (!confirm('Delete ALL posting records and clean all history? This will delete all database records and local storage.')) return;
-    setIsDeletingAll(true);
-    try {
-      // Call backend DELETE /api/facebook/posts to delete all DB records
-      await fetch(apiUrl('/api/facebook/posts'), { method: 'DELETE' }).catch(() => {});
-
-      // Clear localStorage
-      clearAutoPostHistory();
-      setHistory([]);
-      showToast('✅ All history data removed and cleaned.');
-    } catch {
-      showToast('❌ Error clearing records.');
-    } finally {
-      setIsDeletingAll(false);
-    }
+  const handleDeleteAll = () => {
+    setPendingConfirmAction({
+      title: 'Delete All Posting History',
+      message: 'Delete ALL posting records and clean all history? This will delete all database records and local storage.',
+      confirmLabel: 'Confirm Delete All',
+      onConfirm: async () => {
+        setIsDeletingAll(true);
+        try {
+          await fetch(apiUrl('/api/facebook/posts'), { method: 'DELETE' }).catch(() => {});
+          clearAutoPostHistory();
+          setHistory([]);
+          showToast('✅ All history data removed and cleaned.');
+        } catch {
+          showToast('❌ Error clearing records.');
+        } finally {
+          setIsDeletingAll(false);
+        }
+      },
+    });
   };
 
   const getCaption = (item?: AutoPostItem | null): string => {
@@ -819,6 +835,19 @@ const PostHistoryViewContent: React.FC<PostHistoryViewProps> = ({ onNavigateTab 
           </div>
         </Modal>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingConfirmAction)}
+        onClose={() => setPendingConfirmAction(null)}
+        onConfirm={() => {
+          const action = pendingConfirmAction;
+          setPendingConfirmAction(null);
+          if (action) void action.onConfirm();
+        }}
+        title={pendingConfirmAction?.title || 'Confirm Delete'}
+        message={pendingConfirmAction?.message || ''}
+        confirmLabel={pendingConfirmAction?.confirmLabel || 'Confirm Delete'}
+      />
     </div>
   );
 };

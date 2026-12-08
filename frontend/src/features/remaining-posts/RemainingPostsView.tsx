@@ -15,6 +15,7 @@ import {
 } from './remainingPostsStorage';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   FiExternalLink,
   FiCopy,
@@ -227,6 +228,10 @@ export const RemainingPostsView: React.FC<RemainingPostsViewProps> = ({ onNaviga
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [showClearAllModal, setShowClearAllModal] = useState(false);
+  const [remainingConfirmChecked, setRemainingConfirmChecked] = useState(false);
+  useEffect(() => {
+    setRemainingConfirmChecked(false);
+  }, [deleteConfirmId, showClearAllModal]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Detail Modal ("View the whole of things") State
@@ -2162,14 +2167,30 @@ export const RemainingPostsView: React.FC<RemainingPostsViewProps> = ({ onNaviga
               <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                 Are you sure you want to delete <strong>"{targetName}"</strong> from Remaining Posts? This action cannot be undone.
               </p>
+              <ConfirmSafetyCheckbox
+                checked={remainingConfirmChecked}
+                onChange={setRemainingConfirmChecked}
+                label="I understand and want to delete this listing"
+              />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                <Button variant="outline" size="sm" onClick={() => setDeleteConfirmId(null)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setRemainingConfirmChecked(false);
+                    setDeleteConfirmId(null);
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button
                   variant="danger"
                   size="sm"
+                  disabled={!remainingConfirmChecked}
+                  style={{ opacity: remainingConfirmChecked ? 1 : 0.45, cursor: remainingConfirmChecked ? 'pointer' : 'not-allowed' }}
                   onClick={() => {
+                    if (!remainingConfirmChecked) return;
+                    setRemainingConfirmChecked(false);
                     deleteRemainingPost(deleteConfirmId);
                     setDeleteConfirmId(null);
                     if (viewingPost?.id === deleteConfirmId) {
@@ -2190,21 +2211,40 @@ export const RemainingPostsView: React.FC<RemainingPostsViewProps> = ({ onNaviga
       {showClearAllModal && (
         <Modal
           isOpen={showClearAllModal}
-          onClose={() => setShowClearAllModal(false)}
+          onClose={() => {
+            setRemainingConfirmChecked(false);
+            setShowClearAllModal(false);
+          }}
           title="Clear All Remaining Posts"
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
               Are you sure you want to delete all stored remaining listings? This will wipe the stored listings list.
             </p>
+            <ConfirmSafetyCheckbox
+              checked={remainingConfirmChecked}
+              onChange={setRemainingConfirmChecked}
+              label="I understand this will delete all remaining listings"
+            />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-              <Button variant="outline" size="sm" onClick={() => setShowClearAllModal(false)}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setRemainingConfirmChecked(false);
+                  setShowClearAllModal(false);
+                }}
+              >
                 Cancel
               </Button>
               <Button
                 variant="danger"
                 size="sm"
+                disabled={!remainingConfirmChecked}
+                style={{ opacity: remainingConfirmChecked ? 1 : 0.45, cursor: remainingConfirmChecked ? 'pointer' : 'not-allowed' }}
                 onClick={() => {
+                  if (!remainingConfirmChecked) return;
+                  setRemainingConfirmChecked(false);
                   clearAllRemainingPosts();
                   setShowClearAllModal(false);
                   setViewingPost(null);

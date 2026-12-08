@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmSafetyCheckbox, ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { ImageOrderModal } from '../../components/ui/ImageOrderModal';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import {
@@ -825,7 +826,6 @@ export const CreateWorkflowView: React.FC = () => {
   const [headerTitleEl, setHeaderTitleEl] = useState<HTMLElement | null>(null);
   const [headerCenterEl, setHeaderCenterEl] = useState<HTMLElement | null>(null);
   const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
-  const [isFormatNameFocused, setIsFormatNameFocused] = useState(false);
 
   useEffect(() => {
     setHeaderTitleEl(document.getElementById('header-title-portal'));
@@ -1291,6 +1291,11 @@ export const CreateWorkflowView: React.FC = () => {
   const [isRunningWorkflow, setIsRunningWorkflow] = useState<boolean>(false);
   const [showLeaveConfirmModal, setShowLeaveConfirmModal] = useState<boolean>(false);
   const [showClearConfirmModal, setShowClearConfirmModal] = useState<boolean>(false);
+  const [clearConfirmChecked, setClearConfirmChecked] = useState<boolean>(false);
+  const [deleteFormatConfirmChecked, setDeleteFormatConfirmChecked] = useState<boolean>(false);
+  useEffect(() => {
+    setClearConfirmChecked(false);
+  }, [showClearConfirmModal]);
   const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
   closeTopParentModalRef.current = () => {
     if (showLeaveConfirmModal) {
@@ -2265,13 +2270,16 @@ export const CreateWorkflowView: React.FC = () => {
     });
   };
 
+  const [showDeleteAllFormatsModal, setShowDeleteAllFormatsModal] = useState(false);
+
   // Delete All Formats
   const handleDeleteAllFormats = () => {
     if (formats.length === 0) return;
-    if (!window.confirm(`Are you sure you want to remove all ${formats.length} workflow format(s)? This will delete all sample and custom workflows.`)) {
-      return;
-    }
+    setShowDeleteAllFormatsModal(true);
+  };
 
+  const confirmDeleteAllFormats = () => {
+    setShowDeleteAllFormatsModal(false);
     setFormats([]);
     saveWorkflowFormatsList([], true);
     setActiveId('');
@@ -8149,73 +8157,26 @@ export const CreateWorkflowView: React.FC = () => {
             >
               <FiArrowLeft size={16} />
             </button>
+          </div>
 
-            {/* Workflow Name Floating Pill */}
-            <div
-              style={{
-                height: '40px',
-                padding: '0 14px 0 10px',
-                borderRadius: '20px',
-                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.7)' : 'rgba(241, 245, 249, 0.85)',
-                backdropFilter: 'blur(16px)',
-                WebkitBackdropFilter: 'blur(16px)',
-                border: isFormatNameFocused
-                  ? (isDark ? '1px solid #8B5CF6' : '1px solid #7C3AED')
-                  : (isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(0, 0, 0, 0.12)'),
-                boxShadow: 'none',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                transition: 'border-color 0.18s ease, background-color 0.18s ease',
-              }}
-            >
-              <div
-                style={{
-                  width: '26px',
-                  height: '26px',
-                  borderRadius: '50%',
-                  backgroundColor: isDark ? 'rgba(139, 92, 246, 0.22)' : 'rgba(139, 92, 246, 0.15)',
-                  color: isDark ? '#A78BFA' : '#7C3AED',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '13px',
-                  flexShrink: 0,
-                }}
-              >
-                <FiGitBranch />
-              </div>
-              <input
-                type="text"
-                value={modalFormatName}
-                onFocus={() => setIsFormatNameFocused(true)}
-                onChange={(e) => handleFormatNameChange(e.target.value)}
-                onBlur={() => {
-                  setIsFormatNameFocused(false);
-                  handleFormatNameCommit();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    (e.target as HTMLInputElement).blur();
-                  }
-                }}
-                placeholder="Format Name"
-                data-tooltip="Click to rename workflow"
-                data-tooltip-position="bottom"
-                style={{
-                  backgroundColor: 'transparent',
-                  border: 'none',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
-                  padding: '2px 4px',
-                  outline: 'none',
-                  minWidth: '140px',
-                  maxWidth: '240px',
-                }}
-              />
-              <FiEdit2 size={12} style={{ color: 'var(--text-muted)', opacity: 0.7 }} />
-            </div>
+          {/* Subtle read-only workflow name watermark at bottom-left corner */}
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '18px',
+              left: '18px',
+              zIndex: 25,
+              pointerEvents: 'none',
+              userSelect: 'none',
+              opacity: 0.45,
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              letterSpacing: '0.01em',
+              color: isDark ? '#CBD5E1' : '#334155',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {modalFormatName || editingFormat?.name || 'Untitled Workflow'}
           </div>
 
           {/* Floating Top-Right Controls: Vertical Circular ("Cycle") Icon Buttons */}
@@ -10414,7 +10375,7 @@ export const CreateWorkflowView: React.FC = () => {
         <Modal
           isOpen={showClearConfirmModal}
           onClose={() => setShowClearConfirmModal(false)}
-          onConfirm={() => {
+          onConfirm={clearConfirmChecked ? () => {
             handleClearRunData();
             setShowClearConfirmModal(false);
             try {
@@ -10428,7 +10389,7 @@ export const CreateWorkflowView: React.FC = () => {
                 })
               );
             } catch { }
-          }}
+          } : undefined}
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <div
@@ -10503,6 +10464,12 @@ export const CreateWorkflowView: React.FC = () => {
               </div>
             </div>
 
+            <ConfirmSafetyCheckbox
+              checked={clearConfirmChecked}
+              onChange={setClearConfirmChecked}
+              label="I understand and confirm clearing all canvas data & outputs"
+            />
+
             <div
               style={{
                 display: 'flex',
@@ -10547,7 +10514,9 @@ export const CreateWorkflowView: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={!clearConfirmChecked}
                 onClick={() => {
+                  if (!clearConfirmChecked) return;
                   handleClearRunData();
                   setShowClearConfirmModal(false);
                   try {
@@ -10568,7 +10537,8 @@ export const CreateWorkflowView: React.FC = () => {
                   borderRadius: '7px',
                   fontSize: '0.8125rem',
                   fontWeight: 550,
-                  cursor: 'pointer',
+                  cursor: clearConfirmChecked ? 'pointer' : 'not-allowed',
+                  opacity: clearConfirmChecked ? 1 : 0.45,
                   backgroundColor: '#DC2626',
                   border: '1px solid rgba(220, 38, 38, 0.8)',
                   color: '#FFFFFF',
@@ -10577,10 +10547,11 @@ export const CreateWorkflowView: React.FC = () => {
                   justifyContent: 'center',
                   gap: '6px',
                   boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.25)',
-                  transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                  transition: 'background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease',
                   outline: 'none',
                 }}
                 onMouseEnter={(e) => {
+                  if (!clearConfirmChecked) return;
                   e.currentTarget.style.backgroundColor = '#B91C1C';
                   e.currentTarget.style.borderColor = '#991B1B';
                 }}
@@ -10738,8 +10709,14 @@ export const CreateWorkflowView: React.FC = () => {
       {deleteFormatTarget && (
         <Modal
           isOpen={!!deleteFormatTarget}
-          onClose={() => setDeleteFormatTarget(null)}
-          onConfirm={confirmDeleteFormat}
+          onClose={() => {
+            setDeleteFormatConfirmChecked(false);
+            setDeleteFormatTarget(null);
+          }}
+          onConfirm={deleteFormatConfirmChecked ? () => {
+            setDeleteFormatConfirmChecked(false);
+            confirmDeleteFormat();
+          } : undefined}
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', color: '#F87171' }}>
               <div
@@ -10783,6 +10760,11 @@ export const CreateWorkflowView: React.FC = () => {
             >
               This action cannot be undone and will permanently remove this workflow format.
             </div>
+            <ConfirmSafetyCheckbox
+              checked={deleteFormatConfirmChecked}
+              onChange={setDeleteFormatConfirmChecked}
+              label="I understand and want to permanently delete this workflow format"
+            />
             <div
               style={{
                 display: 'flex',
@@ -10794,7 +10776,10 @@ export const CreateWorkflowView: React.FC = () => {
             >
               <button
                 type="button"
-                onClick={() => setDeleteFormatTarget(null)}
+                onClick={() => {
+                  setDeleteFormatConfirmChecked(false);
+                  setDeleteFormatTarget(null);
+                }}
                 style={{
                   height: '32px',
                   padding: '0 0.75rem',
@@ -10811,7 +10796,12 @@ export const CreateWorkflowView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={confirmDeleteFormat}
+                disabled={!deleteFormatConfirmChecked}
+                onClick={() => {
+                  if (!deleteFormatConfirmChecked) return;
+                  setDeleteFormatConfirmChecked(false);
+                  confirmDeleteFormat();
+                }}
                 style={{
                   height: '32px',
                   padding: '0 0.875rem',
@@ -10824,7 +10814,9 @@ export const CreateWorkflowView: React.FC = () => {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.375rem',
-                  cursor: 'pointer',
+                  cursor: deleteFormatConfirmChecked ? 'pointer' : 'not-allowed',
+                  opacity: deleteFormatConfirmChecked ? 1 : 0.45,
+                  transition: 'opacity 0.15s ease',
                 }}
               >
                 <FiTrash2 size={13} />
@@ -10834,6 +10826,15 @@ export const CreateWorkflowView: React.FC = () => {
           </div>
         </Modal>
       )}
+
+      <ConfirmActionModal
+        isOpen={showDeleteAllFormatsModal}
+        onClose={() => setShowDeleteAllFormatsModal(false)}
+        onConfirm={confirmDeleteAllFormats}
+        title="Delete All Workflow Formats"
+        message={`Are you sure you want to remove all ${formats.length} workflow format(s)? This will delete all sample and custom workflows.`}
+        confirmLabel="Confirm Delete All"
+      />
     </div>
   );
 };

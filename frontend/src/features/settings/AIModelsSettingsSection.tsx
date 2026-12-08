@@ -17,6 +17,7 @@ import { SiGooglegemini } from 'react-icons/si';
 import { TbBrandOpenai } from 'react-icons/tb';
 import { Select } from '../../components/ui/Select';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   getAIProviders,
   saveAIProvider,
@@ -133,11 +134,16 @@ export const AIModelsSettingsSection: React.FC = () => {
     setTimeout(() => setSavedFeedback(null), 2500);
   };
 
+  const [showClearLogsModal, setShowClearLogsModal] = useState(false);
+
   const handleClearLogs = () => {
-    if (window.confirm('Clear all AI execution logs?')) {
-      clearAIHistory();
-      setHistory([]);
-    }
+    setShowClearLogsModal(true);
+  };
+
+  const handleConfirmClearLogs = () => {
+    clearAIHistory();
+    setHistory([]);
+    setShowClearLogsModal(false);
   };
 
   return (
@@ -1177,6 +1183,15 @@ export const AIModelsSettingsSection: React.FC = () => {
           )}
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={showClearLogsModal}
+        onClose={() => setShowClearLogsModal(false)}
+        onConfirm={handleConfirmClearLogs}
+        title="Clear AI Execution Logs"
+        message="Are you sure you want to clear all AI execution logs?"
+        confirmLabel="Confirm Clear Logs"
+      />
     </div>
   );
 };

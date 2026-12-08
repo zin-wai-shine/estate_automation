@@ -17,6 +17,7 @@ import {
 } from 'react-icons/fi';
 import type { FinderPost } from '../types';
 import { analyzeFinderPost } from '../propertyFinderService';
+import { ConfirmActionModal } from '../../../components/ui/ConfirmSafetyCheckbox';
 
 interface PostDetailModalProps {
   post: FinderPost | null;
@@ -37,6 +38,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
 }) => {
   const [isReanalyzing, setIsReanalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showDeleteLeadConfirm, setShowDeleteLeadConfirm] = useState(false);
 
   if (!isOpen || !post) return null;
 
@@ -433,12 +435,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
           }}
         >
           <button
-            onClick={() => {
-              if (window.confirm('Delete this post and its analysis?')) {
-                onDeletePost(post.id);
-                onClose();
-              }
-            }}
+            onClick={() => setShowDeleteLeadConfirm(true)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -474,6 +471,19 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
           </button>
         </div>
       </div>
+
+      <ConfirmActionModal
+        isOpen={showDeleteLeadConfirm}
+        onClose={() => setShowDeleteLeadConfirm(false)}
+        onConfirm={() => {
+          setShowDeleteLeadConfirm(false);
+          onDeletePost(post.id);
+          onClose();
+        }}
+        title="Delete Post & Analysis"
+        message="Delete this post and its analysis?"
+        confirmLabel="Confirm Delete"
+      />
     </div>
   );
 };

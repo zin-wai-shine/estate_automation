@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { type ColumnDef } from '@tanstack/react-table';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { DataTable } from '../../components/ui/DataTable';
 import { Select } from '../../components/ui/Select';
 import {
@@ -303,54 +304,80 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
     }
   };
 
-  const handleDeleteOne = async (id: number) => {
-    if (!window.confirm('Delete this saved group link?')) return;
-    try {
-      await deleteGroupLink(id);
-      setLinks((prev) => {
-        const next = prev.filter((x) => x.id !== id);
-        onCountChange?.(next.length);
-        return next;
-      });
-      setSelectedIds((prev) => prev.filter((x) => x !== id));
-      notify('Group link deleted.');
-    } catch (err: any) {
-      alert(err?.message || 'Failed to delete group link');
-    }
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
+  const handleDeleteOne = (id: number) => {
+    setPendingConfirmAction({
+      title: 'Delete Group Link',
+      message: 'Are you sure you want to delete this saved group link?',
+      confirmLabel: 'Confirm Delete',
+      onConfirm: async () => {
+        try {
+          await deleteGroupLink(id);
+          setLinks((prev) => {
+            const next = prev.filter((x) => x.id !== id);
+            onCountChange?.(next.length);
+            return next;
+          });
+          setSelectedIds((prev) => prev.filter((x) => x !== id));
+          notify('Group link deleted.');
+        } catch (err: any) {
+          alert(err?.message || 'Failed to delete group link');
+        }
+      },
+    });
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     if (selectedIds.length === 0) return;
-    if (!window.confirm(`Delete ${selectedIds.length} selected group link(s)?`)) return;
-    try {
-      await bulkDeleteGroupLinks(selectedIds);
-      const idSet = new Set(selectedIds);
-      setLinks((prev) => {
-        const next = prev.filter((x) => !idSet.has(x.id));
-        onCountChange?.(next.length);
-        return next;
-      });
-      setSelectedIds([]);
-      setSelectionResetKey((k) => k + 1);
-      notify(`Deleted ${idSet.size} group link(s).`);
-    } catch (err: any) {
-      alert(err?.message || 'Failed to delete selected links');
-    }
+    const idsToDelete = [...selectedIds];
+    setPendingConfirmAction({
+      title: 'Delete Selected Group Links',
+      message: `Are you sure you want to delete ${idsToDelete.length} selected group link(s)?`,
+      confirmLabel: 'Confirm Delete',
+      onConfirm: async () => {
+        try {
+          await bulkDeleteGroupLinks(idsToDelete);
+          const idSet = new Set(idsToDelete);
+          setLinks((prev) => {
+            const next = prev.filter((x) => !idSet.has(x.id));
+            onCountChange?.(next.length);
+            return next;
+          });
+          setSelectedIds([]);
+          setSelectionResetKey((k) => k + 1);
+          notify(`Deleted ${idSet.size} group link(s).`);
+        } catch (err: any) {
+          alert(err?.message || 'Failed to delete selected links');
+        }
+      },
+    });
   };
 
-  const handleClearAll = async () => {
+  const handleClearAll = () => {
     if (links.length === 0) return;
-    if (!window.confirm('Delete ALL saved Facebook group links?')) return;
-    try {
-      await clearAllGroupLinks();
-      setLinks([]);
-      onCountChange?.(0);
-      setSelectedIds([]);
-      setSelectionResetKey((k) => k + 1);
-      notify('Cleared all saved group links.');
-    } catch (err: any) {
-      alert(err?.message || 'Failed to clear group links');
-    }
+    setPendingConfirmAction({
+      title: 'Delete All Group Links',
+      message: `Are you sure you want to delete ALL ${links.length} saved Facebook group link(s)?`,
+      confirmLabel: 'Confirm Delete All',
+      onConfirm: async () => {
+        try {
+          await clearAllGroupLinks();
+          setLinks([]);
+          onCountChange?.(0);
+          setSelectedIds([]);
+          setSelectionResetKey((k) => k + 1);
+          notify('Cleared all saved group links.');
+        } catch (err: any) {
+          alert(err?.message || 'Failed to clear group links');
+        }
+      },
+    });
   };
 
   const handleCopyOne = async (item: GroupLinkItem) => {
@@ -985,6 +1012,19 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
           </form>
         </Modal>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingConfirmAction)}
+        onClose={() => setPendingConfirmAction(null)}
+        onConfirm={() => {
+          const action = pendingConfirmAction;
+          setPendingConfirmAction(null);
+          if (action) void action.onConfirm();
+        }}
+        title={pendingConfirmAction?.title || 'Confirm Delete'}
+        message={pendingConfirmAction?.message || ''}
+        confirmLabel={pendingConfirmAction?.confirmLabel || 'Confirm Delete'}
+      />
     </div>
   );
 };

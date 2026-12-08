@@ -282,24 +282,28 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         </div>
       )}
 
-      {/* Top Navigation Bar (Hidden completely in canvas mode) */}
-      {!isCurrentlyInCanvas && (
-        <header
-          style={{
-            height: '56px',
-            width: '100%',
-            backgroundColor: 'var(--bg-secondary)',
-            borderBottom: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            zIndex: 42,
-            padding: isMobile ? '0 0.875rem' : 0,
-          }}
-        >
+      {/* Top Navigation Bar (Slides & fades out synchronously with sidebar in canvas mode) */}
+      <header
+        style={{
+          height: '56px',
+          width: '100%',
+          backgroundColor: 'var(--bg-secondary)',
+          borderBottom: '1px solid var(--border-color)',
+          display: 'flex',
+          alignItems: 'center',
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          zIndex: 42,
+          padding: isMobile ? '0 0.875rem' : 0,
+          transform: isCurrentlyInCanvas ? 'translateY(-100%)' : 'translateY(0)',
+          opacity: isCurrentlyInCanvas ? 0 : 1,
+          pointerEvents: isCurrentlyInCanvas ? 'none' : 'auto',
+          transition: 'transform 0.26s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1)',
+          willChange: 'transform, opacity',
+        }}
+      >
           {isMobile ? (
             /* Mobile Top Bar */
             <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.375rem', overflow: 'hidden' }}>
@@ -342,38 +346,43 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             /* Desktop Top Bar */
             <>
               {/* Top-Left Brand Logo (Corner cell with border removed when collapsed) */}
-              <div
-                style={{
-                  width: currentSidebarWidth,
-                  minWidth: currentSidebarWidth,
-                  height: '100%',
-                  padding: currentSidebarWidth === '0px' ? 0 : (isCollapsed ? '0 0.5rem' : '0 1.25rem'),
-                  display: currentSidebarWidth === '0px' ? 'none' : 'flex',
-                  alignItems: 'center',
-                  justifyContent: isCollapsed ? 'center' : 'flex-start',
-                  borderRight: currentSidebarWidth === '0px' ? 'none' : '1px solid var(--border-color)',
-                  borderBottom: 'none',
-                  pointerEvents: 'auto',
-                  boxSizing: 'border-box',
-                  overflow: 'hidden',
-                  transition: 'width 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-                }}
-              >
-                {!isCollapsed ? (
-                  <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
-                    <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
-                      Bave
-                    </h1>
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
-                      AI Automation Studio
-                    </span>
+              {(() => {
+                const headerBrandWidth = isMobile ? '250px' : (isCollapsed ? '56px' : '250px');
+                return (
+                  <div
+                    style={{
+                      width: headerBrandWidth,
+                      minWidth: headerBrandWidth,
+                      height: '100%',
+                      padding: isCollapsed ? '0 0.5rem' : '0 1.25rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: isCollapsed ? 'center' : 'flex-start',
+                      borderRight: '1px solid var(--border-color)',
+                      borderBottom: 'none',
+                      pointerEvents: 'auto',
+                      boxSizing: 'border-box',
+                      overflow: 'hidden',
+                      transition: 'width 0.26s cubic-bezier(0.4, 0, 0.2, 1), min-width 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
+                    }}
+                  >
+                    {!isCollapsed ? (
+                      <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
+                        <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
+                          Bave
+                        </h1>
+                        <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
+                          AI Automation Studio
+                        </span>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                        Bave
+                      </span>
+                    )}
                   </div>
-                ) : (
-                  <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                    Bave
-                  </span>
-                )}
-              </div>
+                );
+              })()}
 
               {/* Top-Right Header Content */}
               <div
@@ -427,7 +436,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             </>
           )}
         </header>
-      )}
 
       {/* Mobile Backdrop Overlay */}
       {isMobile && isMobileOpen && (
@@ -449,21 +457,28 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       {/* Sidebar Navigation */}
       <aside
         style={{
-          width: currentSidebarWidth,
+          width: isMobile ? '250px' : (isCanvasSidebarVisible ? '56px' : (isCollapsed ? '56px' : '250px')),
           backgroundColor: 'var(--bg-secondary)',
-          borderRight: currentSidebarWidth === '0px' ? 'none' : '1px solid var(--border-color)',
+          borderRight: (isCurrentlyInCanvas && !isCanvasSidebarVisible) ? 'none' : '1px solid var(--border-color)',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
           position: 'fixed',
-          top: '56px',
+          top: isCurrentlyInCanvas ? (isCanvasSidebarVisible ? 0 : '56px') : '56px',
           bottom: 0,
           left: 0,
           zIndex: 30,
           transform: isMobile
             ? (isMobileOpen ? 'translateX(0)' : 'translateX(-100%)')
-            : (isCanvasMode && !isCanvasSidebarVisible ? 'translateX(-100%)' : 'translateX(0)'),
-          transition: 'width 0.25s cubic-bezier(0.4, 0, 0.2, 1), transform 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
+            : (isCurrentlyInCanvas && !isCanvasSidebarVisible ? 'translateX(-100%)' : 'translateX(0)'),
+          opacity: isMobile
+            ? (isMobileOpen ? 1 : 0)
+            : (isCurrentlyInCanvas && !isCanvasSidebarVisible ? 0 : 1),
+          pointerEvents: isMobile
+            ? (isMobileOpen ? 'auto' : 'none')
+            : (isCurrentlyInCanvas && !isCanvasSidebarVisible ? 'none' : 'auto'),
+          transition: 'width 0.26s cubic-bezier(0.4, 0, 0.2, 1), transform 0.26s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1), top 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
+          willChange: 'transform, opacity',
           overflow: 'hidden',
         }}
       >
@@ -680,10 +695,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           flex: 1,
           marginLeft: isMobile ? 0 : currentSidebarWidth,
           marginTop: isCurrentlyInCanvas ? 0 : '56px',
+          height: isCurrentlyInCanvas ? '100vh' : 'auto',
           display: 'flex',
           flexDirection: 'column',
           minWidth: 0,
-          transition: 'margin-left 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
+          overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',
+          transition: 'margin-left 0.26s cubic-bezier(0.4, 0, 0.2, 1), margin-top 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
         <main
@@ -694,7 +711,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             width: '100%',
             margin: '0 auto',
             boxSizing: 'border-box',
-            height: isCurrentlyInCanvas ? '100vh' : 'auto',
+            minHeight: 0,
+            height: isCurrentlyInCanvas ? '100%' : 'auto',
             display: isCurrentlyInCanvas ? 'flex' : 'block',
             flexDirection: isCurrentlyInCanvas ? 'column' : 'initial',
             overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',

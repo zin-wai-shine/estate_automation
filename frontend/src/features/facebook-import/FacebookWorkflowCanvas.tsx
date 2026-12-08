@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button';
 import { ImageOrderModal } from '../../components/ui/ImageOrderModal';
 import { LazyImage } from '../../components/ui/LazyImage';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
 import { Badge } from '../../components/ui/Badge';
 import { Select, type SelectGroup } from '../../components/ui/Select';
 import { showMacNotification } from '../../components/ui/MacNotification';
@@ -5376,33 +5377,19 @@ export const FacebookWorkflowCanvas = forwardRef<
     };
   }, [canvasStorageKey, formatId, isFormatActive, onConfigChange]);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isZoomDockHovered, setIsZoomDockHovered] = useState<boolean>(false);
-  const zoomHoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
-  const handleZoomDockEnter = () => {
-    if (zoomHoverTimeoutRef.current) {
-      clearTimeout(zoomHoverTimeoutRef.current);
-      zoomHoverTimeoutRef.current = null;
-    }
-    setIsZoomDockHovered(true);
-  };
-
-  const handleZoomDockLeave = () => {
-    if (zoomHoverTimeoutRef.current) {
-      clearTimeout(zoomHoverTimeoutRef.current);
-    }
-    zoomHoverTimeoutRef.current = setTimeout(() => {
-      setIsZoomDockHovered(false);
-    }, 220);
-  };
+  const [isZoomDockOpen, setIsZoomDockOpen] = useState<boolean>(false);
+  const zoomDockRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    return () => {
-      if (zoomHoverTimeoutRef.current) {
-        clearTimeout(zoomHoverTimeoutRef.current);
+    if (!isZoomDockOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (zoomDockRef.current && !zoomDockRef.current.contains(e.target as Node)) {
+        setIsZoomDockOpen(false);
       }
     };
-  }, []);
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [isZoomDockOpen]);
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
   const [selectionBox, setSelectionBox] = useState<{
@@ -7697,6 +7684,10 @@ export const FacebookWorkflowCanvas = forwardRef<
   }
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<DeleteConfirmTarget | null>(null);
   const [isDeletingSheetRow, setIsDeletingSheetRow] = useState<boolean>(false);
+  const [canvasConfirmChecked, setCanvasConfirmChecked] = useState<boolean>(false);
+  useEffect(() => {
+    setCanvasConfirmChecked(false);
+  }, [deleteConfirmTarget]);
 
   // Node Right-Click Context Menu State
   interface ContextMenuState {
@@ -7765,6 +7756,29 @@ export const FacebookWorkflowCanvas = forwardRef<
             [targetNodeId]: { ok: true, msg: `${String(p.message || 'Published')} ✓` },
           }));
         }
+      }
+      if (p?.kind === 'hero' && p?.step === 'completed' && (p?.downloaded_image_url || p?.downloaded_data_url)) {
+        const heroUrl = String(p.downloaded_image_url || p.downloaded_data_url);
+        const heroPayload = {
+          url: heroUrl,
+          fileName: p.filename || '',
+          filePath: p.localPath || '',
+          condoName: p.condoName || '',
+          createdAt: new Date().toISOString(),
+          nodeId: p.nodeId || '',
+          groupName: p.groupName || '',
+        };
+        try {
+          if (p.nodeId) {
+            localStorage.setItem(`bolthaven_hero_image_${p.nodeId}`, JSON.stringify(heroPayload));
+            setLocallyCompletedNodeIds((prev) => (prev.includes(p.nodeId) ? prev : [...prev, p.nodeId]));
+          }
+          const grpLow = String(p.groupName || '').toLowerCase();
+          if (!grpLow.includes('tiktok')) {
+            localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(heroPayload));
+          }
+          window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: heroPayload }));
+        } catch {}
       }
       if (p?.photosMap && typeof p.photosMap === 'object' && Object.keys(p.photosMap).length > 0) {
         setCompanionEnhancedMap((prev) => {
@@ -14447,11 +14461,10 @@ export const FacebookWorkflowCanvas = forwardRef<
           </div>
         )}
 
-        {/* Floating Zoom & Canvas Controls Dock (Expands smoothly on hover like Figma / Miro / Freeform) */}
+        {/* Floating Circular Canvas Controls Dock (Single circle by default, expands into circular buttons on click) */}
         <div
+          ref={zoomDockRef}
           className="canvas-control"
-          onMouseEnter={handleZoomDockEnter}
-          onMouseLeave={handleZoomDockLeave}
           style={{
             position: 'absolute',
             bottom: '16px',
@@ -14459,281 +14472,175 @@ export const FacebookWorkflowCanvas = forwardRef<
             zIndex: 30,
             display: 'flex',
             alignItems: 'center',
-            height: '36px',
-            padding: isZoomDockHovered ? '2px 6px' : '2px 10px',
-            borderRadius: '18px',
-            backgroundColor: isDark ? 'rgba(21, 27, 35, 0.85)' : 'rgba(255, 255, 255, 0.9)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
-            border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(0, 0, 0, 0.12)',
-            boxShadow: 'none',
-            overflow: 'hidden',
-            transition: 'all 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
-            gap: isZoomDockHovered ? '4px' : '0px',
+            gap: isZoomDockOpen ? '8px' : '0px',
             userSelect: 'none',
+            transition: 'gap 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
           }}
         >
-          {/* Zoom In Button (Shown when hovered) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              maxWidth: isZoomDockHovered ? '32px' : '0px',
-              opacity: isZoomDockHovered ? 1 : 0,
-              transform: isZoomDockHovered ? 'scale(1)' : 'scale(0.85)',
-              overflow: 'hidden',
-              transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setConfig((prev) => ({ ...prev, zoom: Math.min(prev.zoom + 0.1, 1.6) }))}
-              data-tooltip="Zoom In"
-              data-tooltip-position="top"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '6px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'background-color 0.15s ease, color 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'transparent';
-                e.currentTarget.style.color = 'var(--text-secondary)';
-              }}
-            >
-              <FiZoomIn style={{ fontSize: '15px' }} />
-            </button>
-          </div>
+          {(() => {
+            const fitToView = () => {
+              const vWidth = (canvasRef.current && canvasRef.current.clientWidth > 0)
+                ? canvasRef.current.clientWidth
+                : (typeof window !== 'undefined' ? window.innerWidth - 56 : 1200);
+              const vHeight = (canvasRef.current && canvasRef.current.clientHeight > 0)
+                ? canvasRef.current.clientHeight
+                : (typeof window !== 'undefined' ? window.innerHeight - 56 : 800);
+              const bounds = getWorkflowBounds(config);
+              const contentWidth = Math.max(bounds.width, 400);
+              const contentHeight = Math.max(bounds.height, 300);
+              const fitZoomX = (vWidth - 160) / contentWidth;
+              const fitZoomY = (vHeight - 120) / contentHeight;
+              const zoom = Math.min(Math.max(Math.min(fitZoomX, fitZoomY), 0.55), 0.88);
+              const panOffset = calculateCenteredPanOffset(config, vWidth, vHeight, zoom);
+              setConfig((prev) => ({ ...prev, zoom, panOffset }));
+            };
 
-          {/* Current Zoom Percentage Pill (Clickable to reset to 100%) */}
+            const circleActions = [
+              {
+                key: 'zoom-in',
+                tooltip: 'Zoom In',
+                onClick: () => setConfig((prev) => ({ ...prev, zoom: Math.min(prev.zoom + 0.1, 1.6) })),
+                icon: <FiZoomIn size={14} />,
+              },
+              {
+                key: 'zoom-reset',
+                tooltip: 'Reset Zoom (100%)',
+                onClick: () => setConfig((prev) => ({ ...prev, zoom: 1 })),
+                icon: <span style={{ fontSize: '0.625rem', fontWeight: 700, letterSpacing: '-0.02em' }}>1:1</span>,
+              },
+              {
+                key: 'zoom-out',
+                tooltip: 'Zoom Out',
+                onClick: () => setConfig((prev) => ({ ...prev, zoom: Math.max(prev.zoom - 0.1, 0.45) })),
+                icon: <FiZoomOut size={14} />,
+              },
+              {
+                key: 'align-grid',
+                tooltip: 'Align Grid',
+                onClick: handleResetLayout,
+                icon: <FiGrid size={14} />,
+              },
+              {
+                key: 'fit-view',
+                tooltip: 'Fit to View',
+                onClick: fitToView,
+                icon: <FiCrosshair size={14} />,
+              },
+              {
+                key: 'fullscreen',
+                tooltip: isFullscreen ? 'Exit Fullscreen' : 'Fullscreen',
+                onClick: () => setIsFullscreen(!isFullscreen),
+                icon: isFullscreen ? <FiMinimize2 size={14} /> : <FiMaximize2 size={14} />,
+              },
+            ];
+
+            const baseBg = isDark ? 'rgba(30, 41, 59, 0.78)' : 'rgba(241, 245, 249, 0.9)';
+            const hoverBg = isDark ? 'rgba(51, 65, 85, 0.94)' : 'rgba(226, 232, 240, 0.98)';
+            const baseBorder = isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(0, 0, 0, 0.12)';
+            const hoverBorder = isDark ? '1px solid rgba(255, 255, 255, 0.24)' : '1px solid rgba(0, 0, 0, 0.22)';
+
+            return (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: isZoomDockOpen ? '8px' : '0px',
+                  maxWidth: isZoomDockOpen ? '270px' : '0px',
+                  opacity: isZoomDockOpen ? 1 : 0,
+                  transform: isZoomDockOpen ? 'translateX(0) scale(1)' : 'translateX(10px) scale(0.9)',
+                  overflow: isZoomDockOpen ? 'visible' : 'hidden',
+                  pointerEvents: isZoomDockOpen ? 'auto' : 'none',
+                  transition: 'max-width 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), gap 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
+                }}
+              >
+                {circleActions.map((act) => (
+                  <button
+                    key={act.key}
+                    type="button"
+                    onClick={act.onClick}
+                    data-tooltip={act.tooltip}
+                    data-tooltip-position="top"
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '50%',
+                      backgroundColor: baseBg,
+                      backdropFilter: 'blur(16px)',
+                      WebkitBackdropFilter: 'blur(16px)',
+                      border: baseBorder,
+                      color: 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      outline: 'none',
+                      flexShrink: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = hoverBg;
+                      e.currentTarget.style.border = hoverBorder;
+                      e.currentTarget.style.color = 'var(--text-primary)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = baseBg;
+                      e.currentTarget.style.border = baseBorder;
+                      e.currentTarget.style.color = 'var(--text-secondary)';
+                    }}
+                  >
+                    {act.icon}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
+          {/* Primary Single Circular Toggle Button */}
           <button
             type="button"
-            onClick={() => setConfig((prev) => ({ ...prev, zoom: 1 }))}
-            data-tooltip="Reset Zoom (100%)"
+            onClick={() => setIsZoomDockOpen((prev) => !prev)}
+            data-tooltip={isZoomDockOpen ? 'Hide Controls' : `Canvas Controls (${Math.round(config.zoom * 100)}%)`}
             data-tooltip-position="top"
             style={{
-              padding: '0 6px',
-              height: '28px',
-              borderRadius: '6px',
-              background: 'transparent',
-              border: 'none',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              color: isZoomDockHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
+              width: '40px',
+              height: '40px',
+              borderRadius: '50%',
+              backgroundColor: isZoomDockOpen
+                ? (isDark ? 'rgba(51, 65, 85, 0.92)' : 'rgba(226, 232, 240, 0.96)')
+                : (isDark ? 'rgba(30, 41, 59, 0.78)' : 'rgba(241, 245, 249, 0.9)'),
+              backdropFilter: 'blur(16px)',
+              WebkitBackdropFilter: 'blur(16px)',
+              border: isZoomDockOpen
+                ? (isDark ? '1px solid rgba(255, 255, 255, 0.24)' : '1px solid rgba(0, 0, 0, 0.22)')
+                : (isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(0, 0, 0, 0.12)'),
+              color: isZoomDockOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
               cursor: 'pointer',
+              outline: 'none',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              minWidth: '42px',
-              transition: 'background-color 0.15s ease, color 0.15s ease',
+              fontSize: '0.6875rem',
+              fontWeight: 700,
+              fontVariantNumeric: 'tabular-nums',
+              transition: 'background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(51, 65, 85, 0.94)' : 'rgba(226, 232, 240, 0.98)';
+              e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(0, 0, 0, 0.22)';
+              e.currentTarget.style.color = 'var(--text-primary)';
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.backgroundColor = isZoomDockOpen
+                ? (isDark ? 'rgba(51, 65, 85, 0.92)' : 'rgba(226, 232, 240, 0.96)')
+                : (isDark ? 'rgba(30, 41, 59, 0.78)' : 'rgba(241, 245, 249, 0.9)');
+              e.currentTarget.style.borderColor = isZoomDockOpen
+                ? (isDark ? '1px solid rgba(255, 255, 255, 0.24)' : '1px solid rgba(0, 0, 0, 0.22)').replace('1px solid ', '')
+                : (isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)');
+              e.currentTarget.style.color = isZoomDockOpen ? 'var(--text-primary)' : 'var(--text-secondary)';
             }}
           >
-            {Math.round(config.zoom * 100)}%
+            {isZoomDockOpen ? <FiX size={15} /> : `${Math.round(config.zoom * 100)}%`}
           </button>
-
-          {/* Zoom Out Button (Shown when hovered) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              maxWidth: isZoomDockHovered ? '32px' : '0px',
-              opacity: isZoomDockHovered ? 1 : 0,
-              transform: isZoomDockHovered ? 'scale(1)' : 'scale(0.85)',
-              overflow: 'hidden',
-              transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setConfig((prev) => ({ ...prev, zoom: Math.max(prev.zoom - 0.1, 0.45) }))}
-              data-tooltip="Zoom Out"
-              data-tooltip-position="top"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '6px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'background-color 0.15s ease, color 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'transparent';
-                e.currentTarget.style.color = 'var(--text-secondary)';
-              }}
-            >
-              <FiZoomOut style={{ fontSize: '15px' }} />
-            </button>
-          </div>
-
-          {/* Auto-Align Grid Button (Shown when hovered) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              maxWidth: isZoomDockHovered ? '32px' : '0px',
-              opacity: isZoomDockHovered ? 1 : 0,
-              transform: isZoomDockHovered ? 'scale(1)' : 'scale(0.85)',
-              overflow: 'hidden',
-              transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={handleResetLayout}
-              data-tooltip="Align Grid"
-              data-tooltip-position="top"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '6px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'background-color 0.15s ease, color 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'transparent';
-                e.currentTarget.style.color = 'var(--text-secondary)';
-              }}
-            >
-              <FiGrid style={{ fontSize: '14px' }} />
-            </button>
-          </div>
-
-          {/* Reset Pan & Zoom / Fit to View (Shown when hovered) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              maxWidth: isZoomDockHovered ? '32px' : '0px',
-              opacity: isZoomDockHovered ? 1 : 0,
-              transform: isZoomDockHovered ? 'scale(1)' : 'scale(0.85)',
-              overflow: 'hidden',
-              transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                const vWidth = (canvasRef.current && canvasRef.current.clientWidth > 0)
-                  ? canvasRef.current.clientWidth
-                  : (typeof window !== 'undefined' ? window.innerWidth - 56 : 1200);
-                const vHeight = (canvasRef.current && canvasRef.current.clientHeight > 0)
-                  ? canvasRef.current.clientHeight
-                  : (typeof window !== 'undefined' ? window.innerHeight - 56 : 800);
-                const bounds = getWorkflowBounds(config);
-                const contentWidth = Math.max(bounds.width, 400);
-                const contentHeight = Math.max(bounds.height, 300);
-                const fitZoomX = (vWidth - 160) / contentWidth;
-                const fitZoomY = (vHeight - 120) / contentHeight;
-                const zoom = Math.min(Math.max(Math.min(fitZoomX, fitZoomY), 0.55), 0.88);
-                const panOffset = calculateCenteredPanOffset(config, vWidth, vHeight, zoom);
-                setConfig((prev) => ({ ...prev, zoom, panOffset }));
-              }}
-              data-tooltip="Fit to View"
-              data-tooltip-position="top"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '6px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'background-color 0.15s ease, color 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'transparent';
-                e.currentTarget.style.color = 'var(--text-secondary)';
-              }}
-            >
-              <FiCrosshair style={{ fontSize: '14px' }} />
-            </button>
-          </div>
-
-          {/* Fullscreen Toggle Button (Shown when hovered) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              maxWidth: isZoomDockHovered ? '32px' : '0px',
-              opacity: isZoomDockHovered ? 1 : 0,
-              transform: isZoomDockHovered ? 'scale(1)' : 'scale(0.85)',
-              overflow: 'hidden',
-              transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setIsFullscreen(!isFullscreen)}
-              data-tooltip={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-              data-tooltip-position="top"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '6px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'background-color 0.15s ease, color 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)';
-                e.currentTarget.style.color = 'var(--text-primary)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'transparent';
-                e.currentTarget.style.color = 'var(--text-secondary)';
-              }}
-            >
-              {isFullscreen ? <FiMinimize2 style={{ fontSize: '14px' }} /> : <FiMaximize2 style={{ fontSize: '14px' }} />}
-            </button>
-          </div>
         </div>
 
         {/* Transformable Canvas Group: SVGs and Nodes */}
@@ -33523,12 +33430,16 @@ export const FacebookWorkflowCanvas = forwardRef<
         return (
           <Modal
             isOpen={Boolean(pendingDeleteBox)}
-            onClose={() => setPendingDeleteBox(null)}
-            onConfirm={() => {
+            onClose={() => {
+              setCanvasConfirmChecked(false);
+              setPendingDeleteBox(null);
+            }}
+            onConfirm={canvasConfirmChecked ? () => {
               const id = pendingDeleteBox.id;
+              setCanvasConfirmChecked(false);
               setPendingDeleteBox(null);
               confirmDeleteAIBox(id);
-            }}
+            } : undefined}
             maxWidth="460px"
             zIndex={100200}
             title={
@@ -33657,6 +33568,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                 </div>
               </div>
 
+              <ConfirmSafetyCheckbox
+                checked={canvasConfirmChecked}
+                onChange={setCanvasConfirmChecked}
+                label="I confirm I want to delete this node"
+              />
+
               {/* Modal Actions */}
               <div
                 style={{
@@ -33670,7 +33587,10 @@ export const FacebookWorkflowCanvas = forwardRef<
               >
                 <button
                   type="button"
-                  onClick={() => setPendingDeleteBox(null)}
+                  onClick={() => {
+                    setCanvasConfirmChecked(false);
+                    setPendingDeleteBox(null);
+                  }}
                   style={{
                     height: '34px',
                     padding: '0 14px',
@@ -33692,8 +33612,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                 </button>
                 <button
                   type="button"
+                  disabled={!canvasConfirmChecked}
                   onClick={() => {
+                    if (!canvasConfirmChecked) return;
                     const id = pendingDeleteBox.id;
+                    setCanvasConfirmChecked(false);
                     setPendingDeleteBox(null);
                     confirmDeleteAIBox(id);
                   }}
@@ -33703,7 +33626,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     borderRadius: '7px',
                     fontSize: '0.8125rem',
                     fontWeight: 550,
-                    cursor: 'pointer',
+                    cursor: canvasConfirmChecked ? 'pointer' : 'not-allowed',
+                    opacity: canvasConfirmChecked ? 1 : 0.45,
                     backgroundColor: '#DC2626',
                     border: '1px solid rgba(220, 38, 38, 0.8)',
                     color: '#FFFFFF',
@@ -33731,8 +33655,14 @@ export const FacebookWorkflowCanvas = forwardRef<
       {pendingDeleteConnection && (
         <Modal
           isOpen={Boolean(pendingDeleteConnection)}
-          onClose={() => setPendingDeleteConnection(null)}
-          onConfirm={confirmDeleteConnection}
+          onClose={() => {
+            setCanvasConfirmChecked(false);
+            setPendingDeleteConnection(null);
+          }}
+          onConfirm={canvasConfirmChecked ? () => {
+            setCanvasConfirmChecked(false);
+            confirmDeleteConnection();
+          } : undefined}
           maxWidth="460px"
           zIndex={100200}
           title={
@@ -33857,6 +33787,12 @@ export const FacebookWorkflowCanvas = forwardRef<
               </div>
             </div>
 
+            <ConfirmSafetyCheckbox
+              checked={canvasConfirmChecked}
+              onChange={setCanvasConfirmChecked}
+              label="I confirm I want to disconnect this wire"
+            />
+
             {/* Modal Actions */}
             <div
               style={{
@@ -33870,7 +33806,10 @@ export const FacebookWorkflowCanvas = forwardRef<
             >
               <button
                 type="button"
-                onClick={() => setPendingDeleteConnection(null)}
+                onClick={() => {
+                  setCanvasConfirmChecked(false);
+                  setPendingDeleteConnection(null);
+                }}
                 style={{
                   height: '34px',
                   padding: '0 14px',
@@ -33892,14 +33831,20 @@ export const FacebookWorkflowCanvas = forwardRef<
               </button>
               <button
                 type="button"
-                onClick={confirmDeleteConnection}
+                disabled={!canvasConfirmChecked}
+                onClick={() => {
+                  if (!canvasConfirmChecked) return;
+                  setCanvasConfirmChecked(false);
+                  confirmDeleteConnection();
+                }}
                 style={{
                   height: '34px',
                   padding: '0 14px',
                   borderRadius: '7px',
                   fontSize: '0.8125rem',
                   fontWeight: 550,
-                  cursor: 'pointer',
+                  cursor: canvasConfirmChecked ? 'pointer' : 'not-allowed',
+                  opacity: canvasConfirmChecked ? 1 : 0.45,
                   backgroundColor: '#DC2626',
                   border: '1px solid rgba(220, 38, 38, 0.8)',
                   color: '#FFFFFF',
@@ -36165,17 +36110,21 @@ export const FacebookWorkflowCanvas = forwardRef<
         return (
           <Modal
             isOpen={Boolean(deleteConfirmTarget)}
-            onClose={() => setDeleteConfirmTarget(null)}
-            onConfirm={() => {
+            onClose={() => {
+              setCanvasConfirmChecked(false);
+              setDeleteConfirmTarget(null);
+            }}
+            onConfirm={canvasConfirmChecked ? () => {
               if (isDeletingSheetRow) return;
               const target = deleteConfirmTarget;
+              setCanvasConfirmChecked(false);
               target.onConfirm();
               triggerMacNotification(
                 target.notificationTitle || (isSheetRow ? 'Row Reverted' : isConn ? 'Connection Removed' : 'Node Deleted'),
                 target.notificationMessage || (isSheetRow ? 'Row was removed from Google Sheet.' : isConn ? 'Wire connection has been disconnected.' : `"${target.title.replace(/^Delete\s*"?|"+\??$/g, '')}" was removed and saved to history.`),
                 target.notificationType || (isSheetRow ? 'info' : 'danger')
               );
-            }}
+            } : undefined}
             maxWidth="460px"
             zIndex={100200}
             title={
@@ -36258,6 +36207,21 @@ export const FacebookWorkflowCanvas = forwardRef<
                 </div>
               </div>
 
+              <ConfirmSafetyCheckbox
+                checked={canvasConfirmChecked}
+                onChange={setCanvasConfirmChecked}
+                accentColor={isSheetRow ? '#D97706' : '#DC2626'}
+                label={
+                  isSheetRow
+                    ? 'I understand this will permanently revert/remove this Google Sheet row'
+                    : isHistory
+                      ? 'I understand this will permanently clear deleted node history'
+                      : isConn
+                        ? 'I confirm I want to disconnect these nodes'
+                        : 'I confirm I want to perform this delete action'
+                }
+              />
+
               {/* Modal Actions */}
               <div
                 style={{
@@ -36271,7 +36235,10 @@ export const FacebookWorkflowCanvas = forwardRef<
               >
                 <button
                   type="button"
-                  onClick={() => setDeleteConfirmTarget(null)}
+                  onClick={() => {
+                    setCanvasConfirmChecked(false);
+                    setDeleteConfirmTarget(null);
+                  }}
                   style={{
                     height: '34px',
                     padding: '0 14px',
@@ -36293,9 +36260,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                 </button>
                 <button
                   type="button"
-                  disabled={isDeletingSheetRow}
+                  disabled={isDeletingSheetRow || !canvasConfirmChecked}
                   onClick={() => {
+                    if (!canvasConfirmChecked) return;
                     const target = deleteConfirmTarget;
+                    setCanvasConfirmChecked(false);
                     target.onConfirm();
                     triggerMacNotification(
                       target.notificationTitle || (isSheetRow ? 'Row Reverted' : isConn ? 'Connection Removed' : 'Node Deleted'),
@@ -36309,8 +36278,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     borderRadius: '7px',
                     fontSize: '0.8125rem',
                     fontWeight: 550,
-                    cursor: isDeletingSheetRow ? 'not-allowed' : 'pointer',
-                    opacity: isDeletingSheetRow ? 0.7 : 1,
+                    cursor: (isDeletingSheetRow || !canvasConfirmChecked) ? 'not-allowed' : 'pointer',
+                    opacity: (isDeletingSheetRow || !canvasConfirmChecked) ? 0.45 : 1,
                     backgroundColor: isSheetRow ? '#D97706' : '#DC2626',
                     border: isSheetRow ? '1px solid rgba(217, 119, 6, 0.8)' : '1px solid rgba(220, 38, 38, 0.8)',
                     color: '#FFFFFF',

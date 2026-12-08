@@ -5,6 +5,7 @@ import type { ThemeMode, AccentColor } from '../../context/ThemeContext';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import type { DropdownOption } from '../../components/ui/CustomDropdown';
 import { BrowserPreviewModal } from '../../components/ui/BrowserPreviewModal';
@@ -68,6 +69,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Confirmation modal states
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [disconnectConfirmChecked, setDisconnectConfirmChecked] = useState(false);
+  const [logoutConfirmChecked, setLogoutConfirmChecked] = useState(false);
+  useEffect(() => {
+    setDisconnectConfirmChecked(false);
+  }, [showDisconnectConfirm]);
+  useEffect(() => {
+    setLogoutConfirmChecked(false);
+  }, [showLogoutConfirm]);
 
   useEffect(() => {
     const checkFbStatus = async () => {
@@ -932,11 +941,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
 
+          <ConfirmSafetyCheckbox
+            checked={disconnectConfirmChecked}
+            onChange={setDisconnectConfirmChecked}
+            label="I understand this will disconnect the Facebook session"
+          />
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem' }}>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowDisconnectConfirm(false)}
+              onClick={() => {
+                setDisconnectConfirmChecked(false);
+                setShowDisconnectConfirm(false);
+              }}
               style={{ height: '36px', padding: '0 1rem' }}
             >
               Cancel
@@ -945,8 +963,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               variant="danger"
               size="sm"
               leftIcon={<FiTrash2 />}
-              onClick={handleConfirmDisconnect}
-              style={{ height: '36px', padding: '0 1rem' }}
+              disabled={!disconnectConfirmChecked}
+              onClick={() => {
+                if (!disconnectConfirmChecked) return;
+                setDisconnectConfirmChecked(false);
+                handleConfirmDisconnect();
+              }}
+              style={{
+                height: '36px',
+                padding: '0 1rem',
+                opacity: disconnectConfirmChecked ? 1 : 0.45,
+                cursor: disconnectConfirmChecked ? 'pointer' : 'not-allowed',
+              }}
             >
               Disconnect
             </Button>
@@ -957,7 +985,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Logout Session Confirmation Modal */}
       <Modal
         isOpen={showLogoutConfirm}
-        onClose={() => setShowLogoutConfirm(false)}
+        onClose={() => {
+          setLogoutConfirmChecked(false);
+          setShowLogoutConfirm(false);
+        }}
         title="Confirm Log Out?"
         maxWidth="420px"
         closeOnOverlayClick={true}
@@ -970,11 +1001,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
 
+          <ConfirmSafetyCheckbox
+            checked={logoutConfirmChecked}
+            onChange={setLogoutConfirmChecked}
+            label="I confirm I want to log out of this session"
+          />
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem' }}>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowLogoutConfirm(false)}
+              onClick={() => {
+                setLogoutConfirmChecked(false);
+                setShowLogoutConfirm(false);
+              }}
               style={{ height: '36px', padding: '0 1rem' }}
             >
               Cancel
@@ -983,8 +1023,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               variant="danger"
               size="sm"
               leftIcon={<FiLogOut />}
-              onClick={handleConfirmLogout}
-              style={{ height: '36px', padding: '0 1rem' }}
+              disabled={!logoutConfirmChecked}
+              onClick={() => {
+                if (!logoutConfirmChecked) return;
+                setLogoutConfirmChecked(false);
+                handleConfirmLogout();
+              }}
+              style={{
+                height: '36px',
+                padding: '0 1rem',
+                opacity: logoutConfirmChecked ? 1 : 0.45,
+                cursor: logoutConfirmChecked ? 'pointer' : 'not-allowed',
+              }}
             >
               Log Out
             </Button>

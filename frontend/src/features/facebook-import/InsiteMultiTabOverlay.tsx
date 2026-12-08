@@ -16,6 +16,7 @@ import {
   FiGlobe,
 } from 'react-icons/fi';
 import { FaChrome } from 'react-icons/fa';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 
 export interface InsiteTabInfo {
   id: string;
@@ -329,8 +330,14 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     }
   };
 
-  const handleClearSession = async () => {
-    if (!window.confirm('Clear cookies & login session for this Insite Profile?')) return;
+  const [showClearSessionConfirm, setShowClearSessionConfirm] = useState(false);
+
+  const handleClearSession = () => {
+    setShowClearSessionConfirm(true);
+  };
+
+  const handleConfirmClearSession = async () => {
+    setShowClearSessionConfirm(false);
     await bridge?.insiteTabsClearSession?.(session.profileKey);
     setNotice('Session cleared');
     setTimeout(() => setNotice(''), 3000);
@@ -1239,6 +1246,15 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           ⋮⋮
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={showClearSessionConfirm}
+        onClose={() => setShowClearSessionConfirm(false)}
+        onConfirm={() => void handleConfirmClearSession()}
+        title="Clear Insite Profile Session"
+        message="Clear cookies & login session for this Insite Profile?"
+        confirmLabel="Confirm Clear Session"
+      />
     </div>
   );
 };

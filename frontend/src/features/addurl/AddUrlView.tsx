@@ -3,6 +3,7 @@ import { type ColumnDef } from '@tanstack/react-table';
 import type { Property } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { DataTable } from '../../components/ui/DataTable';
 import {
   FiPlus,
@@ -152,32 +153,51 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
     }
   };
 
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
   // Delete a specific row
-  const handleDeleteGroup = async (id: number) => {
-    if (!window.confirm('Delete this saved link group?')) return;
-    try {
-      await deleteUrlGroup(id);
-      setUrlGroups((prev) => prev.filter((g) => g.id !== id));
-      if (viewingGroup?.id === id) setViewingGroup(null);
-      setNotification('Link group deleted.');
-      setTimeout(() => setNotification(''), 3000);
-    } catch (err: any) {
-      alert(err.message || 'Failed to delete');
-    }
+  const handleDeleteGroup = (id: number) => {
+    setPendingConfirmAction({
+      title: 'Delete Saved Link Group',
+      message: 'Are you sure you want to delete this saved link group?',
+      confirmLabel: 'Confirm Delete',
+      onConfirm: async () => {
+        try {
+          await deleteUrlGroup(id);
+          setUrlGroups((prev) => prev.filter((g) => g.id !== id));
+          if (viewingGroup?.id === id) setViewingGroup(null);
+          setNotification('Link group deleted.');
+          setTimeout(() => setNotification(''), 3000);
+        } catch (err: any) {
+          alert(err.message || 'Failed to delete');
+        }
+      },
+    });
   };
 
   // Bulk clear all groups
-  const handleClearAll = async () => {
+  const handleClearAll = () => {
     if (urlGroups.length === 0) return;
-    if (!window.confirm('Are you sure you want to delete all saved link groups?')) return;
-    try {
-      await clearAllUrlGroups();
-      setUrlGroups([]);
-      setNotification('All URL groups cleared.');
-      setTimeout(() => setNotification(''), 3000);
-    } catch (err: any) {
-      alert(err.message || 'Failed to clear');
-    }
+    setPendingConfirmAction({
+      title: 'Delete All Saved Link Groups',
+      message: `Are you sure you want to delete all ${urlGroups.length} saved link group(s)?`,
+      confirmLabel: 'Confirm Clear All',
+      onConfirm: async () => {
+        try {
+          await clearAllUrlGroups();
+          setUrlGroups([]);
+          setNotification('All URL groups cleared.');
+          setTimeout(() => setNotification(''), 3000);
+        } catch (err: any) {
+          alert(err.message || 'Failed to clear');
+        }
+      },
+    });
   };
 
   // Format date helper
@@ -876,6 +896,19 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
       )}
         </>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingConfirmAction)}
+        onClose={() => setPendingConfirmAction(null)}
+        onConfirm={() => {
+          const action = pendingConfirmAction;
+          setPendingConfirmAction(null);
+          if (action) void action.onConfirm();
+        }}
+        title={pendingConfirmAction?.title || 'Confirm Delete'}
+        message={pendingConfirmAction?.message || ''}
+        confirmLabel={pendingConfirmAction?.confirmLabel || 'Confirm Delete'}
+      />
     </div>
   );
 };

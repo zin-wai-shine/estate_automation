@@ -22,6 +22,7 @@ import { FaFacebook } from 'react-icons/fa6';
 import { SiMeta } from 'react-icons/si';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { type ManagedPageMeta } from './autoPostStorage';
 
 interface FacebookPageTokenManagerModalProps {
@@ -259,10 +260,16 @@ export const FacebookPageTokenManagerModal: React.FC<FacebookPageTokenManagerMod
     } catch (e) {}
   };
 
-  const handleRemoveToken = async (pageId: string) => {
-    if (!confirm(`Are you sure you want to remove the stored token for Page ${pageId}?`)) {
-      return;
-    }
+  const [pendingRemoveTokenPageId, setPendingRemoveTokenPageId] = useState<string | null>(null);
+
+  const handleRemoveToken = (pageId: string) => {
+    setPendingRemoveTokenPageId(pageId);
+  };
+
+  const handleConfirmRemoveToken = async () => {
+    const pageId = pendingRemoveTokenPageId;
+    setPendingRemoveTokenPageId(null);
+    if (!pageId) return;
     try {
       const res = await fetch(`http://localhost:8085/api/facebook/pages/${pageId}/token`, {
         method: 'DELETE',
@@ -913,6 +920,21 @@ export const FacebookPageTokenManagerModal: React.FC<FacebookPageTokenManagerMod
           </Button>
         </div>
       </div>
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingRemoveTokenPageId)}
+        onClose={() => setPendingRemoveTokenPageId(null)}
+        onConfirm={() => void handleConfirmRemoveToken()}
+        title="Remove Page Token"
+        message={
+          pendingRemoveTokenPageId ? (
+            <>
+              Are you sure you want to remove the stored token for Page <strong>{pendingRemoveTokenPageId}</strong>?
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm Remove"
+      />
     </Modal>
   );
 };

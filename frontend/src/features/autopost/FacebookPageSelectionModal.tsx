@@ -15,6 +15,7 @@ import { FaFacebook } from 'react-icons/fa6';
 import { SiMeta } from 'react-icons/si';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { PageSelectionListSkeleton } from '../../components/ui/Skeleton';
 
 export interface DiscoveredPage {
@@ -126,10 +127,17 @@ export const FacebookPageSelectionModal: React.FC<FacebookPageSelectionModalProp
     }
   };
 
-  const handleDisconnect = async (pageId: string, pageName: string) => {
-    if (!window.confirm(`Disconnect Facebook Page "${pageName}" from auto-posting?`)) {
-      return;
-    }
+  const [pendingDisconnectPage, setPendingDisconnectPage] = useState<{ pageId: string; pageName: string } | null>(null);
+
+  const handleDisconnect = (pageId: string, pageName: string) => {
+    setPendingDisconnectPage({ pageId, pageName });
+  };
+
+  const handleConfirmDisconnect = async () => {
+    const target = pendingDisconnectPage;
+    setPendingDisconnectPage(null);
+    if (!target) return;
+    const { pageId, pageName } = target;
     setDisconnectingId(pageId);
     try {
       const res = await fetch(`http://localhost:8085/api/facebook/pages/${pageId}/disconnect`, {
@@ -496,6 +504,21 @@ export const FacebookPageSelectionModal: React.FC<FacebookPageSelectionModalProp
           </div>
         </div>
       </div>
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingDisconnectPage)}
+        onClose={() => setPendingDisconnectPage(null)}
+        onConfirm={() => void handleConfirmDisconnect()}
+        title="Disconnect Facebook Page"
+        message={
+          pendingDisconnectPage ? (
+            <>
+              Disconnect Facebook Page <strong>"{pendingDisconnectPage.pageName}"</strong> from auto-posting?
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm Disconnect"
+      />
     </Modal>
   );
 };

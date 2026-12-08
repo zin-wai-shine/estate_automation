@@ -18,6 +18,7 @@ import {
 import { SiLine } from 'react-icons/si';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
 import { Select } from '../../components/ui/Select';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   createLineProfile,
   deleteLineProfile,
@@ -201,9 +202,16 @@ export const LineSendSidebox: React.FC<LineSendSideboxProps> = ({
     }
   };
 
-  const handleDeleteSelectedProfile = async () => {
+  const [showDeleteProfileConfirm, setShowDeleteProfileConfirm] = useState(false);
+
+  const handleDeleteSelectedProfile = () => {
     if (!activeProfile) return;
-    if (!window.confirm(`Delete LINE profile "${activeProfile.profile_name}"?`)) return;
+    setShowDeleteProfileConfirm(true);
+  };
+
+  const handleConfirmDeleteProfile = async () => {
+    setShowDeleteProfileConfirm(false);
+    if (!activeProfile) return;
     try {
       await deleteLineProfile(activeProfile.id);
       if (selectedProfileId === activeProfile.id) {
@@ -972,6 +980,21 @@ export const LineSendSidebox: React.FC<LineSendSideboxProps> = ({
           )}
         </div>
       </div>
+
+      <ConfirmActionModal
+        isOpen={showDeleteProfileConfirm}
+        onClose={() => setShowDeleteProfileConfirm(false)}
+        onConfirm={() => void handleConfirmDeleteProfile()}
+        title="Delete LINE Profile"
+        message={
+          activeProfile ? (
+            <>
+              Are you sure you want to delete LINE profile <strong>"{activeProfile.profile_name}"</strong>?
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm Delete"
+      />
     </div>
   );
 };

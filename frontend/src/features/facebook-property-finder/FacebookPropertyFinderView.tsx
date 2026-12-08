@@ -29,6 +29,7 @@ import { FaFacebook } from 'react-icons/fa';
 import { useTheme } from '../../context/ThemeContext';
 import { Select } from '../../components/ui/Select';
 import { DataTableSkeletonRows, PropertyCardsGridSkeleton, Skeleton } from '../../components/ui/Skeleton';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import type {
   FinderProject,
   FinderSource,
@@ -239,8 +240,16 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
     }
   };
 
-  const handleDeleteProject = async (id: number) => {
-    if (!window.confirm('Delete this condominium project configuration?')) return;
+  const [pendingDeleteProjectId, setPendingDeleteProjectId] = useState<number | null>(null);
+
+  const handleDeleteProject = (id: number) => {
+    setPendingDeleteProjectId(id);
+  };
+
+  const handleConfirmDeleteProject = async () => {
+    const id = pendingDeleteProjectId;
+    setPendingDeleteProjectId(null);
+    if (id == null) return;
     try {
       await deleteFinderProject(id);
       setProjects((prev) => prev.filter((p) => p.id !== id));
@@ -1813,6 +1822,15 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
           showToast(`Imported post #${post.id} successfully!`);
         }}
         isDark={isDark}
+      />
+
+      <ConfirmActionModal
+        isOpen={pendingDeleteProjectId !== null}
+        onClose={() => setPendingDeleteProjectId(null)}
+        onConfirm={() => void handleConfirmDeleteProject()}
+        title="Delete Project Configuration"
+        message="Delete this condominium project configuration?"
+        confirmLabel="Confirm Delete"
       />
     </div>
   );

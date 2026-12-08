@@ -4008,9 +4008,14 @@ app.whenReady().then(async () => {
       }
 
       const finalUrl = genRes.imageUrl || genRes.dataUrl;
+      const resolvedFilename = genRes.filename || finalFile;
       emitInsiteProgress({
         kind: 'hero',
         groupName,
+        nodeId,
+        condoName,
+        filename: resolvedFilename,
+        localPath: genRes.localPath || '',
         step: 'completed',
         autoClosed: Boolean(autoDeleteChat),
         downloaded_image_url: finalUrl,
@@ -4027,7 +4032,8 @@ app.whenReady().then(async () => {
         ok: true,
         downloaded_image_url: finalUrl,
         downloaded_data_url: genRes.dataUrl || finalUrl,
-        filename: genRes.filename || finalFile,
+        filename: resolvedFilename,
+        localPath: genRes.localPath || '',
       };
     } catch (err) {
       return { ok: false, error: err.message };

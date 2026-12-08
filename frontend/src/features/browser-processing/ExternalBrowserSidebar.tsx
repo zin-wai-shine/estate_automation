@@ -1911,6 +1911,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               updateLatestHeroImage({
                 url: imgUrl,
                 fileName: heroRes.filename || `${calculatedPrefix}_${Date.now()}.png`,
+                filePath: heroRes.localPath || '',
                 condoName: resolvedCondo,
                 createdAt: new Date().toISOString(),
                 nodeId: boxConfig.id,
@@ -5610,12 +5611,31 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
 
                 {/* ── 4. Generated Hero Advertisement Preview Card ── */}
-                {latestHeroImage && isImageRelevantToThisNode(latestHeroImage, boxConfig, targetGroupName) && Boolean(latestHeroImage.fileName?.toLowerCase().includes('hero')) && Boolean(condoName || condoSearchQuery) && Boolean(
-                  latestHeroImage.condoName && (
-                    (condoName || condoSearchQuery).toLowerCase().includes(latestHeroImage.condoName.toLowerCase()) ||
-                    latestHeroImage.condoName.toLowerCase().includes((condoName || condoSearchQuery).toLowerCase())
-                  )
-                ) && (!effectiveListingCode || (latestHeroImage.fileName && latestHeroImage.fileName.toLowerCase().includes(effectiveListingCode.toLowerCase()))) && (
+                {(() => {
+                  if (!latestHeroImage || !isImageRelevantToThisNode(latestHeroImage, boxConfig, targetGroupName)) return false;
+                  const fnameLower = (latestHeroImage.fileName || '').toLowerCase();
+                  if (!fnameLower.includes('hero')) return false;
+                  const isOwnNodeImage = Boolean(latestHeroImage.nodeId && boxConfig.id && latestHeroImage.nodeId === boxConfig.id);
+                  if (isOwnNodeImage && latestHeroImage.url) return true;
+                  const effectiveHeroCondo = (
+                    condoName ||
+                    condoSearchQuery ||
+                    attachmentSteps.find((s: AttachmentStep) => s.sourceType === 'folder' && s.folderName)?.folderName ||
+                    matchedCondoInfo?.matched_folder ||
+                    ''
+                  ).trim();
+                  if (!effectiveHeroCondo) return Boolean(latestHeroImage.url);
+                  const condoLow = effectiveHeroCondo.toLowerCase();
+                  const imgCondoLow = (latestHeroImage.condoName || '').toLowerCase();
+                  const condoMatched = Boolean(
+                    (imgCondoLow && (condoLow.includes(imgCondoLow) || imgCondoLow.includes(condoLow))) ||
+                    fnameLower.replace(/[^a-z0-9]/g, '').includes(condoLow.replace(/[^a-z0-9]/g, ''))
+                  );
+                  const codeMatched =
+                    !effectiveListingCode ||
+                    fnameLower.includes(effectiveListingCode.toLowerCase());
+                  return condoMatched && codeMatched;
+                })() && (
                     <div
                       style={{
                         borderRadius: '12px',

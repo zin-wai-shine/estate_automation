@@ -7,6 +7,7 @@ import { Select } from '../../components/ui/Select';
 import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
 import { Modal, useScrollLock } from '../../components/ui/Modal';
+import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import { useTheme } from '../../context/ThemeContext';
 import { isEditableEventTarget } from '../workflow/canvasShortcuts';
@@ -359,6 +360,10 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
   const [showPipelineModal, setShowPipelineModal] = useState(false);
   const [showPostContentModal, setShowPostContentModal] = useState(false);
   const [showClearConfirmModal, setShowClearConfirmModal] = useState(false);
+  const [clearImportConfirmChecked, setClearImportConfirmChecked] = useState(false);
+  useEffect(() => {
+    setClearImportConfirmChecked(false);
+  }, [showClearConfirmModal]);
   const [previewImageIndex, setPreviewImageIndex] = useState<number | null>(null);
   const [zoomScale, setZoomScale] = useState<number>(1);
 
@@ -5048,11 +5053,15 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
       {/* CLEAR ALL DATA CONFIRMATION MODAL */}
       <Modal
         isOpen={showClearConfirmModal}
-        onClose={() => setShowClearConfirmModal(false)}
-        onConfirm={() => {
-          handleDeleteImport();
+        onClose={() => {
+          setClearImportConfirmChecked(false);
           setShowClearConfirmModal(false);
         }}
+        onConfirm={clearImportConfirmChecked ? () => {
+          setClearImportConfirmChecked(false);
+          handleDeleteImport();
+          setShowClearConfirmModal(false);
+        } : undefined}
         closeOnOverlayClick={true}
         maxWidth="440px"
         title={
@@ -5097,6 +5106,12 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
             </div>
           </div>
 
+          <ConfirmSafetyCheckbox
+            checked={clearImportConfirmChecked}
+            onChange={setClearImportConfirmChecked}
+            label="I understand this will clear all imported data and photos"
+          />
+
           <div
             style={{
               display: 'flex',
@@ -5110,7 +5125,10 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowClearConfirmModal(false)}
+              onClick={() => {
+                setClearImportConfirmChecked(false);
+                setShowClearConfirmModal(false);
+              }}
               style={{ height: '36px', minWidth: '80px', fontSize: '0.8125rem' }}
             >
               Cancel
@@ -5119,7 +5137,10 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
               variant="primary"
               size="sm"
               leftIcon={<FiTrash2 />}
+              disabled={!clearImportConfirmChecked}
               onClick={() => {
+                if (!clearImportConfirmChecked) return;
+                setClearImportConfirmChecked(false);
                 handleDeleteImport();
                 setShowClearConfirmModal(false);
               }}
@@ -5131,6 +5152,8 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
                 fontWeight: 600,
                 fontSize: '0.8125rem',
                 padding: '0 1rem',
+                opacity: clearImportConfirmChecked ? 1 : 0.45,
+                cursor: clearImportConfirmChecked ? 'pointer' : 'not-allowed',
               }}
             >
               Yes, Clear All

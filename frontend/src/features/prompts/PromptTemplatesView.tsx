@@ -4,6 +4,7 @@ import type { PromptTemplate } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
+import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
 import { Input } from '../../components/ui/Input';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import type { DropdownOption } from '../../components/ui/CustomDropdown';
@@ -156,6 +157,10 @@ export const PromptTemplatesView: React.FC = () => {
   // Detail / Edit modal state
   const [activePrompt, setActivePrompt] = useState<PromptTemplate | null>(null);
   const [deletePromptTarget, setDeletePromptTarget] = useState<PromptTemplate | null>(null);
+  const [deletePromptConfirmChecked, setDeletePromptConfirmChecked] = useState<boolean>(false);
+  useEffect(() => {
+    setDeletePromptConfirmChecked(false);
+  }, [deletePromptTarget]);
   const [isCreating, setIsCreating] = useState(false);
   const [newTemplate, setNewTemplate] = useState<{
     name: string;
@@ -1477,8 +1482,14 @@ export const PromptTemplatesView: React.FC = () => {
       {deletePromptTarget && (
         <Modal
           isOpen={!!deletePromptTarget}
-          onClose={() => setDeletePromptTarget(null)}
-          onConfirm={confirmDeletePrompt}
+          onClose={() => {
+            setDeletePromptConfirmChecked(false);
+            setDeletePromptTarget(null);
+          }}
+          onConfirm={deletePromptConfirmChecked ? () => {
+            setDeletePromptConfirmChecked(false);
+            confirmDeletePrompt();
+          } : undefined}
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', color: '#EF4444' }}>
               <div
@@ -1526,6 +1537,12 @@ export const PromptTemplatesView: React.FC = () => {
               </div>
             </div>
 
+            <ConfirmSafetyCheckbox
+              checked={deletePromptConfirmChecked}
+              onChange={setDeletePromptConfirmChecked}
+              label="I understand and want to permanently delete this prompt template"
+            />
+
             <div
               style={{
                 display: 'flex',
@@ -1539,7 +1556,10 @@ export const PromptTemplatesView: React.FC = () => {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setDeletePromptTarget(null)}
+                onClick={() => {
+                  setDeletePromptConfirmChecked(false);
+                  setDeletePromptTarget(null);
+                }}
                 style={{ height: '36px', minWidth: '80px', fontSize: '0.8125rem' }}
               >
                 Cancel
@@ -1548,7 +1568,12 @@ export const PromptTemplatesView: React.FC = () => {
                 variant="primary"
                 size="sm"
                 leftIcon={<FiTrash2 />}
-                onClick={confirmDeletePrompt}
+                disabled={!deletePromptConfirmChecked}
+                onClick={() => {
+                  if (!deletePromptConfirmChecked) return;
+                  setDeletePromptConfirmChecked(false);
+                  confirmDeletePrompt();
+                }}
                 style={{
                   height: '36px',
                   backgroundColor: '#EF4444',
@@ -1556,7 +1581,9 @@ export const PromptTemplatesView: React.FC = () => {
                   color: '#ffffff',
                   fontSize: '0.8125rem',
                   fontWeight: 600,
-                  boxShadow: '0 2px 8px rgba(239, 68, 68, 0.35)',
+                  boxShadow: deletePromptConfirmChecked ? '0 2px 8px rgba(239, 68, 68, 0.35)' : 'none',
+                  opacity: deletePromptConfirmChecked ? 1 : 0.45,
+                  cursor: deletePromptConfirmChecked ? 'pointer' : 'not-allowed',
                 }}
               >
                 Delete

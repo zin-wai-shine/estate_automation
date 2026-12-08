@@ -27,6 +27,7 @@ import { SiGooglesheets } from 'react-icons/si';
 import { type DynamicAIBoxConfig } from './FacebookWorkflowCanvas';
 import { apiUrl } from '../../services/apiClient';
 import { Select } from '../../components/ui/Select';
+import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
 
 export interface SheetRowItem {
   originalIndex: number;
@@ -59,6 +60,10 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
   // Manage actions state (Edit / Delete)
   const [rowToDelete, setRowToDelete] = useState<{ item: SheetRowItem; displayNum: number } | null>(null);
+  const [deleteRowConfirmChecked, setDeleteRowConfirmChecked] = useState<boolean>(false);
+  useEffect(() => {
+    setDeleteRowConfirmChecked(false);
+  }, [rowToDelete]);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -1567,6 +1572,12 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               Are you sure you want to delete this row? This action will permanently remove it from the live spreadsheet <strong>{spreadsheetTitle || sheetName}</strong>.
             </p>
 
+            <ConfirmSafetyCheckbox
+              checked={deleteRowConfirmChecked}
+              onChange={setDeleteRowConfirmChecked}
+              label="I understand this will permanently remove this row from Google Sheet"
+            />
+
             {deleteError && (
               <div style={{ fontSize: '0.75rem', color: '#EF4444', backgroundColor: 'rgba(239, 68, 68, 0.1)', padding: '8px', borderRadius: '4px' }}>
                 {deleteError}
@@ -1577,7 +1588,10 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               <button
                 type="button"
                 disabled={isDeleting}
-                onClick={() => setRowToDelete(null)}
+                onClick={() => {
+                  setDeleteRowConfirmChecked(false);
+                  setRowToDelete(null);
+                }}
                 style={{
                   padding: '6px 14px',
                   borderRadius: '6px',
@@ -1593,8 +1607,11 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               </button>
               <button
                 type="button"
-                disabled={isDeleting}
-                onClick={() => handleDeleteRow(rowToDelete.item)}
+                disabled={isDeleting || !deleteRowConfirmChecked}
+                onClick={() => {
+                  if (!deleteRowConfirmChecked) return;
+                  handleDeleteRow(rowToDelete.item);
+                }}
                 style={{
                   padding: '6px 14px',
                   borderRadius: '6px',
@@ -1606,7 +1623,8 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
-                  cursor: isDeleting ? 'not-allowed' : 'pointer',
+                  opacity: (isDeleting || !deleteRowConfirmChecked) ? 0.45 : 1,
+                  cursor: (isDeleting || !deleteRowConfirmChecked) ? 'not-allowed' : 'pointer',
                 }}
               >
                 {isDeleting ? <FiRefreshCw size={12} className="animate-spin" /> : <FiTrash2 size={12} />}

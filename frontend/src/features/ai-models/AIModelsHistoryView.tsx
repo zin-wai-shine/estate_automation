@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '../../context/ThemeContext';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   FiCpu,
   FiZap,
@@ -225,6 +226,7 @@ export const AIModelsHistoryView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showClearHistoryConfirm, setShowClearHistoryConfirm] = useState(false);
 
   // Key visibility toggles
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
@@ -923,11 +925,7 @@ export const AIModelsHistoryView: React.FC = () => {
             {history.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  if (confirm('Clear all AI generation history?')) {
-                    clearAIHistory();
-                  }
-                }}
+                onClick={() => setShowClearHistoryConfirm(true)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1347,6 +1345,18 @@ export const AIModelsHistoryView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={showClearHistoryConfirm}
+        onClose={() => setShowClearHistoryConfirm(false)}
+        onConfirm={() => {
+          clearAIHistory();
+          setShowClearHistoryConfirm(false);
+        }}
+        title="Clear AI Generation History"
+        message="Are you sure you want to clear all AI generation history?"
+        confirmLabel="Confirm Clear History"
+      />
     </div>
   );
 };

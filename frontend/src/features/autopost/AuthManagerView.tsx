@@ -24,6 +24,7 @@ import { FaFacebook, FaTiktok, FaInstagram } from 'react-icons/fa6';
 import { SiMeta } from 'react-icons/si';
 import { Button } from '../../components/ui/Button';
 import { Skeleton } from '../../components/ui/Skeleton';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   type ManagedPageMeta,
   type ManagedTikTokAccount,
@@ -289,12 +290,24 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
     showToast(`Instagram auto-publish ${!current ? 'enabled' : 'disabled'}`);
   };
 
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
+
   const handleDeleteInstagramAccount = (id: string, name: string) => {
-    if (confirm(`Remove Instagram account "${name}"?`)) {
-      const updated = deleteStoredInstagramAccount(id);
-      setInstagramAccounts(updated);
-      showToast(`Removed Instagram account ${name}`);
-    }
+    setPendingConfirmAction({
+      title: 'Remove Instagram Account',
+      message: `Remove Instagram account "${name}"?`,
+      confirmLabel: 'Confirm Remove',
+      onConfirm: () => {
+        const updated = deleteStoredInstagramAccount(id);
+        setInstagramAccounts(updated);
+        showToast(`Removed Instagram account ${name}`);
+      },
+    });
   };
 
   const handleSaveNewInstagramAccount = (e: React.FormEvent) => {
@@ -716,32 +729,40 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
     showToast(`${nextState ? 'Enabled' : 'Paused'} auto-publishing for Page ${page.slot}`);
   };
 
-  const handleRemoveToken = async (pageId: string) => {
-    if (!confirm(`Are you sure you want to remove the stored token for Page ${pageId}?`)) {
-      return;
-    }
-    try {
-      await fetch(`http://localhost:8085/api/facebook/pages/${pageId}/token`, { method: 'DELETE' });
-      showToast('Token removed');
-      await loadPages();
-      setSelectedMetaPage(null);
-    } catch (e) {
-      showToast('Token removed');
-      setSelectedMetaPage(null);
-    }
+  const handleRemoveToken = (pageId: string) => {
+    setPendingConfirmAction({
+      title: 'Remove Page Token',
+      message: `Are you sure you want to remove the stored token for Page ${pageId}?`,
+      confirmLabel: 'Confirm Remove',
+      onConfirm: async () => {
+        try {
+          await fetch(`http://localhost:8085/api/facebook/pages/${pageId}/token`, { method: 'DELETE' });
+          showToast('Token removed');
+          await loadPages();
+          setSelectedMetaPage(null);
+        } catch (e) {
+          showToast('Token removed');
+          setSelectedMetaPage(null);
+        }
+      },
+    });
   };
 
-  const handleDeleteFbPage = async (page: ManagedPageMeta) => {
-    if (!confirm(`Are you sure you want to disconnect Facebook page "${page.name}" (Slot ${page.slot})?`)) {
-      return;
-    }
-    deleteStoredManagedPage(page.page_id);
-    try {
-      await fetch(`http://localhost:8085/api/facebook/pages/${page.page_id}/disconnect`, { method: 'POST' });
-    } catch (e) {}
-    setPages((prev) => prev.filter((p) => p.page_id !== page.page_id));
-    setSelectedMetaPage(null);
-    showToast(`Disconnected Facebook page "${page.name}"`);
+  const handleDeleteFbPage = (page: ManagedPageMeta) => {
+    setPendingConfirmAction({
+      title: 'Disconnect Facebook Page',
+      message: `Are you sure you want to disconnect Facebook page "${page.name}" (Slot ${page.slot})?`,
+      confirmLabel: 'Confirm Disconnect',
+      onConfirm: async () => {
+        deleteStoredManagedPage(page.page_id);
+        try {
+          await fetch(`http://localhost:8085/api/facebook/pages/${page.page_id}/disconnect`, { method: 'POST' });
+        } catch (e) {}
+        setPages((prev) => prev.filter((p) => p.page_id !== page.page_id));
+        setSelectedMetaPage(null);
+        showToast(`Disconnected Facebook page "${page.name}"`);
+      },
+    });
   };
 
   const handleAddFbPage = (e: React.FormEvent) => {
@@ -887,19 +908,23 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
     showToast(`${next ? 'Enabled' : 'Paused'} TikTok auto-publish for ${account.handle}`);
   };
 
-  const handleDeleteTikTokAccount = async (account: ManagedTikTokAccount) => {
-    if (!confirm(`Are you sure you want to disconnect TikTok account ${account.handle}?`)) {
-      return;
-    }
-    try {
-      const numId = parseInt(account.id, 10);
-      if (!isNaN(numId)) {
-        await disconnectTikTokAccount(numId);
-      }
-    } catch (e) {}
-    deleteStoredTikTokAccount(account.id);
-    setSelectedTikTokAccount(null);
-    showToast(`Disconnected TikTok account ${account.handle}`);
+  const handleDeleteTikTokAccount = (account: ManagedTikTokAccount) => {
+    setPendingConfirmAction({
+      title: 'Disconnect TikTok Account',
+      message: `Are you sure you want to disconnect TikTok account ${account.handle}?`,
+      confirmLabel: 'Confirm Disconnect',
+      onConfirm: async () => {
+        try {
+          const numId = parseInt(account.id, 10);
+          if (!isNaN(numId)) {
+            await disconnectTikTokAccount(numId);
+          }
+        } catch (e) {}
+        deleteStoredTikTokAccount(account.id);
+        setSelectedTikTokAccount(null);
+        showToast(`Disconnected TikTok account ${account.handle}`);
+      },
+    });
   };
 
   const handleAddTikTokAccount = (e: React.FormEvent) => {
@@ -3853,6 +3878,19 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingConfirmAction)}
+        onClose={() => setPendingConfirmAction(null)}
+        onConfirm={() => {
+          const action = pendingConfirmAction;
+          setPendingConfirmAction(null);
+          if (action) void action.onConfirm();
+        }}
+        title={pendingConfirmAction?.title || 'Confirm Action'}
+        message={pendingConfirmAction?.message || ''}
+        confirmLabel={pendingConfirmAction?.confirmLabel || 'Confirm'}
+      />
     </div>
   );
 };
