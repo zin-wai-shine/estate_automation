@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-tabs:run-enhance', payload),
   insiteTabsRunHero: (payload) =>
     ipcRenderer.invoke('insite-tabs:run-hero', payload),
+  insiteTabsSocialAutofill: (payload) =>
+    ipcRenderer.invoke('insite-tabs:social-autofill', payload),
   insiteTabsStop: () =>
     ipcRenderer.invoke('insite-tabs:stop'),
   insiteTabsGetState: () =>

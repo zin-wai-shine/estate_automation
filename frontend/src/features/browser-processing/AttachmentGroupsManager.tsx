@@ -18,6 +18,7 @@ import {
   FiLoader,
 } from 'react-icons/fi';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
+import { Select } from '../../components/ui/Select';
 import { LazyImage } from '../../components/ui/LazyImage';
 import { Skeleton } from '../../components/ui/Skeleton';
 import {
@@ -25,6 +26,7 @@ import {
   matchesCondoFolder,
   normalizeCondoSearchText,
 } from './condoSearchUtils';
+import { extractCleanCondoNameFromAiText } from './browserPromptUtils';
 import {
   saveGroupReferenceImage,
   loadGroupReferenceImage,
@@ -32,6 +34,13 @@ import {
 } from './referenceImageStorage';
 import type { WorkflowImageSource } from './ChromeTabGroupConnectDrawer';
 export type { WorkflowImageSource };
+
+export interface WorkflowTextSourceOption {
+  id: string;
+  title: string;
+  subtitle?: string;
+  text?: string;
+}
 
 export interface AttachmentStep {
   id: string;
@@ -43,12 +52,130 @@ export interface AttachmentStep {
   folderSourceType?: 'local' | 'gdrive';
   folderBasePath?: string;
   folderDriveUrl?: string;
+  folderLookupSourceId?: string; // 'manual' / undefined = manual subfolder picker; or workflow node ID (e.g. 'get-content' or 'ai-box-...')
   folderImages?: Array<{ filename: string; data_url?: string; full_path?: string; index?: number }>;
   imageSelection?: string;
   uploadedUrls?: string[];
   referenceImageUrl?: string;
   selectedIndices?: number[];
   enabled: boolean;
+}
+
+export function extractCondoLookupQuery(rawText?: string): string {
+  const cleaned = extractCleanCondoNameFromAiText(rawText);
+  if (cleaned) return cleaned;
+  const raw = String(rawText || '').trim();
+  if (!raw) return '';
+  const first = raw
+    .slice(0, 260)
+    .split(/\r?\n/)
+    .map((l) =>
+      l
+        .replace(/^[\s\*#\-•`"'"]+/, '')
+        .replace(/[\s\*`"'"]+$/, '')
+        .replace(/^(condo name|project name|condominium|project|ชื่อโครงการ|โครงการ)[\s:：\-–—]+/i, '')
+        .trim()
+    )
+    .find((l) => l.length > 0 && l.toUpperCase() !== 'NOT_FOUND');
+  return first || '';
+}
+
+export async function resolveDynamicFolderStepsPhotos(
+  steps: AttachmentStep[],
+  textOutputs: Record<string, string> = {},
+  fallbackCondoName: string = ''
+): Promise<string[]> {
+  if (!Array.isArray(steps) || steps.length === 0) return [];
+  const collected: string[] = [];
+
+  for (const step of steps) {
+    if (step.enabled === false) continue;
+    const count = Math.max(1, step.count || 1);
+
+    if (step.sourceType === 'upload') {
+      (step.uploadedUrls || []).slice(0, count).forEach((u) => {
+        if (u) collected.push(u);
+      });
+      continue;
+    }
+
+    if (step.sourceType === 'folder') {
+      const lookupSrc = (step.folderLookupSourceId || '').trim();
+      const useWorkflowLookup = Boolean(lookupSrc && lookupSrc !== 'manual');
+      let targetFolder = (step.folderName || '').trim();
+
+      if (useWorkflowLookup) {
+        const rawSrcText = textOutputs[lookupSrc] || '';
+        const queryName = extractCondoLookupQuery(rawSrcText) || (fallbackCondoName || '').trim();
+        if (queryName) targetFolder = queryName;
+      }
+
+      const srcType = step.folderSourceType === 'gdrive' ? 'gdrive' : 'local';
+      let urlsForStep: string[] = [];
+
+      if (srcType === 'gdrive') {
+        const driveUrl = (step.folderDriveUrl || '').trim();
+        if (driveUrl) {
+          try {
+            const resp = await fetch(apiUrl('/api/google-drive/list-folder-images'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                driveUrl,
+                folderName: targetFolder,
+                maxCount: 30,
+              }),
+            });
+            const data = await resp.json();
+            if (data?.status === 'ok' && Array.isArray(data.images)) {
+              urlsForStep = data.images
+                .map((im: any) => {
+                  const u = String(im.url || im.data_url || '');
+                  return u.startsWith('/') ? apiUrl(u) : u;
+                })
+                .filter(Boolean);
+            }
+          } catch {}
+        }
+      } else {
+        const baseDir = (step.folderBasePath || DEFAULT_CONDO_BASE_DIR).trim() || DEFAULT_CONDO_BASE_DIR;
+        if (targetFolder || baseDir) {
+          try {
+            const resp = await fetch(
+              `http://127.0.0.1:9224/condo-images?condo_name=${encodeURIComponent(targetFolder)}&folder=${encodeURIComponent(targetFolder)}&base_dir=${encodeURIComponent(baseDir)}`
+            );
+            const data = await resp.json();
+            const rawList = (data?.available_images && data.available_images.length > 0)
+              ? data.available_images
+              : (data?.images || []);
+            urlsForStep = rawList
+              .map((im: any) => String(im.data_url || im.url || im.full_path || ''))
+              .filter(Boolean);
+          } catch {}
+        }
+      }
+
+      if (urlsForStep.length === 0 && !useWorkflowLookup && Array.isArray(step.folderImages)) {
+        urlsForStep = step.folderImages
+          .map((im) => im.data_url || im.full_path || '')
+          .filter(Boolean);
+      }
+
+      if (urlsForStep.length > 0) {
+        if (!useWorkflowLookup && Array.isArray(step.selectedIndices) && step.selectedIndices.length > 0) {
+          const picked = step.selectedIndices
+            .map((idx) => urlsForStep[idx])
+            .filter(Boolean)
+            .slice(0, count);
+          collected.push(...picked);
+        } else {
+          collected.push(...urlsForStep.slice(0, count));
+        }
+      }
+    }
+  }
+
+  return collected;
 }
 
 export interface ResolvedAttachedPhoto {
@@ -165,6 +292,7 @@ interface AttachmentGroupsManagerProps {
   useCondoImages: boolean;
   onToggleUseCondoImages: (enabled: boolean) => void;
   workflowImageSources?: WorkflowImageSource[];
+  workflowTextSources?: WorkflowTextSourceOption[];
   propertyImages?: Array<{ url: string; index?: number; filename?: string }>;
   enhancedImages?: Array<{ url: string; index?: number; filename?: string }>;
   condoName?: string;
@@ -200,6 +328,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
   useCondoImages,
   onToggleUseCondoImages,
   workflowImageSources = [],
+  workflowTextSources = [],
   propertyImages = [],
   enhancedImages = [],
   condoName = '',
@@ -445,7 +574,11 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
             };
           });
           globalCondoImagesCache[cacheKey] = mappedImages;
+          const resolvedMatchedFolder = String(data?.matched_folder || data?.matchedFolder || '').trim();
           handleUpdateStep(stepId, {
+            ...(resolvedMatchedFolder && stepSnapshot?.folderLookupSourceId && stepSnapshot.folderLookupSourceId !== 'manual'
+              ? { folderName: resolvedMatchedFolder }
+              : {}),
             folderImages: mappedImages,
           });
           return;
@@ -560,6 +693,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     const current = stepsRef.current || steps;
     let changed = false;
     const next = current.map((s) => {
+      if (s.folderLookupSourceId && s.folderLookupSourceId !== 'manual') return s;
       if (s.id === 'group-1' || s.sourceType === 'folder') {
         changed = true;
         const stepFolders = foldersByStep[s.id] || globalFoldersBySource[getSourceLocKey(s)] || (s.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
@@ -579,6 +713,44 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
       onChange(next);
     }
   }, [condoName]);
+
+  // Auto-match condo subfolder whenever a step's selected Workflow Text Source outputs/updates a condo name
+  const workflowTextKey = workflowTextSources
+    .map((src) => `${src.id}:${extractCondoLookupQuery(src.text)}`)
+    .join('|');
+  const lookupStepsKey = steps
+    .map((s) => `${s.id}:${s.sourceType}:${s.folderLookupSourceId || 'manual'}:${s.folderSourceType || 'local'}:${(s.folderDriveUrl || '').trim()}:${(s.folderBasePath || '').trim()}`)
+    .join('|');
+
+  useEffect(() => {
+    const current = stepsRef.current || steps;
+    let changed = false;
+    const next = current.map((s) => {
+      if (s.sourceType !== 'folder') return s;
+      const srcId = (s.folderLookupSourceId || '').trim();
+      if (!srcId || srcId === 'manual') return s;
+      const matchedSrc = workflowTextSources.find((src) => src.id === srcId);
+      const query = extractCondoLookupQuery(matchedSrc?.text);
+      if (!query) return s;
+
+      const stepFolders = foldersByStep[s.id] || globalFoldersBySource[getSourceLocKey(s)] || (s.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
+      const bestMatch = findBestMatchingCondoFolder(query, stepFolders) || query;
+      if (normalizeCondoSearchText(bestMatch) !== normalizeCondoSearchText(s.folderName || '') || !s.folderImages || s.folderImages.length === 0) {
+        changed = true;
+        fetchImagesForStep(s.id, bestMatch, true);
+        return {
+          ...s,
+          folderName: bestMatch,
+          selectedIndices: undefined,
+        };
+      }
+      return s;
+    });
+    if (changed) {
+      stepsRef.current = next;
+      onChange(next);
+    }
+  }, [workflowTextKey, lookupStepsKey]);
 
   // When step folderName or folder source/path/url changes and folderImages is missing, load from cache or backend/companion
   const stepsFolderKey = steps
@@ -1296,6 +1468,76 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             </div>
                           </div>
                         )}
+                        {/* Condo Name Lookup Source (Manual vs Workflow Output Text) */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
+                              Condo Name Folder Search
+                            </label>
+                            {(() => {
+                              const activeSrcId = (step.folderLookupSourceId || '').trim();
+                              if (!activeSrcId || activeSrcId === 'manual') return null;
+                              const srcObj = workflowTextSources.find((x) => x.id === activeSrcId);
+                              const q = extractCondoLookupQuery(srcObj?.text);
+                              return (
+                                <span
+                                  style={{
+                                    fontSize: '0.6rem',
+                                    fontWeight: 600,
+                                    color: q ? '#10B981' : '#F59E0B',
+                                    maxWidth: '175px',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  title={q ? `Matching "${q}" from ${srcObj?.title || activeSrcId}` : 'Waiting for workflow output text'}
+                                >
+                                  {q ? `Looking up: "${q}"` : 'Awaiting node output...'}
+                                </span>
+                              );
+                            })()}
+                          </div>
+                          <Select
+                            options={[
+                              { value: 'manual', label: 'Manual (Choose Subfolder Below)' },
+                              ...workflowTextSources.map((src) => {
+                                const rawPreview = extractCondoLookupQuery(src.text);
+                                const shortPreview = rawPreview.length > 36 ? `${rawPreview.slice(0, 36)}…` : rawPreview;
+                                return {
+                                  value: src.id,
+                                  label: shortPreview ? `${src.title} — "${shortPreview}"` : `${src.title} (Workflow Text)`,
+                                };
+                              }),
+                            ]}
+                            value={step.folderLookupSourceId || 'manual'}
+                            onChange={(nextSrcId) => {
+                              if (nextSrcId === 'manual') {
+                                handleUpdateStep(step.id, { folderLookupSourceId: 'manual' });
+                                return;
+                              }
+                              const matchedSrc = workflowTextSources.find((src) => src.id === nextSrcId);
+                              const query = extractCondoLookupQuery(matchedSrc?.text);
+                              if (query) {
+                                const stepFolders = foldersByStep[step.id] || globalFoldersBySource[getSourceLocKey(step)] || (step.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
+                                const bestMatch = findBestMatchingCondoFolder(query, stepFolders) || query;
+                                handleUpdateStep(step.id, {
+                                  folderLookupSourceId: nextSrcId,
+                                  folderName: bestMatch,
+                                  folderImages: undefined,
+                                  selectedIndices: undefined,
+                                });
+                                fetchImagesForStep(step.id, bestMatch, true);
+                              } else {
+                                handleUpdateStep(step.id, {
+                                  folderLookupSourceId: nextSrcId,
+                                  selectedIndices: undefined,
+                                });
+                              }
+                            }}
+                            height="32px"
+                            isSearchable={true}
+                          />
+                        </div>
                       </div>
                     )}
 

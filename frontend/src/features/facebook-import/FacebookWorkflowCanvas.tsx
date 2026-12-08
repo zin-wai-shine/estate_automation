@@ -3942,6 +3942,7 @@ export interface FacebookWorkflowCanvasProps {
   }>;
   watermarkedPhotos?: Record<number, string>;
   enhancedPhotos?: Record<number, string>;
+  onEnhancedPhotosChange?: (photos: Record<number, string> | ((prev: Record<number, string>) => Record<number, string>)) => void;
   aiGeneratedOutputs?: Record<string, string>;
   aiGeneratedCopy?: string;
   projectName?: string;
@@ -4162,6 +4163,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     images = [],
     watermarkedPhotos = {},
     enhancedPhotos = {},
+    onEnhancedPhotosChange,
     aiGeneratedOutputs = {},
     aiGeneratedCopy = '',
     projectName: _projectName = '',
@@ -4274,14 +4276,33 @@ export const FacebookWorkflowCanvas = forwardRef<
     return checkNodeEffectivelyEnabled(config, nodeId, visited);
   }
 
-  // Listing Code Generator Preview State
-  const [previewSampleCode, setPreviewSampleCode] = useState<string>(() =>
-    generateUniqueListingCode(config.codeFormat || 'AAA-######-AA')
-  );
+  // Listing Code Generator Preview State (persisted per workflow format until explicitly cleared)
+  const [previewSampleCode, setPreviewSampleCode] = useState<string>(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(`ea_preview_sample_code_${formatId || 'default'}`) : null;
+      if (saved && saved.trim()) return saved.trim();
+    } catch {}
+    const fresh = generateUniqueListingCode(config.codeFormat || 'AAA-######-AA');
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(`ea_preview_sample_code_${formatId || 'default'}`, fresh);
+      }
+    } catch {}
+    return fresh;
+  });
 
+  const prevCodeFormatRef = useRef<string>(config.codeFormat || 'AAA-######-AA');
   useEffect(() => {
-    setPreviewSampleCode(generateUniqueListingCode(config.codeFormat || 'AAA-######-AA'));
-  }, [config.codeFormat]);
+    const curFmt = config.codeFormat || 'AAA-######-AA';
+    if (prevCodeFormatRef.current !== curFmt) {
+      prevCodeFormatRef.current = curFmt;
+      const fresh = generateUniqueListingCode(curFmt);
+      setPreviewSampleCode(fresh);
+      try {
+        localStorage.setItem(`ea_preview_sample_code_${formatId || 'default'}`, fresh);
+      } catch {}
+    }
+  }, [config.codeFormat, formatId]);
 
   const [locallyRunningNodeIds, setLocallyRunningNodeIds] = useState<string[]>([]);
 
@@ -4321,30 +4342,76 @@ export const FacebookWorkflowCanvas = forwardRef<
     const timer = setInterval(poll, 3000);
     return () => clearInterval(timer);
   }, [locallyRunningNodeIds, config.aiBoxes]);
-  const [locallyCompletedNodeIds, setLocallyCompletedNodeIds] = useState<string[]>([]);
+  const [locallyCompletedNodeIds, setLocallyCompletedNodeIds] = useState<string[]>(() => {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`ea_locally_completed_nodes_${formatId || 'default'}`) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  useEffect(() => {
+    try {
+      if (locallyCompletedNodeIds.length > 0) {
+        localStorage.setItem(`ea_locally_completed_nodes_${formatId || 'default'}`, JSON.stringify(locallyCompletedNodeIds));
+      } else {
+        localStorage.removeItem(`ea_locally_completed_nodes_${formatId || 'default'}`);
+      }
+    } catch {}
+  }, [locallyCompletedNodeIds, formatId]);
+
+  const normalizeEnhancedEntryMap = (rawObj: Record<string, any>): Record<number, string> => {
+    const normalized: Record<number, string> = {};
+    for (const [k, v] of Object.entries(rawObj || {})) {
+      if (!v) continue;
+      let clean = String(v);
+      if (clean.includes('/storage/uploads/facebook-import/enhanced/')) {
+        const fname = clean.split('/').pop();
+        if (fname) clean = `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(fname)}`;
+      } else if (clean.includes('localhost:8085/storage/')) {
+        const fname = clean.split('/').pop();
+        if (fname) clean = `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(fname)}`;
+      }
+      normalized[Number(k)] = clean;
+    }
+    return normalized;
+  };
+
   const [companionEnhancedMap, setCompanionEnhancedMap] = useState<Record<number, string>>(() => {
     try {
       const activeCode = executionState?.listingCode || previewSampleCode || 'current';
-      const saved = localStorage.getItem(`bolthaven_canvas_enhanced_${activeCode}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const normalized: Record<number, string> = {};
-        for (const [k, v] of Object.entries(parsed)) {
-          let clean = String(v);
-          if (clean.includes('/storage/uploads/facebook-import/enhanced/')) {
-            const fname = clean.split('/').pop();
-            if (fname) clean = `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(fname)}`;
-          } else if (clean.includes('localhost:8085/storage/')) {
-            const fname = clean.split('/').pop();
-            if (fname) clean = `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(fname)}`;
-          }
-          normalized[Number(k)] = clean;
-        }
-        return normalized;
+      const fmtKey = `bolthaven_canvas_enhanced_fmt_${formatId || 'default'}`;
+      const codeKey = `bolthaven_canvas_enhanced_${activeCode}`;
+      const savedFmt = localStorage.getItem(fmtKey);
+      const savedCode = localStorage.getItem(codeKey);
+      const mergedRaw: Record<string, any> = {};
+      if (savedFmt) Object.assign(mergedRaw, JSON.parse(savedFmt));
+      if (savedCode) Object.assign(mergedRaw, JSON.parse(savedCode));
+      if (enhancedPhotos && Object.keys(enhancedPhotos).length > 0) Object.assign(mergedRaw, enhancedPhotos);
+      if (Object.keys(mergedRaw).length > 0) {
+        return normalizeEnhancedEntryMap(mergedRaw);
       }
     } catch { }
     return {};
   });
+
+  const persistCompanionEnhancedMap = (next: Record<number, string>) => {
+    try {
+      const codeKey = executionState?.listingCode || previewSampleCode || 'current';
+      const payload = JSON.stringify(next);
+      try {
+        localStorage.setItem(`bolthaven_canvas_enhanced_${codeKey}`, payload);
+      } catch {}
+      try {
+        localStorage.setItem(`bolthaven_canvas_enhanced_fmt_${formatId || 'default'}`, payload);
+      } catch {}
+    } catch {}
+    try {
+      onEnhancedPhotosChange?.(next);
+    } catch {}
+  };
 
   // Listen for workflow reset/cleared event or trigger error to keep canvas fresh
   useEffect(() => {
@@ -4447,10 +4514,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               if (map[i]) next[i] = map[i];
               else if (prev[i]) next[i] = prev[i];
             }
-            try {
-              const codeKey = executionState?.listingCode || previewSampleCode || 'current';
-              localStorage.setItem(`bolthaven_canvas_enhanced_${codeKey}`, JSON.stringify(next));
-            } catch { }
+            persistCompanionEnhancedMap(next);
             return next;
           });
         }
@@ -4504,6 +4568,11 @@ export const FacebookWorkflowCanvas = forwardRef<
 
   useEffect(() => {
     const handleHeroUpdated = (e: any) => {
+      if (e?.detail?.nodeId && e?.detail?.url) {
+        setLocallyCompletedNodeIds((prev) =>
+          prev.includes(e.detail.nodeId) ? prev : [...prev, e.detail.nodeId]
+        );
+      }
       if (e?.detail) {
         setHeroImage(e.detail);
       } else {
@@ -4760,7 +4829,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (executionState?.completedNodeIds?.includes(nodeId) || locallyCompletedNodeIds.includes(nodeId)) {
           return 'success';
         }
-        if (executionState?.isRunning && Object.keys(allEnhancedPhotos).length > 0 && !executionState?.hasError) {
+        if (Object.keys(allEnhancedPhotos).length > 0 && !executionState?.hasError) {
           return 'success';
         }
         return 'idle';
@@ -4778,7 +4847,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (executionState?.completedNodeIds?.includes(nodeId) || locallyCompletedNodeIds.includes(nodeId)) {
           return 'success';
         }
-        if (executionState?.isRunning && !executionState?.hasError) {
+        if (!executionState?.hasError) {
           try {
             const boxTitle = (targetBox.title || '').toLowerCase();
             const isTikTok = boxTitle.includes('tiktok') || (targetBox.browserGroupName || '').toLowerCase().includes('tiktok');
@@ -5539,6 +5608,14 @@ export const FacebookWorkflowCanvas = forwardRef<
       setLocallyRunningNodeIds([]);
       setLocallyCompletedNodeIds([]);
       setCompanionEnhancedMap({});
+      onEnhancedPhotosChange?.({});
+      try {
+        localStorage.removeItem(`bolthaven_canvas_enhanced_fmt_${formatId || 'default'}`);
+        localStorage.removeItem(`ea_locally_completed_nodes_${formatId || 'default'}`);
+        const freshCode = generateUniqueListingCode(config.codeFormat || 'AAA-######-AA');
+        setPreviewSampleCode(freshCode);
+        localStorage.setItem(`ea_preview_sample_code_${formatId || 'default'}`, freshCode);
+      } catch {}
       setHeroImage(null);
       setCombineMediaAssets([]);
       setCombineCropSlices([]);
@@ -5975,6 +6052,9 @@ export const FacebookWorkflowCanvas = forwardRef<
 
   const [browserProfilesList, setBrowserProfilesList] = useState<BrowserProfile[]>([]);
   const [browserTabGroupsList, setBrowserTabGroupsList] = useState<BrowserGroupItem[]>([]);
+  const [extInternalBusyId, setExtInternalBusyId] = useState<string | null>(null);
+  const [extInternalSyncStatus, setExtInternalSyncStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [extInternalFillStatus, setExtInternalFillStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
 
   useEffect(() => {
     fetchBrowserProfiles().then((res) => {
@@ -6817,10 +6897,10 @@ export const FacebookWorkflowCanvas = forwardRef<
     return '';
   };
 
-  // Always auto-sync Extension Autofill boxes when connected data changes
+  // Always auto-sync Extension Autofill boxes configured for External Browser when connected data changes
   useEffect(() => {
     const autoSyncBoxes = (config.aiBoxes || []).filter(
-      (b) => isExtensionAutofillBox(b)
+      (b) => isExtensionAutofillBox(b) && (b as any).extensionBrowserMode !== 'internal'
     );
     if (autoSyncBoxes.length === 0) return;
 
@@ -7653,6 +7733,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
           workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
           minimized: Boolean(detail.minimized),
+          socialAutofill: detail.socialAutofill || null,
         });
       }
     };
@@ -7666,8 +7747,31 @@ export const FacebookWorkflowCanvas = forwardRef<
     window.addEventListener('bave_close_insite_tabs', onCloseInsiteTabsEvent);
     const unsubProg = bridge?.onInsiteTabsProgress?.((p: any) => {
       if (p?.message) setInsiteLiveStatusMsg(String(p.message));
-      if (p?.photosMap && typeof p.photosMap === 'object') {
-        setCompanionEnhancedMap((prev) => ({ ...prev, ...p.photosMap }));
+      if (p?.kind === 'social_autofill' && p?.boxId) {
+        const targetNodeId = config.aiBoxes.find((b) => (b as any).extensionBoxId === p.boxId || b.id === p.boxId)?.id || String(p.boxId);
+        if (p?.step === 'uploading_media' || p?.step === 'filling_text' || p?.step === 'filling') {
+          setExtInternalFillStatus((prev) => ({
+            ...prev,
+            [targetNodeId]: { ok: true, msg: String(p.message || 'Filling...') },
+          }));
+        } else if (p?.step === 'filled') {
+          setExtInternalFillStatus((prev) => ({
+            ...prev,
+            [targetNodeId]: { ok: true, msg: `${String(p.message || 'Filled')} ✓` },
+          }));
+        } else if (p?.step === 'published') {
+          setExtInternalFillStatus((prev) => ({
+            ...prev,
+            [targetNodeId]: { ok: true, msg: `${String(p.message || 'Published')} ✓` },
+          }));
+        }
+      }
+      if (p?.photosMap && typeof p.photosMap === 'object' && Object.keys(p.photosMap).length > 0) {
+        setCompanionEnhancedMap((prev) => {
+          const next = { ...prev, ...p.photosMap };
+          persistCompanionEnhancedMap(next);
+          return next;
+        });
       }
       if (p?.autoClosed) {
         setInsiteMultiTabSession(null);
@@ -16793,7 +16897,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                             : isTextFormatAIBox(box)
                               ? 'Format Preset'
                               : isExtensionAutofillBox(box)
-                                ? ((box as any).extensionBoxId ? `Extension · ${(box as any).extensionBoxId}` : 'Meta & TikTok Extension')
+                                ? ((box as any).extensionBrowserMode === 'internal'
+                                    ? `Insite · ${(box as any).extensionBoxId || (box as any).extensionInternalProfileName || 'Internal'}`
+                                    : ((box as any).extensionBoxId ? `Extension · ${(box as any).extensionBoxId}` : 'Meta & TikTok Extension'))
                                 : isLineSendBox(box)
                                   ? (() => {
                                       const ovGrp = String((box as any).lineOverrideGroupId || '').trim();
@@ -18997,40 +19103,6 @@ export const FacebookWorkflowCanvas = forwardRef<
                           </div>
                         </div>
 
-                        {/* Box ID */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                          <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
-                            Assigned Box ID
-                          </label>
-                          <input
-                            type="text"
-                            value={(currentModalAIBox as any).extensionBoxId || ''}
-                            onChange={(e) => {
-                              updateConfig({
-                                ...config,
-                                aiBoxes: config.aiBoxes.map((b) =>
-                                  b.id === currentModalAIBox.id ? ({ ...b, extensionBoxId: e.target.value } as any) : b
-                                ),
-                              });
-                            }}
-                            placeholder="e.g. Box-1"
-                            style={{
-                              width: '100%',
-                              height: '40px',
-                              padding: '0 0.875rem',
-                              borderRadius: '8px',
-                              border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
-                              backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
-                              color: isDark ? '#ECEEF0' : 'var(--text-primary)',
-                              fontSize: '0.84375rem',
-                              boxSizing: 'border-box',
-                            }}
-                          />
-                        </div>
-
-                        {/* Divider */}
-                        <div style={{ borderTop: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }} />
-
                         {/* Platform */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                           <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
@@ -19081,9 +19153,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     isWatermarkAIBox(aiSrc) ||
                                     isCropStudioBox(aiSrc) ||
                                     isEnhanceAIBox(aiSrc) ||
+                                    isCollectImagesBox(aiSrc) ||
                                     isExternalBrowserAIBox(aiSrc) ||
                                     isChromeTabGroupAIBox(aiSrc) ||
                                     isChromeProfileAIBox(aiSrc) ||
+                                    isInsiteExternalBrowserBox(aiSrc) ||
+                                    isInsiteTabGroupBox(aiSrc) ||
+                                    isInsiteProfileBox(aiSrc) ||
                                     isImageAIBox(aiSrc, config.connections))
                               );
                             const isTxt =
@@ -19361,35 +19437,478 @@ export const FacebookWorkflowCanvas = forwardRef<
                         {/* Divider */}
                         <div style={{ borderTop: isDark ? '1px solid rgba(255,255,255,0.06)' : '1px solid #F1F5F9' }} />
 
-                        {/* Chrome Profile Key */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                          <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
-                            Chrome Profile Key <span style={{ fontWeight: 400 }}>(Optional)</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={(currentModalAIBox as any).extensionProfileKey || ''}
-                            onChange={(e) => {
-                              updateConfig({
-                                ...config,
-                                aiBoxes: config.aiBoxes.map((b) =>
-                                  b.id === currentModalAIBox.id ? ({ ...b, extensionProfileKey: e.target.value } as any) : b
-                                ),
-                              });
-                            }}
-                            placeholder="e.g. Profile 14"
-                            style={{
-                              width: '100%',
-                              height: '40px',
-                              padding: '0 0.875rem',
-                              borderRadius: '8px',
-                              border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
-                              backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
-                              color: isDark ? '#ECEEF0' : 'var(--text-primary)',
-                              fontSize: '0.84375rem',
-                              boxSizing: 'border-box',
-                            }}
-                          />
+                        {/* Grouped Browser Execution Section (Mode + Profile + URL + Auto Fill + Auto Publish) */}
+                        <div
+                          style={{
+                            borderRadius: '12px',
+                            border: isDark ? '1px solid rgba(255, 255, 255, 0.09)' : '1px solid #E2E8F0',
+                            backgroundColor: isDark ? '#1A1C1F' : '#F8FAFC',
+                            padding: '0.9rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.9rem',
+                          }}
+                        >
+                          {/* Header + Mode Segmented Switcher */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : '#0F172A' }}>
+                                Browser Mode
+                              </label>
+                              <span
+                                style={{
+                                  fontSize: '0.6875rem',
+                                  fontWeight: 600,
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  backgroundColor:
+                                    (currentModalAIBox as any).extensionBrowserMode === 'internal'
+                                      ? (isDark ? 'rgba(56, 189, 248, 0.12)' : '#E0F2FE')
+                                      : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#E2E8F0'),
+                                  color:
+                                    (currentModalAIBox as any).extensionBrowserMode === 'internal'
+                                      ? (isDark ? '#7DD3FC' : '#0369A1')
+                                      : (isDark ? '#9BA1A8' : '#475569'),
+                                }}
+                              >
+                                {(currentModalAIBox as any).extensionBrowserMode === 'internal' ? 'In-App Insite' : 'Chrome Extension'}
+                              </span>
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1fr',
+                                gap: '4px',
+                                padding: '3px',
+                                borderRadius: '9px',
+                                backgroundColor: isDark ? '#111315' : '#E2E8F0',
+                                border: isDark ? '1px solid rgba(255, 255, 255, 0.07)' : '1px solid #CBD5E1',
+                              }}
+                            >
+                              {([
+                                { val: 'external', label: 'External Browser' },
+                                { val: 'internal', label: 'Internal Browser' },
+                              ] as const).map((opt) => {
+                                const currentMode = (currentModalAIBox as any).extensionBrowserMode === 'internal' ? 'internal' : 'external';
+                                const isSel = currentMode === opt.val;
+                                return (
+                                  <button
+                                    key={opt.val}
+                                    type="button"
+                                    onClick={() => {
+                                      if (opt.val === 'internal') {
+                                        fetchBrowserProfiles().then((res) => {
+                                          if (res && res.length > 0) setBrowserProfilesList(res);
+                                        });
+                                      }
+                                      updateConfig({
+                                        ...config,
+                                        aiBoxes: config.aiBoxes.map((b) =>
+                                          b.id === currentModalAIBox.id ? ({ ...b, extensionBrowserMode: opt.val } as any) : b
+                                        ),
+                                      });
+                                    }}
+                                    style={{
+                                      height: '32px',
+                                      borderRadius: '6px',
+                                      border: isSel
+                                        ? (isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid #CBD5E1')
+                                        : '1px solid transparent',
+                                      outline: 'none',
+                                      backgroundColor: isSel ? (isDark ? '#26292E' : '#FFFFFF') : 'transparent',
+                                      color: isSel ? (isDark ? '#F8FAFC' : '#0F172A') : (isDark ? '#8B929A' : '#64748B'),
+                                      fontSize: '0.75rem',
+                                      fontWeight: 600,
+                                      cursor: 'pointer',
+                                      transition: 'background-color 0.15s ease, color 0.15s ease',
+                                      boxShadow: isSel ? (isDark ? '0 1px 3px rgba(0, 0, 0, 0.35)' : '0 1px 2px rgba(0, 0, 0, 0.08)') : 'none',
+                                    }}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div style={{ borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.07)' : '1px solid #E2E8F0' }} />
+
+                          {(currentModalAIBox as any).extensionBrowserMode === 'internal' ? (
+                            <>
+                              {/* Internal Browser Profile Picker + Sync + Open */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                  <label style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
+                                    Browser Profile (Session Sync)
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      fetchBrowserProfiles().then((res) => {
+                                        if (res && res.length > 0) setBrowserProfilesList(res);
+                                      });
+                                    }}
+                                    style={{
+                                      border: 'none',
+                                      background: 'transparent',
+                                      color: isDark ? '#93C5FD' : '#2563EB',
+                                      fontSize: '0.6875rem',
+                                      fontWeight: 600,
+                                      cursor: 'pointer',
+                                      padding: 0,
+                                    }}
+                                  >
+                                    Refresh
+                                  </button>
+                                </div>
+
+                                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <Select
+                                      options={
+                                        browserProfilesList.length > 0
+                                          ? browserProfilesList.map((p) => ({
+                                              value: p.profile_key,
+                                              label: `${p.display_name || p.profile_key} (${p.profile_key})${p.email ? ` · ${p.email}` : ''}`,
+                                            }))
+                                          : [
+                                              {
+                                                value: (currentModalAIBox as any).extensionInternalProfileKey || 'Profile 14',
+                                                label: (currentModalAIBox as any).extensionInternalProfileName
+                                                  ? `${(currentModalAIBox as any).extensionInternalProfileName} (${(currentModalAIBox as any).extensionInternalProfileKey || 'Profile 14'})`
+                                                  : 'Default Chrome Profile (Profile 14)',
+                                              },
+                                            ]
+                                      }
+                                      value={(currentModalAIBox as any).extensionInternalProfileKey || browserProfilesList[0]?.profile_key || ''}
+                                      onChange={(val) => {
+                                        const matched = browserProfilesList.find((p) => p.profile_key === val);
+                                        updateConfig({
+                                          ...config,
+                                          aiBoxes: config.aiBoxes.map((b) =>
+                                            b.id === currentModalAIBox.id
+                                              ? ({
+                                                  ...b,
+                                                  extensionInternalProfileKey: val,
+                                                  extensionInternalProfileName: matched?.display_name || val,
+                                                  extensionInternalProfileId: matched?.id,
+                                                } as any)
+                                              : b
+                                          ),
+                                        });
+                                      }}
+                                      height="38px"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={extInternalBusyId === `sync-${currentModalAIBox.id}`}
+                                    onClick={async () => {
+                                      const bridge = (window as any).electronInsiteBridge;
+                                      if (!bridge?.insiteTabsSyncCookies) {
+                                        setExtInternalSyncStatus((prev) => ({
+                                          ...prev,
+                                          [currentModalAIBox.id]: {
+                                            ok: false,
+                                            msg: bridge?.isElectron
+                                              ? 'Please restart Electron Desktop app to load Sync bridge'
+                                              : 'Electron Desktop required',
+                                          },
+                                        }));
+                                        return;
+                                      }
+                                      const plat = (currentModalAIBox as any).extensionPlatform || 'auto';
+                                      const defaultUrl =
+                                        plat === 'tiktok'
+                                          ? 'https://www.tiktok.com/tiktokstudio/upload'
+                                          : plat === 'facebook_group'
+                                            ? 'https://www.facebook.com/'
+                                            : 'https://business.facebook.com/latest/composer';
+                                      const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
+                                      const profKey =
+                                        (currentModalAIBox as any).extensionInternalProfileKey ||
+                                        browserProfilesList[0]?.profile_key ||
+                                        'Profile 14';
+                                      const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
+                                      const profName =
+                                        (currentModalAIBox as any).extensionInternalProfileName ||
+                                        matchedProf?.display_name ||
+                                        profKey;
+
+                                      setExtInternalBusyId(`sync-${currentModalAIBox.id}`);
+                                      setExtInternalSyncStatus((prev) => ({
+                                        ...prev,
+                                        [currentModalAIBox.id]: { ok: true, msg: 'Syncing cookies from Chrome...' },
+                                      }));
+                                      try {
+                                        const res = await bridge.insiteTabsSyncCookies({
+                                          profileKey: profKey,
+                                          profileName: profName,
+                                          targetUrl,
+                                        });
+                                        if (res?.ok) {
+                                          setExtInternalSyncStatus((prev) => ({
+                                            ...prev,
+                                            [currentModalAIBox.id]: {
+                                              ok: true,
+                                              msg: `Synced ${res.count || 0} cookies (${profName}) ✓`,
+                                            },
+                                          }));
+                                        } else {
+                                          setExtInternalSyncStatus((prev) => ({
+                                            ...prev,
+                                            [currentModalAIBox.id]: {
+                                              ok: false,
+                                              msg: res?.error || 'Could not sync cookies from Chrome',
+                                            },
+                                          }));
+                                        }
+                                      } catch (err: any) {
+                                        setExtInternalSyncStatus((prev) => ({
+                                          ...prev,
+                                          [currentModalAIBox.id]: {
+                                            ok: false,
+                                            msg: err?.message || 'Sync error',
+                                          },
+                                        }));
+                                      } finally {
+                                        setExtInternalBusyId(null);
+                                      }
+                                    }}
+                                    style={{
+                                      height: '38px',
+                                      padding: '0 0.75rem',
+                                      borderRadius: '8px',
+                                      border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+                                      backgroundColor: isDark ? '#25282D' : '#FFFFFF',
+                                      color: isDark ? '#E2E8F0' : '#0F172A',
+                                      fontSize: '0.75rem',
+                                      fontWeight: 600,
+                                      cursor: extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'wait' : 'pointer',
+                                      whiteSpace: 'nowrap',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '5px',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <FiRefreshCw size={12} className={extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'animate-spin' : ''} />
+                                    <span>{extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'Syncing...' : 'Sync'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Open selected profile in Internal Browser"
+                                    onClick={() => {
+                                      const plat = (currentModalAIBox as any).extensionPlatform || 'auto';
+                                      const defaultUrl =
+                                        plat === 'tiktok'
+                                          ? 'https://www.tiktok.com/tiktokstudio/upload'
+                                          : plat === 'facebook_group'
+                                            ? 'https://www.facebook.com/'
+                                            : 'https://business.facebook.com/latest/composer';
+                                      const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
+                                      const profKey =
+                                        (currentModalAIBox as any).extensionInternalProfileKey ||
+                                        browserProfilesList[0]?.profile_key ||
+                                        'Profile 14';
+                                      const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
+                                      const profName =
+                                        (currentModalAIBox as any).extensionInternalProfileName ||
+                                        matchedProf?.display_name ||
+                                        profKey;
+
+                                      setInsiteMultiTabSession({
+                                        profileKey: profKey,
+                                        profileName: profName,
+                                        groupName: 'social-autofill',
+                                        tabUrls: [targetUrl],
+                                        workerCount: 1,
+                                        minimized: false,
+                                      });
+                                    }}
+                                    style={{
+                                      height: '38px',
+                                      padding: '0 0.75rem',
+                                      borderRadius: '8px',
+                                      border: isDark ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid #93C5FD',
+                                      backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#EFF6FF',
+                                      color: isDark ? '#7DD3FC' : '#1D4ED8',
+                                      fontSize: '0.75rem',
+                                      fontWeight: 600,
+                                      cursor: 'pointer',
+                                      whiteSpace: 'nowrap',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '5px',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <FiExternalLink size={12} />
+                                    <span>Open</span>
+                                  </button>
+                                </div>
+
+                                {extInternalSyncStatus[currentModalAIBox.id] && (
+                                  <div
+                                    style={{
+                                      fontSize: '0.72rem',
+                                      fontWeight: 600,
+                                      color: extInternalSyncStatus[currentModalAIBox.id].ok ? '#10B981' : '#F87171',
+                                      paddingTop: '2px',
+                                    }}
+                                  >
+                                    {extInternalSyncStatus[currentModalAIBox.id].msg}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Target URL */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
+                                  Target URL <span style={{ fontWeight: 400 }}>(Auto or custom page URL)</span>
+                                </label>
+                                <input
+                                  type="text"
+                                  value={(currentModalAIBox as any).extensionInternalUrl || ''}
+                                  onChange={(e) => {
+                                    updateConfig({
+                                      ...config,
+                                      aiBoxes: config.aiBoxes.map((b) =>
+                                        b.id === currentModalAIBox.id ? ({ ...b, extensionInternalUrl: e.target.value } as any) : b
+                                      ),
+                                    });
+                                  }}
+                                  placeholder={
+                                    ((currentModalAIBox as any).extensionPlatform || 'auto') === 'tiktok'
+                                      ? 'https://www.tiktok.com/tiktokstudio/upload'
+                                      : ((currentModalAIBox as any).extensionPlatform || 'auto') === 'facebook_group'
+                                        ? 'https://www.facebook.com/'
+                                        : 'https://business.facebook.com/latest/composer'
+                                  }
+                                  style={{
+                                    width: '100%',
+                                    height: '38px',
+                                    padding: '0 0.875rem',
+                                    borderRadius: '8px',
+                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                    backgroundColor: isDark ? '#141619' : '#FFFFFF',
+                                    color: isDark ? '#ECEEF0' : 'var(--text-primary)',
+                                    fontSize: '0.8125rem',
+                                    boxSizing: 'border-box',
+                                  }}
+                                />
+                              </div>
+
+                              {/* Auto Fill Switch Row */}
+                              <div style={{ borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.07)' : '1px solid #E2E8F0' }} />
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '0.75rem',
+                                }}
+                              >
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : '#0F172A' }}>
+                                    Auto Fill on Open
+                                  </div>
+                                  <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B929A' : 'var(--text-muted)', marginTop: '2px', lineHeight: 1.35 }}>
+                                    {(currentModalAIBox as any).extensionInternalFillMode === 'auto'
+                                      ? 'Automatically fills photos & caption after opening URL'
+                                      : 'Manual mode — opens URL with Fill Post ready in browser'}
+                                  </div>
+                                </div>
+                                <ToggleSwitch
+                                  checked={(currentModalAIBox as any).extensionInternalFillMode === 'auto'}
+                                  onChange={(checked) => {
+                                    updateConfig({
+                                      ...config,
+                                      aiBoxes: config.aiBoxes.map((b) =>
+                                        b.id === currentModalAIBox.id
+                                          ? ({ ...b, extensionInternalFillMode: checked ? 'auto' : 'manual' } as any)
+                                          : b
+                                      ),
+                                    });
+                                  }}
+                                  activeColor="#10B981"
+                                  size="md"
+                                />
+                              </div>
+
+                              {/* Auto Publish & Close Switch Row */}
+                              <div style={{ borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.07)' : '1px solid #E2E8F0' }} />
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '0.75rem',
+                                }}
+                              >
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : '#0F172A' }}>
+                                    Auto Publish & Close
+                                  </div>
+                                  <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B929A' : 'var(--text-muted)', marginTop: '2px', lineHeight: 1.35 }}>
+                                    {Boolean((currentModalAIBox as any).extensionInternalAutoPublish)
+                                      ? 'Clicks Publish/Post automatically after fill and closes window'
+                                      : 'Stays open after fill so you can review and publish manually'}
+                                  </div>
+                                </div>
+                                <ToggleSwitch
+                                  checked={Boolean((currentModalAIBox as any).extensionInternalAutoPublish)}
+                                  onChange={(checked) => {
+                                    updateConfig({
+                                      ...config,
+                                      aiBoxes: config.aiBoxes.map((b) =>
+                                        b.id === currentModalAIBox.id
+                                          ? ({ ...b, extensionInternalAutoPublish: checked } as any)
+                                          : b
+                                      ),
+                                    });
+                                  }}
+                                  activeColor="#10B981"
+                                  size="md"
+                                />
+                              </div>
+                            </>
+                          ) : (
+                            /* Assigned Box ID (External Browser mode — matched by Extension Assigned Box dropdown) */
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                              <label style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
+                                Assigned Box ID
+                              </label>
+                              <input
+                                type="text"
+                                value={(currentModalAIBox as any).extensionBoxId || ''}
+                                onChange={(e) => {
+                                  updateConfig({
+                                    ...config,
+                                    aiBoxes: config.aiBoxes.map((b) =>
+                                      b.id === currentModalAIBox.id ? ({ ...b, extensionBoxId: e.target.value } as any) : b
+                                    ),
+                                  });
+                                }}
+                                placeholder="e.g. Box-1"
+                                style={{
+                                  width: '100%',
+                                  height: '38px',
+                                  padding: '0 0.875rem',
+                                  borderRadius: '8px',
+                                  border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                  backgroundColor: isDark ? '#141619' : '#FFFFFF',
+                                  color: isDark ? '#ECEEF0' : 'var(--text-primary)',
+                                  fontSize: '0.84375rem',
+                                  boxSizing: 'border-box',
+                                }}
+                              />
+                              <div style={{ fontSize: '0.6875rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
+                                Matches the Assigned Box selector in your Chrome Extension popup.
+                              </div>
+                            </div>
+                          )}
                         </div>
 
                         {/* TikTok Batch Size (Hidden when Meta or Facebook Group is selected) */}
@@ -19452,6 +19971,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         upstreamTabGroups,
                         images: effectiveBrowserImages,
                         enhancedImages: formattedEnhancedImages,
+                        rawPostContent: effectiveRawContent || '',
                       }}
                       workflowImageSources={computedWorkflowImageNodes}
                     />
@@ -24854,10 +25374,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                               isWatermarkAIBox(b) ||
                               isCropStudioBox(b) ||
                               isEnhanceAIBox(b) ||
+                              isCollectImagesBox(b) ||
                               isImageAIBox(b) ||
                               isFolderImagesBox(b) ||
+                              isChromeTabGroupAIBox(b) ||
+                              isInsiteTabGroupBox(b) ||
+                              isInsiteExternalBrowserBox(b) ||
                               b.processType === 'chrome_tab_group' ||
-                              b.processType === 'external_browser'
+                              b.processType === 'insite_tab_group' ||
+                              b.processType === 'external_browser' ||
+                              b.processType === 'insite_external_browser'
                             );
                           };
 
@@ -24889,7 +25415,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 });
                                 continue;
                               }
-                              if (b && isChromeTabGroupAIBox(b)) {
+                              if (b && (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b))) {
                                 const titleLower = ((b as any).title || (b as any).browserGroupName || '').toLowerCase();
                                 const isHeroTab =
                                   (b as any).tabGroupMode === 'generate' ||
@@ -24958,14 +25484,26 @@ export const FacebookWorkflowCanvas = forwardRef<
                             }
                           }
 
-                          const previewImgs = resolvedImgEntries.map((entry, idx: number) => ({
+                          const seenPreviewUrlKeys = new Set<string>();
+                          const dedupedImgEntries: Array<{ url: string; sourceLabel: string }> = [];
+                          for (const entry of resolvedImgEntries) {
+                            const raw = String(entry?.url || '').trim();
+                            if (!raw) continue;
+                            const dedupKey = raw.startsWith('data:')
+                              ? `data:${raw.length}:${raw.slice(0, 64)}:${raw.slice(-64)}`
+                              : raw.replace(/([?&])(_cb|t)=\d+(&?)/g, (_m, p1, _p2, p3) => (p3 ? p1 : '')).replace(/[?&]$/, '');
+                            if (seenPreviewUrlKeys.has(dedupKey)) continue;
+                            seenPreviewUrlKeys.add(dedupKey);
+                            dedupedImgEntries.push({ url: raw, sourceLabel: entry.sourceLabel });
+                          }
+                          const previewImgs = dedupedImgEntries.map((entry, idx: number) => ({
                             id: `${currentModalAIBox.id}_img_${idx}`,
                             name: `photo_${idx + 1}.jpg`,
                             url: entry.url,
                             sourceLabel: entry.sourceLabel,
                             selected: true,
                           }));
-                          const imageSourceSummary = Array.from(new Set(resolvedImgEntries.map((e) => e.sourceLabel))).join(', ');
+                          const imageSourceSummary = Array.from(new Set(dedupedImgEntries.map((e) => e.sourceLabel))).join(', ');
 
                           const handleSyncBoxToExtension = async () => {
                             try {
@@ -25221,41 +25759,223 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   )}
                                 </div>
 
-                                {/* Compact Primary Action CTA (Only shown when Auto Sync is OFF) */}
-                                {!Boolean((currentModalAIBox as any).extensionAutoSync) && (
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingTop: '2px' }}>
-                                    <button
-                                      type="button"
-                                      onClick={handleSyncBoxToExtension}
-                                      style={{
-                                        height: '38px',
-                                        padding: '0 20px',
-                                        borderRadius: '8px',
-                                        border: 'none',
-                                        backgroundColor: copiedPromptId === `ext-sync-${currentModalAIBox.id}` ? '#10B981' : (isDark ? '#326EE6' : '#0F172A'),
-                                        color: '#FFFFFF',
-                                        fontSize: '0.84375rem',
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        gap: '7px',
-                                      }}
-                                    >
-                                      {copiedPromptId === `ext-sync-${currentModalAIBox.id}` ? (
-                                        <>
-                                          <FiCheck size={13} />
-                                          <span>Synced ✓</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <FiRefreshCw size={12} />
-                                          <span>Sync to Extension</span>
-                                        </>
-                                      )}
-                                    </button>
+                                {/* Compact Primary Action CTA */}
+                                {(currentModalAIBox as any).extensionBrowserMode === 'internal' ? (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', paddingTop: '2px' }}>
+                                    {(() => {
+                                      const launchInternalAutofill = async (shouldAutoFill: boolean) => {
+                                        const bridge = (window as any).electronInsiteBridge;
+                                        const defaultUrl =
+                                          extPlatform === 'tiktok'
+                                            ? 'https://www.tiktok.com/tiktokstudio/upload'
+                                            : extPlatform === 'facebook_group'
+                                              ? 'https://www.facebook.com/'
+                                              : 'https://business.facebook.com/latest/composer';
+                                        const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
+                                        const profKey =
+                                          (currentModalAIBox as any).extensionInternalProfileKey ||
+                                          browserProfilesList[0]?.profile_key ||
+                                          'Profile 14';
+                                        const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
+                                        const profName =
+                                          (currentModalAIBox as any).extensionInternalProfileName ||
+                                          matchedProf?.display_name ||
+                                          profKey;
+                                        const imgUrlList = previewImgs.map((im: any) => im.url).filter(Boolean);
+                                        const batchLimit = Math.max(1, Number((currentModalAIBox as any).extensionBatchSize) || 5);
+                                        const socialPayload = {
+                                          boxId: (currentModalAIBox as any).extensionBoxId || currentModalAIBox.id,
+                                          boxLabel: currentModalAIBox.title || 'Internal Autofill',
+                                          batchItemId: activeBatchItem?.id || '',
+                                          dispatchId: activeBatchItem ? `ext_${currentModalAIBox.id}_${activeBatchItem.id}` : `ext_${currentModalAIBox.id}`,
+                                          platform: extPlatform,
+                                          title: extPlatform === 'meta' || extPlatform === 'facebook_group' ? '' : resolvedTitle.slice(0, 90),
+                                          description: resolvedDesc,
+                                          hashtags: extPlatform === 'meta' || extPlatform === 'facebook_group' ? [] : resolvedHashtags,
+                                          imageUrls: imgUrlList,
+                                          batchSize: batchLimit,
+                                          fillMode: (shouldAutoFill ? 'auto' : 'manual') as 'auto' | 'manual',
+                                          autoPublish: Boolean((currentModalAIBox as any).extensionInternalAutoPublish),
+                                          targetUrl,
+                                          managedByCaller: Boolean(shouldAutoFill && bridge?.insiteTabsSocialAutofill),
+                                        };
+
+                                        setInsiteMultiTabSession({
+                                          profileKey: profKey,
+                                          profileName: profName,
+                                          groupName: 'social-autofill',
+                                          tabUrls: [targetUrl],
+                                          workerCount: 1,
+                                          minimized: false,
+                                          socialAutofill: socialPayload,
+                                        });
+
+                                        if (!shouldAutoFill) {
+                                          setExtInternalFillStatus((prev) => ({
+                                            ...prev,
+                                            [currentModalAIBox.id]: { ok: true, msg: 'Opened in Internal Browser — click Fill when ready' },
+                                          }));
+                                          return;
+                                        }
+
+                                        if (!bridge?.insiteTabsSocialAutofill) {
+                                          setExtInternalFillStatus((prev) => ({
+                                            ...prev,
+                                            [currentModalAIBox.id]: {
+                                              ok: false,
+                                              msg: bridge?.isElectron
+                                                ? 'Please restart Electron Desktop app to load Internal Fill bridge'
+                                                : 'Electron Desktop required for Internal Fill',
+                                            },
+                                          }));
+                                          return;
+                                        }
+
+                                        setExtInternalBusyId(currentModalAIBox.id);
+                                        setExtInternalFillStatus((prev) => ({
+                                          ...prev,
+                                          [currentModalAIBox.id]: { ok: true, msg: 'Opening & filling in Internal Browser...' },
+                                        }));
+                                        try {
+                                          const res = await bridge.insiteTabsSocialAutofill({
+                                            profileKey: profKey,
+                                            profileName: profName,
+                                            targetUrl,
+                                            platform: extPlatform,
+                                            title: socialPayload.title,
+                                            description: socialPayload.description,
+                                            hashtags: socialPayload.hashtags,
+                                            imageUrls: imgUrlList,
+                                            batchSize: batchLimit,
+                                            uploadMode: 'serial',
+                                            boxId: socialPayload.boxId,
+                                            batchItemId: socialPayload.batchItemId,
+                                            dispatchId: socialPayload.dispatchId,
+                                            autoFill: true,
+                                            autoPublish: Boolean((currentModalAIBox as any).extensionInternalAutoPublish),
+                                            reuseCurrentTab: true,
+                                          });
+                                          setExtInternalFillStatus((prev) => ({
+                                            ...prev,
+                                            [currentModalAIBox.id]: res?.ok
+                                              ? {
+                                                  ok: true,
+                                                  msg: res?.published
+                                                    ? 'Published & closed Internal Browser ✓'
+                                                    : `Filled in Internal Browser (${res?.attachedCount ?? imgUrlList.length} photos) ✓`,
+                                                }
+                                              : { ok: false, msg: res?.error || 'Could not fill page' },
+                                          }));
+                                        } catch (err: any) {
+                                          setExtInternalFillStatus((prev) => ({
+                                            ...prev,
+                                            [currentModalAIBox.id]: { ok: false, msg: err?.message || 'Fill error' },
+                                          }));
+                                        } finally {
+                                          setExtInternalBusyId(null);
+                                        }
+                                      };
+
+                                      const isAutoFillEnabled = (currentModalAIBox as any).extensionInternalFillMode === 'auto';
+                                      return (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                          <button
+                                            type="button"
+                                            disabled={extInternalBusyId === currentModalAIBox.id}
+                                            onClick={() => launchInternalAutofill(isAutoFillEnabled)}
+                                            style={{
+                                              height: '38px',
+                                              padding: '0 14px',
+                                              borderRadius: '8px',
+                                              border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid #CBD5E1',
+                                              backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                              color: isDark ? '#ECEEF0' : '#0F172A',
+                                              fontSize: '0.8125rem',
+                                              fontWeight: 600,
+                                              cursor: extInternalBusyId === currentModalAIBox.id ? 'wait' : 'pointer',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '6px',
+                                            }}
+                                          >
+                                            <FiExternalLink size={13} />
+                                            <span>Open URL</span>
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            disabled={extInternalBusyId === currentModalAIBox.id}
+                                            onClick={() => launchInternalAutofill(true)}
+                                            style={{
+                                              height: '38px',
+                                              padding: '0 18px',
+                                              borderRadius: '8px',
+                                              border: 'none',
+                                              backgroundColor: extInternalBusyId === currentModalAIBox.id ? '#1D4ED8' : (isDark ? '#326EE6' : '#0F172A'),
+                                              color: '#FFFFFF',
+                                              fontSize: '0.84375rem',
+                                              fontWeight: 600,
+                                              cursor: extInternalBusyId === currentModalAIBox.id ? 'wait' : 'pointer',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'center',
+                                              gap: '7px',
+                                            }}
+                                          >
+                                            <FiSend size={13} />
+                                            <span>{extInternalBusyId === currentModalAIBox.id ? 'Filling...' : 'Open & Fill in Internal Browser'}</span>
+                                          </button>
+                                        </div>
+                                      );
+                                    })()}
+                                    {extInternalFillStatus[currentModalAIBox.id] && (
+                                      <div
+                                        style={{
+                                          fontSize: '0.75rem',
+                                          fontWeight: 600,
+                                          color: extInternalFillStatus[currentModalAIBox.id].ok ? '#10B981' : '#F87171',
+                                        }}
+                                      >
+                                        {extInternalFillStatus[currentModalAIBox.id].msg}
+                                      </div>
+                                    )}
                                   </div>
+                                ) : (
+                                  !Boolean((currentModalAIBox as any).extensionAutoSync) && (
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingTop: '2px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={handleSyncBoxToExtension}
+                                        style={{
+                                          height: '38px',
+                                          padding: '0 20px',
+                                          borderRadius: '8px',
+                                          border: 'none',
+                                          backgroundColor: copiedPromptId === `ext-sync-${currentModalAIBox.id}` ? '#10B981' : (isDark ? '#326EE6' : '#0F172A'),
+                                          color: '#FFFFFF',
+                                          fontSize: '0.84375rem',
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          gap: '7px',
+                                        }}
+                                      >
+                                        {copiedPromptId === `ext-sync-${currentModalAIBox.id}` ? (
+                                          <>
+                                            <FiCheck size={13} />
+                                            <span>Synced ✓</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <FiRefreshCw size={12} />
+                                            <span>Sync to Extension</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+                                  )
                                 )}
                               </div>
                             </>
@@ -26899,11 +27619,26 @@ export const FacebookWorkflowCanvas = forwardRef<
                               onOpenSettingsSidebox={() => setShowFBHeroSettingsSidebox(true)}
                               onCloseSettingsSidebox={() => setShowFBHeroSettingsSidebox(false)}
                               isSettingsSideboxOpen={showFBHeroSettingsSidebox}
-                              onEnhancedPhotosUpdate={(photos) =>
-                                setCompanionEnhancedMap((prev) =>
-                                  Object.keys(photos || {}).length === 0 ? {} : { ...prev, ...photos }
-                                )
-                              }
+                              onEnhancedPhotosUpdate={(photos) => {
+                                const hasValidValues = Object.values(photos || {}).some(Boolean);
+                                if (hasValidValues) {
+                                  setLocallyCompletedNodeIds((prev) =>
+                                    prev.includes(currentModalAIBox.id) ? prev : [...prev, currentModalAIBox.id]
+                                  );
+                                }
+                                setCompanionEnhancedMap((prev) => {
+                                  if (!photos || Object.keys(photos).length === 0) {
+                                    return prev;
+                                  }
+                                  const next: Record<number, string> = { ...prev };
+                                  for (const [k, v] of Object.entries(photos)) {
+                                    if (!v) delete next[Number(k)];
+                                    else next[Number(k)] = v;
+                                  }
+                                  persistCompanionEnhancedMap(next);
+                                  return next;
+                                });
+                              }}
                               workflowImageSources={computedWorkflowImageNodes}
                             />
                         );

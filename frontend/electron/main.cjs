@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
+const crypto = require('crypto');
 
 let mainWindow = null;
 
@@ -3718,9 +3719,6 @@ app.whenReady().then(async () => {
     emitInsiteTabsState();
     const { profileKey, profileName, groupName, tabUrls, workerCount = 4, images = [], prompt = '', listingCode = '', reuseSessionTabs = true, autoDeleteChat = false, isResume = false } = payload || {};
     try {
-      if (!isResume) {
-        clearInsiteOutputsDir();
-      }
       // Strictly deduplicate & sort selected images ascending by original_position (matches Extension process)
       const cleanListingCode = listingCode ? String(listingCode).replace(/[\/\\?%*:|"<>]/g, '').trim() : '';
       const seenPositions = new Set();
@@ -4034,6 +4032,1391 @@ app.whenReady().then(async () => {
     } catch (err) {
       return { ok: false, error: err.message };
     } finally {
+      insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
+      emitInsiteTabsState();
+    }
+  });
+
+  // ── Internal (Insite) Browser Social Autofill (Meta Business Suite, TikTok Studio, Facebook Group) ──
+  ipcMain.handle('insite-tabs:social-autofill', async (_event, payload = {}) => {
+    const {
+      profileKey = 'default',
+      profileName = 'Default',
+      targetUrl = '',
+      platform = 'auto',
+      title = '',
+      description = '',
+      hashtags = [],
+      imageUrls = [],
+      autoFill = true,
+      autoPublish = false,
+      batchSize = 5,
+      openOnly = false,
+      reuseCurrentTab = true,
+      uploadMode = 'serial',
+      boxId = '',
+      batchItemId = '',
+      dispatchId = '',
+      bounds = null,
+    } = payload || {};
+
+    const defaultUrlForPlatform = (plat) => {
+      if (plat === 'tiktok') return 'https://www.tiktok.com/tiktokstudio/upload';
+      if (plat === 'facebook_group') return 'https://www.facebook.com/';
+      return 'https://business.facebook.com/latest/composer';
+    };
+
+    const resolvedUrl = String(targetUrl || '').trim() || defaultUrlForPlatform(platform);
+    const delayMs = (ms) => new Promise((r) => setTimeout(r, ms));
+    const myStopToken = insiteStopToken;
+    let myRunToken = insiteRunToken;
+    const isAborted = () => myRunToken !== insiteRunToken || myStopToken !== insiteStopToken;
+    const isMacPlatform = process.platform === 'darwin';
+
+    const showOverlayBounds = bounds || (mainWindow && !mainWindow.isDestroyed()
+      ? (() => {
+          const [w, h] = mainWindow.getContentSize();
+          const bw = Math.min(1160, Math.max(580, w - 110));
+          const bh = Math.min(760, Math.max(420, h - 110));
+          return {
+            x: Math.max(32, Math.round((w - bw) / 2)) + 1,
+            y: Math.max(32, Math.round((h - bh) / 2)) + 82,
+            width: Math.max(240, bw - 2),
+            height: Math.max(180, bh - 99),
+          };
+        })()
+      : { x: 64, y: 120, width: 1020, height: 620 });
+
+    const normalizePlatformFromUrl = (urlStr, explicitPlat) => {
+      if (explicitPlat && explicitPlat !== 'auto') return explicitPlat;
+      const u = String(urlStr || '').toLowerCase();
+      if (u.includes('tiktok.com')) return 'tiktok';
+      if (u.includes('business.facebook.com')) return 'meta';
+      if (u.includes('facebook.com')) return 'facebook_group';
+      return 'meta';
+    };
+
+    let attachedHere = false;
+    let targetWc = null;
+    insiteActiveRunCount += 1;
+    emitInsiteTabsState();
+
+    try {
+      const normalizedProfileKey = String(profileKey || insiteSession.profileKey || 'default');
+      const normalizedProfileName = String(profileName || normalizedProfileKey);
+
+      // Check if an active matching Insite tab is already open in the right partition
+      const samePartition = getInsitePartition(normalizedProfileKey) === insiteSession.partition;
+      let existingTab = null;
+      if (reuseCurrentTab && samePartition && insiteSession.tabs.length > 0) {
+        const curActive = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId) || insiteSession.tabs[0];
+        if (curActive && curActive.view && !curActive.view.webContents.isDestroyed()) {
+          const curUrl = (curActive.view.webContents.getURL() || '').toLowerCase();
+          try {
+            const wantHost = new URL(resolvedUrl).hostname.replace(/^www\./, '');
+            const curHost = new URL(curUrl).hostname.replace(/^www\./, '');
+            if (curHost && (curHost === wantHost || curHost.endsWith(`.${wantHost}`) || wantHost.endsWith(`.${curHost}`))) {
+              existingTab = curActive;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (!existingTab) {
+        const tabs = await ensureInsiteTabsPool({
+          profileKey: normalizedProfileKey,
+          profileName: normalizedProfileName,
+          groupName: 'social-autofill',
+          tabUrls: [resolvedUrl],
+          workerCount: 1,
+          bounds: showOverlayBounds,
+          visible: true,
+          preserveExistingTabs: true,
+        });
+        existingTab = tabs.find((t) => t.id === insiteSession.activeTabId) || tabs[0];
+      } else {
+        insiteSession.activeTabId = existingTab.id;
+        insiteSession.visible = true;
+        insiteSession.bounds = showOverlayBounds;
+        layoutInsiteActiveTab();
+        emitInsiteTabsState();
+      }
+
+      if (!existingTab || !existingTab.view || existingTab.view.webContents.isDestroyed()) {
+        return { ok: false, error: 'Failed to open Internal Browser tab' };
+      }
+
+      // Sync myRunToken after ensureInsiteTabsPool completes so switching profiles doesn't self-abort
+      myRunToken = insiteRunToken;
+      if (myStopToken !== insiteStopToken) {
+        return { ok: false, error: 'Aborted' };
+      }
+
+      targetWc = existingTab.view.webContents;
+      try {
+        mainWindow?.show?.();
+        targetWc.focus();
+      } catch (_) {}
+
+      if (openOnly || !autoFill) {
+        emitInsiteProgress({
+          kind: 'social_autofill',
+          step: 'ready',
+          message: `Internal Browser opened (${resolvedUrl}) — ready for Manual Fill`,
+        });
+        return { ok: true, opened: true, filled: false, url: targetWc.getURL() || resolvedUrl };
+      }
+
+      // Normalize & deduplicate URLs before materializing local files so duplicates are never uploaded
+      const normalizeSocialImgKey = (rawU) => {
+        const s = String(rawU || '').trim();
+        if (!s) return '';
+        if (s.startsWith('data:')) return `data:${s.length}:${s.slice(0, 64)}:${s.slice(-64)}`;
+        try {
+          const parsed = new URL(s, 'http://127.0.0.1');
+          parsed.searchParams.delete('_cb');
+          parsed.searchParams.delete('t');
+          return parsed.toString();
+        } catch {
+          return s;
+        }
+      };
+      const seenUrlKeys = new Set();
+      const cleanImageUrls = [];
+      for (const rawU of Array.isArray(imageUrls) ? imageUrls : []) {
+        const s = String(rawU || '').trim();
+        if (!s) continue;
+        const k = normalizeSocialImgKey(s);
+        if (seenUrlKeys.has(k)) continue;
+        seenUrlKeys.add(k);
+        cleanImageUrls.push(s);
+      }
+      const imagesPromise = cleanImageUrls.length > 0 ? materializeGroupImages(cleanImageUrls) : Promise.resolve([]);
+
+      const loadWaitStart = Date.now();
+      while (targetWc.isLoading() && Date.now() - loadWaitStart < 18000) {
+        if (isAborted() || targetWc.isDestroyed()) return { ok: false, error: 'Aborted' };
+        await delayMs(200);
+      }
+      await delayMs(600);
+      if (isAborted() || targetWc.isDestroyed()) return { ok: false, error: 'Aborted' };
+
+      const rawLocalPaths = await imagesPromise;
+      const seenHashes = new Set();
+      const localPaths = [];
+      for (const fp of rawLocalPaths) {
+        try {
+          const buf = fs.readFileSync(fp);
+          const hash = crypto.createHash('sha1').update(buf).digest('hex');
+          if (seenHashes.has(hash)) continue;
+          seenHashes.add(hash);
+          localPaths.push(fp);
+        } catch {
+          localPaths.push(fp);
+        }
+      }
+      const activeUrl = targetWc.getURL() || resolvedUrl;
+      const effectivePlatform = normalizePlatformFromUrl(activeUrl, platform);
+
+      emitInsiteProgress({
+        kind: 'social_autofill',
+        step: 'filling',
+        message: `Filling ${effectivePlatform === 'tiktok' ? 'TikTok Studio' : effectivePlatform === 'facebook_group' ? 'Facebook Group' : 'Meta Business Suite'} (${localPaths.length} photo(s))...`,
+      });
+
+      if (!targetWc.debugger.isAttached()) {
+        targetWc.debugger.attach('1.3');
+        attachedHere = true;
+      }
+
+      const cdp = (method, params = {}) => targetWc.debugger.sendCommand(method, params);
+      await cdp('Page.enable').catch(() => {});
+      await cdp('DOM.enable').catch(() => {});
+      await cdp('Runtime.enable').catch(() => {});
+
+      const evalPage = async (expression) => {
+        try {
+          const r = await cdp('Runtime.evaluate', { expression, returnByValue: true });
+          if (r?.exceptionDetails) {
+            const msg = r.exceptionDetails?.exception?.description || r.exceptionDetails?.text || '';
+            console.warn('[INSITE CDP EVAL ERR]', msg);
+          } else if (r?.result && 'value' in r.result) {
+            return r.result.value;
+          }
+        } catch (_) {}
+        try {
+          return await targetWc.executeJavaScript(expression);
+        } catch (err) {
+          console.warn('[INSITE EXECJS ERR]', err?.message || err);
+          return null;
+        }
+      };
+
+      const evalAcrossFrames = async (expression) => {
+        const mainRes = await evalPage(expression);
+        if (mainRes && (mainRes.found || mainRes === true)) return { res: mainRes, frame: targetWc.mainFrame };
+        try {
+          const frames = targetWc.mainFrame?.framesInSubtree || [];
+          for (const frm of frames) {
+            if (frm === targetWc.mainFrame) continue;
+            try {
+              const r = await frm.executeJavaScript(expression);
+              if (r && (r.found || r === true)) return { res: r, frame: frm };
+            } catch (_) {}
+          }
+        } catch (_) {}
+        return { res: mainRes, frame: targetWc.mainFrame };
+      };
+      const cdpClick = async (x, y) => {
+        const rx = Math.round(x);
+        const ry = Math.round(y);
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rx, y: ry, button: 'none' }).catch(() => {});
+        await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: rx, y: ry, button: 'left', clickCount: 1 });
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rx, y: ry, button: 'left', clickCount: 1 });
+      };
+      const clearEditorWithSelectAll = async () => {
+        const mod = isMacPlatform ? 4 : 2;
+        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: mod, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 });
+        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: mod, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 });
+        await delayMs(60);
+        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+        await delayMs(80);
+      };
+      const showInPageToast = (msg, ok = true) =>
+        targetWc.executeJavaScript(`
+          (() => {
+            const ex = document.getElementById('bolthaven-autofill-toast');
+            if (ex) ex.remove();
+            const t = document.createElement('div');
+            t.id = 'bolthaven-autofill-toast';
+            t.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483647;background:${ok ? '#064E3B' : '#7F1D1D'};color:#F8FAFC;border:1px solid ${ok ? '#10B981' : '#EF4444'};border-radius:10px;padding:10px 14px;font-family:-apple-system,sans-serif;font-size:12px;font-weight:600;box-shadow:0 10px 25px rgba(0,0,0,0.45);pointer-events:none;';
+            t.textContent = ${JSON.stringify(`BoltHaven: ${msg}`)};
+            document.body.appendChild(t);
+            setTimeout(() => t.remove(), 4500);
+          })()
+        `).catch(() => {});
+
+      // Mirror Chrome Extension publish-click + return-to-composer tracking
+      const armInsitePublishWatcher = async (composerReturnUrl, effPlat) => {
+        try {
+          if (!targetWc || targetWc.isDestroyed()) return;
+          if (!targetWc.__bolthavenPublishHooked) {
+            targetWc.__bolthavenPublishHooked = true;
+            targetWc.on('console-message', (_e, _lvl, msg) => {
+              if (!String(msg || '').startsWith('__BOLTHAVEN_INSITE_PUBLISHED__')) return;
+              try {
+                const info = JSON.parse(String(msg).slice('__BOLTHAVEN_INSITE_PUBLISHED__'.length));
+                emitInsiteProgress({
+                  kind: 'social_autofill',
+                  step: 'published',
+                  boxId: info.boxId || '',
+                  batchItemId: info.batchItemId || '',
+                  dispatchId: info.dispatchId || '',
+                  via: info.via || 'publish_click',
+                  platform: info.platform || '',
+                  message: `Published ✓ (${info.via || 'post'})`,
+                });
+                if (info.dispatchId || (info.boxId && info.batchItemId)) {
+                  fetch('http://127.0.0.1:9224/dispatch-post/ack', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      id: info.dispatchId || '',
+                      boxId: info.boxId || '',
+                      batchItemId: info.batchItemId || '',
+                      status: 'done',
+                    }),
+                  }).catch(() => {});
+                }
+                if (info.returnUrl && info.platform === 'meta') {
+                  setTimeout(() => {
+                    try {
+                      if (!targetWc.isDestroyed()) {
+                        const curU = targetWc.getURL() || '';
+                        if (info.forceReturn || (curU.includes('business.facebook.com') && !curU.includes('/latest/composer'))) {
+                          targetWc.loadURL(info.returnUrl).catch(() => {});
+                        }
+                      }
+                    } catch (_) {}
+                  }, 1400);
+                }
+              } catch (_) {}
+            });
+          }
+
+          await targetWc.executeJavaScript(`
+            (() => {
+              window.__bolthavenInsiteActiveMeta = ${JSON.stringify({
+                boxId: String(boxId || ''),
+                batchItemId: String(batchItemId || ''),
+                dispatchId: String(dispatchId || ''),
+                platform: String(effPlat || ''),
+                returnUrl: String(composerReturnUrl || ''),
+              })};
+              if (window.__bolthavenInsiteWatcherInstalled) return;
+              window.__bolthavenInsiteWatcherInstalled = true;
+              const matchPublishBtn = (target) => {
+                if (!target || typeof target.closest !== 'function') return null;
+                const btn = target.closest('button, [role="button"], input[type="submit"]');
+                if (!btn) return null;
+                const aria = btn.getAttribute('aria-disabled') || '';
+                if (btn.disabled || aria === 'true') return null;
+                const rawText = (btn.innerText || btn.textContent || btn.value || btn.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                if (!rawText || rawText.length > 36) return null;
+                const pat = /^(publish|publish now|publish post|post|post now|schedule|schedule post|share now|เผยแพร่|โพสต์|ตั้งเวลา|တင်မည်|ပို့စ်တင်မည်)$/;
+                if (!pat.test(rawText)) return null;
+                if (btn.getAttribute('role') === 'switch' || btn.getAttribute('role') === 'tab' || btn.tagName === 'A') return null;
+                return rawText;
+              };
+              document.addEventListener('click', (evt) => {
+                const active = window.__bolthavenInsiteActiveMeta;
+                if (!active) return;
+                const lbl = matchPublishBtn(evt.target);
+                if (!lbl) return;
+                window.__bolthavenInsiteActiveMeta = null;
+                console.log('__BOLTHAVEN_INSITE_PUBLISHED__' + JSON.stringify({ ...active, via: 'publish_click:' + lbl }));
+                if (window.location.hostname.includes('business.facebook.com') && active.returnUrl) {
+                  let done = false;
+                  const obs = new MutationObserver(() => {
+                    if (done) return;
+                    const txt = document.body?.innerText || '';
+                    if (txt.includes('Your post is published') || txt.includes('Your post was scheduled')) {
+                      done = true;
+                      obs.disconnect();
+                      console.log('__BOLTHAVEN_INSITE_PUBLISHED__' + JSON.stringify({ ...active, via: 'meta_confirmed', forceReturn: true }));
+                    }
+                  });
+                  obs.observe(document.body, { childList: true, subtree: true });
+                  setTimeout(() => obs.disconnect(), 22000);
+                }
+              }, true);
+            })()
+          `).catch(() => {});
+        } catch (_) {}
+      };
+
+      // Auto Publish & Close helper shared by Meta, TikTok, and Facebook Group
+      const performAutoPublishAndClose = async (effPlat) => {
+        if (!autoPublish || isAborted() || targetWc.isDestroyed()) return false;
+        try {
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'publishing',
+            boxId,
+            batchItemId,
+            dispatchId,
+            message: 'Waiting for uploads to finish before Publish...',
+          });
+
+          // 1. Wait up to 20s for any media upload spinners to clear
+          const spinStart = Date.now();
+          while (Date.now() - spinStart < 20000) {
+            if (isAborted() || targetWc.isDestroyed()) return false;
+            const busyCount = await evalPage(`(() => {
+              const root = document.querySelector('[data-pagelet="BusinessComposerLayoutContainer"], [role="dialog"]') || document;
+              return root.querySelectorAll('[role="progressbar"], [aria-busy="true"]').length;
+            })()`);
+            if (!busyCount) break;
+            await delayMs(350);
+          }
+
+          // 2. Find enabled Publish / Post primary button (up to 12s)
+          const findPublishBtnScript = `(() => {
+            const pat = /^(publish|publish now|publish post|post|post now|share now|เผยแพร่|โพสต์|တင်မည်|ပို့စ်တင်မည်)$/;
+            const cands = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]'));
+            const scored = [];
+            for (const btn of cands) {
+              if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
+              if (btn.getAttribute('role') === 'switch' || btn.getAttribute('role') === 'tab' || btn.tagName === 'A') continue;
+              if (btn.closest('[aria-hidden="true"], nav, header')) continue;
+              const r = btn.getBoundingClientRect();
+              if (r.width < 44 || r.height < 24) continue;
+              const txt = (btn.innerText || btn.textContent || btn.value || btn.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              if (!txt || txt.length > 36 || !pat.test(txt)) continue;
+              let score = 0;
+              if (btn.closest('[data-pagelet="BusinessComposerLayoutContainer"], [data-surface*="bizweb_create_post"], [role="dialog"]')) score += 40;
+              if (/^publish$|^publish now$|^post$/.test(txt)) score += 25;
+              const bg = window.getComputedStyle(btn).backgroundColor || '';
+              if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') score += 10;
+              scored.push({ btn, score, txt, r });
+            }
+            scored.sort((a, b) => b.score - a.score);
+            const best = scored[0];
+            if (!best) return null;
+            best.btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const r2 = best.btn.getBoundingClientRect();
+            return { x: Math.round(r2.left + r2.width / 2), y: Math.round(r2.top + r2.height / 2), label: best.txt };
+          })()`;
+
+          let pubBtn = null;
+          const btnWaitStart = Date.now();
+          while (Date.now() - btnWaitStart < 12000) {
+            if (isAborted() || targetWc.isDestroyed()) return false;
+            pubBtn = await evalPage(findPublishBtnScript);
+            if (pubBtn) break;
+            await delayMs(350);
+          }
+
+          if (!pubBtn) {
+            await showInPageToast('Publish button not ready — please publish manually', false);
+            return false;
+          }
+
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'publishing',
+            boxId,
+            batchItemId,
+            dispatchId,
+            message: `Clicking ${pubBtn.label}...`,
+          });
+
+          const preClickUrl = targetWc.getURL() || '';
+          await cdpClick(pubBtn.x, pubBtn.y);
+          await showInPageToast(`Auto-clicked "${pubBtn.label}" — publishing...`, true);
+
+          // 3. Wait for confirmation / navigation / dialog close (min 3s settle, max 20s)
+          const pubConfirmStart = Date.now();
+          let confirmed = false;
+          while (Date.now() - pubConfirmStart < 20000) {
+            if (isAborted() || targetWc.isDestroyed()) break;
+            const elapsed = Date.now() - pubConfirmStart;
+            const curU = targetWc.getURL() || '';
+            const state = await evalPage(`(() => {
+              const txt = (document.body?.innerText || '').toLowerCase();
+              const hasConfirm =
+                txt.includes('your post is published') ||
+                txt.includes('your post was scheduled') ||
+                txt.includes('post published') ||
+                txt.includes('your video is being uploaded') ||
+                txt.includes('your photos are being uploaded') ||
+                txt.includes('published successfully');
+              const dlgOpen = Boolean(Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => d.querySelector('[contenteditable="true"][role="textbox"]')));
+              return { hasConfirm, dlgOpen };
+            })()`);
+
+            if (state?.hasConfirm) {
+              confirmed = true;
+              break;
+            }
+            if (effPlat === 'facebook_group' && elapsed > 2500 && !state?.dlgOpen) {
+              confirmed = true;
+              break;
+            }
+            if (elapsed > 2500 && curU && curU !== preClickUrl && !curU.includes('/latest/composer')) {
+              confirmed = true;
+              break;
+            }
+            if (elapsed >= 6000 && effPlat === 'meta') {
+              // On Meta, if a few seconds elapsed after clicking Publish without error banner, let closing complete cleanly
+              confirmed = true;
+              break;
+            }
+            await delayMs(400);
+          }
+
+          if (dispatchId || (boxId && batchItemId)) {
+            await fetch('http://127.0.0.1:9224/dispatch-post/ack', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: dispatchId || '',
+                boxId: boxId || '',
+                batchItemId: batchItemId || '',
+                status: 'done',
+              }),
+            }).catch(() => {});
+          }
+
+          if (attachedHere && targetWc && !targetWc.isDestroyed() && targetWc.debugger.isAttached()) {
+            try { targetWc.debugger.detach(); } catch (_) {}
+            attachedHere = false;
+          }
+
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'published',
+            autoClosed: true,
+            platform: effPlat,
+            boxId,
+            batchItemId,
+            dispatchId,
+            via: `auto_publish:${pubBtn.label}`,
+            message: confirmed ? 'Published ✓ — browser closed' : 'Publish triggered — browser closed',
+          });
+          closeAllInsiteTabs();
+          return true;
+        } catch (pubErr) {
+          console.warn('[INSITE AUTO PUBLISH ERR]', pubErr?.message || pubErr);
+          return false;
+        }
+      };
+
+      const cleanHashtags = (Array.isArray(hashtags) ? hashtags : []).map((h) => String(h || '').trim()).filter(Boolean);
+      const normalizedDesc = String(description || '').trim();
+
+      // ════════════════════════════════════════════════════════════════════════
+      // PLATFORM 1: META BUSINESS SUITE
+      // ════════════════════════════════════════════════════════════════════════
+      if (effectivePlatform === 'meta') {
+        const fullText = [
+          normalizedDesc,
+          cleanHashtags.length > 0 ? cleanHashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ') : '',
+        ].filter(Boolean).join('\n\n');
+
+        const detectMetaEditorScript = `(() => {
+          const collectRoots = () => {
+            const roots = [{ doc: document, frameOffsetX: 0, frameOffsetY: 0, frameLabel: 'main' }];
+            const walkShadow = (rootNode, ox, oy, label) => {
+              try {
+                for (const el of rootNode.querySelectorAll('*')) {
+                  if (el.shadowRoot) {
+                    roots.push({ doc: el.shadowRoot, frameOffsetX: ox, frameOffsetY: oy, frameLabel: label + '>shadow' });
+                    walkShadow(el.shadowRoot, ox, oy, label + '>shadow');
+                  }
+                }
+              } catch (_) {}
+            };
+            walkShadow(document, 0, 0, 'main');
+            Array.from(document.querySelectorAll('iframe')).forEach((ifr, idx) => {
+              try {
+                const idoc = ifr.contentDocument;
+                if (idoc) {
+                  const ir = ifr.getBoundingClientRect();
+                  roots.push({ doc: idoc, frameOffsetX: ir.left, frameOffsetY: ir.top, frameLabel: 'iframe#' + idx });
+                  walkShadow(idoc, ir.left, ir.top, 'iframe#' + idx);
+                }
+              } catch (_) {}
+            });
+            return roots;
+          };
+
+          const roots = collectRoots();
+          const diag = [];
+          const scored = [];
+
+          for (const rCtx of roots) {
+            const { doc, frameOffsetX, frameOffsetY, frameLabel } = rCtx;
+            const seen = new Set();
+            const els = [];
+            const pushEl = (el) => { if (el && !seen.has(el)) { seen.add(el); els.push(el); } };
+            doc.querySelectorAll('[contenteditable], [role="textbox"], [aria-multiline="true"], textarea, input[type="text"], [data-lexical-editor], [data-slate-editor]').forEach(pushEl);
+            try { doc.querySelectorAll('div, span, p').forEach((el) => { if (el.isContentEditable) pushEl(el); }); } catch (_) {}
+
+            for (const el of els) {
+              const rect = el.getBoundingClientRect();
+              const st = window.getComputedStyle(el);
+              const isHidden = rect.width < 10 || rect.height < 10 || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0' || Boolean(el.closest('[aria-hidden="true"]'));
+              const ariaLabel = el.getAttribute('aria-label') || '';
+              const placeholder = el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || el.getAttribute('aria-placeholder') || '';
+              const role = el.getAttribute('role') || '';
+              const ce = el.getAttribute('contenteditable');
+              const isMultiline = el.getAttribute('aria-multiline') === 'true';
+              const insidePostDetails = Boolean(el.closest('[data-surface*="lib:bizweb_create_post:post_details"]'));
+              const insideComposer = Boolean(el.closest('[data-pagelet="BusinessComposerLayoutContainer"], [data-surface*="bizweb_create_post:left_panel"], [data-surface*="bizweb_create_post"]'));
+              const insidePreview = Boolean(el.closest('[data-surface*="preview"]'));
+              const isGrammarly = el.tagName === 'GRAMMARLY-EXTENSION' || Boolean(el.closest('grammarly-extension'));
+
+              diag.push({
+                frame: frameLabel,
+                tag: el.tagName,
+                role,
+                ce,
+                w: Math.round(rect.width),
+                h: Math.round(rect.height),
+                hidden: isHidden,
+                insidePostDetails,
+                insideComposer,
+                insidePreview,
+                aria: ariaLabel.slice(0, 30),
+              });
+
+              if (isHidden || insidePreview || isGrammarly) continue;
+              if (el.type === 'search') continue;
+              if (role === 'combobox' && !isMultiline && !el.isContentEditable && rect.height < 36) continue;
+              if (rect.width < 90 || rect.height < 12) continue;
+
+              const isEditable = el.isContentEditable || ce === 'true' || ce === '' || el.tagName === 'TEXTAREA' || role === 'textbox' || isMultiline;
+              if (!isEditable) continue;
+
+              let score = 0;
+              if (insidePostDetails) score += 60;
+              if (insideComposer) score += 30;
+              if (el.classList.contains('notranslate') || el.classList.contains('_5rpu')) score += 25;
+              if (el.querySelector && el.querySelector('[data-contents="true"]')) score += 25;
+              if (el.hasAttribute('data-lexical-editor') || el.hasAttribute('data-slate-editor')) score += 20;
+              if (role === 'textbox' || isMultiline) score += 15;
+              if (rect.width >= 200) score += 15;
+              if (rect.width >= 250 && rect.height >= 40 && el.tagName !== 'INPUT') score += 20;
+              const labelHint = (ariaLabel + ' ' + placeholder).toLowerCase();
+              if (/search|collaborator|username|page url/.test(labelHint)) score -= 80;
+              if (el.tagName === 'INPUT') score -= 40;
+
+              if (score > 0 || insideComposer) {
+                scored.push({ el, score, frameOffsetX, frameOffsetY, frameLabel });
+              }
+            }
+          }
+
+          // Fallback: find editor right under the "Text" heading in Post details card
+          if (scored.length === 0) {
+            for (const rCtx of roots) {
+              const labels = Array.from(rCtx.doc.querySelectorAll('div, span, label, h3, h4')).filter((n) => /^text$/i.test((n.textContent || '').trim()));
+              for (const lbl of labels) {
+                let box = lbl.parentElement;
+                for (let d = 0; d < 4 && box; d++) {
+                  const ed = box.querySelector('[contenteditable="true"], textarea, [role="textbox"]');
+                  if (ed && !ed.closest('[data-surface*="preview"]')) {
+                    const r = ed.getBoundingClientRect();
+                    if (r.width >= 120 && r.height >= 16) {
+                      scored.push({ el: ed, score: 50, frameOffsetX: rCtx.frameOffsetX, frameOffsetY: rCtx.frameOffsetY, frameLabel: rCtx.frameLabel + ':text-fallback' });
+                      break;
+                    }
+                  }
+                  box = box.parentElement;
+                }
+              }
+            }
+          }
+
+          scored.sort((a, b) => b.score - a.score);
+          const best = scored[0] || null;
+          if (!best) {
+            return { found: false, url: location.href, cands: diag.slice(0, 15), iframes: document.querySelectorAll('iframe').length };
+          }
+          best.el.scrollIntoView({ block: 'center' });
+          const r = best.el.getBoundingClientRect();
+          return {
+            found: true,
+            score: best.score,
+            frame: best.frameLabel,
+            x: best.frameOffsetX + r.left + Math.min(40, r.width / 2),
+            y: best.frameOffsetY + r.top + Math.min(14, r.height / 2),
+            hasText: (best.el.innerText || best.el.textContent || best.el.value || '').trim().length > 0,
+          };
+        })()`;
+
+        const detectMetaEditor = async () => {
+          const { res } = await evalAcrossFrames(detectMetaEditorScript);
+          return res;
+        };
+
+        // Wait up to 16s for Meta Composer editor/media surface if freshly opened
+        let editorInfo = null;
+        const waitMetaStart = Date.now();
+        while (Date.now() - waitMetaStart < 16000) {
+          if (isAborted()) return { ok: false, error: 'Aborted' };
+          editorInfo = await detectMetaEditor();
+          if (editorInfo?.found) break;
+          // Also break early if Add photo/video button is already visible (composer loaded)
+          const hasAddBtn = await evalPage(`Boolean(Array.from(document.querySelectorAll('div[role="button"], button, span')).find(n => /^add photo\\/video$|^add photos$/i.test((n.textContent || '').trim())))`);
+          if (hasAddBtn && Date.now() - waitMetaStart > 3500) break;
+          await delayMs(400);
+        }
+
+        if (!editorInfo?.found) {
+          console.warn('[INSITE META DIAG]', JSON.stringify(editorInfo));
+        }
+
+        const fillMetaTextNow = async (info) => {
+          if (!info?.found || !fullText) return false;
+          await cdpClick(info.x, info.y);
+          await delayMs(120);
+          if (info.hasText) {
+            await clearEditorWithSelectAll();
+          }
+          const lines = fullText.split('\n');
+          for (let li = 0; li < lines.length; li++) {
+            if (lines[li]) await cdp('Input.insertText', { text: lines[li] });
+            if (li < lines.length - 1) {
+              await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+              await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            }
+          }
+          await delayMs(250);
+          const firstLine = fullText.split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 20) || '';
+          const verified = await evalPage(`(() => {
+            const root = document.querySelector('[data-pagelet="BusinessComposerLayoutContainer"]') || document;
+            const cands = Array.from(root.querySelectorAll('[contenteditable="true"], [role="textbox"], textarea')).filter(el => !el.closest('[data-surface*="preview"]'));
+            return cands.some((ed) => {
+              const raw = (ed.innerText || ed.textContent || ed.value || '');
+              return ${JSON.stringify(firstLine)} ? raw.includes(${JSON.stringify(firstLine)}) : raw.trim().length > 0;
+            });
+          })()`);
+          return Boolean(verified);
+        };
+
+        // 1. Fill Text FIRST (if composer editor detected)
+        let textFilled = false;
+        if (fullText) {
+          if (!editorInfo?.found) {
+            await evalPage(`(() => {
+              const pd = document.querySelector('[data-surface*="lib:bizweb_create_post:post_details"]') || document;
+              const trig = Array.from(pd.querySelectorAll('div[role="button"], button, span')).find(n => /^text$|^write a post/i.test((n.textContent || '').trim()));
+              if (trig) (trig.closest('[role="button"], button') || trig).click();
+            })()`);
+            await delayMs(400);
+            editorInfo = await detectMetaEditor();
+          }
+          if (editorInfo?.found) {
+            emitInsiteProgress({ kind: 'social_autofill', step: 'filling_text', message: 'Meta: filling caption...' });
+            textFilled = await fillMetaTextNow(editorInfo);
+          }
+        }
+
+        // 2. Always attempt Media Upload (even if text failed earlier) with per-photo tracking
+        let attachedCount = 0;
+        if (localPaths.length > 0) {
+          await cdp('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
+          let chooserParams = null;
+          const onDbgEvent = (_ev, method, params) => {
+            if (method === 'Page.fileChooserOpened') {
+              chooserParams = { mode: params?.mode || '', backendNodeId: params?.backendNodeId || 0 };
+            }
+          };
+          targetWc.debugger.on('message', onDbgEvent);
+
+          const countMetaThumbs = () => evalPage(`(() => {
+            const root = document.querySelector('[data-surface*="lib:bizweb_create_post:media"]') || document.querySelector('[data-surface*="bizweb_create_post:left_panel"]') || document;
+            return {
+              mediaEls: root.querySelectorAll('img, video, [style*="background-image"]').length,
+              progressEls: root.querySelectorAll('[role="progressbar"], [aria-busy="true"]').length,
+            };
+          })()`);
+
+          const waitThumbs = async (beforeCount, timeoutMs = 18000) => {
+            const st = Date.now();
+            let sawProg = false;
+            while (Date.now() - st < (sawProg ? 35000 : timeoutMs)) {
+              const snap = await countMetaThumbs();
+              if (snap?.progressEls > 0) sawProg = true;
+              if ((snap?.mediaEls || 0) > beforeCount) return { afterCount: snap.mediaEls, sawProg };
+              await delayMs(300);
+            }
+            const f = await countMetaThumbs();
+            return { afterCount: f?.mediaEls || beforeCount, sawProg };
+          };
+
+          const findMediaInputObjId = async () => {
+            const r = await cdp('Runtime.evaluate', {
+              expression: `(() => {
+                const s = document.querySelector('[data-surface*="lib:bizweb_create_post:media"]');
+                if (s) {
+                  const inp = s.querySelector('input[type="file"]');
+                  if (inp && inp.isConnected) return inp;
+                }
+                return null;
+              })()`,
+              returnByValue: false,
+            }).catch(() => null);
+            return r?.result?.objectId || null;
+          };
+
+          const uploadMetaFilesOnce = async (filesList) => {
+            chooserParams = null;
+            const directId = await findMediaInputObjId();
+            if (directId) {
+              await cdp('DOM.setFileInputFiles', { objectId: directId, files: filesList });
+              return true;
+            }
+            const btnInfo = await evalPage(`(() => {
+              const composer = document.querySelector('[data-pagelet="BusinessComposerLayoutContainer"]') || document;
+              const mediaSurf = composer.querySelector('[data-surface*="lib:bizweb_create_post:media"]') || composer;
+              const cands = Array.from(mediaSurf.querySelectorAll('div[role="button"], button, span'));
+              const el = cands.find(n => /^add photo\\/video$|^add photos$/i.test((n.textContent || '').trim()))
+                || cands.find(n => /add photo\\/video|add photo/i.test((n.textContent || '').trim()));
+              const btn = el ? (el.closest('[role="button"], button') || el) : null;
+              if (!btn) return null;
+              btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+              const r = btn.getBoundingClientRect();
+              const prevTexts = Array.from(document.querySelectorAll('[role="menuitem"], [role="menu"] [role="button"], [role="dialog"] [role="button"], div[role="button"], button')).map(n => (n.textContent || '').trim()).filter(Boolean);
+              return { x: r.left + r.width / 2, y: r.top + r.height / 2, beforeInputs: document.querySelectorAll('input[type="file"]').length, prevTexts };
+            })()`);
+            if (!btnInfo) return false;
+            await cdpClick(btnInfo.x, btnInfo.y);
+            await delayMs(200);
+
+            const ps = Date.now();
+            while (Date.now() - ps < 2500) {
+              if (chooserParams?.backendNodeId) {
+                await cdp('DOM.setFileInputFiles', { backendNodeId: chooserParams.backendNodeId, files: filesList });
+                return true;
+              }
+              const objRes = await cdp('Runtime.evaluate', {
+                expression: `(() => {
+                  const s = document.querySelector('[data-surface*="lib:bizweb_create_post:media"]');
+                  if (s) { const i = s.querySelector('input[type="file"]'); if (i && i.isConnected) return i; }
+                  const all = Array.from(document.querySelectorAll('input[type="file"]'));
+                  if (all.length > ${btnInfo.beforeInputs}) return all[all.length - 1];
+                  return null;
+                })()`,
+                returnByValue: false,
+              }).catch(() => null);
+              if (objRes?.result?.objectId) {
+                await cdp('DOM.setFileInputFiles', { objectId: objRes.result.objectId, files: filesList });
+                return true;
+              }
+              const menuPt = await evalPage(`(() => {
+                const prev = new Set(${JSON.stringify(btnInfo.prevTexts || [])});
+                const nodes = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], div[role="button"], button'));
+                for (const n of nodes) {
+                  const r = n.getBoundingClientRect();
+                  if (r.width <= 0 || r.height <= 0 || n.closest('[aria-hidden="true"]')) continue;
+                  const lbl = (n.getAttribute('aria-label') || n.textContent || '').trim();
+                  if (!lbl || lbl.length > 80) continue;
+                  if (/video|reel|template|story|cancel|close/.test(lbl.toLowerCase())) continue;
+                  if (Math.hypot((r.left + r.width / 2) - ${btnInfo.x}, (r.top + r.height / 2) - ${btnInfo.y}) < 12) continue;
+                  if (!prev.has(lbl) && /(upload from desktop|upload photo|add photo|from computer|from device)/i.test(lbl)) {
+                    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                  }
+                }
+                return null;
+              })()`);
+              if (menuPt) {
+                await cdpClick(menuPt.x, menuPt.y);
+                await delayMs(350);
+                if (chooserParams?.backendNodeId) {
+                  await cdp('DOM.setFileInputFiles', { backendNodeId: chooserParams.backendNodeId, files: filesList });
+                  return true;
+                }
+                const postRes = await cdp('Runtime.evaluate', {
+                  expression: `(() => {
+                    const m = document.querySelector('[role="menu"] input[type="file"], [role="dialog"] input[type="file"]');
+                    if (m) return m;
+                    const s = document.querySelector('[data-surface*="lib:bizweb_create_post:media"] input[type="file"]');
+                    return s || null;
+                  })()`,
+                  returnByValue: false,
+                }).catch(() => null);
+                if (postRes?.result?.objectId) {
+                  await cdp('DOM.setFileInputFiles', { objectId: postRes.result.objectId, files: filesList });
+                  return true;
+                }
+              }
+              await delayMs(150);
+            }
+            return false;
+          };
+
+          try {
+            if (uploadMode === 'parallel') {
+              const bSnap = await countMetaThumbs();
+              emitInsiteProgress({ kind: 'social_autofill', step: 'uploading_media', current: 0, total: localPaths.length, message: `Meta: uploading ${localPaths.length} photos...` });
+              const okUp = await uploadMetaFilesOnce(localPaths);
+              if (okUp) {
+                await waitThumbs(bSnap?.mediaEls || 0);
+                attachedCount = localPaths.length;
+                emitInsiteProgress({ kind: 'social_autofill', step: 'uploading_media', current: attachedCount, total: localPaths.length, message: `Meta: uploaded ${attachedCount}/${localPaths.length} photos` });
+              }
+            } else {
+              for (let idx = 0; idx < localPaths.length; idx++) {
+                if (isAborted()) break;
+                emitInsiteProgress({ kind: 'social_autofill', step: 'uploading_media', current: idx + 1, total: localPaths.length, message: `Meta: uploading photo ${idx + 1}/${localPaths.length}...` });
+                const bSnap = await countMetaThumbs();
+                let okOne = await uploadMetaFilesOnce([localPaths[idx]]);
+                if (!okOne) {
+                  await delayMs(700);
+                  okOne = await uploadMetaFilesOnce([localPaths[idx]]);
+                }
+                if (!okOne) break;
+                const snapRes = await waitThumbs(bSnap?.mediaEls || 0, 15000);
+                if (snapRes.afterCount > (bSnap?.mediaEls || 0) || snapRes.sawProg) attachedCount++;
+                await delayMs(220);
+              }
+            }
+          } finally {
+            targetWc.debugger.removeListener('message', onDbgEvent);
+            await cdp('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+          }
+        }
+
+        // Retry text once after media upload if text failed before media
+        if (fullText && !textFilled) {
+          await delayMs(450);
+          const retryInfo = await detectMetaEditor();
+          if (retryInfo?.found) {
+            textFilled = await fillMetaTextNow(retryInfo);
+          }
+        }
+
+        const okMeta = Boolean(textFilled || attachedCount > 0);
+        const msgMeta = okMeta
+          ? `Filled Meta (${attachedCount}/${localPaths.length} photos${textFilled ? ' + caption' : ''})`
+          : 'Could not find Meta Composer fields — open Meta Create Post page first';
+        await showInPageToast(msgMeta, okMeta);
+        if (okMeta) {
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'filled',
+            platform: 'meta',
+            attachedCount,
+            totalImages: localPaths.length,
+            textFilled,
+            boxId,
+            batchItemId,
+            dispatchId,
+            message: msgMeta,
+          });
+          if (autoPublish) {
+            const autoDone = await performAutoPublishAndClose('meta');
+            return { ok: true, platform: 'meta', attachedCount, textFilled, published: autoDone, autoClosed: autoDone };
+          }
+          await armInsitePublishWatcher(activeUrl || resolvedUrl, 'meta');
+        } else {
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'error',
+            platform: 'meta',
+            attachedCount,
+            totalImages: localPaths.length,
+            textFilled,
+            boxId,
+            batchItemId,
+            dispatchId,
+            message: msgMeta,
+          });
+        }
+        return { ok: okMeta, platform: 'meta', attachedCount, textFilled, error: okMeta ? undefined : msgMeta };
+      }
+
+      // ════════════════════════════════════════════════════════════════════════
+      // PLATFORM 2: TIKTOK STUDIO (2-Step + CDP #Hashtag Tokenization)
+      // ════════════════════════════════════════════════════════════════════════
+      if (effectivePlatform === 'tiktok') {
+        const findTikTokDetails = () => evalPage(`(() => {
+          const titleInput = document.querySelector('input[placeholder*="title" i]') || document.querySelector('textarea[placeholder*="title" i]');
+          const editors = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => {
+            if (titleInput && (el === titleInput || el.contains(titleInput) || titleInput.contains(el))) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 120 && r.height >= 16;
+          });
+          const descEditor = editors.find((el) => {
+            const ct = (el.closest('div[class*="editor" i], div[class*="caption" i], div[class*="desc" i]')?.textContent || el.parentElement?.textContent || '').toLowerCase();
+            const aria = (el.getAttribute('aria-label') || el.getAttribute('data-placeholder') || '').toLowerCase();
+            return ct.includes('writing a long description') || aria.includes('description') || ct.includes('hashtags');
+          }) || editors.sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height))[0] || null;
+          if (!titleInput && !descEditor) return null;
+          let coords = null;
+          if (descEditor) {
+            descEditor.scrollIntoView({ block: 'center' });
+            const rect = descEditor.getBoundingClientRect();
+            coords = { x: Math.round(rect.left + Math.min(rect.width * 0.25, 80)), y: Math.round(rect.top + Math.min(rect.height * 0.5, 24)) };
+          }
+          return { hasTitle: Boolean(titleInput), hasDesc: Boolean(descEditor), coords };
+        })()`);
+
+        const findTikTokPhotoInputObjId = async () => {
+          const res = await cdp('Runtime.evaluate', {
+            expression: `(() => {
+              const all = Array.from(document.querySelectorAll('input[type="file"]'));
+              const nonVid = all.filter((el) => {
+                const a = (el.getAttribute('accept') || '').toLowerCase();
+                return !(a.includes('video') && !/image|jpg|jpeg|png|webp/.test(a));
+              });
+              return nonVid.find((el) => /image|jpg|jpeg|png|webp/.test((el.getAttribute('accept') || '').toLowerCase())) || nonVid[0] || null;
+            })()`,
+            returnByValue: false,
+          }).catch(() => null);
+          return res?.result?.objectId || null;
+        };
+
+        // Wait for TikTok upload surface to mount before checking details/inputs
+        const ttReadyStart = Date.now();
+        while (Date.now() - ttReadyStart < 12000) {
+          if (isAborted()) return { ok: false, error: 'Aborted' };
+          const hasSurface = await evalPage(`Boolean(document.querySelector('input[type="file"]') || Array.from(document.querySelectorAll('button, div[role="tab"], span')).find(el => (el.textContent || '').trim() === 'Photos'))`);
+          if (hasSurface) break;
+          await delayMs(300);
+        }
+
+        let details = await findTikTokDetails();
+        let attachedCount = 0;
+
+        // TikTok photo count + busy state (uploaded photo thumbnails & upload progress)
+        const probeTikTokUploads = () => evalPage(`(() => {
+          const root = document.querySelector('[class*="upload" i][class*="container" i], [class*="photo-editor" i], [class*="image-list" i], main') || document;
+          const uploadedImgs = Array.from(root.querySelectorAll('img')).filter((img) => {
+            if (img.closest('header, nav, [class*="avatar" i], [class*="sidebar" i]')) return false;
+            const src = (img.currentSrc || img.src || '').toLowerCase();
+            if (!src || src.startsWith('data:image/svg')) return false;
+            const r = img.getBoundingClientRect();
+            return r.width >= 36 && r.height >= 36 && r.width <= 320;
+          });
+          const allComplete = uploadedImgs.every((img) => img.complete && img.naturalWidth > 0);
+          const busyEls = document.querySelectorAll('[role="progressbar"], [aria-busy="true"], [class*="uploading" i], [class*="progress" i] [class*="bar" i], [class*="loading" i][class*="photo" i], [class*="spinner" i]').length;
+          const bodyTxt = (document.body?.innerText || '').toLowerCase();
+          const uploadingTxt = /(?:^|\\s)(?:uploading|processing\\s*\\d|\\d{1,3}%)(?:\\s|$)/.test(bodyTxt);
+          return { thumbs: uploadedImgs.length, allComplete, busy: busyEls > 0 || uploadingTxt };
+        })()`);
+
+        const waitTikTokBatchSettled = async (expectedMinThumbs, timeoutMs = 45000) => {
+          const st = Date.now();
+          let stableHits = 0;
+          await delayMs(1200);
+          while (Date.now() - st < timeoutMs) {
+            if (isAborted()) return false;
+            const snap = await probeTikTokUploads();
+            const enough = (snap?.thumbs || 0) >= expectedMinThumbs;
+            const loaded = snap?.allComplete !== false;
+            if (!snap?.busy && loaded && enough) {
+              stableHits += 1;
+              if (stableHits >= 2) return true;
+            } else if (!snap?.busy && loaded && Date.now() - st > 18000 && (snap?.thumbs || 0) > 0) {
+              stableHits += 1;
+              if (stableHits >= 3) return true;
+            } else {
+              stableHits = 0;
+            }
+            await delayMs(500);
+          }
+          return false;
+        };
+
+        const tikTokBatchSize = Math.max(1, Math.min(35, Number(batchSize) || 5));
+        const tikTokBatches = [];
+        for (let i = 0; i < localPaths.length; i += tikTokBatchSize) {
+          tikTokBatches.push(localPaths.slice(i, i + tikTokBatchSize));
+        }
+
+        for (let bIdx = 0; bIdx < tikTokBatches.length; bIdx++) {
+          if (isAborted()) return { ok: false, error: 'Aborted' };
+          const batch = tikTokBatches[bIdx];
+          const rangeStart = attachedCount + 1;
+          const rangeEnd = attachedCount + batch.length;
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'uploading_media',
+            platform: 'tiktok',
+            boxId,
+            batchItemId,
+            dispatchId,
+            current: rangeStart - 1,
+            total: localPaths.length,
+            batchIndex: bIdx + 1,
+            totalBatches: tikTokBatches.length,
+            message: `TikTok: uploading ${rangeStart}-${rangeEnd} of ${localPaths.length} (batch ${bIdx + 1}/${tikTokBatches.length})...`,
+          });
+
+          if (!details) {
+            // Step 1A: First batch on initial upload screen — switch to "Photos" tab
+            await evalPage(`(() => {
+              const tab = Array.from(document.querySelectorAll('button, div[role="tab"], span')).find(el => (el.textContent || '').trim() === 'Photos');
+              if (tab) tab.click();
+            })()`);
+            await delayMs(500);
+          } else {
+            // Wait briefly if previous upload is still finalizing before attaching next batch
+            const preWait = Date.now();
+            while (Date.now() - preWait < 10000) {
+              const s = await probeTikTokUploads();
+              if (!s?.busy && s?.allComplete !== false) break;
+              await delayMs(400);
+            }
+          }
+
+          let inpObjId = await findTikTokPhotoInputObjId();
+          if (!inpObjId) {
+            // Try clicking the "+" / Add photos control on the Details editor to mount an input
+            await evalPage(`(() => {
+              const btn = Array.from(document.querySelectorAll('button, div[role="button"], span')).find((el) => {
+                const t = (el.textContent || el.getAttribute('aria-label') || '').trim().toLowerCase();
+                return t === '+' || t === 'add' || t.includes('add photo') || t.includes('add image');
+              });
+              if (btn) (btn.closest('button, [role="button"]') || btn).click();
+            })()`);
+            await delayMs(600);
+            inpObjId = await findTikTokPhotoInputObjId();
+          }
+          if (!inpObjId) {
+            await showInPageToast(`Could not find TikTok photo uploader for batch ${bIdx + 1}`, false);
+            break;
+          }
+
+          // Clear previous input selection value so React onChange triggers cleanly for every new batch without reusing stale files
+          await cdp('Runtime.callFunctionOn', {
+            objectId: inpObjId,
+            functionDeclaration: 'function() { try { this.value = ""; } catch (_) {} }',
+          }).catch(() => {});
+
+          const beforeSnap = await probeTikTokUploads();
+          await cdp('DOM.setFileInputFiles', { objectId: inpObjId, files: batch });
+          attachedCount += batch.length;
+
+          if (!details) {
+            const waitDetStart = Date.now();
+            while (Date.now() - waitDetStart < 35000) {
+              if (isAborted()) return { ok: false, error: 'Aborted' };
+              details = await findTikTokDetails();
+              if (details) break;
+              await delayMs(450);
+            }
+          }
+
+          // Wait until this batch's uploaded photos settle before uploading next batch
+          await waitTikTokBatchSettled((beforeSnap?.thumbs || 0) + batch.length);
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'uploading_media',
+            platform: 'tiktok',
+            boxId,
+            batchItemId,
+            dispatchId,
+            current: attachedCount,
+            total: localPaths.length,
+            batchIndex: bIdx + 1,
+            totalBatches: tikTokBatches.length,
+            message: `TikTok: uploaded ${attachedCount}/${localPaths.length} photos`,
+          });
+          await showInPageToast(`Uploaded ${attachedCount}/${localPaths.length} photos`, true);
+          if (bIdx < tikTokBatches.length - 1) await delayMs(800);
+        }
+
+        // Step 2: Fill Title
+        let titleFilled = false;
+        const cleanTitle = String(title || '').trim().slice(0, 90);
+        if (details?.hasTitle && cleanTitle) {
+          titleFilled = await evalPage(`(() => {
+            const inp = document.querySelector('input[placeholder*="title" i]') || document.querySelector('textarea[placeholder*="title" i]');
+            if (!inp) return false;
+            const proto = inp.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+            const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+            if (desc && desc.set) desc.set.call(inp, ${JSON.stringify(cleanTitle)});
+            else inp.value = ${JSON.stringify(cleanTitle)};
+            if (inp._valueTracker) inp._valueTracker.setValue('');
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+          })()`);
+        }
+
+        // Step 3: Fill Description + Tokenized #Hashtags via CDP
+        let descFilled = false;
+        details = await findTikTokDetails();
+        if (details?.coords && (normalizedDesc || cleanHashtags.length > 0)) {
+          await cdpClick(details.coords.x, details.coords.y);
+          await delayMs(120);
+          await clearEditorWithSelectAll();
+
+          if (normalizedDesc) {
+            const lines = normalizedDesc.split(/\r?\n/);
+            for (let li = 0; li < lines.length; li++) {
+              if (lines[li]) await cdp('Input.insertText', { text: lines[li] });
+              if (li < lines.length - 1) {
+                await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+              }
+            }
+          }
+
+          if (cleanHashtags.length > 0) {
+            await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+
+            for (let hi = 0; hi < cleanHashtags.length; hi++) {
+              if (isAborted()) break;
+              const cleanTag = cleanHashtags[hi].replace(/^#+/, '').trim();
+              if (!cleanTag) continue;
+              const tag = `#${cleanTag}`;
+              if (hi > 0) {
+                await cdp('Input.insertText', { text: ' ' });
+                await delayMs(70);
+              }
+              await cdp('Input.insertText', { text: tag });
+              let ddReady = false;
+              const popStart = Date.now();
+              while (Date.now() - popStart < 1800) {
+                ddReady = await evalPage(`(() => {
+                  const opt = document.querySelector('[class*="hashtag" i] [role="option"], [class*="mention" i] [role="option"], [role="listbox"] [role="option"]');
+                  if (opt && !opt.closest('[class*="history" i]')) {
+                    const r = opt.getBoundingClientRect();
+                    if (r.width > 40 && r.height > 16) return true;
+                  }
+                  return false;
+                })()`);
+                if (ddReady) break;
+                await delayMs(100);
+              }
+              if (ddReady) {
+                await delayMs(90);
+                await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await delayMs(200);
+              } else {
+                await cdp('Input.insertText', { text: ' ' });
+                await delayMs(90);
+              }
+            }
+          }
+          descFilled = true;
+        }
+
+        const okTik = Boolean(attachedCount > 0 || titleFilled || descFilled);
+        const msgTik = okTik
+          ? `Filled TikTok (${attachedCount} photos${titleFilled ? ' + title' : ''}${descFilled ? ' + desc' : ''})`
+          : 'Could not find TikTok Studio upload/details fields';
+        await showInPageToast(msgTik, okTik);
+        if (okTik) {
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'filled',
+            platform: 'tiktok',
+            attachedCount,
+            totalImages: localPaths.length,
+            textFilled: Boolean(titleFilled || descFilled),
+            boxId,
+            batchItemId,
+            dispatchId,
+            message: msgTik,
+          });
+          if (autoPublish) {
+            const autoDone = await performAutoPublishAndClose('tiktok');
+            return { ok: true, platform: 'tiktok', attachedCount, titleFilled, descFilled, published: autoDone, autoClosed: autoDone };
+          }
+          await armInsitePublishWatcher(activeUrl || resolvedUrl, 'tiktok');
+        } else {
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'error',
+            platform: 'tiktok',
+            attachedCount,
+            totalImages: localPaths.length,
+            textFilled: Boolean(titleFilled || descFilled),
+            boxId,
+            batchItemId,
+            dispatchId,
+            message: msgTik,
+          });
+        }
+        return { ok: okTik, platform: 'tiktok', attachedCount, titleFilled, descFilled, error: okTik ? undefined : msgTik };
+      }
+
+      // ════════════════════════════════════════════════════════════════════════
+      // PLATFORM 3: FACEBOOK GROUP / FEED
+      // ════════════════════════════════════════════════════════════════════════
+      const fullFbText = [
+        normalizedDesc,
+        cleanHashtags.length > 0 ? cleanHashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ') : '',
+      ].filter(Boolean).join('\n\n');
+
+      // Open Create Post dialog if not open yet
+      const dlgInfo = await evalPage(`(() => {
+        const dlg = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+          const ed = d.querySelector('[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+          return ed && ed.getBoundingClientRect().width > 120;
+        });
+        if (dlg) {
+          const ed = dlg.querySelector('[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+          const r = ed.getBoundingClientRect();
+          return { open: true, x: r.left + 40, y: r.top + 16 };
+        }
+        const trig = Array.from(document.querySelectorAll('div[role="button"], button, span')).find((el) => {
+          const t = (el.textContent || '').trim().toLowerCase();
+          return t.startsWith('write something') || t.includes('what\'s on your mind') || t.includes('create a public post');
+        });
+        if (trig) {
+          const btn = trig.closest('[role="button"], button') || trig;
+          btn.click();
+        }
+        return { open: false };
+      })()`);
+
+      let fbEditor = dlgInfo?.open ? dlgInfo : null;
+      if (!fbEditor) {
+        const ws = Date.now();
+        while (Date.now() - ws < 8000) {
+          fbEditor = await evalPage(`(() => {
+            const dlg = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+              const ed = d.querySelector('[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+              return ed && ed.getBoundingClientRect().width > 120;
+            });
+            if (!dlg) return null;
+            const ed = dlg.querySelector('[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+            const r = ed.getBoundingClientRect();
+            return { x: r.left + 40, y: r.top + 16 };
+          })()`);
+          if (fbEditor) break;
+          await delayMs(350);
+        }
+      }
+
+      let fbTextOk = false;
+      if (fbEditor && fullFbText) {
+        await cdpClick(fbEditor.x, fbEditor.y);
+        await delayMs(120);
+        const lines = fullFbText.split('\n');
+        for (let li = 0; li < lines.length; li++) {
+          if (lines[li]) await cdp('Input.insertText', { text: lines[li] });
+          if (li < lines.length - 1) {
+            await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+          }
+        }
+        fbTextOk = true;
+      }
+
+      let fbImgsOk = 0;
+      if (localPaths.length > 0) {
+        const objRes = await cdp('Runtime.evaluate', {
+          expression: `(() => {
+            const dlg = Array.from(document.querySelectorAll('div[role="dialog"]')).find(d => d.querySelector('input[type="file"]'));
+            if (dlg) return dlg.querySelector('input[type="file"]');
+            return document.querySelector('input[type="file"][accept*="image"]') || document.querySelector('input[type="file"]') || null;
+          })()`,
+          returnByValue: false,
+        }).catch(() => null);
+        if (objRes?.result?.objectId) {
+          await cdp('DOM.setFileInputFiles', { objectId: objRes.result.objectId, files: localPaths });
+          fbImgsOk = localPaths.length;
+        }
+      }
+
+      const okFb = Boolean(fbTextOk || fbImgsOk > 0);
+      const msgFb = okFb
+        ? `Filled Facebook (${fbImgsOk} photos${fbTextOk ? ' + caption' : ''})`
+        : 'Could not find Facebook composer dialog';
+      await showInPageToast(msgFb, okFb);
+      if (okFb) {
+        emitInsiteProgress({
+          kind: 'social_autofill',
+          step: 'filled',
+          platform: 'facebook_group',
+          attachedCount: fbImgsOk,
+          totalImages: localPaths.length,
+          textFilled: fbTextOk,
+          boxId,
+          batchItemId,
+          dispatchId,
+          message: msgFb,
+        });
+        if (autoPublish) {
+          const autoDone = await performAutoPublishAndClose('facebook_group');
+          return { ok: true, platform: 'facebook_group', attachedCount: fbImgsOk, textFilled: fbTextOk, published: autoDone, autoClosed: autoDone };
+        }
+        await armInsitePublishWatcher(activeUrl || resolvedUrl, 'facebook_group');
+      } else {
+        emitInsiteProgress({
+          kind: 'social_autofill',
+          step: 'error',
+          platform: 'facebook_group',
+          attachedCount: fbImgsOk,
+          totalImages: localPaths.length,
+          textFilled: fbTextOk,
+          boxId,
+          batchItemId,
+          dispatchId,
+          message: msgFb,
+        });
+      }
+      return { ok: okFb, platform: 'facebook_group', attachedCount: fbImgsOk, textFilled: fbTextOk, error: okFb ? undefined : msgFb };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Internal autofill failed' };
+    } finally {
+      if (attachedHere && targetWc && !targetWc.isDestroyed() && targetWc.debugger.isAttached()) {
+        try { targetWc.debugger.detach(); } catch (_) {}
+      }
       insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
       emitInsiteTabsState();
     }

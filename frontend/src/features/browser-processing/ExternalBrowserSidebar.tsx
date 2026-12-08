@@ -362,9 +362,35 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   const [downloadWatcher, setDownloadWatcher] = useState<DownloadManagerStatus | null>(null);
 
   // 3. Queue State
+  const mapContextEnhancedImages = (
+    ctxImgs?: Array<{ url: string; index: number; filename?: string }>
+  ): EnhancedDownloadedImage[] => {
+    if (!Array.isArray(ctxImgs) || ctxImgs.length === 0) return [];
+    return ctxImgs
+      .filter((im) => Boolean(im?.url))
+      .map((im, idx) => ({
+        filename: im.filename || `enhanced_${im.index || idx + 1}.png`,
+        position: im.index || idx + 1,
+        url: im.url,
+        backend_url: im.url,
+      }));
+  };
+
   const [queueJobs, setQueueJobs] = useState<ImageProcessingJob[]>([]);
   const [isLoadingQueue, setIsLoadingQueue] = useState(false);
-  const [enhancedImages, setEnhancedImages] = useState<EnhancedDownloadedImage[]>([]);
+  const [enhancedImages, setEnhancedImages] = useState<EnhancedDownloadedImage[]>(() =>
+    mapContextEnhancedImages(propertyContext?.enhancedImages)
+  );
+  useEffect(() => {
+    if (enhancedImages.length === 0 && Array.isArray(propertyContext?.enhancedImages) && propertyContext.enhancedImages.length > 0) {
+      const hydrated = mapContextEnhancedImages(propertyContext.enhancedImages);
+      if (hydrated.length > 0) {
+        const { sorted } = sortEnhancedByCustomOrder(hydrated, (boxConfig as any).enhancedImagesOrder);
+        lastEnhancedSigRef.current = `ctx:${sorted.map((img) => `${img.position}:${img.url}`).join('|')}`;
+        setEnhancedImages(sorted);
+      }
+    }
+  }, [propertyContext?.enhancedImages, boxConfig.id]);
   const [showOrderModal, setShowOrderModal] = useState(false);
   const [orderDraft, setOrderDraft] = useState<EnhancedDownloadedImage[]>([]);
   const [dragOrderIdx, setDragOrderIdx] = useState<number | null>(null);
@@ -1054,13 +1080,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               if (!fileLower.includes('hero')) {
                 return;
               }
-              if (effCode && !fileLower.includes(effCode.toLowerCase())) {
-                return; // Belong to another listing code
-              }
               // STRICTLY verify relevance to THIS specific node!
               const stateNodeId = data.state.node_id || '';
               if (stateNodeId && boxConfig.id && stateNodeId !== boxConfig.id) {
                 return;
+              }
+              if (effCode && stateNodeId !== boxConfig.id && !fileLower.includes(effCode.toLowerCase())) {
+                return; // Belong to another listing code
               }
               const stateGroupLow = (data.state.group_name || '').toLowerCase();
               const targetGroupLow = (targetGroupName || '').toLowerCase();
@@ -2348,9 +2374,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           return;
         }
         if (!propertyContext?.id && !effectiveListingCode) {
-          if (!isInsiteEngine && lastEnhancedSigRef.current !== '' && !lastEnhancedSigRef.current.startsWith('insite:')) {
-            lastEnhancedSigRef.current = '';
-            setEnhancedImages((prev) => (prev.length > 0 ? [] : prev));
+          if (enhancedImages.length === 0 && Array.isArray(propertyContext?.enhancedImages) && propertyContext.enhancedImages.length > 0) {
+            const hydrated = mapContextEnhancedImages(propertyContext.enhancedImages);
+            if (hydrated.length > 0) setEnhancedImages(hydrated);
           }
           return;
         }
@@ -2371,13 +2397,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 onEnhancedPhotosUpdate(buildEnhancedPhotoMap(sortedValid, hasCustomOrder));
               }
             }
-          } else if (!isInsiteEngine && lastEnhancedSigRef.current !== '' && !lastEnhancedSigRef.current.startsWith('insite:')) {
-            lastEnhancedSigRef.current = '';
-            setEnhancedImages([]);
           }
-        } else if (!isInsiteEngine && lastEnhancedSigRef.current !== '' && !lastEnhancedSigRef.current.startsWith('insite:')) {
-          lastEnhancedSigRef.current = '';
-          setEnhancedImages((prev) => (prev.length > 0 ? [] : prev));
+        } else if (enhancedImages.length === 0 && Array.isArray(propertyContext?.enhancedImages) && propertyContext.enhancedImages.length > 0) {
+          const hydrated = mapContextEnhancedImages(propertyContext.enhancedImages);
+          if (hydrated.length > 0) setEnhancedImages(hydrated);
         }
       } catch (e) { }
 
@@ -2462,17 +2485,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
     setIsAutomating(true);
     if (!targetSet && isInsiteEngine) {
+      // Keep previously enhanced and generated hero images intact until overwritten or explicitly cleared by user
       lastEnhancedSigRef.current = 'insite:pending';
-      setEnhancedImages([]);
-      onEnhancedPhotosUpdate?.({});
-      await insiteBridge?.insiteTabsClearOutputs?.().catch?.(() => {});
-      try {
-        await fetch('http://127.0.0.1:9224/clear-canvas-images', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ listing_code: effectiveListingCode || '' }),
-        });
-      } catch {}
     }
 
     const promptToUse = enablePromptEnhance

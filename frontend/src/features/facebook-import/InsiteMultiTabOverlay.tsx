@@ -26,6 +26,23 @@ export interface InsiteTabInfo {
   status: string;
 }
 
+export interface InsiteSocialAutofillPayload {
+  boxId?: string;
+  boxLabel?: string;
+  batchItemId?: string;
+  dispatchId?: string;
+  platform?: 'auto' | 'meta' | 'tiktok' | 'facebook_group';
+  title?: string;
+  description?: string;
+  hashtags?: string[];
+  imageUrls?: string[];
+  batchSize?: number;
+  fillMode?: 'auto' | 'manual';
+  autoPublish?: boolean;
+  targetUrl?: string;
+  managedByCaller?: boolean;
+}
+
 export interface InsiteMultiTabSessionState {
   profileKey: string;
   profileName: string;
@@ -33,6 +50,7 @@ export interface InsiteMultiTabSessionState {
   tabUrls: string[];
   workerCount?: number;
   minimized?: boolean;
+  socialAutofill?: InsiteSocialAutofillPayload | null;
 }
 
 interface InsiteMultiTabOverlayProps {
@@ -76,6 +94,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isUrlFocused, setIsUrlFocused] = useState<boolean>(false);
   const [showFallbackMenu, setShowFallbackMenu] = useState<boolean>(false);
+  const [socialFillBusy, setSocialFillBusy] = useState<boolean>(false);
+  const [socialBatchCursor, setSocialBatchCursor] = useState<number>(0);
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const urlFocusedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -116,19 +136,22 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   // Open/attach tabs pool whenever session params change
   useEffect(() => {
     setIsMinimized(Boolean(session.minimized));
+    setSocialBatchCursor(0);
     if (!hasNative) return;
     let cancelled = false;
     (async () => {
       try {
-        await bridge.insiteTabsOpen({
-          profileKey: session.profileKey,
-          profileName: session.profileName,
-          groupName: session.groupName || '',
-          tabUrls: session.tabUrls,
-          workerCount: session.workerCount || session.tabUrls.length || 1,
-          bounds: getNativeBounds(pos, size),
-          visible: !Boolean(session.minimized),
-        });
+        if (!session.socialAutofill?.managedByCaller) {
+          await bridge.insiteTabsOpen({
+            profileKey: session.profileKey,
+            profileName: session.profileName,
+            groupName: session.groupName || '',
+            tabUrls: session.tabUrls,
+            workerCount: session.workerCount || session.tabUrls.length || 1,
+            bounds: getNativeBounds(pos, size),
+            visible: !Boolean(session.minimized),
+          });
+        }
         if (!cancelled && mountedRef.current) {
           const state = await bridge?.insiteTabsGetState?.().catch?.(() => null);
           if (!cancelled && mountedRef.current && state) {
@@ -154,6 +177,33 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
       cancelled = true;
     };
   }, [session, hasNative]);
+
+  // Keep Fill pill & batch cursor synced with live social_autofill progress events
+  useEffect(() => {
+    if (!hasNative || !bridge?.onInsiteTabsProgress) return;
+    const unsub = bridge.onInsiteTabsProgress((p: any) => {
+      if (!mountedRef.current || p?.kind !== 'social_autofill') return;
+      if (p?.step === 'uploading_media' || p?.step === 'filling' || p?.step === 'filling_text') {
+        setSocialFillBusy(true);
+        if (typeof p.current === 'number' && p.current > 0) {
+          setSocialBatchCursor(p.current);
+        }
+        if (p?.message) setNotice(String(p.message));
+      } else if (p?.step === 'filled' || p?.step === 'published') {
+        setSocialFillBusy(false);
+        if (typeof p.attachedCount === 'number' && p.attachedCount > 0) {
+          setSocialBatchCursor((prev) => Math.max(prev, p.attachedCount));
+        }
+        if (p?.message) setNotice(String(p.message));
+      } else if (p?.step === 'error') {
+        setSocialFillBusy(false);
+        if (p?.message) setNotice(String(p.message));
+      }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [hasNative]);
 
   // Keep native WebContentsView bounds & visibility synced with overlay state
   useEffect(() => {
@@ -886,6 +936,103 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           >
             {statusMessage || notice}
           </span>
+        )}
+
+        {session.socialAutofill && (
+          <button
+            type="button"
+            disabled={socialFillBusy}
+            onClick={async () => {
+              const sa = session.socialAutofill;
+              if (!sa || !bridge?.insiteTabsSocialAutofill) return;
+              const allImgs = Array.from(new Set((Array.isArray(sa.imageUrls) ? sa.imageUrls : []).filter(Boolean)));
+              const batchSize = Math.max(1, Number(sa.batchSize) || 5);
+              const isTikTokTarget =
+                sa.platform === 'tiktok' ||
+                (urlInput || '').toLowerCase().includes('tiktok.com');
+              const start = isTikTokTarget && socialBatchCursor > 0 && socialBatchCursor < allImgs.length
+                ? socialBatchCursor
+                : 0;
+              const remainingImgs = isTikTokTarget ? allImgs.slice(start) : allImgs;
+              setSocialFillBusy(true);
+              setNotice(
+                isTikTokTarget && remainingImgs.length > batchSize
+                  ? `Uploading ${remainingImgs.length} photos in batches of ${batchSize}...`
+                  : 'Filling post...'
+              );
+              try {
+                const res = await bridge.insiteTabsSocialAutofill({
+                  profileKey: session.profileKey,
+                  profileName: session.profileName,
+                  targetUrl: sa.targetUrl || urlInput,
+                  platform: sa.platform || 'auto',
+                  title: sa.title || '',
+                  description: sa.description || '',
+                  hashtags: sa.hashtags || [],
+                  imageUrls: remainingImgs,
+                  batchSize,
+                  uploadMode: 'serial',
+                  boxId: sa.boxId || '',
+                  batchItemId: sa.batchItemId || '',
+                  dispatchId: sa.dispatchId || '',
+                  autoFill: true,
+                  autoPublish: Boolean(sa.autoPublish),
+                  reuseCurrentTab: true,
+                });
+                if (res?.ok) {
+                  const uploadedNow = Number(res?.attachedCount || remainingImgs.length);
+                  const totalDone = Math.min(allImgs.length, start + uploadedNow);
+                  setSocialBatchCursor(totalDone >= allImgs.length ? allImgs.length : totalDone);
+                  setNotice(
+                    isTikTokTarget && allImgs.length > 0
+                      ? `Filled (${totalDone}/${allImgs.length} photos) ✓`
+                      : 'Filled ✓'
+                  );
+                } else {
+                  setNotice(res?.error || 'Fill failed');
+                }
+              } catch (err: any) {
+                setNotice(err?.message || 'Fill error');
+              } finally {
+                setSocialFillBusy(false);
+              }
+            }}
+            title="Autofill staged post into the active Internal Browser tab"
+            style={{
+              height: '28px',
+              padding: '0 0.7rem',
+              borderRadius: '999px',
+              border: '1px solid rgba(59, 130, 246, 0.45)',
+              backgroundColor: socialFillBusy ? 'rgba(59, 130, 246, 0.28)' : 'rgba(59, 130, 246, 0.16)',
+              color: '#93C5FD',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              cursor: socialFillBusy ? 'wait' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              flexShrink: 0,
+            }}
+          >
+            <span>
+              {(() => {
+                const sa = session.socialAutofill;
+                const total = sa?.imageUrls?.length || 0;
+                const isTik = sa?.platform === 'tiktok' || (urlInput || '').toLowerCase().includes('tiktok.com');
+                if (socialFillBusy) {
+                  return isTik && total > 0 && socialBatchCursor > 0
+                    ? `Uploading (${Math.min(socialBatchCursor, total)}/${total})...`
+                    : 'Filling...';
+                }
+                if (isTik && total > 0) {
+                  if (socialBatchCursor >= total) return `Filled (${total}/${total}) ✓`;
+                  if (socialBatchCursor > 0) return `Fill Remaining (${socialBatchCursor + 1}-${total}/${total})`;
+                  return `Fill All (${total})`;
+                }
+                return sa?.boxLabel ? `Fill · ${sa.boxLabel}` : 'Fill Post';
+              })()}
+            </span>
+          </button>
         )}
 
         <div style={{ position: 'relative', flexShrink: 0 }}>

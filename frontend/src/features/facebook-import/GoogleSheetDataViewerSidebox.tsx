@@ -92,8 +92,8 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
   const [copiedCellKey, setCopiedCellKey] = useState<string | null>(null);
 
   // Fetch sheet data from API
-  const fetchSheetData = async (limitOverride?: number) => {
-    const activeLimit = limitOverride !== undefined ? limitOverride : fetchLimit;
+  const fetchSheetData = async (limitOverride?: unknown) => {
+    const activeLimit = typeof limitOverride === 'number' && !Number.isNaN(limitOverride) ? limitOverride : fetchLimit;
     setLoading(true);
     setError(null);
     try {
@@ -849,7 +849,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
             <div style={{ fontSize: '0.75rem', lineHeight: '1.4' }}>{error}</div>
             <button
               type="button"
-              onClick={fetchSheetData}
+              onClick={() => fetchSheetData()}
               style={{
                 alignSelf: 'flex-start',
                 marginTop: '6px',

@@ -73,23 +73,82 @@ export function formatBatchItemShortTitle(item: Pick<BatchLinkItem, 'index' | 'p
 }
 
 const BATCH_IDB_NAME = 'bolthaven_batch_runs_v1';
+const BATCH_IDB_VERSION = 2;
 const BATCH_IDB_STORE = 'batch_states';
+const WORKFLOW_RUN_IDB_STORE = 'workflow_runs';
 
 function openBatchDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !window.indexedDB) {
       return reject(new Error('IndexedDB unavailable'));
     }
-    const req = window.indexedDB.open(BATCH_IDB_NAME, 1);
+    const req = window.indexedDB.open(BATCH_IDB_NAME, BATCH_IDB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(BATCH_IDB_STORE)) {
         db.createObjectStore(BATCH_IDB_STORE);
       }
+      if (!db.objectStoreNames.contains(WORKFLOW_RUN_IDB_STORE)) {
+        db.createObjectStore(WORKFLOW_RUN_IDB_STORE);
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
   });
+}
+
+export async function saveWorkflowRunToIndexedDB(
+  formatId: string,
+  runData: Record<string, any>
+): Promise<void> {
+  if (!formatId || !runData) return;
+  try {
+    const db = await openBatchDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(WORKFLOW_RUN_IDB_STORE, 'readwrite');
+      tx.objectStore(WORKFLOW_RUN_IDB_STORE).put({ ...runData, updatedAt: Date.now() }, formatId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function loadWorkflowRunFromIndexedDB(
+  formatId: string
+): Promise<Record<string, any> | null> {
+  if (!formatId) return null;
+  try {
+    const db = await openBatchDB();
+    const res = await new Promise<Record<string, any> | null>((resolve, reject) => {
+      const tx = db.transaction(WORKFLOW_RUN_IDB_STORE, 'readonly');
+      const req = tx.objectStore(WORKFLOW_RUN_IDB_STORE).get(formatId);
+      req.onsuccess = () => resolve((req.result as any) || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearWorkflowRunFromIndexedDB(formatId: string): Promise<void> {
+  if (!formatId) return;
+  try {
+    const db = await openBatchDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(WORKFLOW_RUN_IDB_STORE, 'readwrite');
+      tx.objectStore(WORKFLOW_RUN_IDB_STORE).delete(formatId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
 }
 
 export async function saveBatchStateToIndexedDB(

@@ -1410,6 +1410,19 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   updateSettings({ useCondoImages: val });
                 }}
                 workflowImageSources={effectiveWorkflowImageSources}
+                workflowTextSources={[
+                  ...(propertyContext?.rawPostContent !== undefined
+                    ? [{ id: 'get-content', title: 'Get Content', subtitle: 'Raw Post', text: propertyContext.rawPostContent }]
+                    : []),
+                  ...(propertyContext?.upstreamPrompts || [])
+                    .filter((p) => p?.id && p.id !== 'ai-box-fb-hero-prompt-default')
+                    .map((p) => ({
+                      id: p.id,
+                      title: p.title,
+                      subtitle: p.generatedOutput ? 'Output Ready' : 'Workflow Node',
+                      text: p.generatedOutput || p.text || '',
+                    })),
+                ]}
                 propertyImages={propertyContext?.images}
                 enhancedImages={availableEnhancedPhotos}
                 condoName={resolvedCondoName}

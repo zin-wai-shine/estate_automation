@@ -47,7 +47,7 @@ import {
 import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
 import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
 import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
-import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
+import { resolveAttachedPhotosFromSteps, resolveDynamicFolderStepsPhotos } from '../browser-processing/AttachmentGroupsManager';
 import { runN8NWorkflow } from '../../services/n8nService';
 import { createBatchImageQueue, startImageQueue, focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, fetchMemorizedTabs, fetchEnhancedDownloadedImages, waitForBrowserTabsReady, startAutomation, stopAutomation, getAutomationStatus, fetchImageQueue } from '../browser-processing/browserAutomationService';
 import { resolvePromptForBrowserNode, getPersistedPromptKey } from '../browser-processing/browserPromptUtils';
@@ -62,6 +62,9 @@ import {
   saveBatchStateToIndexedDB,
   loadBatchStateFromIndexedDB,
   clearBatchStateFromIndexedDB,
+  saveWorkflowRunToIndexedDB,
+  loadWorkflowRunFromIndexedDB,
+  clearWorkflowRunFromIndexedDB,
   type BatchLinkItem,
 } from './batchTypes';
 import {
@@ -132,6 +135,150 @@ function injectListingCodeIntoPrompt(
   }
 
   return updatedPrompt;
+}
+
+function resolveExtensionImagesWithSources(
+  box: any,
+  cfg: any,
+  inIds: string[],
+  fallbackImages: string[]
+): string[] {
+  const srcIds: string[] = Array.isArray(box?.extensionImageSourceIds)
+    ? box.extensionImageSourceIds.filter((id: string) => inIds.includes(id))
+    : box?.extensionImageSourceId && box.extensionImageSourceId !== 'none' && box.extensionImageSourceId !== 'auto' && inIds.includes(box.extensionImageSourceId)
+      ? [box.extensionImageSourceId]
+      : [];
+  if (srcIds.length === 0) return fallbackImages;
+
+  const collected: string[] = [];
+  let addedFallback = false;
+  for (const tid of srcIds) {
+    const nb = (cfg?.aiBoxes || []).find((b: any) => b.id === tid);
+    const isTabGrp = nb && (isInsiteTabGroupBox(nb) || isChromeTabGroupAIBox(nb) || nb.processType === 'insite_tab_group' || nb.processType === 'chrome_tab_group');
+    if (isTabGrp) {
+      const titleLower = String(nb?.title || nb?.browserGroupName || '').toLowerCase();
+      const isHero = nb?.tabGroupMode === 'generate' || nb?.processKind === 'generate_image' || titleLower.includes('hero') || titleLower.includes('generate');
+      if (isHero) {
+        try {
+          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${nb.id}`) : null;
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.url) {
+              collected.push(String(parsed.url));
+              continue;
+            }
+          }
+        } catch {}
+      }
+    }
+    if (!addedFallback) {
+      collected.push(...fallbackImages);
+      addedFallback = true;
+    }
+  }
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const item of collected.length > 0 ? collected : fallbackImages) {
+    const raw = String(item || '').trim();
+    if (!raw) continue;
+    const key = raw.startsWith('data:')
+      ? `data:${raw.length}:${raw.slice(0, 64)}:${raw.slice(-64)}`
+      : raw.replace(/([?&])(_cb|t)=\d+(&?)/g, (_m, p1, _p2, p3) => (p3 ? p1 : '')).replace(/[?&]$/, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(raw);
+  }
+  return deduped;
+}
+
+async function dispatchInternalSocialAutofill(
+  box: any,
+  params: {
+    platform: string;
+    title: string;
+    description: string;
+    hashtags?: string[];
+    imageUrls: string[];
+    batchItemId?: string;
+    dispatchId?: string;
+  }
+): Promise<boolean> {
+  const plat = (params.platform || 'auto') as 'auto' | 'meta' | 'tiktok' | 'facebook_group';
+  const defaultUrl =
+    plat === 'tiktok'
+      ? 'https://www.tiktok.com/tiktokstudio/upload'
+      : plat === 'facebook_group'
+        ? 'https://www.facebook.com/'
+        : 'https://business.facebook.com/latest/composer';
+  const targetUrl = String(box?.extensionInternalUrl || '').trim() || defaultUrl;
+  const profileKey = String(box?.extensionInternalProfileKey || box?.extensionProfileKey || 'Profile 14').trim() || 'Profile 14';
+  const profileName = String(box?.extensionInternalProfileName || profileKey).trim() || profileKey;
+  const fillMode: 'auto' | 'manual' = box?.extensionInternalFillMode === 'auto' ? 'auto' : 'manual';
+  const batchSize = Math.max(1, Number(box?.extensionBatchSize) || 5);
+  const cleanTitle = plat === 'meta' || plat === 'facebook_group' ? '' : String(params.title || '').slice(0, 90);
+  const cleanHashtags = plat === 'meta' || plat === 'facebook_group' ? [] : (params.hashtags || []).filter(Boolean);
+  const allImgs = Array.from(new Set((params.imageUrls || []).filter(Boolean)));
+  const boxId = String(box?.extensionBoxId || box?.id || '');
+  const batchItemId = String(params.batchItemId || '');
+  const dispatchId = String(params.dispatchId || (batchItemId ? `ext_${box?.id}_${batchItemId}` : `ext_${box?.id}`));
+
+  try {
+    window.dispatchEvent(
+      new CustomEvent('bave_open_insite_tabs', {
+        detail: {
+          profileKey,
+          profileName,
+          groupName: 'social-autofill',
+          tabUrls: [targetUrl],
+          workerCount: 1,
+          minimized: false,
+          socialAutofill: {
+            boxId,
+            boxLabel: box?.title || 'Internal Autofill',
+            batchItemId,
+            dispatchId,
+            platform: plat,
+            title: cleanTitle,
+            description: params.description || '',
+            hashtags: cleanHashtags,
+            imageUrls: allImgs,
+            batchSize,
+            fillMode,
+            autoPublish: Boolean(box?.extensionInternalAutoPublish),
+            targetUrl,
+            managedByCaller: true,
+          },
+        },
+      })
+    );
+  } catch (_) {}
+
+  const bridge = (window as any).electronInsiteBridge;
+  if (!bridge?.insiteTabsSocialAutofill) {
+    return false;
+  }
+
+  const res = await bridge.insiteTabsSocialAutofill({
+    profileKey,
+    profileName,
+    targetUrl,
+    platform: plat,
+    title: cleanTitle,
+    description: params.description || '',
+    hashtags: cleanHashtags,
+    imageUrls: allImgs,
+    batchSize,
+    uploadMode: 'serial',
+    boxId,
+    batchItemId,
+    dispatchId,
+    autoFill: fillMode === 'auto',
+    autoPublish: Boolean(box?.extensionInternalAutoPublish),
+    openOnly: fillMode !== 'auto',
+    reuseCurrentTab: true,
+  }).catch(() => null);
+
+  return Boolean(res?.ok);
 }
 
 function applyListingCodeToGeneratedText(
@@ -413,12 +560,63 @@ const getWorkflowRunStorageKey = (formatId?: string) => `ea_workflow_execution_d
 // In-memory cache preserves full run data (including large images) across route navigation
 let cachedWorkflowRunMemory: Record<string, any> = {};
 
+const collectHeroImagesSnapshot = (): Record<string, any> => {
+  if (typeof localStorage === 'undefined') return {};
+  const map: Record<string, any> = {};
+  try {
+    const last = localStorage.getItem('bolthaven_last_hero_image');
+    if (last) map.__last__ = JSON.parse(last);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('bolthaven_hero_image_')) {
+        const raw = localStorage.getItem(k);
+        if (raw) map[k] = JSON.parse(raw);
+      }
+    }
+  } catch {}
+  return map;
+};
+
+const restoreHeroImagesSnapshot = (snapshot?: Record<string, any>) => {
+  if (typeof localStorage === 'undefined' || !snapshot || typeof snapshot !== 'object') return;
+  let restoredAny = false;
+  try {
+    for (const [k, v] of Object.entries(snapshot)) {
+      if (!v || typeof v !== 'object' || !v.url) continue;
+      if (k === '__last__') {
+        if (!localStorage.getItem('bolthaven_last_hero_image')) {
+          localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(v));
+          restoredAny = true;
+        }
+      } else if (k.startsWith('bolthaven_hero_image_')) {
+        if (!localStorage.getItem(k)) {
+          localStorage.setItem(k, JSON.stringify(v));
+          restoredAny = true;
+        }
+      }
+    }
+    if (restoredAny) {
+      window.dispatchEvent(new CustomEvent('ea_hero_image_updated'));
+    }
+  } catch {}
+};
+
 const stripLargeDataUrlsFromRunData = (obj: any) => {
   const cleanMap = (m: Record<string, any> | undefined) => {
     if (!m || typeof m !== 'object') return {};
     const out: Record<string, any> = {};
     for (const [k, v] of Object.entries(m)) {
       if (typeof v === 'string' && v.startsWith('data:') && v.length > 80000) continue;
+      out[k] = v;
+    }
+    return out;
+  };
+  const cleanHeroMap = (hm: Record<string, any> | undefined) => {
+    if (!hm || typeof hm !== 'object') return {};
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(hm)) {
+      if (!v || typeof v !== 'object') continue;
+      if (typeof v.url === 'string' && v.url.startsWith('data:') && v.url.length > 80000) continue;
       out[k] = v;
     }
     return out;
@@ -434,6 +632,7 @@ const stripLargeDataUrlsFromRunData = (obj: any) => {
       : [],
     watermarkedPhotos: cleanMap(obj.watermarkedPhotos),
     enhancedPhotos: cleanMap(obj.enhancedPhotos),
+    heroImagesMap: cleanHeroMap(obj.heroImagesMap),
     batchItems: Array.isArray(obj.batchItems)
       ? obj.batchItems.slice(0, 40).map((it: any) => ({
           ...it,
@@ -1025,6 +1224,16 @@ export const CreateWorkflowView: React.FC = () => {
     return {};
   });
   const [lineLastResults, setLineLastResults] = useState<Record<string, LinePushResult>>({});
+  const [heroPersistTick, setHeroPersistTick] = useState<number>(0);
+  useEffect(() => {
+    const bumpHero = () => setHeroPersistTick((t) => t + 1);
+    window.addEventListener('ea_hero_image_updated', bumpHero);
+    window.addEventListener('bolthaven_hero_image_updated', bumpHero);
+    return () => {
+      window.removeEventListener('ea_hero_image_updated', bumpHero);
+      window.removeEventListener('bolthaven_hero_image_updated', bumpHero);
+    };
+  }, []);
   const [aiGeneratedOutputs, setAiGeneratedOutputs] = useState<Record<string, string>>(() => {
     const formatId = resolveCurrentFormatId();
     const saved = getSavedWorkflowRunData(formatId);
@@ -1245,6 +1454,33 @@ export const CreateWorkflowView: React.FC = () => {
     loadBatchItemIntoCanvas(target);
   };
 
+  // Listen for Internal (Insite) Browser publish tracking events matching Chrome Extension batch status
+  useEffect(() => {
+    const bridge = (window as any).electronInsiteBridge;
+    if (!bridge?.onInsiteTabsProgress) return;
+    const unsub = bridge.onInsiteTabsProgress((p: any) => {
+      if (p?.kind !== 'social_autofill' || p?.step !== 'published') return;
+      const doneItemId = String(p?.batchItemId || '');
+      const doneDispId = String(p?.dispatchId || '');
+      if (!doneItemId && !doneDispId) return;
+      let changed = false;
+      const nextList = batchItemsRef.current.map((item) => {
+        if (item.extensionStatus === 'done') return item;
+        const match =
+          (doneItemId && item.id === doneItemId) ||
+          (doneDispId && item.extensionDispatchIds.includes(doneDispId));
+        if (!match) return item;
+        changed = true;
+        return { ...item, extensionStatus: 'done' as const, updatedAt: Date.now() };
+      });
+      if (changed) {
+        batchItemsRef.current = nextList;
+        setBatchItems(nextList);
+      }
+    });
+    return () => unsub?.();
+  }, []);
+
   // Poll Mac Companion for Extension publish completion ('done') while queued batch items exist
   useEffect(() => {
     if (!isCanvasOpen || batchItems.length === 0) return;
@@ -1403,6 +1639,9 @@ export const CreateWorkflowView: React.FC = () => {
     setAiGeneratedCopy(saved?.aiGeneratedCopy || '');
     setProjectName(saved?.projectName || '');
     setPropertyData(saved?.propertyData || null);
+    if (saved?.heroImagesMap) {
+      restoreHeroImagesSnapshot(saved.heroImagesMap);
+    }
     if (workflowContextRef.current) {
       workflowContextRef.current.rawCaption = saved?.extractedContent || '';
       workflowContextRef.current.imageList = Array.isArray(saved?.extractedImages) ? saved.extractedImages : [];
@@ -1541,6 +1780,7 @@ export const CreateWorkflowView: React.FC = () => {
         if (saved.projectName !== undefined) setProjectName(saved.projectName);
         else if (saved.propertyData?.project_name) setProjectName(saved.propertyData.project_name);
         if (saved.propertyData !== undefined) setPropertyData(saved.propertyData);
+        if (saved.heroImagesMap) restoreHeroImagesSnapshot(saved.heroImagesMap);
         const restoredBatch = Array.isArray(saved.batchItems)
           ? saved.batchItems.map((it: BatchLinkItem) =>
               it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
@@ -1554,8 +1794,35 @@ export const CreateWorkflowView: React.FC = () => {
         activeBatchItemIdRef.current = restoredActiveId;
         setActiveBatchItemId(restoredActiveId);
       }
-      // Also restore full batchItems from IndexedDB (supports 30+ links exceeding 5MB localStorage cap)
       let cancelled = false;
+      // Restore full un-compacted run state (including large enhanced/watermarked/hero images) from IndexedDB
+      loadWorkflowRunFromIndexedDB(targetId).then((idbRun) => {
+        if (cancelled || !idbRun) return;
+        cachedWorkflowRunMemory[targetId] = { ...(cachedWorkflowRunMemory[targetId] || {}), ...idbRun };
+        if (idbRun.executionState) {
+          setExecutionState((prev) => prev || { ...idbRun.executionState, isRunning: false, activeNodeIds: [] });
+        }
+        if (Array.isArray(idbRun.extractedImages) && idbRun.extractedImages.length > 0) {
+          setExtractedImages((prev) => {
+            if (!prev || prev.length === 0) return idbRun.extractedImages;
+            const prevHasLarge = prev.some((p: any) => Boolean(p?.url || p?.dataUrl || p?.stored_url));
+            return prevHasLarge ? prev : idbRun.extractedImages;
+          });
+        }
+        if (idbRun.watermarkedPhotos && Object.keys(idbRun.watermarkedPhotos).length > 0) {
+          setWatermarkedPhotos((prev) => ({ ...idbRun.watermarkedPhotos, ...prev }));
+        }
+        if (idbRun.enhancedPhotos && Object.keys(idbRun.enhancedPhotos).length > 0) {
+          setEnhancedPhotos((prev) => ({ ...idbRun.enhancedPhotos, ...prev }));
+        }
+        if (idbRun.aiGeneratedOutputs && Object.keys(idbRun.aiGeneratedOutputs).length > 0) {
+          setAiGeneratedOutputs((prev) => ({ ...idbRun.aiGeneratedOutputs, ...prev }));
+        }
+        if (idbRun.heroImagesMap) {
+          restoreHeroImagesSnapshot(idbRun.heroImagesMap);
+        }
+      });
+      // Also restore full batchItems from IndexedDB (supports 30+ links exceeding 5MB localStorage cap)
       loadBatchStateFromIndexedDB(targetId).then((idbData) => {
         if (cancelled || !idbData || !Array.isArray(idbData.items) || idbData.items.length === 0) return;
         const normalized = idbData.items.map((it: BatchLinkItem) =>
@@ -1588,6 +1855,7 @@ export const CreateWorkflowView: React.FC = () => {
     const targetFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
     if (!targetFormatId) return;
 
+    const heroSnapshot = collectHeroImagesSnapshot();
     const hasData =
       Boolean(executionState && (executionState.completedNodeIds?.length || 0) > 0) ||
       extractedImages.length > 0 ||
@@ -1595,6 +1863,7 @@ export const CreateWorkflowView: React.FC = () => {
       Object.keys(aiGeneratedOutputs).length > 0 ||
       Object.keys(watermarkedPhotos).length > 0 ||
       Object.keys(enhancedPhotos).length > 0 ||
+      Object.keys(heroSnapshot).length > 0 ||
       Boolean(runFacebookUrl && runFacebookUrl.trim().length > 0);
 
     if (!hasData) return;
@@ -1613,6 +1882,7 @@ export const CreateWorkflowView: React.FC = () => {
         extractedImages,
         watermarkedPhotos,
         enhancedPhotos,
+        heroImagesMap: heroSnapshot,
         aiGeneratedOutputs,
         aiGeneratedCopy,
         projectName,
@@ -1622,6 +1892,7 @@ export const CreateWorkflowView: React.FC = () => {
         timestamp: Date.now(),
       };
       cachedWorkflowRunMemory[targetFormatId] = toSave;
+      saveWorkflowRunToIndexedDB(targetFormatId, toSave);
       try {
         localStorage.setItem(getWorkflowRunStorageKey(targetFormatId), JSON.stringify(toSave));
       } catch {
@@ -1669,6 +1940,7 @@ export const CreateWorkflowView: React.FC = () => {
     propertyData,
     batchItems,
     activeBatchItemId,
+    heroPersistTick,
   ]);
 
   // Clear all extracted data and execution results on demand ONLY when user clicks Clear
@@ -1693,6 +1965,7 @@ export const CreateWorkflowView: React.FC = () => {
     setActiveBatchItemId(null);
     const clearFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
     clearBatchStateFromIndexedDB(clearFormatId);
+    clearWorkflowRunFromIndexedDB(clearFormatId);
     const oldListingCode = workflowContextRef.current?.listingCode || (() => {
       try {
         return localStorage.getItem('bolthaven_active_session_listing_code') || '';
@@ -1755,7 +2028,9 @@ export const CreateWorkflowView: React.FC = () => {
         k &&
         (k.startsWith('bolthaven_format_uploads_') ||
          k.startsWith('bolthaven_canvas_enhanced_') ||
-         k.startsWith('ea_crop_studio_images_'))
+         k.startsWith('ea_crop_studio_images_') ||
+         k.startsWith('ea_preview_sample_code_') ||
+         k.startsWith('ea_locally_completed_nodes_'))
       ) {
         localStorage.removeItem(k);
       }
@@ -3783,6 +4058,28 @@ export const CreateWorkflowView: React.FC = () => {
           }
 
           const extDispatchId = batchItemId ? `ext_${box.id}_${batchItemId}` : `ext_${box.id}`;
+          if ((box as any).extensionBrowserMode === 'internal') {
+            const hSrcId = (box as any).extensionHashtagsSourceId || 'auto';
+            const hSrcList: string[] = Array.isArray((box as any).extensionHashtagsSourceIds)
+              ? (box as any).extensionHashtagsSourceIds.filter((id: string) => inIds.includes(id))
+              : (hSrcId !== 'auto' && inIds.includes(hSrcId) ? [hSrcId] : []);
+            const hRaw = hSrcList.map((id) => generatedOutputsMap[id] || '').filter(Boolean).join(' ');
+            const parsedTags = Array.from(new Set((hRaw.match(/#[A-Za-z0-9_\u0E00-\u0E7F]+/g) || []).map((t) => t.trim())));
+            const resolvedInternalImgs = resolveExtensionImagesWithSources(box, cfg, inIds, extImages);
+            await dispatchInternalSocialAutofill(box, {
+              platform: extPlatform,
+              title: firstLineTitle.slice(0, 90),
+              description: extText,
+              hashtags: parsedTags,
+              imageUrls: resolvedInternalImgs,
+              batchItemId: batchItemId || '',
+              dispatchId: extDispatchId,
+            });
+            if (batchItemId) emitExtensionQueued(extDispatchId);
+            updateBranchNodes([], [], [box.id], `✓ ${(box as any).extensionInternalFillMode === 'auto' ? 'Filled' : 'Opened'} in Internal Browser [${(box as any).extensionBoxId || box.title}]`);
+            return true;
+          }
+
           await fetch('http://127.0.0.1:9224/dispatch-post', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5101,10 +5398,25 @@ export const CreateWorkflowView: React.FC = () => {
               const isDotTarget = (groupName || '').toLowerCase().includes('dot');
               const calculatedHeroPrefix = isTikTokTarget ? (isBoltHavenTarget ? 'bolthaven_tiktok_hero' : (isDotTarget ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
 
+              const textOutputsForLookup: Record<string, string> = {
+                ...generatedOutputsMap,
+                'get-content': rawCaption || localCtx.rawCaption || '',
+              };
+              const dynamicSteps = Array.isArray((connectedTabGroupBox as any)?.imageAttachmentSteps)
+                ? (connectedTabGroupBox as any).imageAttachmentSteps
+                : [];
+              const hasDynamicFolderLookup = dynamicSteps.some(
+                (st: any) => st?.enabled !== false && st?.sourceType === 'folder' && st?.folderLookupSourceId && st.folderLookupSourceId !== 'manual'
+              );
+              const dynamicFolderImgs = (connectedTabGroupBox as any)?.useCondoImages !== false && hasDynamicFolderLookup
+                ? await resolveDynamicFolderStepsPhotos(dynamicSteps, textOutputsForLookup, effectiveCondoName)
+                : [];
               const condoImgs = (Array.isArray((connectedTabGroupBox as any)?.condoImages) ? (connectedTabGroupBox as any).condoImages : [])
                 .map((im: any) => (typeof im === 'string' ? im : (im?.url || im?.data_url || '')))
                 .filter(Boolean);
-              const fallbackImgs = condoImgs.length > 0 ? condoImgs : imageList.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean);
+              const fallbackImgs = dynamicFolderImgs.length > 0
+                ? dynamicFolderImgs
+                : (condoImgs.length > 0 ? condoImgs : imageList.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean));
 
               const heroRes = await insiteBridge.insiteTabsRunHero({
                 profileKey: profKey,
@@ -6571,6 +6883,33 @@ export const CreateWorkflowView: React.FC = () => {
           const contBatchItem = activeBatchItemIdRef.current
             ? batchItemsRef.current.find((it) => it.id === activeBatchItemIdRef.current)
             : undefined;
+          if ((nextBox as any).extensionBrowserMode === 'internal') {
+            const hSrcId = (nextBox as any).extensionHashtagsSourceId || 'auto';
+            const hSrcList: string[] = Array.isArray((nextBox as any).extensionHashtagsSourceIds)
+              ? (nextBox as any).extensionHashtagsSourceIds.filter((id: string) => inIds.includes(id))
+              : (hSrcId !== 'auto' && inIds.includes(hSrcId) ? [hSrcId] : []);
+            const hRaw = hSrcList.map((id) => outMap[id] || '').filter(Boolean).join(' ');
+            const parsedTags = Array.from(new Set((hRaw.match(/#[A-Za-z0-9_\u0E00-\u0E7F]+/g) || []).map((t) => t.trim())));
+            const resolvedInternalImgs = resolveExtensionImagesWithSources(nextBox, cfg, inIds, extImages);
+            await dispatchInternalSocialAutofill(nextBox, {
+              platform: extPlatform,
+              title: firstLineTitle.slice(0, 90),
+              description: extText,
+              hashtags: parsedTags,
+              imageUrls: resolvedInternalImgs,
+              batchItemId: contBatchItem?.id || '',
+              dispatchId: contBatchItem ? `ext_${nextBox.id}_${contBatchItem.id}` : `ext_${nextBox.id}`,
+            });
+            if (!updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
+            safeSetExecutionState(myRunId, (prev) => ({
+              ...prev!,
+              completedNodeIds: [...updatedCompleted],
+              activeNodeIds: [],
+              currentStepMessage: `✓ ${(nextBox as any).extensionInternalFillMode === 'auto' ? 'Filled' : 'Opened'} in Internal Browser [${(nextBox as any).extensionBoxId || nextBox.title}]`,
+            }));
+            continue;
+          }
+
           await fetch('http://127.0.0.1:9224/dispatch-post', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -6901,6 +7240,34 @@ export const CreateWorkflowView: React.FC = () => {
                 : extText).split('\n').map((l) => l.trim()).find(Boolean) || item.projectName || 'Joined Post');
 
           const extDispatchId = `ext_${targetBox.id}_${item.id}`;
+          if ((targetBox as any).extensionBrowserMode === 'internal') {
+            const hSrcId = (targetBox as any).extensionHashtagsSourceId || 'auto';
+            const hSrcList: string[] = Array.isArray((targetBox as any).extensionHashtagsSourceIds)
+              ? (targetBox as any).extensionHashtagsSourceIds.filter((id: string) => inIds.includes(id))
+              : (hSrcId !== 'auto' && inIds.includes(hSrcId) ? [hSrcId] : []);
+            const hRaw = hSrcList.map((id) => item.aiGeneratedOutputs?.[id] || '').filter(Boolean).join(' ');
+            const parsedTags = Array.from(new Set((hRaw.match(/#[A-Za-z0-9_\u0E00-\u0E7F]+/g) || []).map((t) => t.trim())));
+            const resolvedInternalImgs = resolveExtensionImagesWithSources(targetBox, cfg, inIds, extImages);
+            await dispatchInternalSocialAutofill(targetBox, {
+              platform: extPlatform,
+              title: firstLineTitle.slice(0, 90),
+              description: extText,
+              hashtags: parsedTags,
+              imageUrls: resolvedInternalImgs,
+              batchItemId: item.id,
+              dispatchId: extDispatchId,
+            });
+            updateBatchItemById(item.id, (prev) => ({
+              ...prev,
+              extensionStatus: 'queued',
+              extensionDispatchIds: prev.extensionDispatchIds.includes(extDispatchId)
+                ? prev.extensionDispatchIds
+                : [...prev.extensionDispatchIds, extDispatchId],
+              updatedAt: Date.now(),
+            }));
+            return;
+          }
+
           await fetch('http://127.0.0.1:9224/dispatch-post', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -7102,6 +7469,22 @@ export const CreateWorkflowView: React.FC = () => {
             height: (targetBox as any).outputHeight || 1350,
           });
           if (isHeroTab) {
+            const heroLookupTexts: Record<string, string> = {
+              ...aiGeneratedOutputs,
+              'get-content': extractedContent || '',
+            };
+            const heroSteps = Array.isArray((targetBox as any)?.imageAttachmentSteps)
+              ? (targetBox as any).imageAttachmentSteps
+              : [];
+            const hasLookup = heroSteps.some(
+              (st: any) => st?.enabled !== false && st?.sourceType === 'folder' && st?.folderLookupSourceId && st.folderLookupSourceId !== 'manual'
+            );
+            const resolvedStepImgs = (targetBox as any)?.useCondoImages !== false && hasLookup
+              ? await resolveDynamicFolderStepsPhotos(heroSteps, heroLookupTexts, (targetBox as any).browserCondoName || projectName || '')
+              : [];
+            const heroAttachImgs = resolvedStepImgs.length > 0
+              ? resolvedStepImgs
+              : imgs.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean);
             const heroRes = await insiteBridge.insiteTabsRunHero({
               profileKey: profKey,
               profileName: profName,
@@ -7111,7 +7494,7 @@ export const CreateWorkflowView: React.FC = () => {
               condoName: (targetBox as any).browserCondoName || projectName || '',
               initialPrompt: promptToUse,
               referenceImage: (targetBox as any).referenceImage || '',
-              images: imgs.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean),
+              images: heroAttachImgs,
               listingCode: workflowContextRef.current?.listingCode || '',
               reuseSessionTabs: reuseTabs,
               autoDeleteChat,
@@ -7589,6 +7972,7 @@ export const CreateWorkflowView: React.FC = () => {
     setActiveBatchItemId(null);
     const clearFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
     clearBatchStateFromIndexedDB(clearFormatId);
+    clearWorkflowRunFromIndexedDB(clearFormatId);
     setIsRunModalOpen(false);
     await executeCanvasWorkflow(isManual ? '' : url);
   };
@@ -8123,6 +8507,9 @@ export const CreateWorkflowView: React.FC = () => {
             }}
             watermarkedPhotos={watermarkedPhotos}
             enhancedPhotos={enhancedPhotos}
+            onEnhancedPhotosChange={(updater) => {
+              setEnhancedPhotos((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+            }}
             aiGeneratedOutputs={aiGeneratedOutputs}
             aiGeneratedCopy={aiGeneratedCopy}
             projectName={projectName}

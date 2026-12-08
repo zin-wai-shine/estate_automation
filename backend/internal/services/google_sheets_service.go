@@ -342,8 +342,74 @@ func (s *GoogleSheetsService) GetAccessToken(ctx context.Context) (string, error
 	}
 
 	s.cachedToken = token
-	s.tokenExpiry = time.Now().Add(55 * time.Minute)
+	s.tokenExpiry = time.Now().Add(45 * time.Minute)
 	return s.cachedToken, nil
+}
+
+// invalidateCachedToken clears any cached Sheets OAuth2 token (e.g. after 401 UNAUTHENTICATED / host sleep drift).
+func (s *GoogleSheetsService) invalidateCachedToken() {
+	s.mu.Lock()
+	s.cachedToken = ""
+	s.tokenExpiry = time.Time{}
+	s.mu.Unlock()
+}
+
+// doSheetsRequest executes an authenticated Google Sheets HTTP request and automatically refreshes/retries once on 401.
+func (s *GoogleSheetsService) doSheetsRequest(
+	ctx context.Context,
+	customCredsJSON string,
+	method string,
+	apiURL string,
+	bodyBytes []byte,
+	timeout time.Duration,
+) (int, []byte, string, error) {
+	token, serviceEmail, err := s.GetTokenAndCreds(ctx, customCredsJSON)
+	if err != nil {
+		return 0, nil, "", fmt.Errorf("authentication error: %w", err)
+	}
+
+	client := &http.Client{Timeout: timeout}
+	execOnce := func(tok string) (int, []byte, error) {
+		var bodyReader io.Reader
+		if len(bodyBytes) > 0 {
+			bodyReader = bytes.NewReader(bodyBytes)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, apiURL, bodyReader)
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if len(bodyBytes) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		respBytes, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, respBytes, nil
+	}
+
+	status, respBytes, err := execOnce(token)
+	if err != nil {
+		return 0, nil, serviceEmail, err
+	}
+	if status == http.StatusUnauthorized {
+		s.invalidateCachedToken()
+		freshToken, freshEmail, refreshErr := s.GetTokenAndCreds(ctx, customCredsJSON)
+		if refreshErr == nil && freshToken != "" {
+			if freshEmail != "" {
+				serviceEmail = freshEmail
+			}
+			token = freshToken
+			status, respBytes, err = execOnce(token)
+			if err != nil {
+				return 0, nil, serviceEmail, err
+			}
+		}
+	}
+	return status, respBytes, serviceEmail, nil
 }
 
 // SheetMetadata represents high-level info and extracted column headers from a spreadsheet.
@@ -365,28 +431,13 @@ func (s *GoogleSheetsService) LoadHeaders(ctx context.Context, spreadsheetInput 
 		return nil, fmt.Errorf("invalid spreadsheet URL or ID provided")
 	}
 
-	token, serviceEmail, err := s.GetTokenAndCreds(ctx, customCredsJSON)
-	if err != nil {
-		return nil, fmt.Errorf("authentication error: %w", err)
-	}
-
 	// Fetch spreadsheet metadata with grid data
 	apiURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s?includeGridData=true", spreadsheetID)
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
+	statusCode, bodyBytes, serviceEmail, err := s.doSheetsRequest(ctx, customCredsJSON, "GET", apiURL, nil, 15*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch spreadsheet from Google Sheets API: %w", err)
 	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
+	if statusCode != http.StatusOK {
 		var gErr struct {
 			Error struct {
 				Code    int    `json:"code"`
@@ -398,7 +449,7 @@ func (s *GoogleSheetsService) LoadHeaders(ctx context.Context, spreadsheetInput 
 		if gErr.Error.Message != "" {
 			return nil, fmt.Errorf("Google Sheets API error: %s (Status: %s)", gErr.Error.Message, gErr.Error.Status)
 		}
-		return nil, fmt.Errorf("Google Sheets API error (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
+		return nil, fmt.Errorf("Google Sheets API error (HTTP %d): %s", statusCode, string(bodyBytes))
 	}
 
 	var sheetResp struct {
@@ -547,23 +598,16 @@ func (s *GoogleSheetsService) AppendRow(ctx context.Context, spreadsheetInput st
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
+	statusCode, bodyBytes, _, err := s.doSheetsRequest(ctx, customCredsJSON, "POST", apiURL, payloadBytes, 15*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute append request: %w", err)
 	}
-	defer resp.Body.Close()
+	if statusCode != http.StatusOK {
+		return nil, fmt.Errorf("Google Sheets append failed (HTTP %d): %s", statusCode, string(bodyBytes))
+	}
 
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Google Sheets append failed (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
+	if freshToken, _, _ := s.GetTokenAndCreds(ctx, customCredsJSON); freshToken != "" {
+		token = freshToken
 	}
 
 	var appendResult map[string]interface{}
@@ -694,30 +738,23 @@ func (s *GoogleSheetsService) DeleteRow(ctx context.Context, spreadsheetInput st
 		}
 
 		readURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s/values/%s!A:Z", spreadsheetID, escapedSheet)
-		req, err := http.NewRequestWithContext(ctx, "GET", readURL, nil)
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+token)
-			client := &http.Client{Timeout: 15 * time.Second}
-			resp, err := client.Do(req)
-			if err == nil && resp.StatusCode == http.StatusOK {
-				defer resp.Body.Close()
-				var valuesResp struct {
-					Values [][]interface{} `json:"values"`
-				}
-				if err := json.NewDecoder(resp.Body).Decode(&valuesResp); err == nil {
-					cleanTargetCode := strings.TrimSpace(strings.ToUpper(listingCode))
-					for rIdx := len(valuesResp.Values) - 1; rIdx >= 1; rIdx-- {
-						row := valuesResp.Values[rIdx]
-						for _, cell := range row {
-							cellStr := strings.TrimSpace(strings.ToUpper(fmt.Sprintf("%v", cell)))
-							if cellStr == cleanTargetCode || (len(cleanTargetCode) >= 5 && strings.Contains(cellStr, cleanTargetCode)) {
-								rowIndexToDelete = rIdx
-								break
-							}
-						}
-						if rowIndexToDelete >= 0 {
+		if stCode, rBytes, _, rErr := s.doSheetsRequest(ctx, customCredsJSON, "GET", readURL, nil, 15*time.Second); rErr == nil && stCode == http.StatusOK {
+			var valuesResp struct {
+				Values [][]interface{} `json:"values"`
+			}
+			if err := json.Unmarshal(rBytes, &valuesResp); err == nil {
+				cleanTargetCode := strings.TrimSpace(strings.ToUpper(listingCode))
+				for rIdx := len(valuesResp.Values) - 1; rIdx >= 1; rIdx-- {
+					row := valuesResp.Values[rIdx]
+					for _, cell := range row {
+						cellStr := strings.TrimSpace(strings.ToUpper(fmt.Sprintf("%v", cell)))
+						if cellStr == cleanTargetCode || (len(cleanTargetCode) >= 5 && strings.Contains(cellStr, cleanTargetCode)) {
+							rowIndexToDelete = rIdx
 							break
 						}
+					}
+					if rowIndexToDelete >= 0 {
+						break
 					}
 				}
 			}
@@ -734,20 +771,13 @@ func (s *GoogleSheetsService) DeleteRow(ctx context.Context, spreadsheetInput st
 			escapedSheet = url.PathEscape(sheetName)
 		}
 		readURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s/values/%s!A:A", spreadsheetID, escapedSheet)
-		req, err := http.NewRequestWithContext(ctx, "GET", readURL, nil)
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+token)
-			client := &http.Client{Timeout: 15 * time.Second}
-			resp, err := client.Do(req)
-			if err == nil && resp.StatusCode == http.StatusOK {
-				defer resp.Body.Close()
-				var valuesResp struct {
-					Values [][]interface{} `json:"values"`
-				}
-				if err := json.NewDecoder(resp.Body).Decode(&valuesResp); err == nil {
-					if len(valuesResp.Values) > 1 {
-						rowIndexToDelete = len(valuesResp.Values) - 1
-					}
+		if stCode, rBytes, _, rErr := s.doSheetsRequest(ctx, customCredsJSON, "GET", readURL, nil, 15*time.Second); rErr == nil && stCode == http.StatusOK {
+			var valuesResp struct {
+				Values [][]interface{} `json:"values"`
+			}
+			if err := json.Unmarshal(rBytes, &valuesResp); err == nil {
+				if len(valuesResp.Values) > 1 {
+					rowIndexToDelete = len(valuesResp.Values) - 1
 				}
 			}
 		}
@@ -779,24 +809,14 @@ func (s *GoogleSheetsService) DeleteRow(ctx context.Context, spreadsheetInput st
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", batchURL, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
+	statusCode, respBody, _, err := s.doSheetsRequest(ctx, customCredsJSON, "POST", batchURL, body, 15*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute row deletion: %w", err)
 	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Google Sheets deleteDimension failed (HTTP %d): %s", resp.StatusCode, string(respBody))
+	if statusCode != http.StatusOK {
+		return nil, fmt.Errorf("Google Sheets deleteDimension failed (HTTP %d): %s", statusCode, string(respBody))
 	}
+	_ = token
 
 	return map[string]interface{}{
 		"success":           true,
@@ -879,23 +899,15 @@ func (s *GoogleSheetsService) UpdateRow(ctx context.Context, spreadsheetInput st
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "PUT", apiURL, bytes.NewReader(payloadBytes))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
+	statusCode, respBytes, _, err := s.doSheetsRequest(ctx, customCredsJSON, "PUT", apiURL, payloadBytes, 15*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update row in Google Sheets: %w", err)
 	}
-	defer resp.Body.Close()
-
-	respBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Google Sheets API error (%d): %s", resp.StatusCode, string(respBytes))
+	if statusCode != http.StatusOK {
+		return nil, fmt.Errorf("Google Sheets API error (%d): %s", statusCode, string(respBytes))
+	}
+	if freshTok, _, fErr := s.GetTokenAndCreds(ctx, customCredsJSON); fErr == nil && freshTok != "" {
+		token = freshTok
 	}
 
 	var updateResp map[string]interface{}
@@ -1470,23 +1482,14 @@ func (s *GoogleSheetsService) FetchAllRows(ctx context.Context, spreadsheetInput
 	}
 
 	apiURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s/values/%s?valueRenderOption=FORMATTED_VALUE", spreadsheetID, escapedSheet)
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	client := &http.Client{Timeout: 25 * time.Second}
-	resp, err := client.Do(req)
+	statusCode, bodyBytes, _, err := s.doSheetsRequest(ctx, customCredsJSON, "GET", apiURL, nil, 25*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch sheet values: %w", err)
 	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Google Sheets API error (%d): %s", resp.StatusCode, string(bodyBytes))
+	if statusCode != http.StatusOK {
+		return nil, fmt.Errorf("Google Sheets API error (%d): %s", statusCode, string(bodyBytes))
 	}
+	_ = token
 
 	var valuesResp struct {
 		Range  string          `json:"range"`
