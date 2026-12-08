@@ -1,29 +1,36 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppLayout } from './components/layout/AppLayout';
-import { LoginPage } from './features/auth/LoginPage';
-import { PublicHomePage } from './features/public/PublicHomePage';
-import { PrivacyPolicyPage } from './features/public/PrivacyPolicyPage';
-import { TermsOfUsePage } from './features/public/TermsOfUsePage';
-import { DashboardView } from './features/dashboard/DashboardView';
-import { AddUrlView } from './features/addurl/AddUrlView';
-import { PropertyInboxView } from './features/inbox/PropertyInboxView';
-import { PromptTemplatesView } from './features/prompts/PromptTemplatesView';
-import { TestingView } from './features/testing/TestingView';
-import { SettingsView } from './features/settings/SettingsView';
-import { FacebookLoginView } from './features/auth/FacebookLoginView';
-import { FacebookImportView } from './features/facebook-import/FacebookImportView';
-import { FacebookPropertyFinderView } from './features/facebook-property-finder/FacebookPropertyFinderView';
-import { RemainingPostsView } from './features/remaining-posts/RemainingPostsView';
-import { CreateWorkflowView } from './features/workflow/CreateWorkflowView';
-import { AutoPostView } from './features/autopost/AutoPostView';
-import { PostHistoryView } from './features/autopost/PostHistoryView';
-import { AuthManagerView } from './features/autopost/AuthManagerView';
-import { WatermarkView } from './features/watermark/WatermarkView';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { RouteSkeleton } from './components/ui/Skeleton';
 import type { Property } from './types';
+
+const lazyNamed = <T extends Record<string, React.ComponentType<any>>, K extends keyof T>(
+  loader: () => Promise<T>,
+  exportName: K
+) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
+
+const LoginPage = lazyNamed(() => import('./features/auth/LoginPage'), 'LoginPage');
+const PublicHomePage = lazyNamed(() => import('./features/public/PublicHomePage'), 'PublicHomePage');
+const PrivacyPolicyPage = lazyNamed(() => import('./features/public/PrivacyPolicyPage'), 'PrivacyPolicyPage');
+const TermsOfUsePage = lazyNamed(() => import('./features/public/TermsOfUsePage'), 'TermsOfUsePage');
+const DashboardView = lazyNamed(() => import('./features/dashboard/DashboardView'), 'DashboardView');
+const AddUrlView = lazyNamed(() => import('./features/addurl/AddUrlView'), 'AddUrlView');
+const PropertyInboxView = lazyNamed(() => import('./features/inbox/PropertyInboxView'), 'PropertyInboxView');
+const PromptTemplatesView = lazyNamed(() => import('./features/prompts/PromptTemplatesView'), 'PromptTemplatesView');
+const TestingView = lazyNamed(() => import('./features/testing/TestingView'), 'TestingView');
+const SettingsView = lazyNamed(() => import('./features/settings/SettingsView'), 'SettingsView');
+const FacebookLoginView = lazyNamed(() => import('./features/auth/FacebookLoginView'), 'FacebookLoginView');
+const FacebookImportView = lazyNamed(() => import('./features/facebook-import/FacebookImportView'), 'FacebookImportView');
+const FacebookPropertyFinderView = lazyNamed(() => import('./features/facebook-property-finder/FacebookPropertyFinderView'), 'FacebookPropertyFinderView');
+const RemainingPostsView = lazyNamed(() => import('./features/remaining-posts/RemainingPostsView'), 'RemainingPostsView');
+const CreateWorkflowView = lazyNamed(() => import('./features/workflow/CreateWorkflowView'), 'CreateWorkflowView');
+const AutoPostView = lazyNamed(() => import('./features/autopost/AutoPostView'), 'AutoPostView');
+const PostHistoryView = lazyNamed(() => import('./features/autopost/PostHistoryView'), 'PostHistoryView');
+const AuthManagerView = lazyNamed(() => import('./features/autopost/AuthManagerView'), 'AuthManagerView');
+const WatermarkView = lazyNamed(() => import('./features/watermark/WatermarkView'), 'WatermarkView');
 
 const initialProperties: Property[] = [
   {
@@ -104,28 +111,52 @@ const initialProperties: Property[] = [
 ];
 
 const MainApp: React.FC = () => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
   const [properties, setProperties] = useState<Property[]>(initialProperties);
   const navigate = useNavigate();
   const location = useLocation();
 
   if (location.pathname === '/privacy-policy' || location.pathname === '/privacy') {
-    return <PrivacyPolicyPage />;
+    return (
+      <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />}>
+        <PrivacyPolicyPage />
+      </Suspense>
+    );
   }
 
   if (location.pathname === '/terms-of-use' || location.pathname === '/terms') {
-    return <TermsOfUsePage />;
+    return (
+      <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />}>
+        <TermsOfUsePage />
+      </Suspense>
+    );
   }
 
   if (location.pathname === '/home') {
-    return <PublicHomePage />;
+    return (
+      <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />}>
+        <PublicHomePage />
+      </Suspense>
+    );
+  }
+
+  if (isAuthLoading) {
+    return <RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />;
   }
 
   if (!isAuthenticated) {
     if (location.pathname === '/') {
-      return <PublicHomePage />;
+      return (
+        <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />}>
+          <PublicHomePage />
+        </Suspense>
+      );
     }
-    return <LoginPage />;
+    return (
+      <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />}>
+        <LoginPage />
+      </Suspense>
+    );
   }
 
   if (location.pathname === '/login') {
@@ -205,31 +236,33 @@ const MainApp: React.FC = () => {
   return (
     <AppLayout>
       <ErrorBoundary fallbackTitle="Page Error">
-        <Routes>
-          <Route path="/" element={<Navigate to="/add-url" replace />} />
-          <Route path="/dashboard" element={<DashboardView properties={properties} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/add-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
-          <Route path="/general-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
-          <Route path="/facebook-import" element={<FacebookImportView onSaveToInbox={(prop) => handleAddProperty(prop.sourceUrl || '', prop)} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/facebook-property-finder" element={<FacebookPropertyFinderView />} />
-          <Route path="/property-leads" element={<FacebookPropertyFinderView initialTab="leads" />} />
-          <Route path="/monitored-condos" element={<FacebookPropertyFinderView initialTab="projects" />} />
-          <Route path="/collection-sources" element={<FacebookPropertyFinderView initialTab="sources" />} />
-          <Route path="/scan-settings" element={<FacebookPropertyFinderView initialTab="settings" />} />
-          <Route path="/remaining-posts" element={<RemainingPostsView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/auto-post" element={<AutoPostView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/watermark" element={<WatermarkView />} />
-          <Route path="/ai-models" element={<SettingsView initialSection="ai_models" onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
-          <Route path="/post-history" element={<PostHistoryView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/auth-manager" element={<AuthManagerView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/facebook-tokens" element={<AuthManagerView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/create-workflow" element={<CreateWorkflowView />} />
-          <Route path="/inbox" element={<PropertyInboxView properties={properties} onProcessProperty={(id) => handleProcessBatch([id])} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-          <Route path="/prompts" element={<PromptTemplatesView />} />
-          <Route path="/testing" element={<TestingView />} />
-          <Route path="/settings" element={<SettingsView onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
-          <Route path="/settings/facebook-login" element={<FacebookLoginView onBack={() => navigate('/settings')} onSuccess={() => navigate('/dashboard')} />} />
-        </Routes>
+        <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} />}>
+          <Routes>
+            <Route path="/" element={<Navigate to="/add-url" replace />} />
+            <Route path="/dashboard" element={<DashboardView properties={properties} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/add-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
+            <Route path="/general-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
+            <Route path="/facebook-import" element={<FacebookImportView onSaveToInbox={(prop) => handleAddProperty(prop.sourceUrl || '', prop)} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/facebook-property-finder" element={<FacebookPropertyFinderView />} />
+            <Route path="/property-leads" element={<FacebookPropertyFinderView initialTab="leads" />} />
+            <Route path="/monitored-condos" element={<FacebookPropertyFinderView initialTab="projects" />} />
+            <Route path="/collection-sources" element={<FacebookPropertyFinderView initialTab="sources" />} />
+            <Route path="/scan-settings" element={<FacebookPropertyFinderView initialTab="settings" />} />
+            <Route path="/remaining-posts" element={<RemainingPostsView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/auto-post" element={<AutoPostView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/watermark" element={<WatermarkView />} />
+            <Route path="/ai-models" element={<SettingsView initialSection="ai_models" onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
+            <Route path="/post-history" element={<PostHistoryView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/auth-manager" element={<AuthManagerView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/facebook-tokens" element={<AuthManagerView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/create-workflow" element={<CreateWorkflowView />} />
+            <Route path="/inbox" element={<PropertyInboxView properties={properties} onProcessProperty={(id) => handleProcessBatch([id])} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/prompts" element={<PromptTemplatesView />} />
+            <Route path="/testing" element={<TestingView />} />
+            <Route path="/settings" element={<SettingsView onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
+            <Route path="/settings/facebook-login" element={<FacebookLoginView onBack={() => navigate('/settings')} onSuccess={() => navigate('/dashboard')} />} />
+          </Routes>
+        </Suspense>
       </ErrorBoundary>
     </AppLayout>
   );

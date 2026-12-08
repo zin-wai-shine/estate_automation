@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { apiUrl } from '../../services/apiClient';
 import {
   FiLayers,
   FiUpload,
@@ -18,6 +19,7 @@ import {
 } from 'react-icons/fi';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
 import { LazyImage } from '../../components/ui/LazyImage';
+import { Skeleton } from '../../components/ui/Skeleton';
 import {
   findBestMatchingCondoFolder,
   matchesCondoFolder,
@@ -38,6 +40,9 @@ export interface AttachmentStep {
   sourceType: 'folder' | 'upload' | 'workflow' | 'enhanced' | 'reference';
   workflowSourceId?: string;
   folderName: string;
+  folderSourceType?: 'local' | 'gdrive';
+  folderBasePath?: string;
+  folderDriveUrl?: string;
   folderImages?: Array<{ filename: string; data_url?: string; full_path?: string; index?: number }>;
   imageSelection?: string;
   uploadedUrls?: string[];
@@ -177,16 +182,15 @@ interface AttachmentGroupsManagerProps {
   storageScopeId?: string;
 }
 
-// Global in-memory cache preserved across unmounts, sidebar toggles, and node switches
+const DEFAULT_CONDO_BASE_DIR = '/Users/zinwaishine/Desktop/Condo Building';
+
+// Global in-memory cache preserved across unmounts/sidebar toggles, strictly scoped by box/source/location
 export const globalCondoImagesCache: Record<string, Array<{ filename: string; data_url?: string; full_path?: string; index?: number }>> = {};
-let globalAvailableCondoFolders: string[] = [];
-let globalBaseCondoDirectory: string = '/Users/zinwaishine/Desktop/Condo Building';
-let globalLoadedCondoName: string = '';
+const globalFoldersBySource: Record<string, string[]> = {};
 
 export function clearCondoFolderCache() {
   for (const k in globalCondoImagesCache) delete globalCondoImagesCache[k];
-  globalAvailableCondoFolders = [];
-  globalLoadedCondoName = '';
+  for (const k in globalFoldersBySource) delete globalFoldersBySource[k];
 }
 
 export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = React.memo(({
@@ -213,8 +217,21 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
   storageScopeId = '',
 }) => {
   const getScopedRefKey = (stepId: string) => (storageScopeId ? `${storageScopeId}__${stepId}` : stepId);
-  const [availableCondoFolders, setAvailableCondoFolders] = useState<string[]>(() => globalAvailableCondoFolders);
-  const [baseCondoDirectory, setBaseCondoDirectory] = useState<string>(() => globalBaseCondoDirectory);
+  const getSourceLocKey = (step?: Pick<AttachmentStep, 'folderSourceType' | 'folderBasePath' | 'folderDriveUrl'>) => {
+    const srcType = step?.folderSourceType === 'gdrive' ? 'gdrive' : 'local';
+    const loc = srcType === 'gdrive'
+      ? (step?.folderDriveUrl || '').trim()
+      : ((step?.folderBasePath || DEFAULT_CONDO_BASE_DIR).trim() || DEFAULT_CONDO_BASE_DIR);
+    return `${srcType}::${loc}`;
+  };
+  const getStepCacheKey = (step: Pick<AttachmentStep, 'folderSourceType' | 'folderBasePath' | 'folderDriveUrl'>, folderQuery: string) => {
+    const normFolder = normalizeCondoSearchText(folderQuery) || folderQuery.trim().toLowerCase() || '__root__';
+    return `${storageScopeId || 'default'}::${getSourceLocKey(step)}::${normFolder}`;
+  };
+
+  const [defaultLocalFolders, setDefaultLocalFolders] = useState<string[]>(() => globalFoldersBySource[`local::${DEFAULT_CONDO_BASE_DIR}`] || []);
+  const [foldersByStep, setFoldersByStep] = useState<Record<string, string[]>>({});
+  const [folderErrorsByStep, setFolderErrorsByStep] = useState<Record<string, string>>({});
   const [activeFolderDropdownStepId, setActiveFolderDropdownStepId] = useState<string | null>(null);
   const [dragStepIdx, setDragStepIdx] = useState<number | null>(null);
   const [dragOverStepIdx, setDragOverStepIdx] = useState<number | null>(null);
@@ -264,20 +281,60 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     return defs;
   }, [workflowImageSources, propertyImages, enhancedImages]);
 
-  // Load available condo folders from companion
-  const loadCondoFolders = async (dir: string = baseCondoDirectory) => {
+  // Load available condo folders from companion or Google Drive for a specific step/source
+  const loadCondoFolders = async (
+    stepId?: string,
+    overrideSourceType?: 'local' | 'gdrive',
+    overrideLoc?: string
+  ): Promise<string[]> => {
+    const currentSteps = stepsRef.current || steps;
+    const targetStep = stepId ? currentSteps.find((s) => s.id === stepId) : undefined;
+    const srcType = overrideSourceType || (targetStep?.folderSourceType === 'gdrive' ? 'gdrive' : 'local');
+    const loc = (overrideLoc !== undefined
+      ? overrideLoc
+      : srcType === 'gdrive'
+        ? (targetStep?.folderDriveUrl || '')
+        : (targetStep?.folderBasePath || DEFAULT_CONDO_BASE_DIR)
+    ).trim() || (srcType === 'local' ? DEFAULT_CONDO_BASE_DIR : '');
+
+    if (srcType === 'gdrive') {
+      if (!loc) {
+        if (stepId) setFoldersByStep((prev) => ({ ...prev, [stepId]: [] }));
+        return [];
+      }
+      try {
+        const resp = await fetch(apiUrl('/api/google-drive/list-folder-images'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ driveUrl: loc, folderName: '', maxCount: 30 }),
+        });
+        const data = await resp.json();
+        const subfolders = Array.isArray(data?.subfolders) ? data.subfolders : [];
+        globalFoldersBySource[`gdrive::${loc}`] = subfolders;
+        if (stepId) {
+          setFoldersByStep((prev) => ({ ...prev, [stepId]: subfolders }));
+        }
+        return subfolders;
+      } catch (_) {
+        return [];
+      }
+    }
+
     try {
-      const resp = await fetch(`http://127.0.0.1:9224/condo-folders?base_dir=${encodeURIComponent(dir)}`);
+      const resp = await fetch(`http://127.0.0.1:9224/condo-folders?base_dir=${encodeURIComponent(loc)}`);
       const data = await resp.json();
       if (data?.status === 'success' && Array.isArray(data.folders)) {
-        globalAvailableCondoFolders = data.folders;
-        setAvailableCondoFolders(data.folders);
-        if (data.base_dir) {
-          globalBaseCondoDirectory = data.base_dir;
-          setBaseCondoDirectory(data.base_dir);
+        globalFoldersBySource[`local::${loc}`] = data.folders;
+        if (loc === DEFAULT_CONDO_BASE_DIR) {
+          setDefaultLocalFolders(data.folders);
         }
+        if (stepId) {
+          setFoldersByStep((prev) => ({ ...prev, [stepId]: data.folders }));
+        }
+        return data.folders;
       }
     } catch (_) {}
+    return [];
   };
 
   // Stable ref to always have latest steps in async callbacks and prevent race-condition overwrite
@@ -286,23 +343,53 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
   const inFlightFetchRef = React.useRef<Record<string, boolean>>({});
 
-  const fetchImagesForStep = async (stepId: string, folder: string, forceReload: boolean = false) => {
+  const fetchImagesForStep = async (
+    stepId: string,
+    folder: string,
+    forceReload: boolean = false,
+    overrideConfig?: { sourceType?: 'local' | 'gdrive'; basePath?: string; driveUrl?: string }
+  ) => {
+    const currentSteps = stepsRef.current || steps;
+    const stepSnapshot = currentSteps.find((s) => s.id === stepId);
+    const srcType: 'local' | 'gdrive' = overrideConfig?.sourceType ?? (stepSnapshot?.folderSourceType === 'gdrive' ? 'gdrive' : 'local');
+    const stepBaseDir = (overrideConfig?.basePath ?? stepSnapshot?.folderBasePath ?? DEFAULT_CONDO_BASE_DIR).trim() || DEFAULT_CONDO_BASE_DIR;
+    const stepDriveUrl = (overrideConfig?.driveUrl ?? stepSnapshot?.folderDriveUrl ?? '').trim();
+    const effectiveStepCfg = {
+      folderSourceType: srcType,
+      folderBasePath: stepBaseDir,
+      folderDriveUrl: stepDriveUrl,
+    };
+
+    if (srcType === 'gdrive' && !stepDriveUrl) {
+      setFolderErrorsByStep((prev) => {
+        if (!prev[stepId]) return prev;
+        const next = { ...prev };
+        delete next[stepId];
+        return next;
+      });
+      return;
+    }
+
     const trimmed = (folder || '').trim();
-    if (!trimmed) return;
-    const matchedFolder = findBestMatchingCondoFolder(trimmed, availableCondoFolders) || trimmed;
-    const cacheKey = normalizeCondoSearchText(matchedFolder) || matchedFolder.toLowerCase();
+    if (srcType === 'local' && !trimmed && !overrideConfig?.basePath && !stepSnapshot?.folderBasePath) return;
+
+    const knownFolders = foldersByStep[stepId] || globalFoldersBySource[getSourceLocKey(effectiveStepCfg)] || (srcType === 'local' ? defaultLocalFolders : []);
+    const matchedFolder = trimmed
+      ? (findBestMatchingCondoFolder(trimmed, knownFolders) || trimmed)
+      : (srcType === 'local' ? (stepBaseDir.split('/').filter(Boolean).pop() || '') : '');
+    const cacheKey = getStepCacheKey(effectiveStepCfg, matchedFolder);
     const fetchKey = `${stepId}:${cacheKey}`;
 
     if (!forceReload) {
       if (inFlightFetchRef.current[fetchKey]) return;
       if (globalCondoImagesCache[cacheKey] && globalCondoImagesCache[cacheKey].length > 0) {
-        const currentSteps = stepsRef.current || steps;
-        const targetStep = currentSteps.find((s) => s.id === stepId);
+        const latestSteps = stepsRef.current || steps;
+        const targetStep = latestSteps.find((s) => s.id === stepId);
         if (targetStep?.folderImages && targetStep.folderImages.length === globalCondoImagesCache[cacheKey].length) {
           return;
         }
         handleUpdateStep(stepId, {
-          folderName: matchedFolder,
+          ...(matchedFolder ? { folderName: matchedFolder } : {}),
           folderImages: globalCondoImagesCache[cacheKey],
         });
         return;
@@ -311,60 +398,132 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
     inFlightFetchRef.current[fetchKey] = true;
     setLoadingSteps((prev) => ({ ...prev, [stepId]: true }));
+    setFolderErrorsByStep((prev) => {
+      if (!prev[stepId]) return prev;
+      const next = { ...prev };
+      delete next[stepId];
+      return next;
+    });
+
     try {
-      const resp = await fetch(
-        `http://127.0.0.1:9224/condo-images?condo_name=${encodeURIComponent(matchedFolder)}&folder=${encodeURIComponent(matchedFolder)}&base_dir=${encodeURIComponent(baseCondoDirectory)}`
-      );
-      const data = await resp.json();
-      if (data?.status === 'success') {
-        const rawList = (data.available_images && data.available_images.length > 0)
-          ? data.available_images
-          : (data.images || []);
+      if (srcType === 'gdrive') {
+        const requestDrive = async (folderQuery: string) => {
+          const resp = await fetch(apiUrl('/api/google-drive/list-folder-images'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              driveUrl: stepDriveUrl,
+              folderName: folderQuery,
+              maxCount: 30,
+            }),
+          });
+          return resp.json();
+        };
 
-        const mappedImages = rawList.map((im: any, idx: number) => ({
-          filename: im.filename || `Photo #${idx + 1}`,
-          data_url: im.data_url || im.url || '',
-          full_path: im.full_path || '',
-          index: idx + 1,
-        }));
+        let data = await requestDrive(matchedFolder);
+        if (Array.isArray(data?.subfolders)) {
+          globalFoldersBySource[`gdrive::${stepDriveUrl}`] = data.subfolders;
+          setFoldersByStep((prev) => ({ ...prev, [stepId]: data.subfolders }));
+        }
+        // If user pasted a direct Drive condo folder URL with no subfolders, retry root directly
+        if (data?.status !== 'ok' && matchedFolder && (!Array.isArray(data?.subfolders) || data.subfolders.length === 0)) {
+          const rootData = await requestDrive('');
+          if (rootData?.status === 'ok' && Array.isArray(rootData.images) && rootData.images.length > 0) {
+            data = rootData;
+          }
+        }
 
-        if (mappedImages.length > 0) {
-          // Cache the parsed images in global in-memory cache for the entire session
+        if (data?.status === 'ok' && Array.isArray(data.images)) {
+          const mappedImages = data.images.map((im: any, idx: number) => {
+            const rawUrl = String(im.url || im.data_url || '');
+            const resolvedUrl = rawUrl.startsWith('/') ? apiUrl(rawUrl) : rawUrl;
+            return {
+              filename: im.name || im.filename || `Drive Photo #${idx + 1}`,
+              data_url: resolvedUrl,
+              full_path: '',
+              index: idx + 1,
+            };
+          });
           globalCondoImagesCache[cacheKey] = mappedImages;
-
           handleUpdateStep(stepId, {
             folderImages: mappedImages,
           });
           return;
         }
+        if (data?.error) {
+          setFolderErrorsByStep((prev) => ({ ...prev, [stepId]: String(data.error) }));
+          handleUpdateStep(stepId, { folderImages: [] });
+          return;
+        }
+      } else {
+        const resp = await fetch(
+          `http://127.0.0.1:9224/condo-images?condo_name=${encodeURIComponent(matchedFolder)}&folder=${encodeURIComponent(matchedFolder)}&base_dir=${encodeURIComponent(stepBaseDir)}`
+        );
+        const data = await resp.json();
+        if (data?.status === 'success') {
+          const rawList = (data.available_images && data.available_images.length > 0)
+            ? data.available_images
+            : (data.images || []);
+
+          const mappedImages = rawList.map((im: any, idx: number) => ({
+            filename: im.filename || `Photo #${idx + 1}`,
+            data_url: im.data_url || im.url || '',
+            full_path: im.full_path || '',
+            index: idx + 1,
+          }));
+
+          if (mappedImages.length > 0) {
+            globalCondoImagesCache[cacheKey] = mappedImages;
+            handleUpdateStep(stepId, {
+              folderImages: mappedImages,
+            });
+            return;
+          }
+        } else if (data?.message && overrideConfig?.basePath) {
+          setFolderErrorsByStep((prev) => ({ ...prev, [stepId]: String(data.message) }));
+        }
       }
-    } catch (_) {
+    } catch (err: any) {
+      if (srcType === 'gdrive') {
+        setFolderErrorsByStep((prev) => ({ ...prev, [stepId]: err?.message || 'Failed to load Google Drive folder' }));
+      }
     } finally {
       inFlightFetchRef.current[fetchKey] = false;
       setLoadingSteps((prev) => ({ ...prev, [stepId]: false }));
     }
 
-    // Fallback: if local Mac folder returned 0 photos (or companion offline), reuse any Folder Images workflow node!
-    const folderWorkflowSrc = activeSources.find((s) => s.nodeType === 'folder-images' && s.images && s.images.length > 0);
-    if (folderWorkflowSrc && folderWorkflowSrc.images) {
-      const mapped = folderWorkflowSrc.images.map((im, idx) => ({
-        filename: im.filename || `Photo #${idx + 1}`,
-        data_url: im.url || '',
-        full_path: '',
-        index: idx + 1,
-      }));
-      globalCondoImagesCache[cacheKey] = mapped;
-      handleUpdateStep(stepId, { folderImages: mapped });
+    // Only fall back to connected Folder Images workflow node when using default local config
+    if (srcType === 'local' && !stepSnapshot?.folderBasePath) {
+      const folderWorkflowSrc = activeSources.find((s) => s.nodeType === 'folder-images' && s.images && s.images.length > 0);
+      if (folderWorkflowSrc && folderWorkflowSrc.images) {
+        const mapped = folderWorkflowSrc.images.map((im, idx) => ({
+          filename: im.filename || `Photo #${idx + 1}`,
+          data_url: im.url || '',
+          full_path: '',
+          index: idx + 1,
+        }));
+        globalCondoImagesCache[cacheKey] = mapped;
+        handleUpdateStep(stepId, { folderImages: mapped });
+      }
     }
   };
 
   useEffect(() => {
-    loadCondoFolders();
+    const current = stepsRef.current || steps;
+    current.forEach((s) => {
+      if (s.sourceType === 'folder') {
+        loadCondoFolders(s.id);
+      }
+    });
+    if (current.every((s) => s.folderSourceType !== 'local' && s.sourceType !== 'folder')) {
+      loadCondoFolders(undefined, 'local', DEFAULT_CONDO_BASE_DIR);
+    }
     const handleWorkflowCleared = () => {
       clearCondoFolderCache();
       prevCondoNameRef.current = '';
       setLoadingSteps({});
       setReloadingStepId(null);
+      setFolderErrorsByStep({});
       // Clean all steps so folderName, folderImages, and selectedIndices are reset to clean initial state
       const current = stepsRef.current || steps;
       const cleaned = current.map((s) => ({
@@ -398,12 +557,13 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     // Only force auto-sync if normalized condo name actually changed
     if (!nameChanged) return;
 
-    const resolvedCondoFolder = findBestMatchingCondoFolder(trimmedCondo, availableCondoFolders) || trimmedCondo;
     const current = stepsRef.current || steps;
     let changed = false;
     const next = current.map((s) => {
       if (s.id === 'group-1' || s.sourceType === 'folder') {
         changed = true;
+        const stepFolders = foldersByStep[s.id] || globalFoldersBySource[getSourceLocKey(s)] || (s.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
+        const resolvedCondoFolder = findBestMatchingCondoFolder(trimmedCondo, stepFolders) || trimmedCondo;
         fetchImagesForStep(s.id, resolvedCondoFolder, true);
         return {
           ...s,
@@ -420,24 +580,30 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     }
   }, [condoName]);
 
-  // When step folderName is set and folderImages is missing, load from cache or companion
-  const stepsFolderKey = steps.map((s) => `${s.id}:${s.sourceType}:${(s.folderName || '').trim().toLowerCase()}`).join('|');
+  // When step folderName or folder source/path/url changes and folderImages is missing, load from cache or backend/companion
+  const stepsFolderKey = steps
+    .map((s) => `${s.id}:${s.sourceType}:${s.folderSourceType || 'local'}:${(s.folderBasePath || '').trim()}:${(s.folderDriveUrl || '').trim()}:${(s.folderName || '').trim().toLowerCase()}`)
+    .join('|');
   useEffect(() => {
-    const current = stepsRef.current || steps;
-    current.forEach((s) => {
-      if (s.sourceType === 'folder' || (isMainBox && s.id === 'group-1')) {
-        const folder = (s.folderName || condoName || '').trim();
-        if (folder && (!s.folderImages || s.folderImages.length === 0)) {
-          fetchImagesForStep(s.id, folder, false);
+    const timer = setTimeout(() => {
+      const current = stepsRef.current || steps;
+      current.forEach((s) => {
+        if (s.sourceType === 'folder' || (isMainBox && s.id === 'group-1')) {
+          const srcType = s.folderSourceType === 'gdrive' ? 'gdrive' : 'local';
+          const folder = (s.folderName || condoName || '').trim();
+          const hasDriveUrl = Boolean((s.folderDriveUrl || '').trim());
+          if (srcType === 'gdrive') {
+            if (hasDriveUrl && (!s.folderImages || s.folderImages.length === 0)) {
+              fetchImagesForStep(s.id, folder, false);
+            }
+          } else if ((folder || (s.folderBasePath || '').trim()) && (!s.folderImages || s.folderImages.length === 0)) {
+            fetchImagesForStep(s.id, folder, false);
+          }
         }
-      }
-    });
+      });
+    }, 300);
+    return () => clearTimeout(timer);
   }, [stepsFolderKey, condoName, isMainBox]);
-
-  const filteredCondoFolders = useMemo(() => {
-    if (!folderSearchFilter.trim()) return [];
-    return availableCondoFolders.filter((f) => matchesCondoFolder(f, folderSearchFilter)).slice(0, 25);
-  }, [availableCondoFolders, folderSearchFilter]);
 
   const totalCondoImagesCount = useMemo(() => {
     return steps.filter((s) => s.enabled).reduce((acc, s) => acc + s.count, 0);
@@ -456,19 +622,25 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     const currentTotal = currentSteps.filter((s) => s.enabled).reduce((acc, s) => acc + s.count, 0);
     const remaining = Math.max(1, 10 - currentTotal);
     const newStepId = `group-${Date.now()}`;
-    const initialFolder = (condoName || availableCondoFolders[0] || '').trim();
-    const cachedImages = initialFolder ? (globalCondoImagesCache[initialFolder.toLowerCase()] || []) : [];
-
-    const newStep: AttachmentStep = {
+    const initialFolder = (condoName || defaultLocalFolders[0] || '').trim();
+    const initialStepStub: AttachmentStep = {
       id: newStepId,
       title: `Group ${nextIdx}`,
       count: Math.min(remaining, 1),
       sourceType: initialFolder ? 'folder' : 'upload',
       workflowSourceId: activeSources[0]?.id || 'get-images',
       folderName: initialFolder,
-      folderImages: cachedImages.length > 0 ? cachedImages : undefined,
+      folderSourceType: 'local',
       imageSelection: '',
       enabled: true,
+    };
+    const cachedImages = initialFolder
+      ? (globalCondoImagesCache[getStepCacheKey(initialStepStub, initialFolder)] || [])
+      : [];
+
+    const newStep: AttachmentStep = {
+      ...initialStepStub,
+      folderImages: cachedImages.length > 0 ? cachedImages : undefined,
     };
     const nextSteps = [...currentSteps, newStep];
     stepsRef.current = nextSteps;
@@ -932,7 +1104,201 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
                 {/* Source 1: Folder */}
                 {step.sourceType === 'folder' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {!isMainBox && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                          padding: '8px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC',
+                          border: isDark ? '1px solid rgba(255,255,255,0.07)' : '1px solid #E2E8F0',
+                        }}
+                      >
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
+                            Image Source
+                          </span>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if ((step.folderSourceType || 'local') === 'local') return;
+                                handleUpdateStep(step.id, {
+                                  folderSourceType: 'local',
+                                  folderImages: undefined,
+                                  selectedIndices: undefined,
+                                });
+                                loadCondoFolders(step.id, 'local', step.folderBasePath || DEFAULT_CONDO_BASE_DIR);
+                              }}
+                              style={{
+                                height: '32px',
+                                borderRadius: '8px',
+                                fontSize: '0.72rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                outline: 'none',
+                                border: (step.folderSourceType || 'local') === 'local'
+                                  ? '1px solid #326EE6'
+                                  : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                                backgroundColor: (step.folderSourceType || 'local') === 'local'
+                                  ? (isDark ? '#326EE6' : '#0F172A')
+                                  : (isDark ? '#1D1F22' : '#FFFFFF'),
+                                color: (step.folderSourceType || 'local') === 'local' ? '#FFFFFF' : 'var(--text-secondary)',
+                              }}
+                            >
+                              Local Folder
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (step.folderSourceType === 'gdrive') return;
+                                handleUpdateStep(step.id, {
+                                  folderSourceType: 'gdrive',
+                                  folderImages: undefined,
+                                  selectedIndices: undefined,
+                                });
+                                if (step.folderDriveUrl?.trim()) {
+                                  loadCondoFolders(step.id, 'gdrive', step.folderDriveUrl.trim());
+                                }
+                              }}
+                              style={{
+                                height: '32px',
+                                borderRadius: '8px',
+                                fontSize: '0.72rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                outline: 'none',
+                                border: step.folderSourceType === 'gdrive'
+                                  ? '1px solid #326EE6'
+                                  : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                                backgroundColor: step.folderSourceType === 'gdrive'
+                                  ? (isDark ? '#326EE6' : '#0F172A')
+                                  : (isDark ? '#1D1F22' : '#FFFFFF'),
+                                color: step.folderSourceType === 'gdrive' ? '#FFFFFF' : 'var(--text-secondary)',
+                              }}
+                            >
+                              Google Drive Link
+                            </button>
+                          </div>
+                        </div>
+
+                        {step.folderSourceType === 'gdrive' ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
+                              Google Drive Public Folder URL / ID
+                            </label>
+                            <input
+                              type="text"
+                              value={step.folderDriveUrl || ''}
+                              onChange={(e) => {
+                                const nextUrl = e.target.value;
+                                handleUpdateStep(step.id, {
+                                  folderSourceType: 'gdrive',
+                                  folderDriveUrl: nextUrl,
+                                  folderImages: undefined,
+                                  selectedIndices: undefined,
+                                });
+                              }}
+                              placeholder="https://drive.google.com/drive/folders/..."
+                              style={{
+                                width: '100%',
+                                height: '32px',
+                                padding: '0 0.65rem',
+                                borderRadius: '7px',
+                                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
+                                backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                                color: isDark ? '#ECEEF0' : '#0F172A',
+                                fontSize: '0.72rem',
+                                boxSizing: 'border-box',
+                                outline: 'none',
+                              }}
+                            />
+                            <span style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : '#64748B', lineHeight: 1.35 }}>
+                              Share your root Drive folder as &quot;Anyone with the link can view&quot;. Subfolders inherit access automatically.
+                            </span>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
+                              Base Folder Path
+                            </label>
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <input
+                                type="text"
+                                value={step.folderBasePath ?? DEFAULT_CONDO_BASE_DIR}
+                                onChange={(e) => {
+                                  const nextPath = e.target.value;
+                                  handleUpdateStep(step.id, {
+                                    folderSourceType: 'local',
+                                    folderBasePath: nextPath,
+                                    folderImages: undefined,
+                                    selectedIndices: undefined,
+                                  });
+                                }}
+                                placeholder={DEFAULT_CONDO_BASE_DIR}
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  height: '32px',
+                                  padding: '0 0.65rem',
+                                  borderRadius: '7px',
+                                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
+                                  backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                                  color: isDark ? '#ECEEF0' : '#0F172A',
+                                  fontSize: '0.72rem',
+                                  boxSizing: 'border-box',
+                                  outline: 'none',
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const r = await fetch('http://127.0.0.1:9224/pick-folder');
+                                    const data = await r.json();
+                                    if (data?.status === 'ok' && data.path) {
+                                      handleUpdateStep(step.id, {
+                                        folderSourceType: 'local',
+                                        folderBasePath: data.path,
+                                        folderImages: undefined,
+                                        selectedIndices: undefined,
+                                      });
+                                      await loadCondoFolders(step.id, 'local', data.path);
+                                      fetchImagesForStep(step.id, step.folderName || '', true, {
+                                        sourceType: 'local',
+                                        basePath: data.path,
+                                      });
+                                    }
+                                  } catch {}
+                                }}
+                                style={{
+                                  height: '32px',
+                                  padding: '0 10px',
+                                  borderRadius: '7px',
+                                  border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                  backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                                  color: isDark ? '#ECEEF0' : '#0F172A',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <FiFolder size={12} />
+                                <span>Browse</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       {isMainBox ? (
                         <div
@@ -947,114 +1313,179 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             fontSize: '0.72rem',
                             display: 'flex',
                             alignItems: 'center',
+                            justifyContent: 'space-between',
                             gap: '6px',
                             overflow: 'hidden',
                           }}
                         >
-                          <FiFolder size={12} style={{ color: isDark ? '#9BA1A8' : '#64748B', flexShrink: 0 }} />
-                          <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', fontWeight: 500 }}>
-                            {condoName || step.folderName || 'Condo Building'}
-                          </span>
-                        </div>
-                      ) : (
-                        <div style={{ position: 'relative', flex: 1 }}>
-                          <button
-                            type="button"
-                            onClick={() => setActiveFolderDropdownStepId(activeFolderDropdownStepId === step.id ? null : step.id)}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, overflow: 'hidden' }}>
+                            <FiFolder size={12} style={{ color: step.folderSourceType === 'gdrive' ? '#60A5FA' : (isDark ? '#9BA1A8' : '#64748B'), flexShrink: 0 }} />
+                            <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', fontWeight: 500 }}>
+                              {step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive Folder' : (condoName || 'Condo Building'))}
+                            </span>
+                          </div>
+                          <span
                             style={{
-                              width: '100%',
-                              height: '30px',
-                              padding: '0 10px',
-                              borderRadius: '6px',
-                              border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
-                              backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
-                              color: isDark ? '#ECEEF0' : '#0F172A',
-                              fontSize: '0.72rem',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              cursor: 'pointer',
+                              fontSize: '0.6rem',
+                              fontWeight: 600,
+                              padding: '1px 6px',
+                              borderRadius: '4px',
+                              backgroundColor: step.folderSourceType === 'gdrive'
+                                ? 'rgba(50, 110, 230, 0.18)'
+                                : (isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9'),
+                              color: step.folderSourceType === 'gdrive' ? '#60A5FA' : (isDark ? '#9BA1A8' : '#64748B'),
+                              flexShrink: 0,
                             }}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
-                              <FiFolder size={11} style={{ color: '#58A6FF', flexShrink: 0 }} />
-                              <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                                {step.folderName || 'Select folder...'}
-                              </span>
-                            </div>
-                            <FiChevronDown size={11} style={{ color: isDark ? '#8B949E' : '#64748B' }} />
-                          </button>
+                            {step.folderSourceType === 'gdrive' ? 'Drive' : 'Local'}
+                          </span>
+                        </div>
+                      ) : (() => {
+                        const stepFolders = foldersByStep[step.id] || globalFoldersBySource[getSourceLocKey(step)] || (step.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
+                        const filteredStepFolders = folderSearchFilter.trim()
+                          ? stepFolders.filter((f) => matchesCondoFolder(f, folderSearchFilter)).slice(0, 25)
+                          : stepFolders.slice(0, 25);
 
-                          {activeFolderDropdownStepId === step.id && (
-                            <>
-                              <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => setActiveFolderDropdownStepId(null)} />
-                              <div
-                                style={{
-                                  position: 'absolute',
-                                  top: '29px',
-                                  left: 0,
-                                  right: 0,
-                                  zIndex: 50,
-                                  maxHeight: '160px',
-                                  overflowY: 'auto',
-                                  borderRadius: '4px',
-                                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                                  backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
-                                  boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-                                  padding: '4px',
-                                }}
-                              >
-                                <input
-                                  type="text"
-                                  placeholder="Search folders..."
-                                  value={folderSearchFilter}
-                                  onChange={(e) => setFolderSearchFilter(e.target.value)}
+                        return (
+                          <div style={{ position: 'relative', flex: 1 }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextOpen = activeFolderDropdownStepId === step.id ? null : step.id;
+                                setActiveFolderDropdownStepId(nextOpen);
+                                if (nextOpen) {
+                                  loadCondoFolders(step.id);
+                                }
+                              }}
+                              style={{
+                                width: '100%',
+                                height: '30px',
+                                padding: '0 10px',
+                                borderRadius: '6px',
+                                border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
+                                color: isDark ? '#ECEEF0' : '#0F172A',
+                                fontSize: '0.72rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
+                                <FiFolder size={11} style={{ color: '#58A6FF', flexShrink: 0 }} />
+                                <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                                  {step.folderName || (step.folderSourceType === 'gdrive' ? 'Root Drive Folder (or pick subfolder)...' : 'Select folder...')}
+                                </span>
+                              </div>
+                              <FiChevronDown size={11} style={{ color: isDark ? '#8B949E' : '#64748B' }} />
+                            </button>
+
+                            {activeFolderDropdownStepId === step.id && (
+                              <>
+                                <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => setActiveFolderDropdownStepId(null)} />
+                                <div
                                   style={{
-                                    width: '100%',
-                                    height: '24px',
-                                    padding: '0 6px',
-                                    borderRadius: '3px',
-                                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                                    backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
-                                    color: isDark ? '#F0F6FC' : '#0F172A',
-                                    fontSize: '0.625rem',
-                                    marginBottom: '4px',
-                                    outline: 'none',
+                                    position: 'absolute',
+                                    top: '31px',
+                                    left: 0,
+                                    right: 0,
+                                    zIndex: 50,
+                                    maxHeight: '175px',
+                                    overflowY: 'auto',
+                                    borderRadius: '6px',
+                                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                                    backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                                    boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+                                    padding: '4px',
                                   }}
-                                />
-                                {(filteredCondoFolders.length > 0 ? filteredCondoFolders : availableCondoFolders.slice(0, 20)).map((f) => (
-                                  <button
-                                    key={f}
-                                    type="button"
-                                    onClick={() => {
-                                      handleUpdateStep(step.id, { folderName: f });
-                                      fetchImagesForStep(step.id, f);
-                                      setActiveFolderDropdownStepId(null);
-                                    }}
+                                >
+                                  <input
+                                    type="text"
+                                    placeholder="Search folders..."
+                                    value={folderSearchFilter}
+                                    onChange={(e) => setFolderSearchFilter(e.target.value)}
                                     style={{
                                       width: '100%',
                                       height: '24px',
                                       padding: '0 6px',
-                                      borderRadius: '3px',
-                                      border: 'none',
-                                      backgroundColor: step.folderName === f ? (isDark ? 'var(--bg-surface-hover)' : '#E2E8F0') : 'transparent',
+                                      borderRadius: '4px',
+                                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                                      backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
                                       color: isDark ? '#F0F6FC' : '#0F172A',
                                       fontSize: '0.625rem',
-                                      textAlign: 'left',
-                                      cursor: 'pointer',
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap',
+                                      marginBottom: '4px',
+                                      outline: 'none',
+                                      boxSizing: 'border-box',
                                     }}
-                                  >
-                                    {f}
-                                  </button>
-                                ))}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )}
+                                  />
+                                  {step.folderSourceType === 'gdrive' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleUpdateStep(step.id, { folderName: '', folderImages: undefined, selectedIndices: undefined });
+                                        fetchImagesForStep(step.id, '', true);
+                                        setActiveFolderDropdownStepId(null);
+                                      }}
+                                      style={{
+                                        width: '100%',
+                                        height: '24px',
+                                        padding: '0 6px',
+                                        borderRadius: '4px',
+                                        border: 'none',
+                                        backgroundColor: !step.folderName ? (isDark ? 'var(--bg-surface-hover)' : '#E2E8F0') : 'transparent',
+                                        color: isDark ? '#93C5FD' : '#2563EB',
+                                        fontSize: '0.625rem',
+                                        fontWeight: 600,
+                                        textAlign: 'left',
+                                        cursor: 'pointer',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      Use Drive Folder Directly (Root)
+                                    </button>
+                                  )}
+                                  {filteredStepFolders.map((f) => (
+                                    <button
+                                      key={f}
+                                      type="button"
+                                      onClick={() => {
+                                        handleUpdateStep(step.id, { folderName: f, folderImages: undefined, selectedIndices: undefined });
+                                        fetchImagesForStep(step.id, f, true);
+                                        setActiveFolderDropdownStepId(null);
+                                      }}
+                                      style={{
+                                        width: '100%',
+                                        height: '24px',
+                                        padding: '0 6px',
+                                        borderRadius: '4px',
+                                        border: 'none',
+                                        backgroundColor: step.folderName === f ? (isDark ? 'var(--bg-surface-hover)' : '#E2E8F0') : 'transparent',
+                                        color: isDark ? '#F0F6FC' : '#0F172A',
+                                        fontSize: '0.625rem',
+                                        textAlign: 'left',
+                                        cursor: 'pointer',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {f}
+                                    </button>
+                                  ))}
+                                  {filteredStepFolders.length === 0 && step.folderSourceType !== 'gdrive' && (
+                                    <div style={{ padding: '6px', fontSize: '0.625rem', color: isDark ? '#7D828A' : '#64748B', textAlign: 'center' }}>
+                                      No subfolders found
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {(() => {
                         const isStepLoading = Boolean(loadingSteps[step.id] || reloadingStepId === step.id);
@@ -1064,15 +1495,17 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             disabled={isStepLoading}
                             onClick={async () => {
                               if (isStepLoading) return;
-                              const target = (condoName || step.folderName || '').trim();
+                              const target = (step.folderName || (step.folderSourceType === 'gdrive' ? '' : condoName) || '').trim();
                               setReloadingStepId(step.id);
                               const minTimer = new Promise((resolve) => setTimeout(resolve, 650));
                               try {
-                                if (target) {
-                                  await Promise.all([fetchImagesForStep(step.id, target, true), minTimer]);
-                                } else {
-                                  await Promise.all([loadCondoFolders(), minTimer]);
-                                }
+                                await Promise.all([
+                                  loadCondoFolders(step.id),
+                                  (target || step.folderSourceType === 'gdrive' || step.folderBasePath)
+                                    ? fetchImagesForStep(step.id, target, true)
+                                    : Promise.resolve(),
+                                  minTimer,
+                                ]);
                               } finally {
                                 setReloadingStepId(null);
                               }
@@ -1111,13 +1544,30 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                     </div>
 
                     {(() => {
+                      const targetFolderQuery = (step.folderName || (step.folderSourceType === 'gdrive' ? '' : condoName) || '').trim();
                       const effectiveFolderImages = (step.folderImages && step.folderImages.length > 0)
                         ? step.folderImages
-                        : (globalCondoImagesCache[(condoName || step.folderName || '').trim().toLowerCase()] || []);
+                        : (globalCondoImagesCache[getStepCacheKey(step, targetFolderQuery)] || []);
                       const isStepLoading = Boolean(loadingSteps[step.id] || reloadingStepId === step.id);
+                      const stepFolderErr = folderErrorsByStep[step.id];
 
                       return (
                         <>
+                          {stepFolderErr && (
+                            <div
+                              style={{
+                                padding: '6px 8px',
+                                borderRadius: '6px',
+                                backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                                border: '1px solid rgba(239, 68, 68, 0.3)',
+                                color: '#F87171',
+                                fontSize: '0.625rem',
+                                lineHeight: 1.35,
+                              }}
+                            >
+                              {stepFolderErr}
+                            </div>
+                          )}
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
                               {isStepLoading ? (
@@ -1125,8 +1575,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                   <FiLoader size={12} style={{ animation: 'spin 0.75s linear infinite', flexShrink: 0 }} />
                                   <span style={{ fontSize: '0.625rem', fontWeight: 600 }}>
                                     {effectiveFolderImages.length > 0
-                                      ? `Refreshing photos in ${condoName || step.folderName || 'folder'}...`
-                                      : `Loading photos from ${condoName || step.folderName || 'folder'}...`}
+                                      ? `Refreshing photos in ${step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive' : (condoName || 'folder'))}...`
+                                      : `Loading photos from ${step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive' : (condoName || 'folder'))}...`}
                                   </span>
                                 </div>
                               ) : (
@@ -1149,7 +1599,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                     </span>
                                   )}
                                   <span style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {`${effectiveFolderImages.length} photos in ${condoName || step.folderName || 'folder'}`}
+                                    {`${effectiveFolderImages.length} photos in ${step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive' : (condoName || 'folder'))}`}
                                   </span>
                                 </div>
                               )}
@@ -1202,25 +1652,15 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                           {isStepLoading && effectiveFolderImages.length === 0 && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflowX: 'auto', padding: '3px 0' }}>
                               {Array.from({ length: Math.max(1, step.count || 1) }, (_, i) => i + 1).map((n) => (
-                                <div
+                                <Skeleton
                                   key={n}
+                                  width="64px"
+                                  height="64px"
+                                  borderRadius="8px"
                                   style={{
-                                    width: '64px',
-                                    height: '64px',
-                                    borderRadius: '8px',
-                                    border: isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1',
-                                    backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '4px',
-                                    flexShrink: 0,
+                                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                                   }}
-                                >
-                                  <FiLoader size={16} style={{ color: isDark ? '#60A5FA' : '#2563EB', animation: 'spin 0.85s linear infinite' }} />
-                                  <span style={{ fontSize: '8px', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>Loading...</span>
-                                </div>
+                                />
                               ))}
                             </div>
                           )}
@@ -1988,10 +2428,11 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
         const isFolder = modalStep.sourceType === 'folder';
         const selectedSrc = activeSources.find((s) => s.id === modalStep.workflowSourceId) || activeSources[0];
         const isEnhanceModal = selectedSrc?.nodeType === 'enhance' || selectedSrc?.title?.toLowerCase().includes('enhance') || modalStep.sourceType === 'enhanced' || modalStep.workflowSourceId === 'enhanced-images';
+        const modalFolderQuery = (modalStep.folderName || (modalStep.folderSourceType === 'gdrive' ? '' : condoName) || '').trim();
         const cachedFolderImages = isFolder
           ? ((modalStep.folderImages && modalStep.folderImages.length > 0)
               ? modalStep.folderImages
-              : (globalCondoImagesCache[(condoName || modalStep.folderName || '').trim().toLowerCase()] || []))
+              : (globalCondoImagesCache[getStepCacheKey(modalStep, modalFolderQuery)] || []))
           : [];
         const imagesList = isFolder
           ? cachedFolderImages.map((f, i) => ({ url: f.data_url || f.full_path || '', filename: f.filename || `Photo #${i + 1}` }))
@@ -2008,7 +2449,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           <ManualChoosePhotosDialog
             isDark={isDark}
             modalStep={modalStep}
-            condoName={condoName || modalStep.folderName || ''}
+            condoName={modalStep.folderName || (modalStep.folderSourceType === 'gdrive' ? 'Google Drive' : condoName) || ''}
             maxAllowed={maxAllowed}
             imagesList={imagesList}
             isFolder={isFolder}

@@ -223,13 +223,17 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
     setAddErrorAlert('');
     setIsSaving(true);
     try {
-      const items = parsedPreviewUrls.map((u, idx) => ({
-        url: u,
-        name: parsedPreviewUrls.length === 1 && addName.trim()
-          ? addName.trim()
-          : (resolvedNamesMap[u] || undefined),
-        _idx: idx,
-      })).map(({ url, name }) => ({ url, ...(name ? { name } : {}) }));
+      const items = parsedPreviewUrls.map((u, idx) => {
+        const preview = (resolvedNamesMap[u] || '').trim();
+        const isPlaceholder = !preview || /^Group\s*[·#]/i.test(preview);
+        return {
+          url: u,
+          name: parsedPreviewUrls.length === 1 && addName.trim()
+            ? addName.trim()
+            : (!isPlaceholder ? preview : undefined),
+          _idx: idx,
+        };
+      }).map(({ url, name }) => ({ url, ...(name ? { name } : {}) }));
 
       const res = await createGroupLinks({
         items,

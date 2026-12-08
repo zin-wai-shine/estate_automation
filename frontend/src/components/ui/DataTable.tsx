@@ -22,6 +22,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import { Select } from './Select';
+import { DataTableSkeletonRows } from './Skeleton';
 
 interface DataTableColumnMeta {
   align?: 'left' | 'center' | 'right';
@@ -308,14 +309,10 @@ export function DataTable<TData>({
 
             <tbody>
               {isLoading ? (
-                <tr>
-                  <td
-                    colSpan={tableColumns.length}
-                    style={{ padding: '3rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem' }}
-                  >
-                    {loadingText}
-                  </td>
-                </tr>
+                <DataTableSkeletonRows
+                  columnsCount={tableColumns.length}
+                  rowsCount={Math.min(6, Math.max(4, pagination.pageSize))}
+                />
               ) : pageRows.length === 0 ? (
                 <tr>
                   <td

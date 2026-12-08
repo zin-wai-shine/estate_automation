@@ -385,5 +385,78 @@ input[type="range"]::-moz-range-thumb {
   background-size: 200% 100%;
 }
 
+/* Global Real-Estate Layout Skeleton Shimmer (Dark, Charcoal & Light) */
+@keyframes eaSkeletonShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.ea-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.045) 20%,
+    rgba(255, 255, 255, 0.095) 50%,
+    rgba(255, 255, 255, 0.045) 80%
+  );
+  background-size: 200% 100%;
+  animation: eaSkeletonShimmer 1.5s ease-in-out infinite;
+}
+
+.ea-skeleton-muted {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.025) 20%,
+    rgba(255, 255, 255, 0.065) 50%,
+    rgba(255, 255, 255, 0.025) 80%
+  );
+  background-size: 200% 100%;
+  animation: eaSkeletonShimmer 1.5s ease-in-out infinite;
+}
+
+[data-theme='light'] .ea-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(15, 23, 42, 0.055) 20%,
+    rgba(15, 23, 42, 0.115) 50%,
+    rgba(15, 23, 42, 0.055) 80%
+  );
+  background-size: 200% 100%;
+}
+
+[data-theme='light'] .ea-skeleton-muted {
+  background: linear-gradient(
+    90deg,
+    rgba(15, 23, 42, 0.035) 20%,
+    rgba(15, 23, 42, 0.08) 50%,
+    rgba(15, 23, 42, 0.035) 80%
+  );
+  background-size: 200% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ea-skeleton,
+  .ea-skeleton-muted,
+  .ea-img-skeleton {
+    animation: none;
+  }
+}
+
+.ea-canvas-dot-bg {
+  background-color: var(--bg-main);
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.08) 1.2px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+
+[data-theme='light'] .ea-canvas-dot-bg {
+  background-color: #F8FAFC;
+  background-image: radial-gradient(circle, rgba(0, 0, 0, 0.12) 1.2px, transparent 1.2px);
+}
+
 
 

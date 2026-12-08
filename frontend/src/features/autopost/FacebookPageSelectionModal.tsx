@@ -15,6 +15,7 @@ import { FaFacebook } from 'react-icons/fa6';
 import { SiMeta } from 'react-icons/si';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
+import { PageSelectionListSkeleton } from '../../components/ui/Skeleton';
 
 export interface DiscoveredPage {
   id: string;
@@ -259,12 +260,7 @@ export const FacebookPageSelectionModal: React.FC<FacebookPageSelectionModalProp
 
         {/* Content Body */}
         {isLoading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, padding: '3rem 1rem' }}>
-            <FiRefreshCw style={{ fontSize: '1.75rem', color: '#1877F2', animation: 'spin 1s linear infinite', marginBottom: '0.75rem' }} />
-            <span style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-              Querying Meta Graph API /me/accounts for authorized Pages...
-            </span>
-          </div>
+          <PageSelectionListSkeleton count={4} />
         ) : error ? (
           <div
             style={{

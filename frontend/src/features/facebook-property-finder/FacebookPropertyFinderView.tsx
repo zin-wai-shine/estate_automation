@@ -28,6 +28,7 @@ import {
 import { FaFacebook } from 'react-icons/fa';
 import { useTheme } from '../../context/ThemeContext';
 import { Select } from '../../components/ui/Select';
+import { DataTableSkeletonRows, PropertyCardsGridSkeleton, Skeleton } from '../../components/ui/Skeleton';
 import type {
   FinderProject,
   FinderSource,
@@ -107,7 +108,7 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
   const [posts, setPosts] = useState<FinderPost[]>([]);
   const [totalPosts, setTotalPosts] = useState<number>(0);
   const [settings, setSettings] = useState<Record<string, string>>({});
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Filters, Search & Pagination
@@ -740,7 +741,49 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
           </div>
 
           {/* Posts View: DataTable or Cards */}
-          {posts.length === 0 ? (
+          {isLoading && posts.length === 0 ? (
+            viewMode === 'cards' ? (
+              <PropertyCardsGridSkeleton count={6} />
+            ) : (
+              <div
+                style={{
+                  backgroundColor: 'var(--bg-secondary)',
+                  borderRadius: '12px',
+                  border: '1px solid var(--border-color)',
+                  overflow: 'hidden',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              >
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.8125rem' }}>
+                    <thead>
+                      <tr
+                        style={{
+                          backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)',
+                          borderBottom: '1px solid var(--border-color)',
+                          color: 'var(--text-muted)',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em',
+                        }}
+                      >
+                        <th style={{ padding: '0.875rem 1rem' }}>Condo Project & Specs</th>
+                        <th style={{ padding: '0.875rem 1rem' }}>AI Classification & Evidence</th>
+                        <th style={{ padding: '0.875rem 1rem' }}>Listing & Price</th>
+                        <th style={{ padding: '0.875rem 1rem' }}>Post Snippet</th>
+                        <th style={{ padding: '0.875rem 1rem', width: '105px' }}>Date</th>
+                        <th style={{ padding: '0.875rem 1rem', textAlign: 'right', width: '145px' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <DataTableSkeletonRows columnsCount={6} rowsCount={6} />
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )
+          ) : posts.length === 0 ? (
             <div
               style={{
                 padding: '3rem 1.5rem',
@@ -1382,7 +1425,38 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
               gap: '14px',
             }}
           >
-            {projects.map((proj) => (
+            {isLoading && projects.length === 0
+              ? Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      borderRadius: '12px',
+                      backgroundColor: 'var(--bg-secondary)',
+                      border: '1px solid var(--border-color)',
+                      padding: '1.25rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '1rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flex: 1 }}>
+                        <Skeleton width="36px" height="36px" borderRadius="8px" />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
+                          <Skeleton width="65%" height="14px" />
+                          <Skeleton width="42%" height="10px" muted />
+                        </div>
+                      </div>
+                      <Skeleton width="92px" height="22px" borderRadius="999px" muted />
+                    </div>
+                    <Skeleton width="100%" height="52px" borderRadius="8px" muted />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Skeleton width="110px" height="12px" muted />
+                      <Skeleton width="76px" height="28px" borderRadius="6px" />
+                    </div>
+                  </div>
+                ))
+              : projects.map((proj) => (
               <div
                 key={proj.id}
                 style={{

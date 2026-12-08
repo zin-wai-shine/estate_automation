@@ -16,17 +16,21 @@ import {
 import { SiGooglegemini } from 'react-icons/si';
 import { TbBrandOpenai } from 'react-icons/tb';
 import { Select } from '../../components/ui/Select';
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
 import {
   getAIProviders,
   saveAIProvider,
+  isAIProviderActive,
   getAIHistory,
   clearAIHistory,
   getCustomRunwareModels,
   addCustomRunwareModel,
+  toggleCustomRunwareModelActive,
   removeCustomRunwareModel,
   subscribeCustomRunwareModels,
   getModelRoutingPrefs,
   saveModelRoutingPrefs,
+  RUNWARE_TEXT_LLM_CATALOG,
   type AIProviderConfig,
   type AIHistoryEntry,
   type CustomRunwareModel,
@@ -60,6 +64,8 @@ export const AIModelsSettingsSection: React.FC = () => {
     setHistory(getAIHistory());
     const unsub = subscribeCustomRunwareModels(() => {
       setCustomModels(getCustomRunwareModels());
+      setProviders(getAIProviders());
+      setCopywriterModel(getModelRoutingPrefs().copywriterModel);
     });
     return unsub;
   }, []);
@@ -99,6 +105,17 @@ export const AIModelsSettingsSection: React.FC = () => {
   const handleStartEdit = (prov: AIProviderConfig) => {
     setEditingKeyId(prov.id);
     setTempKeyValues((prev) => ({ ...prev, [prov.id]: prov.apiKey || '' }));
+  };
+
+  const handleToggleProviderActive = (prov: AIProviderConfig, val: boolean) => {
+    const updated: AIProviderConfig = {
+      ...prov,
+      enabled: val,
+      status: val ? 'active' : 'warning',
+    };
+    saveAIProvider(updated);
+    setProviders(getAIProviders());
+    showToast(`${prov.name} ${val ? 'enabled' : 'disabled'} for workflow models`);
   };
 
   const handleSaveKey = (prov: AIProviderConfig) => {
@@ -294,6 +311,7 @@ export const AIModelsSettingsSection: React.FC = () => {
             const isVisible = showKeys[gemini.id];
             const currentVal = isEditing ? (tempKeyValues[gemini.id] ?? gemini.apiKey) : gemini.apiKey;
             const hasKey = Boolean(gemini.apiKey && gemini.apiKey.trim().length > 0);
+            const isGeminiEnabled = gemini.enabled !== undefined ? Boolean(gemini.enabled) : hasKey;
 
             return (
               <div
@@ -319,11 +337,11 @@ export const AIModelsSettingsSection: React.FC = () => {
                         fontWeight: 600,
                         padding: '1px 8px',
                         borderRadius: '999px',
-                        backgroundColor: hasKey ? 'rgba(16, 185, 129, 0.12)' : 'rgba(234, 179, 8, 0.12)',
-                        color: hasKey ? '#10B981' : '#EAB308',
+                        backgroundColor: isGeminiEnabled ? 'rgba(16, 185, 129, 0.12)' : 'rgba(234, 179, 8, 0.12)',
+                        color: isGeminiEnabled ? '#10B981' : '#EAB308',
                       }}
                     >
-                      ● {hasKey ? 'Active' : 'Key Configured in .env'}
+                      ● {isGeminiEnabled ? (hasKey ? 'Active' : 'Active (.env)') : 'Disabled'}
                     </span>
                   </div>
                   <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.4 }}>
@@ -331,8 +349,14 @@ export const AIModelsSettingsSection: React.FC = () => {
                   </p>
                 </div>
 
-                <div style={{ flex: '1 1 340px', maxWidth: '440px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <div style={{ flex: '1 1 340px', maxWidth: '480px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                    <ToggleSwitch
+                      checked={isGeminiEnabled}
+                      onChange={(val) => handleToggleProviderActive(gemini as AIProviderConfig, val)}
+                      size="sm"
+                      activeColor="#10B981"
+                    />
                     <div style={{ position: 'relative', flex: 1 }}>
                       <input
                         type={isVisible ? 'text' : 'password'}
@@ -434,6 +458,7 @@ export const AIModelsSettingsSection: React.FC = () => {
             const isEditing = editingKeyId === runware.id;
             const isVisible = showKeys[runware.id];
             const currentVal = isEditing ? (tempKeyValues[runware.id] ?? runware.apiKey) : runware.apiKey;
+            const isRunwareEnabled = runware.enabled !== undefined ? Boolean(runware.enabled) : true;
 
             return (
               <div
@@ -459,20 +484,26 @@ export const AIModelsSettingsSection: React.FC = () => {
                         fontWeight: 600,
                         padding: '1px 8px',
                         borderRadius: '999px',
-                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                        color: '#10B981',
+                        backgroundColor: isRunwareEnabled ? 'rgba(16, 185, 129, 0.12)' : 'rgba(148, 163, 184, 0.15)',
+                        color: isRunwareEnabled ? '#10B981' : 'var(--text-muted)',
                       }}
                     >
-                      ● Active ($19.81 Balance)
+                      ● {isRunwareEnabled ? `Active (${(runware as AIProviderConfig).balance || '$19.81'} Balance)` : 'Disabled'}
                     </span>
                   </div>
                   <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.4 }}>
-                    Accelerated GPU infrastructure for SDXL Realism, FLUX.1 staging, and 4x photo upscaling.
+                    Accelerated GPU infrastructure for Text/LLM Copywriting, SDXL Realism, FLUX.1 staging, and upscaling.
                   </p>
                 </div>
 
-                <div style={{ flex: '1 1 340px', maxWidth: '440px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <div style={{ flex: '1 1 340px', maxWidth: '480px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                    <ToggleSwitch
+                      checked={isRunwareEnabled}
+                      onChange={(val) => handleToggleProviderActive(runware as AIProviderConfig, val)}
+                      size="sm"
+                      activeColor="#10B981"
+                    />
                     <div style={{ position: 'relative', flex: 1 }}>
                       <input
                         type={isVisible ? 'text' : 'password'}
@@ -647,14 +678,51 @@ export const AIModelsSettingsSection: React.FC = () => {
               height="36px"
               value={copywriterModel}
               onChange={(val) => {
+                const isRw =
+                  RUNWARE_TEXT_LLM_CATALOG.some((m) => m.id === val) ||
+                  customModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all'));
                 setCopywriterModel(val);
-                saveModelRoutingPrefs({ copywriterModel: val });
+                saveModelRoutingPrefs({
+                  copywriterModel: val,
+                  copywriterProvider: isRw ? 'runware_ai' : 'google_ai',
+                });
                 showToast('Copywriter model routing saved');
               }}
               options={[
-                { value: 'gemini-flash-latest', label: 'Gemini Flash (Recommended - Ultra Fast)' },
-                { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash' },
-                { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Deep Reasoning)' },
+                ...(isAIProviderActive('runware_ai')
+                  ? [
+                      ...(customModels.some((m) => m.active !== false && m.purpose === 'text')
+                        ? [
+                            {
+                              label: 'Custom Runware Text Models (Active)',
+                              options: customModels
+                                .filter((m) => m.active !== false && m.purpose === 'text')
+                                .map((m) => ({ value: m.id, label: `${m.name} (${m.id})` })),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: 'Runware AI Text Models (Active Credit)',
+                        options: RUNWARE_TEXT_LLM_CATALOG.map((m) => ({
+                          value: m.id,
+                          label: m.name,
+                        })),
+                      },
+                    ]
+                  : []),
+                ...(isAIProviderActive('google_ai')
+                  ? [
+                      {
+                        label: 'Google Gemini Direct',
+                        options: [
+                          { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
+                          { value: 'gemini-flash-latest', label: 'Gemini Flash (Ultra Fast)' },
+                          { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash' },
+                          { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Deep Reasoning)' },
+                        ],
+                      },
+                    ]
+                  : []),
               ]}
             />
           </div>
@@ -698,12 +766,12 @@ export const AIModelsSettingsSection: React.FC = () => {
                     { value: 'runware:upscale', label: 'Runware Upscale & Restore (2x)' },
                   ],
                 },
-                ...(customModels.some((m) => m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all')
+                ...(customModels.some((m) => m.active !== false && (m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all'))
                   ? [
                       {
                         label: 'Custom Runware Models',
                         options: customModels
-                          .filter((m) => m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all')
+                          .filter((m) => m.active !== false && (m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all'))
                           .map((m) => ({ value: m.id, label: `${m.name} (${m.id})` })),
                       },
                     ]
@@ -748,12 +816,12 @@ export const AIModelsSettingsSection: React.FC = () => {
                     { value: 'runware:100@1', label: 'SDXL Realism (Runware)' },
                   ],
                 },
-                ...(customModels.some((m) => m.purpose === 'hero' || m.purpose === 'all')
+                ...(customModels.some((m) => m.active !== false && (m.purpose === 'hero' || m.purpose === 'all'))
                   ? [
                       {
                         label: 'Custom Runware Models',
                         options: customModels
-                          .filter((m) => m.purpose === 'hero' || m.purpose === 'all')
+                          .filter((m) => m.active !== false && (m.purpose === 'hero' || m.purpose === 'all'))
                           .map((m) => ({ value: m.id, label: `${m.name} (${m.id})` })),
                       },
                     ]
@@ -796,7 +864,7 @@ export const AIModelsSettingsSection: React.FC = () => {
                   </span>
                 </div>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.2rem' }}>
-                  Add any Runware AIR Model ID (e.g. <code style={{ fontSize: '0.72rem' }}>topazlabs:wonder@3.5</code>, <code style={{ fontSize: '0.72rem' }}>bfl:2@1</code>) to make it selectable across workflows &amp; studio.
+                  Add any Runware AIR Model ID (e.g. <code style={{ fontSize: '0.72rem' }}>google-gemini-3-5-flash</code> for Text/LLM or <code style={{ fontSize: '0.72rem' }}>topazlabs:wonder@3.5</code> for Image) to make it selectable across workflows.
                 </span>
               </div>
             </div>
@@ -816,7 +884,7 @@ export const AIModelsSettingsSection: React.FC = () => {
                 </label>
                 <input
                   type="text"
-                  placeholder="topazlabs:wonder@3.5"
+                  placeholder="google-gemini-3-5-flash or topazlabs:wonder@3.5"
                   value={newModelId}
                   onChange={(e) => setNewModelId(e.target.value)}
                   style={{
@@ -840,7 +908,7 @@ export const AIModelsSettingsSection: React.FC = () => {
                 </label>
                 <input
                   type="text"
-                  placeholder="Topaz Wonder 3.5"
+                  placeholder="Runware Gemini 3.5 Flash"
                   value={newModelName}
                   onChange={(e) => setNewModelName(e.target.value)}
                   style={{
@@ -869,9 +937,10 @@ export const AIModelsSettingsSection: React.FC = () => {
                   onChange={(val) => {
                     const p = val as RunwareModelPurpose;
                     setNewModelPurpose(p);
-                    setNewModelTaskType(p === 'upscale' ? 'upscale' : 'auto');
+                    setNewModelTaskType(p === 'upscale' ? 'upscale' : p === 'text' ? 'textInference' : 'auto');
                   }}
                   options={[
+                    { value: 'text', label: 'Text / Prompt AI (LLM)' },
                     { value: 'all', label: 'All Image Tasks' },
                     { value: 'enhance', label: 'Image Enhance' },
                     { value: 'upscale', label: 'Upscale & Restore' },
@@ -954,32 +1023,49 @@ export const AIModelsSettingsSection: React.FC = () => {
                           letterSpacing: '0.03em',
                         }}
                       >
-                        {m.purpose === 'all' ? 'All Image' : m.purpose}
+                        {m.purpose === 'all' ? 'All Image' : m.purpose === 'text' ? 'Text LLM' : m.purpose}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveCustomModel(m.id)}
-                      title={`Remove ${m.name}`}
-                      style={{
-                        height: '32px',
-                        padding: '0 0.75rem',
-                        borderRadius: '0.5rem',
-                        border: '1px solid var(--border-color)',
-                        backgroundColor: 'var(--bg-secondary)',
-                        color: 'var(--text-secondary)',
-                        fontSize: '0.75rem',
-                        fontWeight: 500,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <FiTrash2 size={13} />
-                      <span>Remove</span>
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: m.active !== false ? '#10B981' : 'var(--text-muted)' }}>
+                          {m.active !== false ? 'Active' : 'Off'}
+                        </span>
+                        <ToggleSwitch
+                          checked={m.active !== false}
+                          onChange={(val) => {
+                            const updated = toggleCustomRunwareModelActive(m.id, val);
+                            setCustomModels(updated);
+                            showToast(`${m.name} ${val ? 'enabled' : 'disabled'}`);
+                          }}
+                          size="sm"
+                          activeColor="#10B981"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCustomModel(m.id)}
+                        title={`Remove ${m.name}`}
+                        style={{
+                          height: '32px',
+                          padding: '0 0.75rem',
+                          borderRadius: '0.5rem',
+                          border: '1px solid var(--border-color)',
+                          backgroundColor: 'var(--bg-secondary)',
+                          color: 'var(--text-secondary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <FiTrash2 size={13} />
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

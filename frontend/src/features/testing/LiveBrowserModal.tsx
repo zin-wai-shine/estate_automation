@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
+import { Skeleton } from '../../components/ui/Skeleton';
 import { FiRefreshCw, FiExternalLink, FiGlobe, FiAlertCircle } from 'react-icons/fi';
 
 interface LiveBrowserModalProps {
@@ -132,10 +133,20 @@ export const LiveBrowserModal: React.FC<LiveBrowserModalProps> = ({ isOpen, onCl
               alt="Live Playwright Viewport"
               style={{ width: '100%', height: '100%', objectFit: 'contain' }}
             />
-          ) : (
+          ) : errorMsg ? (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', color: 'var(--text-muted)' }}>
               <FiAlertCircle style={{ fontSize: '2rem', color: '#F59E0B' }} />
-              <span style={{ fontSize: '0.8125rem' }}>{errorMsg || 'Connecting to live Chromium stream...'}</span>
+              <span style={{ fontSize: '0.8125rem' }}>{errorMsg}</span>
+            </div>
+          ) : (
+            <div style={{ width: '100%', height: '100%', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <Skeleton width="100%" height="36px" borderRadius="6px" />
+              <Skeleton width="100%" height="210px" borderRadius="8px" muted />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', flex: 1 }}>
+                <Skeleton width="100%" height="100%" borderRadius="8px" muted />
+                <Skeleton width="100%" height="100%" borderRadius="8px" muted />
+                <Skeleton width="100%" height="100%" borderRadius="8px" muted />
+              </div>
             </div>
           )}
 

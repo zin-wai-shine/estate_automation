@@ -1156,7 +1156,16 @@ func (s *GoogleSheetsService) PrepareDataWithAI(
 	}
 	selectedProvider := strings.ToLower(strings.TrimSpace(provider))
 	if selectedProvider == "" {
-		if strings.HasPrefix(selectedModel, "gpt-") || strings.HasPrefix(selectedModel, "o1") || strings.HasPrefix(selectedModel, "o3") {
+		lowModel := strings.ToLower(selectedModel)
+		if strings.HasPrefix(lowModel, "google-gemini-") ||
+			strings.HasPrefix(lowModel, "openai-gpt-") ||
+			strings.HasPrefix(lowModel, "anthropic-claude-") ||
+			strings.HasPrefix(lowModel, "deepseek-") ||
+			strings.HasPrefix(lowModel, "minimax-") ||
+			strings.HasPrefix(lowModel, "qwen") ||
+			strings.HasPrefix(lowModel, "xai-grok-") {
+			selectedProvider = "runware_ai"
+		} else if strings.HasPrefix(lowModel, "gpt-") || strings.HasPrefix(lowModel, "o1") || strings.HasPrefix(lowModel, "o3") {
 			selectedProvider = "openai"
 		} else {
 			selectedProvider = "google_ai"
@@ -1206,7 +1215,10 @@ Guidelines:
 	var generatedJSON string
 	var err error
 
-	if selectedProvider == "openai" {
+	if selectedProvider == "runware_ai" || selectedProvider == "runware" {
+		rwSvc := NewRunwareService()
+		generatedJSON, err = rwSvc.GenerateTextWithRunware(systemPrompt, rawContent, "", selectedModel)
+	} else if selectedProvider == "openai" {
 		generatedJSON, err = aiSvc.GenerateContentWithOpenAI(systemPrompt, rawContent, "", selectedModel)
 	} else {
 		generatedJSON, err = aiSvc.GenerateContent(systemPrompt, rawContent, "", selectedModel)

@@ -175,9 +175,16 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
       setAttachmentSteps((prev) => {
         return boxConfig.imageAttachmentSteps.map((incoming: AttachmentStep) => {
           const existing = prev.find((p) => p.id === incoming.id);
+          const sameFolderSource =
+            existing &&
+            existing.sourceType === incoming.sourceType &&
+            (existing.folderSourceType || 'local') === (incoming.folderSourceType || 'local') &&
+            (existing.folderBasePath || '') === (incoming.folderBasePath || '') &&
+            (existing.folderDriveUrl || '') === (incoming.folderDriveUrl || '') &&
+            (existing.folderName || '') === (incoming.folderName || '');
           return {
             ...incoming,
-            folderImages: existing?.folderImages || incoming.folderImages,
+            folderImages: sameFolderSource ? (existing?.folderImages || incoming.folderImages) : incoming.folderImages,
           };
         });
       });
@@ -291,7 +298,12 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
   });
 
   const [reuseSessionTabs, setReuseSessionTabs] = useState<boolean>(() => {
+    if ((boxConfig as any).autoNewChatAndDelete) return false;
     return boxConfig.reuseSessionTabs !== false;
+  });
+
+  const [autoNewChatAndDelete, setAutoNewChatAndDelete] = useState<boolean>(() => {
+    return Boolean((boxConfig as any).autoNewChatAndDelete);
   });
 
   // ── 5. Condo Building Images (1, 2, 3) & Folder Target State ──────────────
@@ -987,9 +999,21 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               setTabGroupMode('generate');
               const curTitle = String(boxConfig.title || '');
               const renameToHero = !curTitle || curTitle.toLowerCase().includes('enhance') || curTitle === 'Tab Group' || curTitle === 'Insite Tab Group';
+              const nextStagingMode: 'direct_tab2' | 'two_stage_tabs' =
+                boxConfig.stagingMode ||
+                ((propertyContext?.upstreamPrompts && propertyContext.upstreamPrompts.length > 0) || promptSourceMode === 'upstream_ai' || promptSourceMode === 'preset'
+                  ? 'direct_tab2'
+                  : 'two_stage_tabs');
+              const isDirectNext = nextStagingMode === 'direct_tab2';
+              setStagingMode(nextStagingMode);
+              setWorkerTabCount(isDirectNext ? 1 : 2);
               updateSettings({
                 tabGroupMode: 'generate',
                 processKind: 'generate_image',
+                stagingMode: nextStagingMode,
+                skipTab1: isDirectNext,
+                workerTabCount: isDirectNext ? 1 : 2,
+                subtitle: isDirectNext ? '1 Tabs' : '2 Tabs',
                 ...(renameToHero ? { title: 'FB Hero', browserGroupName: 'FB Hero' } : {}),
               });
             }}
@@ -1389,6 +1413,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                 propertyImages={propertyContext?.images}
                 enhancedImages={availableEnhancedPhotos}
                 condoName={resolvedCondoName}
+                storageScopeId={boxConfig.id || ''}
               />
             </div>
           </>
@@ -1820,15 +1845,56 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   checked={reuseSessionTabs}
                   onChange={(val) => {
                     setReuseSessionTabs(val);
-                    updateSettings({ reuseSessionTabs: val });
+                    if (val && autoNewChatAndDelete) {
+                      setAutoNewChatAndDelete(false);
+                      updateSettings({ reuseSessionTabs: true, autoNewChatAndDelete: false });
+                    } else {
+                      updateSettings({ reuseSessionTabs: val });
+                    }
                   }}
                   size="sm"
                   activeColor="#326EE6"
                 />
               </div>
 
+              {/* Auto New Chat & Delete After Download Toggle */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '10px 0',
+                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
+                    Auto New Chat &amp; Delete
+                  </div>
+                  <div style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
+                    Run in a fresh chat, delete the chat &amp; its files after download completes, then reset to New Chat
+                  </div>
+                </div>
+
+                <ToggleSwitch
+                  checked={autoNewChatAndDelete}
+                  onChange={(val) => {
+                    setAutoNewChatAndDelete(val);
+                    if (val) {
+                      setReuseSessionTabs(false);
+                      updateSettings({ autoNewChatAndDelete: true, reuseSessionTabs: false });
+                    } else {
+                      updateSettings({ autoNewChatAndDelete: false });
+                    }
+                  }}
+                  size="sm"
+                  activeColor="#EF4444"
+                />
+              </div>
+
               {/* ── Memorized Worker Tabs Pipeline Display ── */}
-              {reuseSessionTabs && (
+              {reuseSessionTabs && !autoNewChatAndDelete && (
                 <div
                   style={{
                     paddingTop: '10px',

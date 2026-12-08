@@ -281,8 +281,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     const boxTitle = (config.title || '').toLowerCase();
     const group = (grpName || config.browserGroupName || '').toLowerCase();
 
-    // 1. If explicit nodeId is attached and doesn't match, reject
+    // 1. If explicit nodeId or distinct groupName is attached and doesn't match, reject
     if (img.nodeId && config.id && img.nodeId !== config.id) {
+      return false;
+    }
+    const imgGroup = (img.groupName || '').trim().toLowerCase();
+    if (imgGroup && group && imgGroup !== group && !imgGroup.includes(group) && !group.includes(imgGroup)) {
       return false;
     }
 
@@ -303,13 +307,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       ) {
         return false;
       }
-      // Brand separation: BoltHaven vs Dot
-      const isBoltHaven = boxTitle.includes('bolthaven') || group.includes('bolthaven');
+      // Brand separation: Bolt / BoltHaven vs Dot
+      const isBolt = boxTitle.includes('bolt') || group.includes('bolt');
       const isDot = boxTitle.includes('dot') || group.includes('dot');
-      if (isBoltHaven && (fileName.includes('dot_') || fileName.includes('dottiktok') || fileName.includes('dot_tiktok'))) {
+      if (isBolt && (fileName.includes('dot_') || fileName.includes('dottiktok') || fileName.includes('dot_tiktok'))) {
         return false;
       }
-      if (isDot && (fileName.includes('bolthaven') || fileName.includes('bh_') || fileName.includes('bolthaven_tiktok'))) {
+      if (isDot && (fileName.includes('bolthaven') || fileName.includes('bolt_') || fileName.includes('bh_') || (!fileName.includes('dot') && !img.nodeId))) {
         return false;
       }
       // Must be a genuine tiktok hero image
@@ -369,6 +373,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   const [regetFeedback, setRegetFeedback] = useState<string | null>(null);
   const [regettingSinglePos, setRegettingSinglePos] = useState<number | null>(null);
   const [deletingPos, setDeletingPos] = useState<number | null>(null);
+  const [deletingHero, setDeletingHero] = useState<boolean>(false);
   const [hoveredEnhancedCardKey, setHoveredEnhancedCardKey] = useState<string | null>(null);
   const [cacheBustTimestamp, setCacheBustTimestamp] = useState<number>(() => Date.now());
 
@@ -476,7 +481,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       const resp = await fetch('http://127.0.0.1:9224/choose-folder');
       const data = await resp.json();
       if (data && data.status === 'success' && data.folder_path) {
-        localStorage.setItem('bolthaven_condo_target_folder', data.folder_path);
+        if (boxConfig.id) {
+          localStorage.setItem(`bolthaven_condo_target_folder_${boxConfig.id}`, data.folder_path);
+        }
         updateMultiConfig({ targetFolder: data.folder_path });
         handleScanCondo(condoSearchQuery, data.folder_path);
       }
@@ -532,9 +539,16 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       setAttachmentSteps((prev) => {
         return boxConfig.imageAttachmentSteps.map((incoming: AttachmentStep) => {
           const existing = prev.find((p) => p.id === incoming.id);
+          const sameFolderSource =
+            existing &&
+            existing.sourceType === incoming.sourceType &&
+            (existing.folderSourceType || 'local') === (incoming.folderSourceType || 'local') &&
+            (existing.folderBasePath || '') === (incoming.folderBasePath || '') &&
+            (existing.folderDriveUrl || '') === (incoming.folderDriveUrl || '') &&
+            (existing.folderName || '') === (incoming.folderName || '');
           return {
             ...incoming,
-            folderImages: existing?.folderImages || incoming.folderImages,
+            folderImages: sameFolderSource ? (existing?.folderImages || incoming.folderImages) : incoming.folderImages,
           };
         });
       });
@@ -1044,13 +1058,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 return; // Belong to another listing code
               }
               // STRICTLY verify relevance to THIS specific node!
+              const stateNodeId = data.state.node_id || '';
+              if (stateNodeId && boxConfig.id && stateNodeId !== boxConfig.id) {
+                return;
+              }
               const stateGroupLow = (data.state.group_name || '').toLowerCase();
               const targetGroupLow = (targetGroupName || '').toLowerCase();
               const sameGroup = Boolean(stateGroupLow && targetGroupLow && (stateGroupLow === targetGroupLow || stateGroupLow.includes(targetGroupLow) || targetGroupLow.includes(stateGroupLow)));
               const candidate = {
                 fileName: file,
                 condoName: data.state.condo_name,
-                nodeId: sameGroup ? boxConfig.id : data.state.node_id,
+                nodeId: stateNodeId || (sameGroup ? boxConfig.id : ''),
                 groupName: data.state.group_name,
               };
               if (!isImageRelevantToThisNode(candidate, boxConfig, targetGroupName)) {
@@ -1404,12 +1422,53 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       if (onEnhancedPhotosUpdate) {
         onEnhancedPhotosUpdate({ [pos - 1]: '' });
       }
+      try {
+        const activeCode = (propertyContext?.listingCode || effectiveListingCode || 'current').trim();
+        const saved = localStorage.getItem(`bolthaven_canvas_enhanced_${activeCode}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          delete parsed[pos - 1];
+          if (Object.keys(parsed).length === 0) localStorage.removeItem(`bolthaven_canvas_enhanced_${activeCode}`);
+          else localStorage.setItem(`bolthaven_canvas_enhanced_${activeCode}`, JSON.stringify(parsed));
+        }
+      } catch {}
       setRegetFeedback('Deleted');
       setTimeout(() => setRegetFeedback(null), 2000);
     } catch (e) {
       console.warn(`Failed to delete image #${pos}:`, e);
     } finally {
       setDeletingPos(null);
+    }
+  };
+
+  // Permanently delete the downloaded Hero image from disk, cache, companion status, and canvas state
+  const handleDeleteHeroImage = async () => {
+    if (deletingHero) return;
+    setDeletingHero(true);
+    try {
+      if (latestHeroImage?.fileName) {
+        await fetch('http://127.0.0.1:9224/delete-enhanced-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            filename: latestHeroImage.fileName,
+            listing_code: (effectiveListingCode || '').trim(),
+          }),
+        }).catch(() => {});
+      }
+      const delParams = new URLSearchParams();
+      if (boxConfig.id) delParams.set('node_id', boxConfig.id);
+      if (targetGroupName) delParams.set('group', targetGroupName);
+      await fetch(`http://127.0.0.1:9224/two-stage-status?${delParams.toString()}`, { method: 'DELETE' }).catch(() => {});
+      try {
+        localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
+        localStorage.removeItem('bolthaven_last_hero_image');
+      } catch {}
+      updateLatestHeroImage(null);
+      setTwoStageStatus(null);
+      setTwoStageMessage('🗑️ Deleted hero image — click Run to generate again.');
+    } finally {
+      setDeletingHero(false);
     }
   };
 
@@ -1523,14 +1582,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   }, [boxConfig?.id]);
 
   useEffect(() => {
-    let folder = boxConfig.targetFolder || localStorage.getItem('bolthaven_condo_target_folder') || '/Users/zinwaishine/Desktop/Condo Building';
+    const scopedFolderKey = boxConfig.id ? `bolthaven_condo_target_folder_${boxConfig.id}` : null;
+    let folder = boxConfig.targetFolder || (scopedFolderKey ? localStorage.getItem(scopedFolderKey) : null) || '/Users/zinwaishine/Desktop/Condo Building';
     if (folder.includes('/Condo Building') && !folder.endsWith('/Condo Building')) {
       folder = folder.substring(0, folder.indexOf('/Condo Building') + '/Condo Building'.length);
-      localStorage.setItem('bolthaven_condo_target_folder', folder);
+      if (scopedFolderKey) localStorage.setItem(scopedFolderKey, folder);
     }
     if (folder.endsWith('/Desktop')) {
       folder = '/Users/zinwaishine/Desktop/Condo Building';
-      localStorage.setItem('bolthaven_condo_target_folder', folder);
+      if (scopedFolderKey) localStorage.setItem(scopedFolderKey, folder);
     }
     fetchCondoFolderList(folder);
     const q =
@@ -1752,13 +1812,26 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
       const promptToUse = (resolvedPromptPreview || currentPromptText || 'Create facebook advertisement from the attached reference and building photos').trim();
       const effectiveHeroGroupName = (boxConfig.title && boxConfig.title !== 'Tab Group' ? boxConfig.title : (boxConfig.browserGroupName || currentGroup?.name || targetGroupName || 'FB Hero'));
-      const isDirectStaging = boxConfig.stagingMode === 'direct_tab2' || boxConfig.skipTab1 === true || (boxConfig.stagingMode !== 'two_stage' && boxConfig.stagingMode !== 'two_stage_tabs' && boxConfig.workerTabCount === 1);
+      const isDirectStaging =
+        boxConfig.stagingMode === 'direct_tab2' ||
+        boxConfig.skipTab1 === true ||
+        (boxConfig.stagingMode !== 'two_stage' &&
+          boxConfig.stagingMode !== 'two_stage_tabs' &&
+          boxConfig.skipTab1 !== false &&
+          (boxConfig.workerTabCount === 1 ||
+            String(boxConfig.subtitle || '').trim() === '1 Tabs' ||
+            Boolean(propertyContext?.upstreamPrompts && propertyContext.upstreamPrompts.length > 0)));
 
       const isTikTok = (boxConfig.title || '').toLowerCase().includes('tiktok') || effectiveHeroGroupName.toLowerCase().includes('tiktok');
-      const isBoltHaven = (boxConfig.title || '').toLowerCase().includes('bolthaven') || effectiveHeroGroupName.toLowerCase().includes('bolthaven');
+      const isBoltHaven = (boxConfig.title || '').toLowerCase().includes('bolt') || effectiveHeroGroupName.toLowerCase().includes('bolt');
       const isDot = (boxConfig.title || '').toLowerCase().includes('dot') || effectiveHeroGroupName.toLowerCase().includes('dot');
       const calculatedPrefix = isTikTok ? (isBoltHaven ? 'bolthaven_tiktok_hero' : (isDot ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
-      const resolvedCondo = matchedCondoInfo?.matched_folder || aiExtractedCondoName || condoSearchQuery || condoName;
+      const resolvedCondo =
+        attachmentSteps.find((s: AttachmentStep) => s.sourceType === 'folder' && s.folderName)?.folderName ||
+        matchedCondoInfo?.matched_folder ||
+        aiExtractedCondoName ||
+        condoSearchQuery ||
+        condoName;
 
       if (isInsiteEngine) {
         if (!insiteBridge?.insiteTabsRunHero) {
@@ -1793,6 +1866,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             profileKey: profKey,
             profileName: activeProf?.display_name || boxConfig.browserProfileName || profKey,
             groupName: effectiveHeroGroupName,
+            nodeId: boxConfig.id,
             tabUrls: heroTabUrls,
             skipTab1: isDirectStaging,
             condoName: resolvedCondo,
@@ -1801,6 +1875,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             images: heroImages,
             prefix: calculatedPrefix,
             listingCode: effectiveListingCode,
+            reuseSessionTabs: boxConfig.reuseSessionTabs !== false && !Boolean((boxConfig as any).autoNewChatAndDelete),
+            autoDeleteChat: Boolean((boxConfig as any).autoNewChatAndDelete),
           });
           setIsRunningTwoStage(false);
           if (heroRes?.ok) {
@@ -1808,14 +1884,21 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             if (imgUrl) {
               updateLatestHeroImage({
                 url: imgUrl,
-                fileName: `${calculatedPrefix}_${Date.now()}.png`,
+                fileName: heroRes.filename || `${calculatedPrefix}_${Date.now()}.png`,
                 condoName: resolvedCondo,
                 createdAt: new Date().toISOString(),
                 nodeId: boxConfig.id,
                 groupName: effectiveHeroGroupName,
               });
             }
-            setTwoStageMessage(`🎉 Complete inside Insite Browser [${effectiveHeroGroupName}]!`);
+            if (Boolean((boxConfig as any).autoNewChatAndDelete) && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+            }
+            setTwoStageMessage(
+              (boxConfig as any).autoNewChatAndDelete
+                ? `🎉 Complete! Hero downloaded, chat deleted & browser closed [${effectiveHeroGroupName}]`
+                : `🎉 Complete inside Insite Browser [${effectiveHeroGroupName}]!`
+            );
           } else {
             setTwoStageMessage(`⚠️ ${heroRes?.error || 'Hero generation failed inside Insite Browser'}`);
           }
@@ -1855,7 +1938,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           reference_image: refImgToUse,
           reference_image_index: activeReferenceImage?.index || 1,
           enable_prompt_enhance: enablePromptEnhance,
-          target_folder: boxConfig.targetFolder || localStorage.getItem('bolthaven_condo_target_folder') || '',
+          target_folder: attachmentSteps.find((s: AttachmentStep) => s.sourceType === 'folder' && s.folderBasePath)?.folderBasePath || boxConfig.targetFolder || '',
           use_condo_images: condoImagesToUse.length > 0,
           use_reference_image: !!refImgToUse,
           skip_tab1: isDirectStaging,
@@ -2359,7 +2442,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       : activeImages;
 
     const effectiveWorkerCount = isHeroNode
-      ? (boxConfig.skipTab1 || boxConfig.stagingMode === 'direct_tab2' || boxConfig.workerTabCount === 1 ? 1 : 2)
+      ? (boxConfig.stagingMode === 'direct_tab2' || boxConfig.skipTab1 === true || (boxConfig.stagingMode !== 'two_stage' && boxConfig.stagingMode !== 'two_stage_tabs' && boxConfig.skipTab1 !== false && (boxConfig.workerTabCount === 1 || String(boxConfig.subtitle || '').trim() === '1 Tabs' || Boolean(propertyContext?.upstreamPrompts?.length))) ? 1 : 2)
       : Math.min(Math.max(1, imagesToProcess.length), boxConfig.workerTabCount || (groupTabs.length || 4));
     const isNewTabsMode = (boxConfig as any).workerTabMode === 'new_tabs';
     let targetUrls = isNewTabsMode
@@ -2490,14 +2573,22 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           images: imgs,
           prompt: promptToUse,
           listingCode: effectiveListingCode,
-          reuseSessionTabs: boxConfig.reuseSessionTabs !== false && !isNewTabsMode,
+          reuseSessionTabs: boxConfig.reuseSessionTabs !== false && !isNewTabsMode && !Boolean((boxConfig as any).autoNewChatAndDelete),
+          autoDeleteChat: Boolean((boxConfig as any).autoNewChatAndDelete),
           isResume: Boolean(targetSet),
         });
         setIsAutomating(false);
         if ((res?.photosMap && Object.keys(res.photosMap).length > 0) || (Array.isArray(res?.enhancedList) && res.enhancedList.length > 0)) {
           applyInsiteEnhancedResults(res.photosMap, res.enhancedList);
           const doneCount = res?.completed || Object.keys(res?.photosMap || {}).length;
-          setAutomationMessage(`✓ Enhanced & downloaded ${doneCount}/${imgs.length} photos inside Insite Browser!`);
+          if (Boolean((boxConfig as any).autoNewChatAndDelete) && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+          }
+          setAutomationMessage(
+            (boxConfig as any).autoNewChatAndDelete
+              ? `✓ Enhanced & downloaded ${doneCount}/${imgs.length} photos — chats deleted & browser closed!`
+              : `✓ Enhanced & downloaded ${doneCount}/${imgs.length} photos inside Insite Browser!`
+          );
         } else {
           setAutomationMessage(res?.error ? `⚠️ ${res.error}` : 'Insite enhance run finished.');
         }
@@ -3006,7 +3097,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     fallbackList: string[] = []
   ): Promise<string[]> => {
     const safeCount = Math.max(1, count || 1);
-    const isFresh = (boxConfig as any).workerTabMode === 'new_tabs' || boxConfig.reuseSessionTabs === false;
+    const isFresh = (boxConfig as any).workerTabMode === 'new_tabs' || boxConfig.reuseSessionTabs === false || Boolean((boxConfig as any).autoNewChatAndDelete);
     if (isFresh) {
       return Array(safeCount).fill('https://chatgpt.com/');
     }
@@ -3058,9 +3149,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           return;
         }
         const effectiveWorkerCount = isHeroNode
-          ? (boxConfig.skipTab1 || boxConfig.stagingMode === 'direct_tab2' || boxConfig.workerTabCount === 1 ? 1 : 2)
+          ? (boxConfig.stagingMode === 'direct_tab2' || boxConfig.skipTab1 === true || (boxConfig.stagingMode !== 'two_stage' && boxConfig.stagingMode !== 'two_stage_tabs' && boxConfig.skipTab1 !== false && (boxConfig.workerTabCount === 1 || String(boxConfig.subtitle || '').trim() === '1 Tabs' || Boolean(propertyContext?.upstreamPrompts?.length))) ? 1 : 2)
           : (boxConfig.workerTabCount || (groupTabs.length || 4));
-        const isNewTabs = (boxConfig as any).workerTabMode === 'new_tabs';
+        const isNewTabs = (boxConfig as any).workerTabMode === 'new_tabs' || Boolean((boxConfig as any).autoNewChatAndDelete);
         let targetUrls = isNewTabs
           ? Array(effectiveWorkerCount).fill('https://chatgpt.com/')
           : groupTabs.map((t) => t.url).filter((u) => u && !u.includes('6ad49918') && !u.includes('6ad49924'));
@@ -4105,7 +4196,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       <FiArrowLeft size={9} /> View
                     </button>
                   )}
-                  {boxConfig.reuseSessionTabs !== false && !boxConfig.isFreshNode && (Array.isArray(boxConfig.browserGroupTabUrls) && boxConfig.browserGroupTabUrls.some((u: string) => String(u).includes('/c/'))) && (
+                  {boxConfig.reuseSessionTabs !== false && !(boxConfig as any).autoNewChatAndDelete && !boxConfig.isFreshNode && (Array.isArray(boxConfig.browserGroupTabUrls) && boxConfig.browserGroupTabUrls.some((u: string) => String(u).includes('/c/'))) && (
                     <span
                       title="Memorized worker tabs bound to this group"
                       style={{
@@ -5232,7 +5323,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     {(() => {
                       const effGrp = (boxConfig.title && boxConfig.title !== 'Tab Group' ? boxConfig.title : (boxConfig.browserGroupName || currentGroup?.name || targetGroupName || 'FB Hero'));
                       const isTk = (boxConfig.title || '').toLowerCase().includes('tiktok') || effGrp.toLowerCase().includes('tiktok');
-                      const isBh = (boxConfig.title || '').toLowerCase().includes('bolthaven') || effGrp.toLowerCase().includes('bolthaven');
+                      const isBh = (boxConfig.title || '').toLowerCase().includes('bolt') || effGrp.toLowerCase().includes('bolt');
                       const isDt = (boxConfig.title || '').toLowerCase().includes('dot') || effGrp.toLowerCase().includes('dot');
                       const pfx = isTk ? (isBh ? 'bolthaven_tiktok_hero' : (isDt ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
                       const rawCondo = (matchedCondoInfo?.matched_folder || aiExtractedCondoName || condoSearchQuery || condoName || boxConfig.browserCondoName || 'Property').trim();
@@ -5422,6 +5513,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             workflowImageSources={effectiveWorkflowImageSources}
                             propertyImages={propertyContext?.images}
                             enhancedImages={availableEnhancedPhotos}
+                            storageScopeId={boxConfig.id || ''}
                             condoName={
                               (condoName || condoSearchQuery || aiExtractedCondoName || matchedCondoInfo?.matched_folder || boxConfig.browserCondoName || boxConfig.condoFolderName || '').trim()
                             }
@@ -5582,28 +5674,34 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              updateLatestHeroImage(null);
-                              localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
-                              localStorage.removeItem('bolthaven_last_hero_image');
-                              fetch('http://127.0.0.1:9224/two-stage-status', { method: 'DELETE' }).catch(() => { });
-                            }}
-                            title="Clear / Dismiss preview"
+                            disabled={deletingHero}
+                            onClick={handleDeleteHeroImage}
+                            title="Delete downloaded hero image to generate again"
                             style={{
-                              background: 'none',
-                              border: 'none',
-                              cursor: 'pointer',
-                              color: 'var(--text-muted)',
-                              display: 'flex',
+                              background: isDark ? 'rgba(239, 68, 68, 0.12)' : 'rgba(239, 68, 68, 0.08)',
+                              border: '1px solid rgba(239, 68, 68, 0.28)',
+                              cursor: deletingHero ? 'not-allowed' : 'pointer',
+                              color: '#EF4444',
+                              display: 'inline-flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              padding: '2px',
-                              borderRadius: '4px',
+                              gap: '4px',
+                              padding: '3px 7px',
+                              borderRadius: '6px',
+                              fontSize: '0.625rem',
+                              fontWeight: 600,
+                              opacity: deletingHero ? 0.6 : 1,
+                              transition: 'all 0.15s ease',
                             }}
-                            onMouseEnter={(e) => (e.currentTarget.style.color = '#EF4444')}
-                            onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-muted)')}
+                            onMouseEnter={(e) => {
+                              if (!deletingHero) e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.22)';
+                            }}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.style.backgroundColor = isDark ? 'rgba(239, 68, 68, 0.12)' : 'rgba(239, 68, 68, 0.08)';
+                            }}
                           >
-                            <FiX size={14} />
+                            <FiTrash2 size={11} />
+                            <span>{deletingHero ? 'Deleting...' : 'Delete'}</span>
                           </button>
                         </div>
                       </div>
@@ -6182,7 +6280,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   const groupBorder = isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)';
                   const allGroupTabs = group.tabs || [];
                   // FB Hero pipeline: Direct mode uses exactly 1 tab, 2-Stage uses 2. Show only the tabs actually used.
-                  const isDirectHeroPipeline = boxConfig.stagingMode === 'direct_tab2' || boxConfig.skipTab1 === true;
+                  const isDirectHeroPipeline =
+                    boxConfig.stagingMode === 'direct_tab2' ||
+                    boxConfig.skipTab1 === true ||
+                    (boxConfig.stagingMode !== 'two_stage' &&
+                      boxConfig.stagingMode !== 'two_stage_tabs' &&
+                      boxConfig.skipTab1 !== false &&
+                      (boxConfig.workerTabCount === 1 || String(boxConfig.subtitle || '').trim() === '1 Tabs' || Boolean(propertyContext?.upstreamPrompts?.length)));
                   const pipelineTabLimit = isHero ? (isDirectHeroPipeline ? 1 : 2) : (boxConfig.workerTabCount || allGroupTabs.length);
                   const tabs = allGroupTabs.slice(0, Math.max(1, pipelineTabLimit));
 
@@ -6226,7 +6330,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             if (tabs.length > 0) {
                               try {
                                 const isHeroGrp = isHeroNode || (group.name || '').toLowerCase().includes('hero') || (group.name || '').toLowerCase().includes('fb');
-                                const grpCount = isHeroGrp ? (boxConfig.stagingMode === 'direct_tab2' ? 1 : 2) : (boxConfig.workerTabCount || tabs.length || 4);
+                                const isDirectGrp =
+                                  boxConfig.stagingMode === 'direct_tab2' ||
+                                  boxConfig.skipTab1 === true ||
+                                  (boxConfig.stagingMode !== 'two_stage' &&
+                                    boxConfig.stagingMode !== 'two_stage_tabs' &&
+                                    boxConfig.skipTab1 !== false &&
+                                    (boxConfig.workerTabCount === 1 || String(boxConfig.subtitle || '').trim() === '1 Tabs' || Boolean(propertyContext?.upstreamPrompts?.length)));
+                                const grpCount = isHeroGrp ? (isDirectGrp ? 1 : 2) : (boxConfig.workerTabCount || tabs.length || 4);
                                 const tabUrlsList = tabs.map((t) => t.url).filter(Boolean).slice(0, grpCount);
                                 if (isInsiteEngine && onOpenInsiteTabs) {
                                   const insiteProfKey = isTabGroupNode

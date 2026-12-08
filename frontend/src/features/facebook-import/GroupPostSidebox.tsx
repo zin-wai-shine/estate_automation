@@ -24,7 +24,7 @@ import {
 import { FaFacebook } from 'react-icons/fa';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import { Select } from '../../components/ui/Select';
-import { fetchGroupLinks, parseMultipleGroupUrls, type GroupLinkItem } from '../../services/urlGroupService';
+import { fetchGroupLinks, parseMultipleGroupUrls, resolveGroupLinkNames, type GroupLinkItem } from '../../services/urlGroupService';
 
 export interface FbManagedPage {
   id: string;
@@ -193,6 +193,9 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   const [savedPickerCategory, setSavedPickerCategory] = useState('ALL');
   const [loadingSavedGroups, setLoadingSavedGroups] = useState(false);
 
+  const [resolvedDirectNames, setResolvedDirectNames] = useState<Record<string, string>>({});
+  const attemptedDirectUrlsRef = React.useRef<Set<string>>(new Set());
+
   const loadSavedGroups = async () => {
     setLoadingSavedGroups(true);
     try {
@@ -207,6 +210,41 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   useEffect(() => {
     loadSavedGroups();
   }, []);
+
+  useEffect(() => {
+    const urls = Array.isArray(box.groupUrls) ? box.groupUrls : [];
+    const unresolved = urls.filter((u) => {
+      const normKey = u.trim().replace(/\/+$/, '').toLowerCase();
+      if (!normKey || attemptedDirectUrlsRef.current.has(normKey)) return false;
+      const savedMatch = savedGroupLinks.find((g) => g.url.trim().replace(/\/+$/, '').toLowerCase() === normKey);
+      const savedName = (savedMatch?.name || '').trim();
+      const hasRealSaved = Boolean(savedName && !/^Group\s*[·#]/i.test(savedName));
+      return !hasRealSaved && !resolvedDirectNames[normKey];
+    });
+    if (unresolved.length === 0) return;
+
+    unresolved.forEach((u) => attemptedDirectUrlsRef.current.add(u.trim().replace(/\/+$/, '').toLowerCase()));
+    let cancelled = false;
+    resolveGroupLinkNames(unresolved)
+      .then((names) => {
+        if (cancelled || !names) return;
+        const nextEntries: Record<string, string> = {};
+        for (const [rawU, resolvedTitle] of Object.entries(names)) {
+          const cleanTitle = (resolvedTitle || '').trim();
+          if (cleanTitle && !/^Group\s*[·#]/i.test(cleanTitle)) {
+            nextEntries[rawU.trim().replace(/\/+$/, '').toLowerCase()] = cleanTitle;
+          }
+        }
+        if (Object.keys(nextEntries).length > 0) {
+          setResolvedDirectNames((prev) => ({ ...prev, ...nextEntries }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [box.groupUrls, savedGroupLinks]);
 
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const processMode: 'direct_isolated' | 'extension' = box.groupProcessMode || 'direct_isolated';
@@ -1622,8 +1660,10 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               {groupUrls.map((u, idx) => {
                 const normKey = u.trim().replace(/\/+$/, '').toLowerCase();
                 const savedMatch = savedGroupLinks.find((g) => g.url.trim().replace(/\/+$/, '').toLowerCase() === normKey);
+                const savedTitle = (savedMatch?.name || '').trim();
+                const resolvedTitle = (savedTitle && !/^Group\s*[·#]/i.test(savedTitle) ? savedTitle : '') || resolvedDirectNames[normKey] || savedTitle;
                 const slugMatch = u.match(/facebook\.com\/groups\/([^/?#]+)/i);
-                const shortTitle = savedMatch?.name?.trim() || (slugMatch ? `Group · ${slugMatch[1]}` : `Facebook Group #${idx + 1}`);
+                const shortTitle = resolvedTitle || (slugMatch ? `Group · ${slugMatch[1]}` : `Facebook Group #${idx + 1}`);
                 const isDone = postedUrls.includes(u);
                 return (
                   <div

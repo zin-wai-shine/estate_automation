@@ -92,7 +92,7 @@ import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS, getActiveTextAIModelGroups, getActiveDefaultCopywriterModel, isRunwareTextModelId } from './aiModelUtils';
 import { InsiteBrowserCanvasBox } from './InsiteBrowserCanvasBox';
 import { InsiteMultiTabOverlay, type InsiteMultiTabSessionState } from './InsiteMultiTabOverlay';
 import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload, computeGroupPostRunKey, getMemorizedPostedGroups, saveMemorizedPostedGroups } from './GroupPostSidebox';
@@ -118,6 +118,7 @@ import { CollectImagesSidebox } from './CollectImagesSidebox';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
 import {
   getCustomRunwareModels,
+  isAIProviderActive,
   subscribeCustomRunwareModels,
   type CustomRunwareModel,
 } from '../ai-models/aiModelStorage';
@@ -131,6 +132,7 @@ import { focusBrowserTabGroup, fetchBrowserProfiles, fetchTabGroups, fetchEnhanc
 import type { BrowserProfile, BrowserGroupItem } from '../browser-processing/types';
 import { WatermarkNodeModal } from './WatermarkNodeModal';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
+import { PhotoStripSkeleton } from '../../components/ui/Skeleton';
 import { loadWatermarkPresets, DEFAULT_WATERMARK_CONFIG, DEFAULT_PRESETS, type WatermarkConfig } from '../autopost/watermarkStorage';
 import { getSavedCropFormats, type CropStudioFormat, formatImageWithCropFormatSlices, type FormattedCropSlice, clearCropSlicesCache } from '../watermark/cropFormats';
 import { getStoredManagedPages, saveStoredManagedPage, DEFAULT_MANAGED_FB_PAGES, type ManagedPageMeta } from '../autopost/autoPostStorage';
@@ -2310,8 +2312,10 @@ export const sanitizeAndResolveCollisions = (
   // Check if we have crop format presets but no central wide Crop Studio Box ("Photo Format & Crop")
   const existingWatermarkBoxes = finalAiBoxes.filter((b) => isWatermarkAIBox(b));
   let centralCropBox = finalAiBoxes.find((b) => isCropStudioBox(b));
+  let didSynthesizeCropBox = false;
 
   if (existingWatermarkBoxes.length > 0 && !centralCropBox) {
+    didSynthesizeCropBox = true;
     const sourceBox = finalAiBoxes.find((b) => isExternalBrowserAIBox(b) || isEnhanceAIBox(b, finalConnections));
     const parentX = sourceBox?.x ?? 520;
     const parentY = sourceBox?.y ?? 485;
@@ -2342,14 +2346,16 @@ export const sanitizeAndResolveCollisions = (
         !(wmIds.has(c.fromNodeId) && (c.toNodeId === 'output' || allCombineBoxIds.includes(c.toNodeId) || c.toNodeId === 'destination' || c.toNodeId.startsWith('dest-')))
     );
 
-    const sourceBox = finalAiBoxes.find((b) => isExternalBrowserAIBox(b) || isEnhanceAIBox(b, finalConnections));
-    const sourceId = sourceBox ? sourceBox.id : 'get-images';
-    if (!finalConnections.some((c) => c.fromNodeId === sourceId && c.toNodeId === centralCropBox!.id)) {
-      finalConnections.push({
-        id: `conn-${sourceId}-${centralCropBox.id}`,
-        fromNodeId: sourceId,
-        toNodeId: centralCropBox.id,
-      });
+    if (didSynthesizeCropBox) {
+      const sourceBox = finalAiBoxes.find((b) => isExternalBrowserAIBox(b) || isEnhanceAIBox(b, finalConnections));
+      const sourceId = sourceBox ? sourceBox.id : 'get-images';
+      if (!finalConnections.some((c) => c.fromNodeId === sourceId && c.toNodeId === centralCropBox!.id)) {
+        finalConnections.push({
+          id: `conn-${sourceId}-${centralCropBox.id}`,
+          fromNodeId: sourceId,
+          toNodeId: centralCropBox.id,
+        });
+      }
     }
 
     const allCropStudioIds = new Set(finalAiBoxes.filter((b) => isCropStudioBox(b)).map((b) => b.id));
@@ -2357,7 +2363,7 @@ export const sanitizeAndResolveCollisions = (
       const isConnected = finalConnections.some(
         (c) => (allCropStudioIds.has(c.fromNodeId) && c.toNodeId === w.id) || (c.fromNodeId === w.id && allCropStudioIds.has(c.toNodeId))
       );
-      if (!isConnected) {
+      if (!isConnected && didSynthesizeCropBox) {
         finalConnections.push({
           id: `conn-${centralCropBox!.id}-${w.id}`,
           fromNodeId: centralCropBox!.id,
@@ -2366,7 +2372,7 @@ export const sanitizeAndResolveCollisions = (
       }
     });
 
-    if (activeCombineBoxIds.length > 0) {
+    if (didSynthesizeCropBox && activeCombineBoxIds.length > 0) {
       const primaryCb = activeCombineBoxIds[0];
       if (!finalConnections.some((c) => c.fromNodeId === centralCropBox!.id && c.toNodeId === primaryCb)) {
         finalConnections.push({
@@ -2805,6 +2811,8 @@ export interface MergedNodeShapeProps {
   onTopAddClick?: (e: React.MouseEvent) => void;
   onSocketMouseDown?: (type: 'input' | 'output', e: React.MouseEvent) => void;
   onSocketMouseUp?: (type: 'input' | 'output', e: React.MouseEvent) => void;
+  onTopSocketMouseDown?: (e: React.MouseEvent) => void;
+  onTopSocketMouseUp?: (e: React.MouseEvent) => void;
   onBottomSocketMouseDown?: (e: React.MouseEvent) => void;
   onBottomSocketMouseUp?: (e: React.MouseEvent) => void;
   onSocketMouseEnter?: (type: 'input' | 'output') => void;
@@ -3170,6 +3178,8 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
   onTopAddClick,
   onSocketMouseDown,
   onSocketMouseUp,
+  onTopSocketMouseDown,
+  onTopSocketMouseUp,
   onBottomSocketMouseDown,
   onBottomSocketMouseUp,
   onSocketMouseEnter,
@@ -3187,7 +3197,7 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
     !hasTopSocket &&
     !hasBottomSocket &&
     nodeWidth === nodeHeight;
-  const [hoveredSocket, setHoveredSocket] = useState<'input' | 'output' | 'top-input' | 'bottom-output' | null>(null);
+  const [hoveredSocket, setHoveredSocket] = useState<'input' | 'output' | 'top-input' | 'bottom-input' | 'top-output' | 'bottom-output' | null>(null);
 
   const isReceptiveInput = Boolean(highlightInput);
   const isReceptiveOutput = Boolean(highlightOutput);
@@ -3321,6 +3331,15 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
         {/* BOTTOM INPUT PORT (for vertically connected top nodes like AI Formats) */}
         {hasBottomSocket && (
           <g>
+            {isReceptiveInput && (
+              <circle
+                cx={nodeWidth / 2}
+                cy={nodeHeight - 1}
+                r="10"
+                fill={RECEPTIVE_COLOR}
+                opacity="0.35"
+              />
+            )}
             <rect
               x={nodeWidth / 2 - 8}
               y={nodeHeight - 4}
@@ -3412,13 +3431,25 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
               stroke={isDark ? '#4B5563' : '#94A3B8'}
               strokeWidth="1.75"
             />
+            {isReceptiveOutput && (
+              <circle
+                cx={nodeWidth / 2}
+                cy={1}
+                r="9"
+                fill={RECEPTIVE_COLOR}
+                opacity="0.35"
+              />
+            )}
             <circle
               cx={nodeWidth / 2}
               cy={1}
-              r={5}
-              fill={outputDotColor}
-              stroke={outputDotColor}
+              r={isReceptiveOutput || hoveredSocket === 'top-output' ? 6.5 : 5}
+              fill={hoveredSocket === 'top-output' ? (isDark ? '#38BDF8' : '#0284C7') : outputDotColor}
+              stroke={hoveredSocket === 'top-output' ? (isDark ? '#38BDF8' : '#0284C7') : outputDotColor}
               strokeWidth="1.5"
+              style={{
+                transition: 'all 0.15s ease',
+              }}
             />
           </g>
         )}
@@ -3698,8 +3729,81 @@ export const MergedNodeShape: React.FC<MergedNodeShapeProps> = ({
         />
       )}
 
-      {/* Bottom Output Socket Hitbox for dragging vertical wires down from Browser/Profile nodes */}
-      {hasBottomOutputSocket && (
+      {/* Top Output Socket Hitbox for dragging vertical wires up from AI Model / Crop Studio top circle */}
+      {showTopAddButton && !hasTopSocket && (
+        <div
+          className="socket-handle socket-handle-top-output"
+          title="Drag to connect child node"
+          onMouseEnter={() => {
+            setHoveredSocket('top-output');
+            onSocketMouseEnter?.('output');
+          }}
+          onMouseLeave={() => {
+            setHoveredSocket(null);
+            onSocketMouseLeave?.('output');
+          }}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            if (onTopSocketMouseDown) {
+              onTopSocketMouseDown(e);
+            } else {
+              onSocketMouseDown?.('output', e);
+            }
+          }}
+          onMouseUp={(e) => {
+            e.stopPropagation();
+            if (onTopSocketMouseUp) {
+              onTopSocketMouseUp(e);
+            } else {
+              onSocketMouseUp?.('output', e);
+            }
+          }}
+          style={{
+            position: 'absolute',
+            left: `${nodeWidth / 2 - 12}px`,
+            top: '-10px',
+            width: '24px',
+            height: '20px',
+            cursor: 'grab',
+            pointerEvents: 'auto',
+            zIndex: 35,
+            borderRadius: '50%',
+          }}
+        />
+      )}
+
+      {/* Bottom Input Socket Hitbox for vertically attached top nodes (Format Presets / Crop Formats above parent) */}
+      {hasBottomSocket && !hasBottomOutputSocket && !showBottomAddButton && (
+        <div
+          className="socket-handle socket-handle-bottom-input"
+          onMouseEnter={() => {
+            setHoveredSocket('bottom-input');
+            onSocketMouseEnter?.('input');
+          }}
+          onMouseLeave={() => {
+            setHoveredSocket(null);
+            onSocketMouseLeave?.('input');
+          }}
+          onMouseUp={(e) => {
+            e.stopPropagation();
+            onSocketMouseUp?.('input', e);
+          }}
+          style={{
+            position: 'absolute',
+            left: `${nodeWidth / 2 - 12}px`,
+            top: `${nodeHeight - 10}px`,
+            width: '24px',
+            height: '20px',
+            cursor: isReceptiveInput ? 'pointer' : 'default',
+            pointerEvents: 'auto',
+            zIndex: 30,
+            borderRadius: '50%',
+          }}
+        />
+      )}
+
+      {/* Bottom Output Socket Hitbox for dragging vertical wires down from Browser/Profile/AI Model/Crop Studio nodes */}
+      {(hasBottomOutputSocket || showBottomAddButton) && (
         <div
           className="socket-handle socket-handle-bottom-output"
           title="Drag to connect child node"
@@ -4450,7 +4554,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (resp.ok && !isCancelled) {
           const data = await resp.json();
           const file = data?.state?.downloaded_file || '';
-          if (file && file.toLowerCase().includes('hero')) {
+          if (file && file.toLowerCase().includes('hero') && !file.toLowerCase().includes('tiktok')) {
             const normQuery = queryCondo.toLowerCase().replace(/[^a-z0-9]/g, '');
             const normFile = file.toLowerCase().replace(/[^a-z0-9]/g, '');
             const normState = (data.state.condo_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -5598,10 +5702,12 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [regeneratingBoxId, setRegeneratingBoxId] = useState<string | null>(null);
   const [showFBHeroSettingsSidebox, setShowFBHeroSettingsSidebox] = useState<boolean>(false);
   const [customRunwareModels, setCustomRunwareModels] = useState<CustomRunwareModel[]>(() => getCustomRunwareModels());
+  const [activeTextModelGroups, setActiveTextModelGroups] = useState(() => getActiveTextAIModelGroups());
 
   useEffect(() => {
     return subscribeCustomRunwareModels(() => {
       setCustomRunwareModels(getCustomRunwareModels());
+      setActiveTextModelGroups(getActiveTextAIModelGroups());
     });
   }, []);
   const [showGoogleSheetSettingsSidebox, setShowGoogleSheetSettingsSidebox] = useState<boolean>(false);
@@ -5968,8 +6074,15 @@ export const FacebookWorkflowCanvas = forwardRef<
           images: sampleImages,
           post_url: sampleLink,
           custom_instructions: box.googleSheetAiPrompt || box.customPrompt || '',
-          model: box.model || 'gemini-1.5-flash',
-          provider: box.provider || 'google_ai',
+          model: (() => {
+            const prov = box.provider || (isRunwareTextModelId(box.model) ? 'runware_ai' : 'google_ai');
+            if (!isAIProviderActive(prov)) return getActiveDefaultCopywriterModel().model;
+            return box.model || getActiveDefaultCopywriterModel().model;
+          })(),
+          provider: (() => {
+            const prov = box.provider || (isRunwareTextModelId(box.model) ? 'runware_ai' : 'google_ai');
+            return isAIProviderActive(prov) ? prov : getActiveDefaultCopywriterModel().provider;
+          })(),
           prompt_template: box.templateText || box.customPrompt || DEFAULT_GOOGLE_SHEET_PROMPT,
           credentials_json: box.googleServiceAccountJson || '',
           code_format: box.codeFormat || config.codeFormat || 'AAA-######-AA',
@@ -7543,16 +7656,27 @@ export const FacebookWorkflowCanvas = forwardRef<
         });
       }
     };
-    window.addEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
     const bridge = (window as any).electronInsiteBridge;
+    const onCloseInsiteTabsEvent = () => {
+      bridge?.insiteTabsCloseAll?.().catch?.(() => {});
+      setInsiteMultiTabSession(null);
+      setInsiteLiveStatusMsg('');
+    };
+    window.addEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
+    window.addEventListener('bave_close_insite_tabs', onCloseInsiteTabsEvent);
     const unsubProg = bridge?.onInsiteTabsProgress?.((p: any) => {
       if (p?.message) setInsiteLiveStatusMsg(String(p.message));
       if (p?.photosMap && typeof p.photosMap === 'object') {
         setCompanionEnhancedMap((prev) => ({ ...prev, ...p.photosMap }));
       }
+      if (p?.autoClosed) {
+        setInsiteMultiTabSession(null);
+        setInsiteLiveStatusMsg('');
+      }
     });
     return () => {
       window.removeEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
+      window.removeEventListener('bave_close_insite_tabs', onCloseInsiteTabsEvent);
       unsubProg?.();
     };
   }, []);
@@ -10364,13 +10488,14 @@ export const FacebookWorkflowCanvas = forwardRef<
     const newCount = textAIBoxes.length + 1;
     const newId = `ai-box-${Date.now()}`;
     const coords = getSmartNextNodeCoords(fromNodeId, config);
+    const defaultCopy = getActiveDefaultCopywriterModel();
     const newBox: DynamicAIBoxConfig = {
       id: newId,
       title: 'AI Model',
       subtitle: 'AI Processor',
       processType: 'text_ai',
-      provider: 'google_ai',
-      model: 'gemini-2.5-flash',
+      provider: defaultCopy.provider,
+      model: defaultCopy.model,
       templateId: '',
       templateText: '',
       customPrompt: '',
@@ -10435,13 +10560,22 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     const coords = getSmartNextNodeCoords(fromId, config);
     const newId = `ai-box-format-${Date.now()}`;
+    const defaultCopy = getActiveDefaultCopywriterModel();
+    const initProv =
+      sourceBox?.provider && isAIProviderActive(sourceBox.provider)
+        ? sourceBox.provider
+        : defaultCopy.provider;
+    const initModel =
+      sourceBox?.model && isAIProviderActive(sourceBox?.provider || (isRunwareTextModelId(sourceBox.model) ? 'runware_ai' : 'google_ai'))
+        ? sourceBox.model
+        : defaultCopy.model;
     const newBox: DynamicAIBoxConfig = {
       id: newId,
       title: chosenTemplate ? chosenTemplate.name : (newCount === 1 ? 'Custom AI Format' : `Custom AI Format #${newCount}`),
       subtitle: 'AI Format',
       processType: 'text_format',
-      provider: sourceBox?.provider || 'google_ai',
-      model: sourceBox?.model || 'gemini-flash-latest',
+      provider: initProv,
+      model: initModel,
       templateId: chosenTemplate ? String(chosenTemplate.id) : 'custom',
       templateText: chosenTemplate ? chosenTemplate.templateText : '',
       customPrompt: '',
@@ -10942,11 +11076,12 @@ export const FacebookWorkflowCanvas = forwardRef<
       (prompts.length > 0 ? prompts[boxCount % prompts.length] : undefined);
 
     const newId = `ai-box-${Date.now()}`;
+    const defaultCopy = getActiveDefaultCopywriterModel();
     const newBox: DynamicAIBoxConfig = {
       id: newId,
       title: chosenTemplate ? chosenTemplate.name : `AI Process #${boxCount + 1}`,
-      provider: 'google_ai',
-      model: 'gemini-flash-latest',
+      provider: defaultCopy.provider,
+      model: defaultCopy.model,
       templateId: chosenTemplate ? String(chosenTemplate.id) : 'custom',
       templateText: chosenTemplate
         ? chosenTemplate.templateText
@@ -14882,7 +15017,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 const formatBox = isTextFormatAIBox(toBox) ? toBox : fromBox;
                 const isFormatBelow = (formatBox.y ?? 0) >= (aiBox.y ?? 0);
                 if (isFormatBelow) {
-                  fromPos = { x: aiBox.x + 108, y: aiBox.y + 72 + 27 };
+                  fromPos = { x: aiBox.x + 108, y: aiBox.y + 72 + 38 };
                   toPos = { x: formatBox.x + 36, y: formatBox.y + 1 };
                 } else {
                   fromPos = { x: aiBox.x + 108, y: aiBox.y - 38 };
@@ -14893,7 +15028,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 const formatBox = isWatermarkAIBox(toBox) ? toBox : fromBox;
                 const isFormatBelow = (formatBox.y ?? 0) >= (cropBox.y ?? 0);
                 if (isFormatBelow) {
-                  fromPos = { x: cropBox.x + 108, y: cropBox.y + 72 + 27 };
+                  fromPos = { x: cropBox.x + 108, y: cropBox.y + 72 + 38 };
                   toPos = { x: formatBox.x + 36, y: formatBox.y + 1 };
                 } else {
                   fromPos = { x: cropBox.x + 108, y: cropBox.y - 38 };
@@ -16136,6 +16271,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                   } : undefined}
                   onSocketMouseDown={(type, e) => handleSocketMouseDown(box.id, type, e)}
                   onSocketMouseUp={(type, e) => handleSocketMouseUp(box.id, type, e)}
+                  onTopSocketMouseDown={(e) =>
+                    handleSocketMouseDown(
+                      box.id,
+                      'output',
+                      e,
+                      { x: box.x + nodeWidth / 2, y: box.y + 1 },
+                      true
+                    )
+                  }
+                  onTopSocketMouseUp={(e) => handleSocketMouseUp(box.id, 'output', e)}
                   onBottomSocketMouseDown={(e) =>
                     handleSocketMouseDown(
                       box.id,
@@ -19454,7 +19599,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                             }
                             onChange={(val) => {
                               if (val === 'custom') {
-                                handleUpdateAIBox(currentModalAIBox.id, { templateId: 'custom' });
+                                handleUpdateAIBox(currentModalAIBox.id, {
+                                  templateId: 'custom',
+                                  templateText: currentModalAIBox.customPrompt || '',
+                                });
                                 setViewingPromptTemplate({
                                   id: 'custom',
                                   name: 'Custom Prompt (Manual Input)',
@@ -19615,17 +19763,30 @@ export const FacebookWorkflowCanvas = forwardRef<
                             AI Engine & Model
                           </label>
                           <Select
-                            options={AI_ENGINE_MODEL_GROUPS}
-                            value={currentModalAIBox.model || (currentModalAIBox.provider === 'openai' ? 'gpt-4o' : 'gemini-2.5-flash')}
+                            options={activeTextModelGroups}
+                            value={(() => {
+                              const flatActive = activeTextModelGroups.flatMap((g) => g.options);
+                              if (currentModalAIBox.model && flatActive.some((o) => o.value === currentModalAIBox.model)) {
+                                return currentModalAIBox.model;
+                              }
+                              return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
+                            })()}
                             onChange={(val) => {
-                              const isGoogle = AI_ENGINE_MODEL_GROUPS[0]?.options.some((o) => o.value === val);
+                              const isRw =
+                                isRunwareTextModelId(val) ||
+                                customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all'));
+                              const nextProvider = isRw
+                                ? 'runware_ai'
+                                : val.startsWith('gpt-')
+                                  ? 'openai'
+                                  : 'google_ai';
                               handleUpdateAIBox(currentModalAIBox.id, {
                                 model: val,
-                                provider: isGoogle ? 'google_ai' : 'openai',
+                                provider: nextProvider,
                               });
                             }}
                             height="36px"
-                            placeholder="Select AI Model..."
+                            placeholder="Select Active AI Model..."
                           />
                         </div>
 
@@ -19866,14 +20027,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   { value: 'runware:upscale', label: 'Upscale & Restore (2x)' },
                                 ],
                               },
-                              ...(customRunwareModels.length > 0
+                              ...(customRunwareModels.some((cm) => cm.active !== false && cm.purpose !== 'text')
                                 ? [
                                     {
                                       label: 'Custom Runware Models',
-                                      options: customRunwareModels.map((cm) => ({
-                                        value: cm.id,
-                                        label: `${cm.name} (${cm.id})`,
-                                      })),
+                                      options: customRunwareModels
+                                        .filter((cm) => cm.active !== false && cm.purpose !== 'text')
+                                        .map((cm) => ({
+                                          value: cm.id,
+                                          label: `${cm.name} (${cm.id})`,
+                                        })),
                                     },
                                   ]
                                 : []),
@@ -25348,20 +25511,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                             {isLoadingFolder && (
                               <div
                                 style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  gap: '6px',
                                   padding: '8px',
-                                  borderRadius: '6px',
-                                  backgroundColor: isDark ? 'rgba(59, 130, 246, 0.1)' : '#EFF6FF',
-                                  color: isDark ? '#93C5FD' : '#2563EB',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 600,
+                                  borderRadius: '8px',
+                                  backgroundColor: isDark ? '#1D1F22' : '#F8FAFC',
+                                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
                                 }}
                               >
-                                <FiRefreshCw size={12} className="animate-spin" />
-                                <span>Loading images from folder...</span>
+                                <PhotoStripSkeleton count={4} tileSize={66} />
                               </div>
                             )}
 
@@ -25545,20 +25701,30 @@ export const FacebookWorkflowCanvas = forwardRef<
                             AI Engine & Model
                           </label>
                           <Select
-                            value={
-                              currentModalAIBox.model ||
-                              (currentModalAIBox.provider === 'openai' ? 'gpt-4o-mini' : 'gemini-1.5-flash')
-                            }
+                            value={(() => {
+                              const flatActive = activeTextModelGroups.flatMap((g) => g.options);
+                              if (currentModalAIBox.model && flatActive.some((o) => o.value === currentModalAIBox.model)) {
+                                return currentModalAIBox.model;
+                              }
+                              return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
+                            })()}
                             onChange={(val) => {
-                              const isGoogle = AI_ENGINE_MODEL_GROUPS[0]?.options.some((o) => o.value === val);
+                              const isRw =
+                                isRunwareTextModelId(val) ||
+                                customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all'));
+                              const nextProvider = isRw
+                                ? 'runware_ai'
+                                : val.startsWith('gpt-')
+                                  ? 'openai'
+                                  : 'google_ai';
                               handleUpdateAIBox(currentModalAIBox.id, {
                                 model: val,
-                                provider: isGoogle ? 'google_ai' : 'openai',
+                                provider: nextProvider,
                               });
                             }}
-                            options={AI_ENGINE_MODEL_GROUPS}
+                            options={activeTextModelGroups}
                             height="36px"
-                            placeholder="Select AI Model..."
+                            placeholder="Select Active AI Model..."
                           />
                         </div>
 
@@ -26496,19 +26662,33 @@ export const FacebookWorkflowCanvas = forwardRef<
                           }
                           if (effectiveRawContent && effectiveRawContent.trim()) {
                             try {
-                              const resp = await fetch('/api/facebook-import/ai-process', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  provider: 'google_ai',
-                                  model: 'gemini-1.5-flash',
-                                  template_id: condoAiBox?.templateId || '1793218683065',
-                                  template_name: 'Get Condo Name',
-                                  template_text: condoAiBox?.templateText || 'Extract the condominium or residential project name from the provided text and also translate that name to english.\n\nSTRICT RULES:\n- Return ONLY the condominium or project name.\n\nOUTPUT EXAMPLE:\nRegent Home Bangna\n\nTEXT TO ANALYZE:\n{{CONTENT}}',
-                                  raw_content: effectiveRawContent,
-                                }),
+                              const boxProv = condoAiBox?.provider || (isRunwareTextModelId(condoAiBox?.model) ? 'runware_ai' : 'google_ai');
+                              const activeFallback = getActiveDefaultCopywriterModel();
+                              const resolvedProv = isAIProviderActive(boxProv) ? boxProv : activeFallback.provider;
+                              const resolvedModel = isAIProviderActive(boxProv) && condoAiBox?.model ? condoAiBox.model : activeFallback.model;
+                              const payloadBody = JSON.stringify({
+                                provider: resolvedProv,
+                                model: resolvedModel,
+                                template_id: condoAiBox?.templateId || '1793218683065',
+                                template_name: 'Get Condo Name',
+                                template_text: condoAiBox?.templateText || 'Extract the condominium or residential project name from the provided text and also translate that name to english.\n\nSTRICT RULES:\n- Return ONLY the condominium or project name.\n\nOUTPUT EXAMPLE:\nRegent Home Bangna\n\nTEXT TO ANALYZE:\n{{CONTENT}}',
+                                raw_content: effectiveRawContent,
                               });
-                              const data = await resp.json();
+                              let data: any = null;
+                              for (const ep of ['http://localhost:9224/generate-ai', '/api/facebook-import/generate-ai']) {
+                                try {
+                                  const resp = await fetch(ep, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: payloadBody,
+                                  });
+                                  const parsed = await resp.json().catch(() => null);
+                                  if (resp.ok && parsed?.success && parsed?.generated_content) {
+                                    data = parsed;
+                                    break;
+                                  }
+                                } catch {}
+                              }
                               if (data?.success && data?.generated_content) {
                                 const cleaned = extractCleanCondoNameFromAiText(data.generated_content);
                                 if (cleaned) {
@@ -26737,9 +26917,25 @@ export const FacebookWorkflowCanvas = forwardRef<
                           currentModalAIBox.templateId === 'custom'
                             ? 'Manual Input (Custom Prompt)'
                             : selectedPrompt?.name || currentModalAIBox.title || 'Default Template';
-                        const modelLabel = getAIModelDisplayName(
-                          currentModalAIBox.model || (currentModalAIBox.provider === 'openai' ? 'gpt-4o' : 'gemini-2.5-flash')
-                        );
+                        const rawProvider =
+                          currentModalAIBox.provider ||
+                          (isRunwareTextModelId(currentModalAIBox.model)
+                            ? 'runware_ai'
+                            : currentModalAIBox.model?.startsWith('gpt-')
+                              ? 'openai'
+                              : 'google_ai');
+                        const flatActive = activeTextModelGroups.flatMap((g) => g.options);
+                        const isModelActive = Boolean(currentModalAIBox.model && flatActive.some((o) => o.value === currentModalAIBox.model));
+                        const fallbackActive = getActiveDefaultCopywriterModel();
+                        const effectiveAiProvider =
+                          isModelActive || isAIProviderActive(rawProvider)
+                            ? rawProvider
+                            : fallbackActive.provider;
+                        const effectiveAiModel =
+                          isModelActive || isAIProviderActive(rawProvider)
+                            ? (currentModalAIBox.model || fallbackActive.model)
+                            : fallbackActive.model;
+                        const modelLabel = getAIModelDisplayName(effectiveAiProvider, effectiveAiModel);
                         const boxOutput = aiGeneratedOutputs?.[currentModalAIBox.id] ?? '';
                         const hasOutput = Boolean(boxOutput && boxOutput.trim().length > 0);
 
@@ -31024,7 +31220,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                           + Connect AI
                         </div>
                         <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
-                          Format text with Gemini or OpenAI models
+                          Format text with active Runware / LLM models
                         </div>
                       </div>
                       <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />

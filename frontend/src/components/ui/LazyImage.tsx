@@ -164,11 +164,10 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(({
     >
       {showSkeleton && !isLoaded && (
         <div
-          className={canLoad ? 'ea-img-skeleton' : undefined}
+          className="ea-img-skeleton"
           style={{
             position: 'absolute',
             inset: 0,
-            backgroundColor: canLoad ? undefined : 'rgba(255, 255, 255, 0.04)',
             pointerEvents: 'none',
           }}
         />

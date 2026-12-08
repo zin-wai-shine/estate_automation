@@ -23,6 +23,7 @@ import {
 import { FaFacebook, FaTiktok, FaInstagram } from 'react-icons/fa6';
 import { SiMeta } from 'react-icons/si';
 import { Button } from '../../components/ui/Button';
+import { Skeleton } from '../../components/ui/Skeleton';
 import {
   type ManagedPageMeta,
   type ManagedTikTokAccount,
@@ -1412,7 +1413,32 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
             gap: '1rem',
           }}
         >
-          {metaPagesList.map((page) => (
+          {isLoading && metaPagesList.length === 0 ? (
+            Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                style={{
+                  backgroundColor: 'var(--bg-secondary)',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-color)',
+                  padding: '1rem 1.25rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
+                  <Skeleton width="40px" height="40px" borderRadius="50%" />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
+                    <Skeleton width="58%" height="15px" />
+                    <Skeleton width="38%" height="11px" muted />
+                  </div>
+                </div>
+                <Skeleton width="78px" height="24px" borderRadius="999px" muted />
+              </div>
+            ))
+          ) : metaPagesList.map((page) => (
             <div
               key={page.page_id}
               onClick={() => setSelectedMetaPage(page)}

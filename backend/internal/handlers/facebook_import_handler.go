@@ -691,7 +691,8 @@ func GenerateAICopy(c *fiber.Ctx) error {
 		generatedText, err = googleAIService.GenerateContentWithOpenAI(prompt, req.RawContent, req.APIKey, req.Model)
 	} else if provider == "runware_ai" || provider == "runware" || services.IsRunwareModelID(req.Model) {
 		provider = "runware_ai"
-		generatedText, err = googleAIService.GenerateContent(prompt, req.RawContent, req.APIKey, "gemini-flash-latest")
+		runwareSvc := services.NewRunwareService()
+		generatedText, err = runwareSvc.GenerateTextWithRunware(prompt, req.RawContent, req.APIKey, req.Model)
 	} else {
 		provider = "google_ai"
 		generatedText, err = googleAIService.GenerateContent(prompt, req.RawContent, req.APIKey, req.Model)

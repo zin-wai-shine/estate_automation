@@ -28,7 +28,7 @@ import {
 } from '../facebook-import/FacebookWorkflowCanvas';
 import { saveRemainingPost, checkSocialPlatform } from '../remaining-posts/remainingPostsStorage';
 import { saveAutoPostItem } from '../autopost/autoPostStorage';
-import { addAIHistoryEntry } from '../ai-models/aiModelStorage';
+import { addAIHistoryEntry, isAIProviderActive } from '../ai-models/aiModelStorage';
 import {
   getSavedWorkflowFormats,
   saveWorkflowFormatsList,
@@ -44,12 +44,12 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
 import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
 import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
 import { runN8NWorkflow } from '../../services/n8nService';
-import { createBatchImageQueue, startImageQueue, focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, fetchMemorizedTabs, waitForBrowserTabsReady, startAutomation, stopAutomation, getAutomationStatus, fetchImageQueue } from '../browser-processing/browserAutomationService';
+import { createBatchImageQueue, startImageQueue, focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, fetchMemorizedTabs, fetchEnhancedDownloadedImages, waitForBrowserTabsReady, startAutomation, stopAutomation, getAutomationStatus, fetchImageQueue } from '../browser-processing/browserAutomationService';
 import { resolvePromptForBrowserNode, getPersistedPromptKey } from '../browser-processing/browserPromptUtils';
 import { getPersistedReferenceImage, loadPersistedReferenceImageAsync, clearPersistedReferenceImage } from '../browser-processing/referenceImageStorage';
 import { extractCleanCondoNameFromAiText } from '../browser-processing/FBHeroSettingsSidebox';
@@ -159,6 +159,148 @@ function applyListingCodeToGeneratedText(
   return res;
 }
 
+async function checkExistingHeroDownload(params: {
+  nodeId?: string;
+  groupName?: string;
+  condoName?: string;
+  listingCode?: string;
+  signal?: AbortSignal;
+}): Promise<{ url: string; fileName: string; condoName: string } | null> {
+  try {
+    const q = new URLSearchParams();
+    if (params.nodeId) q.set('node_id', params.nodeId);
+    if (params.groupName) q.set('group', params.groupName);
+    if (params.condoName) q.set('condo', params.condoName);
+    if (params.listingCode) q.set('listing_code', params.listingCode);
+    const resp = await fetch(`http://127.0.0.1:9224/two-stage-status?${q.toString()}`, {
+      signal: params.signal,
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json().catch(() => null);
+    const st = data?.state;
+    const file = String(st?.downloaded_file || '').trim();
+    const imgUrl = String(st?.downloaded_image_url || st?.downloaded_data_url || '').trim();
+    if (!file || !imgUrl) return null;
+    const fLow = file.toLowerCase();
+    if (!fLow.includes('hero')) return null;
+    if (params.listingCode && !fLow.includes(params.listingCode.trim().toLowerCase())) {
+      return null;
+    }
+    const gLow = String(params.groupName || '').toLowerCase();
+    if ((gLow.includes('facebook') || gLow.includes('fb')) && !gLow.includes('tiktok')) {
+      if (!fLow.includes('fb_hero') || fLow.includes('tiktok')) return null;
+    } else if (gLow.includes('tiktok')) {
+      if (!fLow.includes('tiktok')) return null;
+      if (gLow.includes('bolt') && fLow.includes('dot_')) return null;
+      if (gLow.includes('dot') && (fLow.includes('bolthaven') || fLow.includes('bolt_') || !fLow.includes('dot'))) return null;
+    }
+    return { url: imgUrl, fileName: file, condoName: String(st?.condo_name || params.condoName || '') };
+  } catch {
+    return null;
+  }
+}
+
+async function filterMissingEnhanceImages<T extends { original_position: number }>(
+  rawImgs: T[],
+  propertyId?: string,
+  listingCode?: string
+): Promise<{ existingPhotosMap: Record<number, string>; missingImgs: T[] }> {
+  const existingPhotosMap: Record<number, string> = {};
+  const existingPositions = new Set<number>();
+  try {
+    const list = await fetchEnhancedDownloadedImages(propertyId, listingCode);
+    if (Array.isArray(list) && list.length > 0) {
+      for (const item of list) {
+        const pos = Number(item?.position || 0);
+        const itemUrl = String(item?.url || item?.backend_url || '').trim();
+        if (pos > 0 && itemUrl) {
+          existingPositions.add(pos);
+          existingPhotosMap[pos - 1] = itemUrl;
+        }
+      }
+    }
+  } catch {}
+  const missingImgs = rawImgs.filter((im) => !existingPositions.has(im.original_position));
+  return { existingPhotosMap, missingImgs };
+}
+
+function getConnectedChildFormatBoxes(cfg: FacebookWorkflowConfig, aiBoxId: string): any[] {
+  const conns = cfg.connections || [];
+  return (cfg.aiBoxes || []).filter((b: any) => {
+    if (!b || b.id === aiBoxId || b.enabled === false) return false;
+    if (!isTextFormatAIBox(b)) return false;
+    return conns.some(
+      (c: any) => (c.fromNodeId === aiBoxId && c.toNodeId === b.id) || (c.toNodeId === aiBoxId && c.fromNodeId === b.id)
+    );
+  });
+}
+
+function resolveBoxPromptAndModel(
+  box: any,
+  cfg: FacebookWorkflowConfig,
+  isTextFormat: boolean
+): { aiProvider: string; aiModel: string; promptToUse: string; effectiveCustomPrompt: string } {
+  const conns = cfg.connections || [];
+  const parentAiBox = isTextFormat
+    ? (cfg.aiBoxes || []).find(
+        (p: any) =>
+          p &&
+          p.id !== box.id &&
+          !isTextFormatAIBox(p) &&
+          (isTextAIBox(p, conns) || p.processType === 'text_ai') &&
+          conns.some((c: any) => (c.fromNodeId === p.id && c.toNodeId === box.id) || (c.toNodeId === p.id && c.fromNodeId === box.id))
+      )
+    : undefined;
+
+  let aiProvider =
+    box.provider ||
+    (isRunwareTextModelId(box.model) ? 'runware_ai' : '') ||
+    (box.model?.startsWith('gpt-') ? 'openai' : '') ||
+    parentAiBox?.provider ||
+    'google_ai';
+  let aiModel =
+    box.model ||
+    parentAiBox?.model ||
+    (aiProvider === 'openai' ? 'gpt-4o' : aiProvider === 'runware_ai' ? 'google-gemini-3-5-flash' : 'gemini-flash-lite-latest');
+
+  if (isRunwareTextModelId(aiModel)) {
+    aiProvider = 'runware_ai';
+  }
+  if (!isAIProviderActive(aiProvider)) {
+    const activeFallback = getActiveDefaultCopywriterModel();
+    aiProvider = activeFallback.provider;
+    aiModel = activeFallback.model;
+  }
+
+  let promptToUse = '';
+  let effectiveCustomPrompt = '';
+
+  if (box.templateId === 'custom') {
+    promptToUse = (box.customPrompt || '').trim() || (box.templateText || '').trim();
+  } else {
+    const savedTemplates = loadAvailablePromptTemplates();
+    const matchedTemplate =
+      (box.templateId ? savedTemplates.find((p) => String(p.id) === String(box.templateId)) : undefined) ||
+      (!box.templateText && box.title ? savedTemplates.find((p) => p.name === box.title) : undefined);
+    const otherBoxMatch = box.templateId
+      ? (cfg.aiBoxes || []).find((b: any) => b.id !== box.id && b.templateId === box.templateId && b.templateText)
+      : undefined;
+    promptToUse =
+      (box.templateText || '').trim() ||
+      (matchedTemplate?.templateText || '').trim() ||
+      (otherBoxMatch?.templateText || '').trim();
+    effectiveCustomPrompt = (box.customPrompt || '').trim();
+  }
+
+  if (!promptToUse && !effectiveCustomPrompt) {
+    promptToUse = isTextFormat
+      ? `Format this real estate listing according to the ${box.title || 'preset'} style. Maintain all property details, price, contact numbers, and formatting clean and attractive.`
+      : 'Generate a high-converting Facebook real estate rental listing copy. Highlight investment yield, BTS access, floor, and rental price.';
+  }
+
+  return { aiProvider, aiModel, promptToUse, effectiveCustomPrompt };
+}
+
 // Smooth parallel AI request limiter + retry with backoff (prevents 429/rate-limit spikes when many AI boxes run in parallel)
 const AI_MAX_CONCURRENT = 4;
 let aiActiveCount = 0;
@@ -208,18 +350,22 @@ const sleepWithAbort = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 
-async function requestAIGeneration(payload: Record<string, any>, signal?: AbortSignal): Promise<string> {
-  let resolvedModel = payload.model || 'gemini-flash-lite-latest';
-  if (resolvedModel.includes('gemini-2.5') || resolvedModel.includes('gemini-2.0') || resolvedModel.includes('gemini-1.5')) {
-    resolvedModel = 'gemini-flash-lite-latest';
-  }
-  const cleanPayload = { ...payload, model: resolvedModel };
+let lastAIGenerationError = '';
 
-  const endpoints = [
-    'http://localhost:9224/generate-ai',
-    '/api/facebook-import/generate-ai',
-    'http://localhost:8085/api/facebook-import/generate-ai',
-  ];
+async function requestAIGeneration(payload: Record<string, any>, signal?: AbortSignal): Promise<string> {
+  const provider = String(payload.provider || 'google_ai').toLowerCase().trim();
+  const resolvedModel = payload.model || (provider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
+  const cleanPayload = { ...payload, model: resolvedModel };
+  lastAIGenerationError = '';
+
+  const endpoints =
+    provider === 'openai' || provider === 'laozhang_ai'
+      ? ['/api/facebook-import/generate-ai', 'http://localhost:8085/api/facebook-import/generate-ai']
+      : [
+          'http://localhost:9224/generate-ai',
+          '/api/facebook-import/generate-ai',
+          'http://localhost:8085/api/facebook-import/generate-ai',
+        ];
 
   await acquireAISlot(signal);
   try {
@@ -239,10 +385,16 @@ async function requestAIGeneration(payload: Record<string, any>, signal?: AbortS
             body: JSON.stringify(cleanPayload),
             signal,
           });
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.success && data.generated_content && typeof data.generated_content === 'string') {
-              return data.generated_content.trim();
+          const data = await resp.json().catch(() => null);
+          if (resp.ok && data?.success && data.generated_content && typeof data.generated_content === 'string') {
+            lastAIGenerationError = '';
+            return data.generated_content.trim();
+          }
+          const errDetail = data?.error || data?.message;
+          if (errDetail && typeof errDetail === 'string') {
+            lastAIGenerationError = errDetail;
+            if (/no credits|quota exceeded|billing|invalid api key/i.test(errDetail)) {
+              return '';
             }
           }
         } catch (err: any) {
@@ -3362,6 +3514,9 @@ export const CreateWorkflowView: React.FC = () => {
       );
 
       const isImageBranchBox = (box: any): boolean => {
+        if (isTextFormatAIBox(box) || box.processType === 'text_ai' || box.processType === 'text_format' || isRunwareTextModelId(box.model)) {
+          return false;
+        }
         if (
           isWatermarkAIBox(box) ||
           isCropStudioBox(box) ||
@@ -4258,12 +4413,34 @@ export const CreateWorkflowView: React.FC = () => {
                 };
               });
 
+              const { existingPhotosMap, missingImgs } = await filterMissingEnhanceImages(
+                rawImgs,
+                propId,
+                localCtx.listingCode || initialRunListingCode
+              );
+              if (Object.keys(existingPhotosMap).length > 0) {
+                Object.assign(extPhotosMap, existingPhotosMap);
+                emitEnhanced((prev) => ({ ...prev, ...extPhotosMap }));
+                localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...extPhotosMap };
+                syncLocalCtxToGlobal();
+              }
+
+              if (missingImgs.length === 0 && rawImgs.length > 0) {
+                updateBranchNodes(
+                  [tabGroupNodeId],
+                  [],
+                  [tabGroupNodeId, ...(connectedProfileBox?.id ? [connectedProfileBox.id] : []), box.id],
+                  `✓ Already downloaded: all ${rawImgs.length} enhanced photos ready [${groupName}]`
+                );
+              } else {
+              const targetBatchImgs = missingImgs.length > 0 ? missingImgs : rawImgs;
+              const targetBatchTotal = targetBatchImgs.length;
               const queuePayload = {
                 property_id: propId,
                 property_name: propName,
                 prompt_template_text: enhancePrompt,
                 prompt_template_id: (box as any).browserPromptTemplateKey || getPersistedPromptKey() || 'photo_retouch',
-                images: rawImgs,
+                images: targetBatchImgs,
                 processing_mode: (box as any).browserProcessingMode || 'chrome_assisted',
                 lane_id: (box as any).browserLaneKey || 'lane-1',
                 output_width: (box as any).outputWidth || (box as any).targetWidth || 1080,
@@ -4371,7 +4548,7 @@ export const CreateWorkflowView: React.FC = () => {
                     `⚡ Phase 1: Enhancing images across 4 ChatGPT tabs: ${completedCount}/${totalImages} completed...`
                   );
 
-                  if (completedCount >= totalImages || (status && !status.is_running && (status.completed || 0) >= totalImages)) {
+                  if (completedCount >= targetBatchTotal || (status && !status.is_running && (status.completed || 0) >= targetBatchTotal)) {
                     isDone = true;
                     break;
                   }
@@ -4397,6 +4574,7 @@ export const CreateWorkflowView: React.FC = () => {
               emitEnhanced((prev) => ({ ...prev, ...extPhotosMap }));
               localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...extPhotosMap };
               syncLocalCtxToGlobal();
+              }
             }
 
             // ── PHASE 2: STAGING & AD CREATION (2 TABS e.g. FB Hero) ──
@@ -4454,16 +4632,15 @@ export const CreateWorkflowView: React.FC = () => {
                 } else if (promptBoxObj && !generatedOutputsMap[targetPromptAiId] && (rawCaption || primaryCopy)) {
                   // If the linked AI Generator Node (e.g. FB Hero Prompt) is selected in Direct Mode but disabled on canvas, generate its prompt on the fly so Direct Mode has the real property prompt!
                   try {
-                    const aiProvider = promptBoxObj.provider || (promptBoxObj.model?.startsWith('gpt-') ? 'openai' : 'google_ai');
-                    const aiModel = promptBoxObj.model || (aiProvider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
+                    const resolvedDirect = resolveBoxPromptAndModel(promptBoxObj, cfg, isTextFormatAIBox(promptBoxObj));
                     const generatedPrompt = await requestAIGeneration({
-                      provider: aiProvider,
-                      model: aiModel,
+                      provider: resolvedDirect.aiProvider,
+                      model: resolvedDirect.aiModel,
                       template_id: promptBoxObj.templateId || '',
                       template_name: promptBoxObj.title || 'FB Hero Prompt',
-                      template_text: promptBoxObj.templateText || '',
+                      template_text: resolvedDirect.promptToUse || promptBoxObj.templateText || '',
                       raw_content: rawCaption || primaryCopy,
-                      custom_prompt: promptBoxObj.customPrompt || '',
+                      custom_prompt: resolvedDirect.effectiveCustomPrompt || promptBoxObj.customPrompt || '',
                     }, signal);
                     if (generatedPrompt) {
                       generatedOutputsMap[targetPromptAiId] = generatedPrompt;
@@ -4492,10 +4669,49 @@ export const CreateWorkflowView: React.FC = () => {
                 : null;
 
               const isTikTokTarget = (stagingGroupTarget || '').toLowerCase().includes('tiktok') || (stagingBox.title || '').toLowerCase().includes('tiktok');
-              const isBoltHavenTarget = (stagingGroupTarget || '').toLowerCase().includes('bolthaven') || (stagingBox.title || '').toLowerCase().includes('bolthaven');
+              const isBoltHavenTarget = (stagingGroupTarget || '').toLowerCase().includes('bolt') || (stagingBox.title || '').toLowerCase().includes('bolt');
               const isDotTarget = (stagingGroupTarget || '').toLowerCase().includes('dot') || (stagingBox.title || '').toLowerCase().includes('dot');
               const calculatedHeroPrefix = isTikTokTarget ? (isBoltHavenTarget ? 'bolthaven_tiktok_hero' : (isDotTarget ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
 
+              const existingHero = await checkExistingHeroDownload({
+                nodeId: tabGroupNodeId,
+                groupName: stagingGroupTarget,
+                condoName: effectiveCondoName,
+                listingCode: localCtx.listingCode || initialRunListingCode,
+                signal,
+              });
+              if (existingHero?.url) {
+                try {
+                  const nodeHeroPayload = {
+                    url: existingHero.url,
+                    fileName: existingHero.fileName,
+                    condoName: existingHero.condoName || projName,
+                    nodeId: tabGroupNodeId,
+                    groupName: stagingGroupTarget,
+                    timestamp: Date.now(),
+                  };
+                  localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
+                  if (!isTikTokTarget) {
+                    localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent('ea_hero_image_updated', {
+                      detail: nodeHeroPayload,
+                    })
+                  );
+                  window.dispatchEvent(
+                    new CustomEvent('bolthaven_hero_image_updated', {
+                      detail: { url: existingHero.url, fileName: existingHero.fileName, condoName: existingHero.condoName || projName, nodeId: tabGroupNodeId },
+                    })
+                  );
+                } catch {}
+                updateBranchNodes(
+                  [tabGroupNodeId],
+                  [],
+                  [tabGroupNodeId, ...(connectedProfileBox?.id ? [connectedProfileBox.id] : []), box.id],
+                  `✓ Hero image already downloaded in [${stagingGroupTarget}]!`
+                );
+              } else {
               updateBranchNodes(
                 [],
                 [tabGroupNodeId],
@@ -4579,20 +4795,31 @@ export const CreateWorkflowView: React.FC = () => {
                         updateBranchNodes([], [tabGroupNodeId], [], st.state.message || `⬇️ Downloading generated Hero Image...`);
                       } else if (st.state.step === 'completed') {
                         twoStageDone = true;
-                        const heroResultUrl = st.state.downloaded_data_url || st.state.result_url;
+                        const heroResultUrl = st.state.downloaded_image_url || st.state.downloaded_data_url || st.state.result_url;
                         if (heroResultUrl) {
                           try {
-                            localStorage.setItem(
-                              'bolthaven_last_hero_image',
-                              JSON.stringify({
-                                url: heroResultUrl,
-                                condoName: projName,
-                                timestamp: Date.now(),
+                            const nodeHeroPayload = {
+                              url: heroResultUrl,
+                              fileName: st.state.downloaded_file || '',
+                              filePath: st.state.downloaded_file_path || '',
+                              condoName: st.state.condo_name || projName,
+                              createdAt: new Date().toISOString(),
+                              nodeId: tabGroupNodeId,
+                              groupName: stagingGroupTarget,
+                              timestamp: Date.now(),
+                            };
+                            localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
+                            if (!isTikTokTarget) {
+                              localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                            }
+                            window.dispatchEvent(
+                              new CustomEvent('ea_hero_image_updated', {
+                                detail: nodeHeroPayload,
                               })
                             );
                             window.dispatchEvent(
                               new CustomEvent('bolthaven_hero_image_updated', {
-                                detail: { url: heroResultUrl, condoName: projName },
+                                detail: { url: heroResultUrl, condoName: projName, nodeId: tabGroupNodeId },
                               })
                             );
                           } catch (e) {}
@@ -4614,6 +4841,7 @@ export const CreateWorkflowView: React.FC = () => {
               } catch (twoStageErr: any) {
                 if (isRunStopped(myRunId) || branchFatalError) return false;
                 console.warn('Two-stage staging execution error:', twoStageErr);
+              }
               }
             }
             return true;
@@ -4711,7 +4939,8 @@ export const CreateWorkflowView: React.FC = () => {
               (connectedTabGroupBox as any)?.skipTab1 === true ||
               (connectedTabGroupBox as any)?.workerTabCount === 1;
             const workerCount = Number((connectedTabGroupBox as any)?.workerTabCount || (isStagingGroup ? (isDirectStagingGroup ? 1 : 2) : 4));
-            const reuseTabs = (connectedTabGroupBox as any)?.reuseSessionTabs !== false && (connectedTabGroupBox as any)?.workerTabMode !== 'new_tabs';
+            const autoDeleteChat = Boolean((connectedTabGroupBox as any)?.autoNewChatAndDelete);
+            const reuseTabs = !autoDeleteChat && (connectedTabGroupBox as any)?.reuseSessionTabs !== false && (connectedTabGroupBox as any)?.workerTabMode !== 'new_tabs';
             let targetUrls: string[] = [];
             if (reuseTabs) {
               try {
@@ -4727,20 +4956,6 @@ export const CreateWorkflowView: React.FC = () => {
             if (targetUrls.length === 0 || !reuseTabs) targetUrls = Array(workerCount).fill('https://chatgpt.com/');
             else if (targetUrls.length > workerCount) targetUrls = targetUrls.slice(0, workerCount);
             while (targetUrls.length < workerCount) targetUrls.push('https://chatgpt.com/');
-
-            // Show interactive Insite Multi-Tab browser inside the app cleanly
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
-                detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
-              }));
-            }
-
-            updateBranchNodes(
-              [box.id, connectedProfileBox.id],
-              [tabGroupNodeId],
-              [box.id, connectedProfileBox.id],
-              `🌐 Running [${groupName}] inside Insite Browser (${workerCount} tabs)...`
-            );
 
             if (isEnhanceGroup && imageList.length > 0) {
               let targetImages = imageList;
@@ -4764,16 +4979,44 @@ export const CreateWorkflowView: React.FC = () => {
                 stored_url: img.stored_url || img.source_url,
                 resolved_prompt: enhancePrompt,
               }));
+              const activeCode = localCtx.listingCode || initialRunListingCode;
+              const { existingPhotosMap, missingImgs } = await filterMissingEnhanceImages(rawImgs, propId, activeCode);
+              if (Object.keys(existingPhotosMap).length > 0) {
+                emitEnhanced((prev) => ({ ...prev, ...existingPhotosMap }));
+                localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...existingPhotosMap };
+                syncLocalCtxToGlobal();
+              }
+              if (missingImgs.length === 0) {
+                updateBranchNodes(
+                  [tabGroupNodeId],
+                  [],
+                  [tabGroupNodeId, connectedProfileBox.id, box.id],
+                  `✓ All ${rawImgs.length} enhanced photos already downloaded [${groupName}]`
+                );
+                return true;
+              }
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
+                  detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
+                }));
+              }
+              updateBranchNodes(
+                [box.id, connectedProfileBox.id],
+                [tabGroupNodeId],
+                [box.id, connectedProfileBox.id],
+                `🌐 Running [${groupName}] inside Insite Browser (${workerCount} tabs)...`
+              );
               const res = await insiteBridge.insiteTabsRunEnhance({
                 profileKey: profKey,
                 profileName: profName,
                 groupName,
                 tabUrls: targetUrls,
                 workerCount,
-                images: rawImgs,
+                images: missingImgs,
                 prompt: enhancePrompt,
-                listingCode: localCtx.listingCode || initialRunListingCode,
+                listingCode: activeCode,
                 reuseSessionTabs: reuseTabs,
+                autoDeleteChat,
               });
               if (isRunStopped(myRunId) || branchFatalError) return false;
               if (res?.photosMap && Object.keys(res.photosMap).length > 0) {
@@ -4781,11 +5024,14 @@ export const CreateWorkflowView: React.FC = () => {
                 localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...res.photosMap };
                 syncLocalCtxToGlobal();
               }
+              if (autoDeleteChat && res?.ok && typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+              }
               updateBranchNodes(
                 [tabGroupNodeId],
                 [],
                 [tabGroupNodeId, connectedProfileBox.id, box.id],
-                `✓ Insite Enhance complete (${res?.completed || 0}/${rawImgs.length}) [${groupName}]`
+                `✓ Insite Enhance complete (${res?.completed || 0}/${missingImgs.length}) [${groupName}]`
               );
             } else if (isStagingGroup) {
               const targetCondoAiBoxId = (connectedTabGroupBox as any)?.condoNameAiBoxId;
@@ -4793,6 +5039,51 @@ export const CreateWorkflowView: React.FC = () => {
                 ? extractCleanCondoNameFromAiText(generatedOutputsMap[targetCondoAiBoxId])
                 : '';
               const effectiveCondoName = aiExtractedCondo || (connectedTabGroupBox as any)?.browserCondoName || propName;
+              const activeCode = localCtx.listingCode || initialRunListingCode;
+              const existingHero = await checkExistingHeroDownload({
+                nodeId: tabGroupNodeId,
+                groupName,
+                condoName: effectiveCondoName,
+                listingCode: activeCode,
+                signal,
+              });
+              if (existingHero?.url) {
+                try {
+                  const isTkGroup = (groupName || '').toLowerCase().includes('tiktok');
+                  const nodeHeroPayload = {
+                    url: existingHero.url,
+                    fileName: existingHero.fileName,
+                    condoName: existingHero.condoName || effectiveCondoName,
+                    nodeId: tabGroupNodeId,
+                    groupName,
+                    timestamp: Date.now(),
+                  };
+                  localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
+                  if (!isTkGroup) {
+                    localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                  }
+                  window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: nodeHeroPayload }));
+                  window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: existingHero.url, fileName: existingHero.fileName, condoName: existingHero.condoName || effectiveCondoName, nodeId: tabGroupNodeId } }));
+                } catch {}
+                updateBranchNodes(
+                  [tabGroupNodeId],
+                  [],
+                  [tabGroupNodeId, connectedProfileBox.id, box.id],
+                  `✓ Hero image already downloaded inside Insite [${groupName}]!`
+                );
+                return true;
+              }
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
+                  detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
+                }));
+              }
+              updateBranchNodes(
+                [box.id, connectedProfileBox.id],
+                [tabGroupNodeId],
+                [box.id, connectedProfileBox.id],
+                `🌐 Running [${groupName}] inside Insite Browser (${workerCount} tabs)...`
+              );
               const targetPromptAiId = (connectedTabGroupBox as any)?.selectedUpstreamAiId;
               const initialPrompt =
                 (targetPromptAiId && generatedOutputsMap[targetPromptAiId]) ||
@@ -4806,7 +5097,7 @@ export const CreateWorkflowView: React.FC = () => {
                 ? ((connectedTabGroupBox as any)?.referenceImage || getPersistedReferenceImage(connectedTabGroupBox?.id) || (await loadPersistedReferenceImageAsync(connectedTabGroupBox?.id)) || '')
                 : '';
               const isTikTokTarget = (groupName || '').toLowerCase().includes('tiktok');
-              const isBoltHavenTarget = (groupName || '').toLowerCase().includes('bolthaven');
+              const isBoltHavenTarget = (groupName || '').toLowerCase().includes('bolt');
               const isDotTarget = (groupName || '').toLowerCase().includes('dot');
               const calculatedHeroPrefix = isTikTokTarget ? (isBoltHavenTarget ? 'bolthaven_tiktok_hero' : (isDotTarget ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
 
@@ -4819,6 +5110,7 @@ export const CreateWorkflowView: React.FC = () => {
                 profileKey: profKey,
                 profileName: profName,
                 groupName,
+                nodeId: tabGroupNodeId,
                 tabUrls: targetUrls,
                 skipTab1: isDirectStagingGroup,
                 condoName: effectiveCondoName,
@@ -4826,15 +5118,33 @@ export const CreateWorkflowView: React.FC = () => {
                 referenceImage: resolvedRefImage,
                 images: fallbackImgs,
                 prefix: calculatedHeroPrefix,
-                listingCode: localCtx.listingCode || initialRunListingCode,
+                listingCode: activeCode,
+                reuseSessionTabs: reuseTabs,
+                autoDeleteChat,
               });
               if (isRunStopped(myRunId) || branchFatalError) return false;
               const heroResultUrl = heroRes?.downloaded_image_url || heroRes?.downloaded_data_url;
               if (heroResultUrl) {
                 try {
-                  localStorage.setItem('bolthaven_last_hero_image', JSON.stringify({ url: heroResultUrl, condoName: effectiveCondoName, timestamp: Date.now() }));
-                  window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroResultUrl, condoName: effectiveCondoName } }));
+                  const nodeHeroPayload = {
+                    url: heroResultUrl,
+                    fileName: heroRes?.filename || '',
+                    condoName: effectiveCondoName,
+                    createdAt: new Date().toISOString(),
+                    nodeId: tabGroupNodeId,
+                    groupName,
+                    timestamp: Date.now(),
+                  };
+                  localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
+                  if (!isTikTokTarget) {
+                    localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                  }
+                  window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: nodeHeroPayload }));
+                  window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroResultUrl, fileName: heroRes?.filename || '', condoName: effectiveCondoName, nodeId: tabGroupNodeId } }));
                 } catch {}
+              }
+              if (autoDeleteChat && heroRes?.ok && typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
               }
               updateBranchNodes(
                 [tabGroupNodeId],
@@ -4901,32 +5211,15 @@ export const CreateWorkflowView: React.FC = () => {
           }
 
           let copyText = '';
-          const aiProvider = box.provider || (box.model?.startsWith('gpt-') ? 'openai' : 'google_ai');
-          let aiModel = box.model || (aiProvider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
-          if (
-            aiModel.includes('gemini-2.5') ||
-            aiModel.includes('gemini-2.0') ||
-            aiModel.includes('gemini-1.5') ||
-            aiModel.includes('pro')
-          ) {
-            aiModel = 'gemini-flash-lite-latest';
-          }
-
-          let promptToUse = box.templateText || '';
-          if (!promptToUse && box.templateId) {
-            const matchBox = (cfg.aiBoxes || []).find((b: any) => b.templateId === box.templateId && b.templateText);
-            if (matchBox) promptToUse = matchBox.templateText;
-          }
-          if (!promptToUse && !box.customPrompt) {
-            promptToUse = isTextFormat
-              ? `Format this real estate listing according to the ${box.title || 'preset'} style. Maintain all property details, price, contact numbers, and formatting clean and attractive.`
-              : 'Generate a high-converting Facebook real estate rental listing copy. Highlight investment yield, BTS access, floor, and rental price.';
-          }
+          let {
+            aiProvider,
+            aiModel,
+            promptToUse,
+            effectiveCustomPrompt,
+          } = resolveBoxPromptAndModel(box, cfg, isTextFormat);
 
           const shouldUseCode = (box as any).useGeneratedCode !== false;
           const currentRunListingCode = localCtx.listingCode || initialRunListingCode;
-
-          let effectiveCustomPrompt = box.customPrompt || '';
 
           if (shouldUseCode && currentRunListingCode) {
             promptToUse = injectListingCodeIntoPrompt(promptToUse, currentRunListingCode, true);
@@ -4954,13 +5247,13 @@ export const CreateWorkflowView: React.FC = () => {
 
           if (isRunStopped(myRunId) || branchFatalError) return false;
 
-          // If AI response was empty or aborted, retry once with gemini-flash-lite-latest
-          if (!copyText || copyText.trim().length === 0) {
+          // If Google AI response was empty, retry once with gemini-3.5-flash (do not switch providers when OpenAI/LaoZhang was chosen)
+          if ((!copyText || copyText.trim().length === 0) && aiProvider === 'google_ai' && !/no credits|quota exceeded|billing|invalid api key/i.test(lastAIGenerationError)) {
             try {
-              console.warn(`[AI Generation] Retrying [${box.title}] with gemini-flash-lite-latest...`);
+              console.warn(`[AI Generation] Retrying [${box.title}] with gemini-3.5-flash...`);
               copyText = await requestAIGeneration({
                 provider: 'google_ai',
-                model: 'gemini-flash-lite-latest',
+                model: 'gemini-3.5-flash',
                 template_id: box.templateId || '',
                 template_name: box.title || 'Dynamic Real Estate Copywriter',
                 template_text: promptToUse,
@@ -4995,7 +5288,9 @@ export const CreateWorkflowView: React.FC = () => {
           // Do NOT fall back to unformatted raw content and do NOT continue downstream!
           if (!copyText || copyText.trim().length === 0) {
             branchFatalError = true;
-            const aiErrMsg = `❌ AI generation failed for [${box.title || 'Formatted Content'}]. Please write/fix content or re-generate to continue.`;
+            const aiErrMsg = lastAIGenerationError
+              ? `❌ AI generation failed for [${box.title || 'Formatted Content'}]: ${lastAIGenerationError}`
+              : `❌ AI generation failed for [${box.title || 'Formatted Content'}]. Please write/fix content or re-generate to continue.`;
             scopedSetExecutionState((prev) => ({
               ...prev!,
               isRunning: false,
@@ -5443,7 +5738,10 @@ export const CreateWorkflowView: React.FC = () => {
 
     const isTargetActive = !itemOverride || itemOverride.id === activeBatchItemIdRef.current;
     const ctx = itemOverride ? undefined : workflowContextRef.current;
-    const srcContent = itemOverride ? (itemOverride.rawCaption || '') : (extractedContent || ctx?.rawCaption || '');
+    const savedRun = !itemOverride ? getSavedWorkflowRunData(resolveCurrentFormatId()) : null;
+    const srcContent = itemOverride
+      ? (itemOverride.rawCaption || '')
+      : (extractedContent || ctx?.rawCaption || savedRun?.extractedContent || '');
     const srcImages = itemOverride ? (itemOverride.extractedImages || []) : (extractedImages.length > 0 ? extractedImages : (ctx?.imageList || []));
     const srcAiOutputs = itemOverride ? (itemOverride.aiGeneratedOutputs || {}) : aiGeneratedOutputs;
     const srcAiCopy = itemOverride ? (itemOverride.aiGeneratedCopy || '') : (aiGeneratedCopy || ctx?.primaryCopy || '');
@@ -5486,6 +5784,13 @@ export const CreateWorkflowView: React.FC = () => {
       }
     };
 
+    const isTextFormatNode = isTextFormatAIBox(box);
+    const isFormatOrPromptBox =
+      isTextFormatNode ||
+      box.processType === 'text_format' ||
+      Boolean(box.templateId && box.templateId !== '') ||
+      Boolean(box.title && /format|prompt|content|condo/i.test(box.title));
+
     const inConns = (cfg.connections || []).filter((c) => c.toNodeId === box.id);
     const upstreamParts: string[] = [];
     for (const c of inConns) {
@@ -5497,12 +5802,9 @@ export const CreateWorkflowView: React.FC = () => {
       }
     }
 
-    let upstreamText =
-      upstreamParts.filter(Boolean).join('\n\n') ||
-      srcAiCopy ||
-      srcContent ||
-      box.templateText ||
-      '';
+    let upstreamText = isFormatOrPromptBox
+      ? (srcContent.trim() || upstreamParts.filter(Boolean).join('\n\n') || srcAiCopy || '')
+      : (upstreamParts.filter(Boolean).join('\n\n') || srcContent.trim() || srcAiCopy || '');
 
     if (!upstreamText || upstreamText.trim().length === 0) {
       upstreamText = 'Featured Bangkok Condo for Rent. High-floor modern unit, luxury furniture and appliances, excellent BTS transit access, monthly rental available.';
@@ -6000,29 +6302,12 @@ export const CreateWorkflowView: React.FC = () => {
     }
 
     const isTextFormat = isTextFormatAIBox(box);
-    const aiProvider = box.provider || (box.model?.startsWith('gpt-') ? 'openai' : 'google_ai');
-    let aiModel = box.model || (aiProvider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
-    if (
-      aiModel.includes('gemini-2.5') ||
-      aiModel.includes('gemini-2.0') ||
-      aiModel.includes('gemini-1.5') ||
-      aiModel.includes('pro')
-    ) {
-      aiModel = 'gemini-flash-lite-latest';
-    }
-
-    let promptToUse = box.templateText || '';
-    if (!promptToUse && box.templateId) {
-      const matchBox = (cfg.aiBoxes || []).find((b: any) => b.templateId === box.templateId && b.templateText);
-      if (matchBox) promptToUse = matchBox.templateText;
-    }
-    if (!promptToUse && !box.customPrompt) {
-      promptToUse = isTextFormat
-        ? `Format this real estate listing according to the ${box.title || 'preset'} style. Maintain all property details, price, contact numbers, and formatting clean and attractive.`
-        : 'Generate a high-converting Facebook real estate rental listing copy. Highlight investment yield, BTS access, floor, and rental price.';
-    }
-
-    let effectiveCustomPrompt = box.customPrompt || '';
+    let {
+      aiProvider,
+      aiModel,
+      promptToUse,
+      effectiveCustomPrompt,
+    } = resolveBoxPromptAndModel(box, cfg, isTextFormat);
 
     if (shouldUseCode && activeListingCode) {
       promptToUse = injectListingCodeIntoPrompt(promptToUse, activeListingCode, true);
@@ -6044,7 +6329,10 @@ export const CreateWorkflowView: React.FC = () => {
       });
 
       if (!generated || generated.trim().length === 0) {
-        generated = upstreamText;
+        throw new Error(
+          lastAIGenerationError ||
+            `AI generation failed for [${box.title || 'Node'}] using ${aiModel}. Check AI model & API credits/quota.`
+        );
       }
 
       if (shouldUseCode && activeListingCode && generated) {
@@ -6052,24 +6340,52 @@ export const CreateWorkflowView: React.FC = () => {
       }
 
       if (generated) {
-        persistBoxOutput(generated, { setPrimaryCopy: true, completed: true });
+        const isCondoNameBox =
+          Boolean(box.title?.toLowerCase().includes('condo')) ||
+          Boolean(box.title?.toLowerCase().includes('project name'));
+        if (isCondoNameBox && isTargetActive) {
+          const cleanedCondo = extractCleanCondoNameFromAiText(generated);
+          if (cleanedCondo) {
+            setProjectName(cleanedCondo);
+            if (workflowContextRef.current) workflowContextRef.current.projName = cleanedCondo;
+          }
+        }
+        persistBoxOutput(generated, {
+          setPrimaryCopy: !isCondoNameBox && (!isTextFormat || !srcAiCopy),
+          completed: true,
+        });
         if (isTargetActive) {
           setExecutionState((prev) => {
-            if (!prev) return prev;
-            const nextFailed = (prev.failedNodeIds || []).filter((id) => id !== boxId);
+            const base = prev || { completedNodeIds: [], failedNodeIds: [], hasError: false, isRunning: false, activeNodeIds: [] };
+            const nextFailed = (base.failedNodeIds || []).filter((id) => id !== boxId);
             return {
-              ...prev,
+              ...base,
               failedNodeIds: nextFailed,
               hasError: nextFailed.length > 0,
-              completedNodeIds: Array.from(new Set([...(prev.completedNodeIds || []), boxId])),
+              completedNodeIds: Array.from(new Set([...(base.completedNodeIds || []), boxId])),
               currentStepMessage: `✓ Re-generated copy for [${box.title || 'Node'}] successfully!`,
             };
           });
         }
         return generated;
       }
-    } catch (err) {
+    } catch (err: any) {
+      const errMsg = err?.message || `AI generation failed for [${box.title || 'Node'}]`;
       console.warn('Re-generate AI API call threw:', err);
+      if (isTargetActive) {
+        setExecutionState((prev) => {
+          const base = prev || { completedNodeIds: [], failedNodeIds: [], hasError: false, isRunning: false, activeNodeIds: [] };
+          return {
+            ...base,
+            failedNodeIds: Array.from(new Set([...(base.failedNodeIds || []), boxId])),
+            nodeErrors: { ...(base.nodeErrors || {}), [boxId]: errMsg },
+            hasError: true,
+            errorMessage: errMsg,
+            currentStepMessage: `❌ ${errMsg}`,
+          };
+        });
+      }
+      throw err;
     }
   };
 
@@ -6397,17 +6713,17 @@ export const CreateWorkflowView: React.FC = () => {
             ctx.rawCaption;
 
           let nextCopy = '';
-          const aiProvider = nextBox.provider || (nextBox.model?.startsWith('gpt-') ? 'openai' : 'google_ai');
-          const aiModel = nextBox.model || (aiProvider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
+          const resolvedNext = resolveBoxPromptAndModel(nextBox, cfg, isTextFormat);
           try {
             nextCopy = await requestAIGeneration({
-              provider: aiProvider,
-              model: aiModel,
+              provider: resolvedNext.aiProvider,
+              model: resolvedNext.aiModel,
               template_id: nextBox.templateId || '',
               template_name: nextBox.title || 'Dynamic Real Estate Copywriter',
-              template_text: nextBox.templateText || '',
+              template_text: resolvedNext.promptToUse || nextBox.templateText || '',
               raw_content: upstreamText,
               custom_prompt:
+                resolvedNext.effectiveCustomPrompt ||
                 nextBox.customPrompt ||
                 (isTextFormat
                   ? `Format this real estate listing according to the ${nextBox.title || 'preset'} style. Maintain all property details, price, contact numbers, and formatting clean and attractive.`
@@ -6621,7 +6937,16 @@ export const CreateWorkflowView: React.FC = () => {
         }
 
         if (!isWatermarkAIBox(targetBox) && !isCropStudioBox(targetBox) && !isExternalBrowserAIBox(targetBox)) {
-          await handleRegenerateBoxOutput(nodeId, item);
+          const isMainTextAi = isTextAIBox(targetBox, cfg.connections) && !isTextFormatAIBox(targetBox);
+          const childFormatBoxes = isMainTextAi ? getConnectedChildFormatBoxes(cfg, nodeId) : [];
+          if (childFormatBoxes.length > 0) {
+            await Promise.all([
+              ...childFormatBoxes.map((ch) => handleRegenerateBoxOutput(ch.id, item)),
+              handleRegenerateBoxOutput(nodeId, item),
+            ]);
+          } else {
+            await handleRegenerateBoxOutput(nodeId, item);
+          }
         }
       };
 
@@ -6727,7 +7052,8 @@ export const CreateWorkflowView: React.FC = () => {
         const isHeroTab = groupName.toLowerCase().includes('hero') || groupName.toLowerCase().includes('stage') || (targetBox as any).tabGroupMode === 'generate';
         const isDirect = (targetBox as any).stagingMode === 'direct_tab2' || (targetBox as any).skipTab1 === true || (targetBox as any).workerTabCount === 1;
         const workerCount = Number((targetBox as any).workerTabCount || (isHeroTab ? (isDirect ? 1 : 2) : 4));
-        const reuseTabs = (targetBox as any).reuseSessionTabs !== false && (targetBox as any).workerTabMode !== 'new_tabs';
+        const autoDeleteChat = Boolean((targetBox as any).autoNewChatAndDelete);
+        const reuseTabs = !autoDeleteChat && (targetBox as any).reuseSessionTabs !== false && (targetBox as any).workerTabMode !== 'new_tabs';
         let targetUrls: string[] = [];
         if (reuseTabs) {
           try {
@@ -6787,11 +7113,16 @@ export const CreateWorkflowView: React.FC = () => {
               referenceImage: (targetBox as any).referenceImage || '',
               images: imgs.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean),
               listingCode: workflowContextRef.current?.listingCode || '',
+              reuseSessionTabs: reuseTabs,
+              autoDeleteChat,
             });
             const heroUrl = heroRes?.downloaded_image_url || heroRes?.downloaded_data_url;
             if (heroUrl && typeof window !== 'undefined') {
               localStorage.setItem('bolthaven_last_hero_image', JSON.stringify({ url: heroUrl, condoName: projectName, timestamp: Date.now() }));
               window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName } }));
+            }
+            if (autoDeleteChat && heroRes?.ok && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
             }
           } else {
             const enhanceRes = await insiteBridge.insiteTabsRunEnhance({
@@ -6811,6 +7142,7 @@ export const CreateWorkflowView: React.FC = () => {
               prompt: promptToUse,
               listingCode: workflowContextRef.current?.listingCode || '',
               reuseSessionTabs: reuseTabs,
+              autoDeleteChat,
             });
             if (enhanceRes?.photosMap && Object.keys(enhanceRes.photosMap).length > 0) {
               setEnhancedPhotos((prev) => ({ ...prev, ...enhanceRes.photosMap }));
@@ -6820,6 +7152,9 @@ export const CreateWorkflowView: React.FC = () => {
                   ...enhanceRes.photosMap,
                 };
               }
+            }
+            if (autoDeleteChat && enhanceRes?.ok && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
             }
           }
           setExecutionState((prev) => ({
@@ -6983,23 +7318,38 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
+      const isMainTextAi = isTextAIBox(targetBox, cfg.connections) && !isTextFormatAIBox(targetBox);
+      const childFormatBoxes = isMainTextAi ? getConnectedChildFormatBoxes(cfg, nodeId) : [];
+      const runningStepIds = [nodeId, ...childFormatBoxes.map((ch) => ch.id)];
+      const runningSet = new Set(runningStepIds);
+
       setExecutionState((prev) => {
         const nextErrors = { ...(prev?.nodeErrors || {}) };
-        delete nextErrors[nodeId];
+        for (const sid of runningStepIds) delete nextErrors[sid];
         return {
           ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
           isRunning: true,
-          activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), nodeId])),
-          completedNodeIds: (prev?.completedNodeIds || []).filter((id) => id !== nodeId),
-          failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== nodeId),
+          activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), ...runningStepIds])),
+          completedNodeIds: (prev?.completedNodeIds || []).filter((id) => !runningSet.has(id)),
+          failedNodeIds: (prev?.failedNodeIds || []).filter((id) => !runningSet.has(id)),
           nodeErrors: nextErrors,
-          currentStepMessage: `Executing step [${targetBox.title || 'Node'}]...`,
+          currentStepMessage:
+            childFormatBoxes.length > 0
+              ? `Executing [${targetBox.title || 'AI Model'}] & ${childFormatBoxes.length} connected preset(s)...`
+              : `Executing step [${targetBox.title || 'Node'}]...`,
         };
       });
 
       try {
         if (!isWatermarkAIBox(targetBox) && !isCropStudioBox(targetBox) && !isExternalBrowserAIBox(targetBox)) {
-          await handleRegenerateBoxOutput(nodeId);
+          if (childFormatBoxes.length > 0) {
+            await Promise.all([
+              ...childFormatBoxes.map((ch) => handleRegenerateBoxOutput(ch.id)),
+              handleRegenerateBoxOutput(nodeId),
+            ]);
+          } else {
+            await handleRegenerateBoxOutput(nodeId);
+          }
         }
         const curBatchItem = activeBatchItemIdRef.current
           ? batchItemsRef.current.find((it) => it.id === activeBatchItemIdRef.current)
@@ -7031,25 +7381,28 @@ export const CreateWorkflowView: React.FC = () => {
             : undefined,
         });
         setExecutionState((prev) => {
-          const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
+          const remaining = (prev?.activeNodeIds || []).filter((id) => !runningSet.has(id));
           const nextErrors = { ...(prev?.nodeErrors || {}) };
-          delete nextErrors[nodeId];
+          for (const sid of runningStepIds) delete nextErrors[sid];
           return {
             ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
             isRunning: remaining.length > 0,
             activeNodeIds: remaining,
-            failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== nodeId),
+            failedNodeIds: (prev?.failedNodeIds || []).filter((id) => !runningSet.has(id)),
             nodeErrors: nextErrors,
             hasError: false,
-            completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
-            currentStepMessage: `✓ Finished running step [${targetBox.title || 'Node'}]`,
+            completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), ...runningStepIds])),
+            currentStepMessage:
+              childFormatBoxes.length > 0
+                ? `✓ Finished [${targetBox.title || 'AI Model'}] & all ${childFormatBoxes.length} preset(s)`
+                : `✓ Finished running step [${targetBox.title || 'Node'}]`,
           };
         });
       } catch (err: any) {
         console.warn('Error running single step:', err);
         const errMsg = err?.message || `Failed running step [${targetBox.title || 'Node'}]`;
         setExecutionState((prev) => {
-          const remaining = (prev?.activeNodeIds || []).filter((id) => id !== nodeId);
+          const remaining = (prev?.activeNodeIds || []).filter((id) => !runningSet.has(id));
           return {
             ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
             isRunning: remaining.length > 0,
@@ -7127,7 +7480,15 @@ export const CreateWorkflowView: React.FC = () => {
                 !isChromeTabGroupAIBox(b)
             );
             for (const box of targetBoxes) {
-              await handleRegenerateBoxOutput(box.id);
+              const children = getConnectedChildFormatBoxes(cfg, box.id);
+              if (children.length > 0) {
+                await Promise.all([
+                  ...children.map((ch) => handleRegenerateBoxOutput(ch.id)),
+                  handleRegenerateBoxOutput(box.id),
+                ]);
+              } else {
+                await handleRegenerateBoxOutput(box.id);
+              }
             }
           }
           await executeDownstreamWorkflow({

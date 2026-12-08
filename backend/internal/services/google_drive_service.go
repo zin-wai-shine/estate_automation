@@ -32,6 +32,7 @@ type DriveFolderImagesResult struct {
 	BasePath      string           `json:"basePath,omitempty"`
 	MatchedFolder string           `json:"matchedFolder,omitempty"`
 	FolderPath    string           `json:"folderPath,omitempty"`
+	Subfolders    []string         `json:"subfolders,omitempty"`
 	TotalFound    int              `json:"totalFound"`
 	Images        []DriveImageItem `json:"images"`
 }
@@ -112,6 +113,20 @@ func (s *GoogleDriveService) ListPublicFolderImages(ctx context.Context, driveUR
 
 	targetID := rootID
 	matchedFolder := "Google Drive"
+	var rootSubfolders []string
+
+	collectFolderNames := func(list []driveEntry) []string {
+		var names []string
+		for _, e := range list {
+			if e.IsFolder && strings.TrimSpace(e.Name) != "" {
+				names = append(names, e.Name)
+			}
+		}
+		sort.Slice(names, func(i, j int) bool {
+			return strings.ToLower(names[i]) < strings.ToLower(names[j])
+		})
+		return names
+	}
 
 	rawFolderName := strings.TrimSpace(folderName)
 	if rawFolderName != "" {
@@ -124,13 +139,15 @@ func (s *GoogleDriveService) ListPublicFolderImages(ctx context.Context, driveUR
 				Images:   []DriveImageItem{},
 			}, nil
 		}
+		rootSubfolders = collectFolderNames(children)
 		match := matchDriveSubfolder(children, rawFolderName)
 		if match == nil {
 			return &DriveFolderImagesResult{
-				Status:   "not_found",
-				Error:    fmt.Sprintf(`No folder matching "%s" in Google Drive`, rawFolderName),
-				BasePath: driveURL,
-				Images:   []DriveImageItem{},
+				Status:     "not_found",
+				Error:      fmt.Sprintf(`No folder matching "%s" in Google Drive`, rawFolderName),
+				BasePath:   driveURL,
+				Subfolders: rootSubfolders,
+				Images:     []DriveImageItem{},
 			}, nil
 		}
 		targetID = match.ID
@@ -182,6 +199,10 @@ func (s *GoogleDriveService) ListPublicFolderImages(ctx context.Context, driveUR
 		}, nil
 	}
 
+	if len(rootSubfolders) == 0 && rawFolderName == "" && cleanSub == "" {
+		rootSubfolders = collectFolderNames(entries)
+	}
+
 	var imageEntries []driveEntry
 	for _, e := range entries {
 		if e.IsFolder {
@@ -216,6 +237,7 @@ func (s *GoogleDriveService) ListPublicFolderImages(ctx context.Context, driveUR
 		BasePath:      driveURL,
 		MatchedFolder: matchedFolder,
 		FolderPath:    "https://drive.google.com/drive/folders/" + targetID,
+		Subfolders:    rootSubfolders,
 		TotalFound:    totalFound,
 		Images:        images,
 	}, nil

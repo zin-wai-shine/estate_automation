@@ -27,6 +27,7 @@ export interface AIProviderConfig {
   balance?: string;
   keyName?: string;
   isPrimary?: boolean;
+  enabled?: boolean;
 }
 
 const STORAGE_KEY_AI_HISTORY = 'estate_ai_generation_history_v1';
@@ -40,9 +41,10 @@ export const INITIAL_AI_PROVIDERS: AIProviderConfig[] = [
     apiKey: '',
     keyName: 'Format Masion',
     status: 'active',
-    statusMessage: 'Authenticated & Ready (Ultra-fast Image Generation & Retouching)',
+    statusMessage: 'Authenticated & Ready (Text LLM + Image Generation & Retouching)',
     balance: '$19.81',
     isPrimary: true,
+    enabled: true,
   },
   {
     id: 'prov-google',
@@ -50,10 +52,11 @@ export const INITIAL_AI_PROVIDERS: AIProviderConfig[] = [
     provider: 'google_ai',
     apiKey: '',
     keyName: 'Primary Gemini API',
-    status: 'active',
-    statusMessage: 'Connected & Verified (Fast dual-language copywriting & reasoning)',
-    balance: 'Active Quota',
-    isPrimary: true,
+    status: 'warning',
+    statusMessage: 'Free-tier quota limited (.env) — enable only with active Gemini quota/key',
+    balance: 'Limited Quota',
+    isPrimary: false,
+    enabled: false,
   },
   {
     id: 'prov-openai',
@@ -65,6 +68,7 @@ export const INITIAL_AI_PROVIDERS: AIProviderConfig[] = [
     statusMessage: 'Out of credits: Add billing credits at platform.openai.com/billing',
     balance: '$0.00',
     isPrimary: false,
+    enabled: false,
   },
   {
     id: 'prov-laozhang',
@@ -76,6 +80,7 @@ export const INITIAL_AI_PROVIDERS: AIProviderConfig[] = [
     statusMessage: 'Insufficient quota (用户配额不足)',
     balance: '0 Quota',
     isPrimary: false,
+    enabled: false,
   },
 ];
 
@@ -184,11 +189,27 @@ export const getAIProviders = (): AIProviderConfig[] => {
       return INITIAL_AI_PROVIDERS;
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_AI_PROVIDERS;
+    if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_AI_PROVIDERS;
+    return parsed.map((p: AIProviderConfig) => {
+      if (typeof p.enabled === 'boolean') return p;
+      const inferredEnabled =
+        p.provider === 'runware_ai' ||
+        (Boolean(p.apiKey && p.apiKey.trim()) && p.status === 'active');
+      return { ...p, enabled: inferredEnabled };
+    });
   } catch (err) {
     console.warn('Failed to load AI providers:', err);
     return INITIAL_AI_PROVIDERS;
   }
+};
+
+export const isAIProviderActive = (providerName?: string): boolean => {
+  const norm = String(providerName || '').toLowerCase().trim();
+  if (!norm) return false;
+  const provs = getAIProviders();
+  const match = provs.find((p) => p.provider === norm);
+  if (!match) return false;
+  return match.enabled !== undefined ? Boolean(match.enabled) : match.status === 'active';
 };
 
 export const saveAIProvider = (provider: AIProviderConfig): void => {
@@ -211,26 +232,40 @@ export const saveAIProvider = (provider: AIProviderConfig): void => {
 
 // ─── Dynamic Custom Runware Models & Routing Persistence ─────────────────────
 
-export type RunwareModelPurpose = 'enhance' | 'upscale' | 'hero' | 'all';
-export type RunwareModelTaskType = 'auto' | 'imageInference' | 'upscale';
+export type RunwareModelPurpose = 'text' | 'enhance' | 'upscale' | 'hero' | 'all';
+export type RunwareModelTaskType = 'auto' | 'textInference' | 'imageInference' | 'upscale';
 
 export interface CustomRunwareModel {
   id: string;
   name: string;
   purpose: RunwareModelPurpose;
   taskType: RunwareModelTaskType;
+  active?: boolean;
   createdAt: number;
 }
 
 export interface ModelRoutingPrefs {
+  copywriterProvider?: string;
   copywriterModel: string;
   imageEnhanceModel: string;
   heroModel: string;
 }
 
+export const RUNWARE_TEXT_LLM_CATALOG: Array<{ id: string; name: string }> = [
+  { id: 'google-gemini-3-5-flash', name: 'Runware · Gemini 3.5 Flash' },
+  { id: 'google-gemini-3-1-flash-lite', name: 'Runware · Gemini 3.1 Flash Lite' },
+  { id: 'google-gemini-3-flash', name: 'Runware · Gemini 3 Flash' },
+  { id: 'openai-gpt-5-4-mini', name: 'Runware · GPT-5.4 Mini' },
+  { id: 'openai-gpt-5-4', name: 'Runware · GPT-5.4' },
+  { id: 'anthropic-claude-sonnet-4-6', name: 'Runware · Claude Sonnet 4.6' },
+  { id: 'deepseek-v4-flash', name: 'Runware · DeepSeek V4 Flash' },
+  { id: 'minimax-m3', name: 'Runware · MiniMax M3' },
+];
+
 const STORAGE_KEY_CUSTOM_RUNWARE_MODELS = 'bave_custom_runware_models_v1';
 const STORAGE_KEY_MODEL_ROUTING = 'bave_model_routing_v1';
 const CUSTOM_RUNWARE_MODELS_EVENT = 'bave_custom_runware_models_updated';
+const MODEL_ROUTING_UPDATED_EVENT = 'bave_model_routing_updated';
 
 const DEFAULT_CUSTOM_RUNWARE_MODELS: CustomRunwareModel[] = [
   {
@@ -269,6 +304,7 @@ export const addCustomRunwareModel = (model: Omit<CustomRunwareModel, 'createdAt
       name: cleanName,
       purpose: model.purpose || 'all',
       taskType: model.taskType || 'auto',
+      active: model.active !== false,
       createdAt: Date.now(),
     },
   ];
@@ -277,6 +313,21 @@ export const addCustomRunwareModel = (model: Omit<CustomRunwareModel, 'createdAt
     window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
   } catch (err) {
     console.warn('Failed to save custom Runware model:', err);
+  }
+  return next;
+};
+
+export const toggleCustomRunwareModelActive = (id: string, active?: boolean): CustomRunwareModel[] => {
+  const next = getCustomRunwareModels().map((m) => {
+    if (m.id.toLowerCase() !== id.toLowerCase()) return m;
+    const nextActive = typeof active === 'boolean' ? active : m.active === false;
+    return { ...m, active: nextActive };
+  });
+  try {
+    localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(next));
+    window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
+  } catch (err) {
+    console.warn('Failed to toggle custom Runware model:', err);
   }
   return next;
 };
@@ -295,23 +346,39 @@ export const removeCustomRunwareModel = (id: string): CustomRunwareModel[] => {
 export const subscribeCustomRunwareModels = (listener: () => void): (() => void) => {
   const handler = () => listener();
   window.addEventListener(CUSTOM_RUNWARE_MODELS_EVENT, handler);
+  window.addEventListener('estate_ai_providers_updated', handler);
+  window.addEventListener(MODEL_ROUTING_UPDATED_EVENT, handler);
   window.addEventListener('storage', handler);
   return () => {
     window.removeEventListener(CUSTOM_RUNWARE_MODELS_EVENT, handler);
+    window.removeEventListener('estate_ai_providers_updated', handler);
+    window.removeEventListener(MODEL_ROUTING_UPDATED_EVENT, handler);
     window.removeEventListener('storage', handler);
   };
 };
 
 export const getModelRoutingPrefs = (): ModelRoutingPrefs => {
+  const runwareActive = isAIProviderActive('runware_ai');
+  const googleActive = isAIProviderActive('google_ai');
   const defaults: ModelRoutingPrefs = {
-    copywriterModel: 'gemini-flash-latest',
+    copywriterProvider: runwareActive && !googleActive ? 'runware_ai' : 'google_ai',
+    copywriterModel: runwareActive && !googleActive ? 'google-gemini-3-5-flash' : 'gemini-flash-latest',
     imageEnhanceModel: 'runware:100@1',
     heroModel: 'chatgpt_browser',
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY_MODEL_ROUTING);
     if (!raw) return defaults;
-    return { ...defaults, ...JSON.parse(raw) };
+    const parsed = { ...defaults, ...JSON.parse(raw) };
+    // Auto-switch legacy unconfigured Gemini routing to Runware when only Runware is active
+    if (runwareActive && !googleActive && !parsed.copywriterProvider) {
+      const mLow = String(parsed.copywriterModel || '').toLowerCase();
+      if (!mLow || mLow === 'gemini-flash-latest' || mLow === 'gemini-1.5-flash' || mLow === 'gemini-1.5-pro') {
+        parsed.copywriterProvider = 'runware_ai';
+        parsed.copywriterModel = 'google-gemini-3-5-flash';
+      }
+    }
+    return parsed;
   } catch {
     return defaults;
   }
@@ -321,6 +388,7 @@ export const saveModelRoutingPrefs = (prefs: Partial<ModelRoutingPrefs>): ModelR
   const next = { ...getModelRoutingPrefs(), ...prefs };
   try {
     localStorage.setItem(STORAGE_KEY_MODEL_ROUTING, JSON.stringify(next));
+    window.dispatchEvent(new Event(MODEL_ROUTING_UPDATED_EVENT));
   } catch (err) {
     console.warn('Failed to save model routing prefs:', err);
   }

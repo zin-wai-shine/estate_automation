@@ -430,6 +430,77 @@ func NewRunwareService() *RunwareService {
 	}
 }
 
+// GenerateTextWithRunware calls Runware's OpenAI-compatible chat completions endpoint using RUNWARE_API_KEY
+func (s *RunwareService) GenerateTextWithRunware(templateText string, rawContent string, apiKeyOverride string, modelOverride string) (string, error) {
+	key := s.APIKey
+	if strings.TrimSpace(apiKeyOverride) != "" {
+		key = strings.TrimSpace(apiKeyOverride)
+	}
+	if key == "" {
+		return "", fmt.Errorf("RUNWARE_API_KEY is not configured")
+	}
+
+	model := strings.TrimSpace(modelOverride)
+	if model == "" || strings.HasPrefix(strings.ToLower(model), "topazlabs:") || strings.HasPrefix(strings.ToLower(model), "runware:") || strings.HasPrefix(strings.ToLower(model), "civitai:") {
+		model = "google-gemini-3-5-flash"
+	}
+
+	var fullPrompt strings.Builder
+	if strings.TrimSpace(templateText) != "" {
+		fullPrompt.WriteString("=== TEMPLATE & INSTRUCTIONS ===\n")
+		fullPrompt.WriteString(templateText)
+		fullPrompt.WriteString("\n\n")
+	}
+	fullPrompt.WriteString("=== RAW EXTRACTED FACEBOOK CONTENT ===\n")
+	fullPrompt.WriteString(rawContent)
+	fullPrompt.WriteString("\n\n=== TASK ===\n")
+	fullPrompt.WriteString("Transform and format the raw Facebook content according to the template instructions above.\n")
+	fullPrompt.WriteString("Ensure all core property details remain accurate and output only the final copy.")
+
+	reqBody := OpenAIChatCompletionRequest{
+		Model: model,
+		Messages: []OpenAIChatMessage{
+			{Role: "system", Content: "You are a professional real estate marketing copywriter."},
+			{Role: "user", Content: fullPrompt.String()},
+		},
+	}
+
+	bodyBytes, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal Runware text request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", "https://api.runware.ai/v1/chat/completions", bytes.NewBuffer(bodyBytes))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.Client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+
+	var chatResp OpenAIChatCompletionResponse
+	if err := json.Unmarshal(respBody, &chatResp); err != nil {
+		return "", fmt.Errorf("failed to decode Runware chat response: %w", err)
+	}
+	if chatResp.Error != nil {
+		return "", fmt.Errorf("Runware error: %s", chatResp.Error.Message)
+	}
+	if len(chatResp.Choices) == 0 || strings.TrimSpace(chatResp.Choices[0].Message.Content) == "" {
+		return "", fmt.Errorf("Runware returned empty text response")
+	}
+	return strings.TrimSpace(chatResp.Choices[0].Message.Content), nil
+}
+
 // EnhanceImageWithRunware performs image-to-image photo enhancement or upscaling via Runware REST API
 func (s *RunwareService) EnhanceImageWithRunware(ctx context.Context, inputImageURL string, customPrompt string, strength float64, modelOverride string, outFilePath string) (string, error) {
 	return s.EnhanceImagesWithRunware(ctx, []string{inputImageURL}, customPrompt, strength, modelOverride, outFilePath)

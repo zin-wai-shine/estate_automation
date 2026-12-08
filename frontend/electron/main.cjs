@@ -318,18 +318,40 @@ app.whenReady().then(async () => {
   let activeGroupEmbeddedView = null; // { view, boxId, partition }
   let activeGroupFillToken = 0;
 
+  const syncGroupAuthToCompanion = async (boxId, ses) => {
+    if (!boxId || !ses) return;
+    try {
+      await ses.cookies.flushStore().catch(() => {});
+      const cookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+      const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+      if (!cUser || !hasXs) return;
+      await fetch('http://127.0.0.1:9224/group-post/save-cookies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ boxId, cUser, cookies }),
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => {});
+    } catch (_) {}
+  };
+
   const closeActiveGroupView = () => {
     activeGroupFillToken += 1;
     if (!activeGroupEmbeddedView) return;
+    const closingView = activeGroupEmbeddedView;
+    activeGroupEmbeddedView = null;
     try {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.contentView.removeChildView(activeGroupEmbeddedView.view);
+      if (closingView.partition) {
+        const ses = session.fromPartition(closingView.partition);
+        syncGroupAuthToCompanion(closingView.boxId, ses).catch(() => {});
       }
-      if (!activeGroupEmbeddedView.view.webContents.isDestroyed()) {
-        activeGroupEmbeddedView.view.webContents.close();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.contentView.removeChildView(closingView.view);
+      }
+      if (!closingView.view.webContents.isDestroyed()) {
+        closingView.view.webContents.close();
       }
     } catch (_) {}
-    activeGroupEmbeddedView = null;
   };
 
   ipcMain.handle('group-view:open', async (_event, { boxId, url, bounds, cookies, postAsType, pageId, pageName }) => {
@@ -338,10 +360,19 @@ app.whenReady().then(async () => {
       activeGroupFillToken += 1;
       const partition = getGroupPartition(boxId);
       const ses = session.fromPartition(partition);
+      try {
+        ses.setUserAgent(getCleanChromeUserAgent(ses));
+      } catch (_) {}
+
+      const existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+      const alreadyHasAuth =
+        existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
+        existingFbCookies.some((c) => c.name === 'xs' && c.value);
 
       const needCookieSync = !activeGroupEmbeddedView || activeGroupEmbeddedView.boxId !== boxId;
-      // Sync cookies from mac_companion only on initial open for this box so Next Group transitions stay instant
-      if (needCookieSync && Array.isArray(cookies) && cookies.length > 0) {
+      // Only bootstrap cookies from mac_companion if this Electron partition has NO active FB auth yet;
+      // never overwrite fresh live Electron cookies with older bolthaven_auth.json cookies on reopen!
+      if (!alreadyHasAuth && needCookieSync && Array.isArray(cookies) && cookies.length > 0) {
         await applyPartitionCookies(ses, cookies);
       }
 
@@ -361,9 +392,13 @@ app.whenReady().then(async () => {
             partition,
           },
         });
+        try {
+          view.webContents.setUserAgent(getCleanChromeUserAgent(view.webContents.session));
+        } catch (_) {}
         view.setBackgroundColor('#0b0f17');
         mainWindow.contentView.addChildView(view);
         view.webContents.on('did-navigate', (_e, nextUrl) => {
+          ses.cookies.flushStore().catch(() => {});
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('group-view:url-changed', { url: nextUrl });
           }
@@ -458,7 +493,7 @@ app.whenReady().then(async () => {
     const processOne = async (i) => {
       let raw = String(list[i] || '').trim();
       if (!raw) return;
-      if (raw.startsWith('/')) raw = `http://127.0.0.1:8085${raw}`;
+      if (raw.startsWith('/') && !fs.existsSync(raw)) raw = `http://127.0.0.1:8085${raw}`;
       try {
         if (raw.startsWith('data:')) {
           const m = raw.match(/^data:([^;]+);base64,(.+)$/i);
@@ -472,7 +507,7 @@ app.whenReady().then(async () => {
             results[i] = fpath;
           }
         } else if (raw.startsWith('http://') || raw.startsWith('https://')) {
-          const resp = await fetch(raw, { signal: AbortSignal.timeout(12000) });
+          const resp = await fetch(raw, { signal: AbortSignal.timeout(25000) });
           if (!resp.ok) return;
           const buf = Buffer.from(await resp.arrayBuffer());
           if (buf.length <= 100) return;
@@ -1133,9 +1168,12 @@ app.whenReady().then(async () => {
           const nowSec = Date.now() / 1000;
           const rawExp = c.expires && Number(c.expires) > 0 ? Number(c.expires) : c.expirationDate ? Number(c.expirationDate) : undefined;
           if (rawExp && rawExp <= nowSec) return;
-          const sameSite = ['no_restriction', 'lax', 'strict'].includes(String(c.sameSite).toLowerCase())
-            ? String(c.sameSite).toLowerCase()
-            : undefined;
+          const rawSameSite = String(c.sameSite || '').toLowerCase();
+          const sameSite = rawSameSite === 'none'
+            ? 'no_restriction'
+            : ['no_restriction', 'lax', 'strict'].includes(rawSameSite)
+              ? rawSameSite
+              : undefined;
           const secure =
             cookieName.startsWith('__Host-') || cookieName.startsWith('__Secure-') || sameSite === 'no_restriction'
               ? true
@@ -1432,6 +1470,7 @@ app.whenReady().then(async () => {
       // Copy auth cookies without any leftover i_user from another node so each node starts cleanly as the base account or picks its own page
       const filtered = Array.isArray(cookies) ? cookies.filter((c) => c && c.name !== 'i_user') : [];
       await applyPartitionCookies(ses, filtered);
+      await syncGroupAuthToCompanion(boxId, ses);
       const nextCookies = await ses.cookies.get({ domain: 'facebook.com' });
       const cUser = nextCookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
       const hasXs = nextCookies.some((c) => c.name === 'xs' && c.value);
@@ -1454,6 +1493,13 @@ app.whenReady().then(async () => {
     try {
       const ses = session.fromPartition(getGroupPartition(boxId));
       await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] });
+      await ses.cookies.flushStore().catch(() => {});
+      await fetch('http://127.0.0.1:9224/group-post/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ boxId }),
+        signal: AbortSignal.timeout(3000),
+      }).catch(() => {});
       return { ok: true, connected: false };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -1463,6 +1509,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('group-post:open-login', async (_event, { boxId }) => {
     const partition = getGroupPartition(boxId);
     const ses = session.fromPartition(partition);
+    try {
+      ses.setUserAgent(getCleanChromeUserAgent(ses));
+    } catch (_) {}
 
     return new Promise((resolve) => {
       let settled = false;
@@ -1478,6 +1527,9 @@ app.whenReady().then(async () => {
           partition,
         },
       });
+      try {
+        loginWin.webContents.setUserAgent(getCleanChromeUserAgent(loginWin.webContents.session));
+      } catch (_) {}
 
       const finish = (result) => {
         if (settled) return;
@@ -1494,7 +1546,7 @@ app.whenReady().then(async () => {
           const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
           const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
           if (cUser && hasXs) {
-            await ses.cookies.flushStore().catch(() => {});
+            await syncGroupAuthToCompanion(boxId, ses);
             setTimeout(() => finish({ connected: true, cUser }), 500);
           }
         } catch (_) {}
@@ -1543,6 +1595,9 @@ app.whenReady().then(async () => {
         partition,
       },
     });
+    try {
+      runWin.webContents.setUserAgent(getCleanChromeUserAgent(runWin.webContents.session));
+    } catch (_) {}
 
     const results = [];
     for (const groupUrl of urls) {
@@ -1697,8 +1752,9 @@ app.whenReady().then(async () => {
   };
   let insiteTabSeq = 1;
   let insiteRunToken = 0;
+  let insiteStopToken = 0;
   let insiteActiveRunCount = 0;
-  let insiteVisibilityEpoch = 0;
+  let insiteCloseEpoch = 0;
 
   const buildInsiteTabsSnapshot = () => ({
     profileKey: insiteSession.profileKey,
@@ -1758,7 +1814,7 @@ app.whenReady().then(async () => {
 
   const closeAllInsiteTabs = () => {
     insiteRunToken += 1;
-    insiteVisibilityEpoch += 1;
+    insiteCloseEpoch += 1;
     insiteSession.visible = false;
     insiteSession.activeTabId = null;
     for (const tab of insiteSession.tabs) {
@@ -1961,10 +2017,13 @@ app.whenReady().then(async () => {
       closeAllInsiteTabs();
     }
 
-    const myEpoch = insiteVisibilityEpoch;
+    const myCloseEpoch = insiteCloseEpoch;
+    const prevGroupName = String(insiteSession.groupName || '').trim();
+    const nextGroupName = String(groupName || '').trim();
+    const groupChanged = Boolean(nextGroupName && prevGroupName && nextGroupName.toLowerCase() !== prevGroupName.toLowerCase());
     insiteSession.profileKey = String(profileKey || 'default');
     insiteSession.partition = partition;
-    insiteSession.groupName = String(groupName || '');
+    insiteSession.groupName = nextGroupName;
     if (bounds) insiteSession.bounds = bounds;
     insiteSession.visible = Boolean(visible);
 
@@ -1974,7 +2033,7 @@ app.whenReady().then(async () => {
       await syncChromeProfileCookiesIfNeeded(profileKey, profileName, false).catch(() => {});
     }
 
-    if (myEpoch !== insiteVisibilityEpoch) {
+    if (myCloseEpoch !== insiteCloseEpoch) {
       insiteSession.visible = false;
       layoutInsiteActiveTab();
       return insiteSession.tabs;
@@ -2006,14 +2065,17 @@ app.whenReady().then(async () => {
         const curUrl = insiteSession.tabs[i].view.webContents.getURL() || '';
         const shouldNavigate = (() => {
           if (!desiredUrl) return false;
-          if (isMemorizedThread) {
-            return !curUrl.includes(desiredUrl.split('?')[0].replace(/^https?:\/\//, ''));
-          }
-          try {
-            return new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
-          } catch {
-            return curUrl !== desiredUrl;
-          }
+            if (isMemorizedThread) {
+              return !curUrl.includes(desiredUrl.split('?')[0].replace(/^https?:\/\//, ''));
+            }
+            if (groupChanged && curUrl.includes('/c/')) {
+              return true;
+            }
+            try {
+              return new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
+            } catch {
+              return curUrl !== desiredUrl;
+            }
         })();
         insiteSession.tabs[i].memorizedUrl = isMemorizedThread ? desiredUrl : '';
         if (shouldNavigate) {
@@ -2111,11 +2173,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('insite-tabs:set-visible', async (_event, { visible }) => {
-    const nextVisible = Boolean(visible);
-    if (!nextVisible) {
-      insiteVisibilityEpoch += 1;
-    }
-    insiteSession.visible = nextVisible;
+    insiteSession.visible = Boolean(visible);
     layoutInsiteActiveTab();
     emitInsiteTabsState();
     return { ok: true, visible: insiteSession.visible };
@@ -2210,6 +2268,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('insite-tabs:stop', async () => {
     insiteRunToken += 1;
+    insiteStopToken += 1;
     insiteActiveRunCount = 0;
     for (const tab of insiteSession.tabs) {
       tab.status = 'idle';
@@ -2291,9 +2350,178 @@ app.whenReady().then(async () => {
   };
 
   // Helper: execute one ChatGPT prompt (+ optional local image uploads) inside an Electron WebContentsView tab using CDP
+  const deleteChatGptConversationInInsiteTab = async (tabObj) => {
+    const wc = tabObj?.view?.webContents;
+    if (!wc || wc.isDestroyed()) return false;
+    const liveUrl = wc.getURL() || '';
+    const convMatch = liveUrl.match(/\/c\/([a-zA-Z0-9-]+)/);
+    const convId = convMatch ? convMatch[1] : '';
+    if (!convId || liveUrl.includes('local-chatgpt')) {
+      try {
+        await wc.loadURL('https://chatgpt.com/').catch(() => {});
+        tabObj.url = 'https://chatgpt.com/';
+        tabObj.memorizedUrl = '';
+        tabObj.title = 'ChatGPT';
+        emitInsiteTabsState();
+      } catch (_) {}
+      return true;
+    }
+
+    let deletedOk = false;
+    try {
+      // 1. Open conversation options menu ("..." in top header, matching screenshot flow) or sidebar active item "..."
+      const menuOpened = await wc.executeJavaScript(`
+        (() => {
+          const isVisible = (el) => {
+            if (!el) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          };
+          const header = document.querySelector('header') || document.body;
+          const headerBtns = Array.from(header.querySelectorAll('button')).filter(isVisible);
+          // Explicit conversation options button selectors
+          let dotsBtn = headerBtns.find((b) => {
+            const tid = (b.getAttribute('data-testid') || '').toLowerCase();
+            const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+            return tid.includes('conversation-options') || tid.includes('more-actions') || aria.includes('conversation options') || aria.includes('more actions') || aria.includes('more options');
+          });
+          // Fallback: header button with 3 dots SVG (circles/paths) positioned top-right next to Share/Renew
+          if (!dotsBtn) {
+            dotsBtn = headerBtns.find((b) => {
+              const r = b.getBoundingClientRect();
+              if (r.top > 90 || r.left < window.innerWidth * 0.45) return false;
+              const txt = (b.innerText || '').trim().toLowerCase();
+              if (txt && !txt.includes('...')) return false;
+              const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+              if (aria.includes('share') || aria.includes('sidebar') || aria.includes('new chat') || aria.includes('profile') || aria.includes('temporary')) return false;
+              const circles = b.querySelectorAll('svg circle');
+              if (circles.length === 3) return true;
+              const svgHtml = b.querySelector('svg')?.outerHTML || '';
+              return svgHtml.includes('M3 12') || svgHtml.includes('M5 12') || svgHtml.includes('ellipsis');
+            });
+          }
+          // Fallback: active conversation item "..." button in left sidebar
+          if (!dotsBtn) {
+            const navLink = document.querySelector('nav a[href*="${convId}"], aside a[href*="${convId}"]');
+            const row = navLink?.closest('li, div') || navLink?.parentElement;
+            if (row) {
+              const rowBtns = Array.from(row.querySelectorAll('button')).filter(isVisible);
+              dotsBtn = rowBtns[rowBtns.length - 1] || null;
+            }
+          }
+          if (dotsBtn) {
+            dotsBtn.click();
+            return true;
+          }
+          return false;
+        })()
+      `).catch(() => false);
+
+      if (menuOpened) {
+        // 2. Wait for dropdown and click "Delete"
+        let deleteClicked = false;
+        const menuStart = Date.now();
+        while (Date.now() - menuStart < 2500 && !deleteClicked) {
+          await new Promise((r) => setTimeout(r, 150));
+          deleteClicked = await wc.executeJavaScript(`
+            (() => {
+              const candidates = Array.from(document.querySelectorAll('[role="menuitem"], [role="menu"] button, [role="menu"] div[role="button"], button, a'))
+                .filter((el) => {
+                  const r = el.getBoundingClientRect();
+                  if (r.width <= 0 || r.height <= 0) return false;
+                  const t = (el.innerText || el.textContent || '').trim().toLowerCase();
+                  return t === 'delete' || t === 'delete chat';
+                });
+              if (candidates.length > 0) {
+                candidates[candidates.length - 1].click();
+                return true;
+              }
+              return false;
+            })()
+          `).catch(() => false);
+        }
+
+        if (deleteClicked) {
+          // 3. Wait for "Delete chat?" modal, ensure "Also delete files uploaded or created in this chat" is checked, click "Delete chat"
+          const dlgStart = Date.now();
+          while (Date.now() - dlgStart < 3500 && !deletedOk) {
+            await new Promise((r) => setTimeout(r, 180));
+            deletedOk = await wc.executeJavaScript(`
+              (() => {
+                const dialogs = Array.from(document.querySelectorAll('[role="dialog"], div[data-state="open"]'))
+                  .filter((d) => {
+                    const txt = (d.innerText || '').toLowerCase();
+                    return txt.includes('delete chat') || txt.includes('this can’t be undone') || txt.includes("this can't be undone");
+                  });
+                const dlg = dialogs[dialogs.length - 1];
+                if (!dlg) return false;
+
+                // Ensure "Also delete files uploaded or created in this chat" checkbox is checked
+                const checks = Array.from(dlg.querySelectorAll('input[type="checkbox"], button[role="checkbox"], [role="checkbox"]'));
+                for (const chk of checks) {
+                  const isChecked = chk.tagName === 'INPUT' ? Boolean(chk.checked) : chk.getAttribute('aria-checked') === 'true';
+                  if (!isChecked) {
+                    try { chk.click(); } catch (_) {}
+                  }
+                }
+
+                const confirmBtn = Array.from(dlg.querySelectorAll('button')).find((b) => {
+                  if (b.disabled) return false;
+                  const t = (b.innerText || b.textContent || '').trim().toLowerCase();
+                  return t === 'delete chat' || t === 'delete';
+                });
+                if (confirmBtn) {
+                  confirmBtn.click();
+                  return true;
+                }
+                return false;
+              })()
+            `).catch(() => false);
+          }
+          if (deletedOk) {
+            await new Promise((r) => setTimeout(r, 900));
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 4. Fallback via authenticated backend-api PATCH is_visible: false if UI modal didn't confirm
+    if (!deletedOk) {
+      await wc.executeJavaScript(`
+        (async () => {
+          try {
+            const sResp = await fetch('https://chatgpt.com/api/auth/session', { credentials: 'include' });
+            const sJson = await sResp.json().catch(() => null);
+            const tok = sJson?.accessToken || '';
+            const headers = { 'Content-Type': 'application/json' };
+            if (tok) headers['Authorization'] = 'Bearer ' + tok;
+            await fetch('https://chatgpt.com/backend-api/conversation/${convId}', {
+              method: 'PATCH',
+              credentials: 'include',
+              headers,
+              body: JSON.stringify({ is_visible: false }),
+            });
+            return true;
+          } catch (_) { return false; }
+        })()
+      `).catch(() => false);
+    }
+
+    // 5. Ensure tab is reset cleanly to a brand-new ChatGPT home (New Chat)
+    const afterUrl = wc.getURL() || '';
+    if (afterUrl.includes('/c/')) {
+      await wc.loadURL('https://chatgpt.com/').catch(() => {});
+    }
+    tabObj.url = 'https://chatgpt.com/';
+    tabObj.memorizedUrl = '';
+    tabObj.title = 'ChatGPT';
+    emitInsiteTabsState();
+    return true;
+  };
+
   const runChatGptPromptInInsiteTab = async (
     tabObj,
-    { filePaths = [], prompt = '', expectImage = true, runToken, timeoutMs = 360000, filenameHint = '', listingCode = '', condoName = '', reuseSessionTabs = true, forceFreshChat = false, groupName = '' }
+    { filePaths = [], prompt = '', expectImage = true, runToken, timeoutMs = 360000, filenameHint = '', listingCode = '', condoName = '', reuseSessionTabs = true, forceFreshChat = false, autoDeleteChat = false, groupName = '', nodeId = '' }
   ) => {
     const wc = tabObj.view.webContents;
     const isCancelled = () => runToken !== insiteRunToken || wc.isDestroyed();
@@ -2442,6 +2670,8 @@ app.whenReady().then(async () => {
             filename: cleanName,
             listingCode: explicitListing || listingCode || '',
             condo_name: condoName || '',
+            node_id: nodeId || '',
+            group_name: groupName || '',
           }),
           signal: AbortSignal.timeout(15000),
         });
@@ -2458,7 +2688,7 @@ app.whenReady().then(async () => {
       tabObj.status = 'running';
       emitInsiteTabsState();
 
-      const memorizedThread = !forceFreshChat && reuseSessionTabs ? (tabObj.memorizedUrl || tabObj.url || '') : '';
+      const memorizedThread = !autoDeleteChat && !forceFreshChat && reuseSessionTabs ? (tabObj.memorizedUrl || tabObj.url || '') : '';
       const useExistingThread = Boolean(memorizedThread && memorizedThread.includes('/c/'));
       const startTargetUrl = useExistingThread ? memorizedThread : 'https://chatgpt.com/';
       const currentLiveUrl = wc.getURL() || '';
@@ -2668,11 +2898,20 @@ app.whenReady().then(async () => {
                   if (ed) {
                     ed.focus();
                     if (ed.tagName === 'TEXTAREA') {
-                      ed.value = '';
+                      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+                      if (setter) setter.call(ed, '');
+                      else ed.value = '';
                     } else {
-                      ed.innerHTML = '<p><br></p>';
+                      try {
+                        document.execCommand('selectAll', false, null);
+                        document.execCommand('delete', false, null);
+                      } catch (_) {}
+                      if ((ed.innerText || '').trim().length > 0) {
+                        ed.innerHTML = '<p><br></p>';
+                      }
                     }
                     ed.dispatchEvent(new Event('input', { bubbles: true }));
+                    ed.dispatchEvent(new Event('change', { bubbles: true }));
                   }
                 }
                 return getComposerCount();
@@ -2706,13 +2945,19 @@ app.whenReady().then(async () => {
           return { userTurns: 0, assistantTurns: 0, preUrls: [] };
         });
 
-        // 1. Attach files reliably in parallel via this tab's CDP DOM.setFileInputFiles
+        // 1. Attach ALL files reliably via this tab's CDP DOM.setFileInputFiles (batch + sequential fallback matching Extension)
         if (validFiles.length > 0) {
-          const attachFilesOnce = async () => {
+          const resolveComposerFileInputNode = async () => {
             await wc.executeJavaScript(`
-              document.querySelectorAll('input[type="file"]').forEach((fi) => {
-                try { fi.value = ''; if (fi._valueTracker) fi._valueTracker.setValue(''); } catch (_) {}
-              });
+              (() => {
+                document.querySelectorAll('input[type="file"]').forEach((fi) => {
+                  try {
+                    fi.multiple = true;
+                    fi.value = '';
+                    if (fi._valueTracker) fi._valueTracker.setValue('');
+                  } catch (_) {}
+                });
+              })()
             `).catch(() => {});
             let fileCount = await wc.executeJavaScript(`document.querySelectorAll('input[type="file"]').length`).catch(() => 0);
             if (!fileCount) {
@@ -2722,12 +2967,22 @@ app.whenReady().then(async () => {
                   if (btn) btn.click();
                 })()
               `).catch(() => {});
-              await new Promise((r) => setTimeout(r, 500));
+              await new Promise((r) => setTimeout(r, 450));
+              await wc.executeJavaScript(`
+                (() => {
+                  document.querySelectorAll('input[type="file"]').forEach((fi) => {
+                    try { fi.multiple = true; } catch (_) {}
+                  });
+                })()
+              `).catch(() => {});
             }
             const doc = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1 });
-            const allInputs = await wc.debugger.sendCommand('DOM.querySelectorAll', { nodeId: doc.root.nodeId, selector: 'input[type="file"]' }).catch(() => ({ nodeIds: [] }));
+            const formInputs = await wc.debugger.sendCommand('DOM.querySelectorAll', { nodeId: doc.root.nodeId, selector: 'form input[type="file"]' }).catch(() => ({ nodeIds: [] }));
+            const allInputs = (Array.isArray(formInputs?.nodeIds) && formInputs.nodeIds.length > 0)
+              ? formInputs
+              : await wc.debugger.sendCommand('DOM.querySelectorAll', { nodeId: doc.root.nodeId, selector: 'input[type="file"]' }).catch(() => ({ nodeIds: [] }));
             const nodeIds = Array.isArray(allInputs?.nodeIds) ? allInputs.nodeIds : [];
-            if (nodeIds.length === 0) return false;
+            if (nodeIds.length === 0) return null;
             let chosenId = nodeIds[nodeIds.length - 1];
             for (const nid of nodeIds) {
               const attrs = await wc.debugger.sendCommand('DOM.getAttributes', { nodeId: nid }).catch(() => ({ attributes: [] }));
@@ -2738,42 +2993,104 @@ app.whenReady().then(async () => {
                 chosenId = nid;
               }
             }
-            await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId: chosenId, files: validFiles });
-            return true;
+            return chosenId;
           };
 
-          let attachSet = await attachFilesOnce();
-          const uploadWaitStart = Date.now();
-          let attachVerified = false;
-          let retriedAttach = false;
-          let lastAttachmentCount = 0;
-          while (Date.now() - uploadWaitStart < 25000) {
-            if (isCancelled()) return { ok: false, cancelled: true };
-            const upProbe = await wc.executeJavaScript(`
+          const probeComposerUploads = () =>
+            wc.executeJavaScript(`
               (() => {
                 const form = document.querySelector('form') || document.body;
                 const removeBtns = form.querySelectorAll('button[aria-label*="Remove" i], button[aria-label*="Delete" i]').length;
-                const thumbImgs = Array.from(form.querySelectorAll('img')).filter((i) => !i.closest('button[aria-label*="avatar"]')).length;
+                const thumbImgs = Array.from(form.querySelectorAll('img')).filter((i) => {
+                  if (i.closest('button[aria-label*="avatar" i], header, nav, aside')) return false;
+                  const r = i.getBoundingClientRect();
+                  return r.width === 0 || (r.width >= 20 && r.height >= 20);
+                }).length;
                 const fileChips = form.querySelectorAll('[data-testid*="attachment" i], [data-testid*="file" i]').length;
                 const spinners = form.querySelectorAll('[role="progressbar"], .animate-spin, circle[stroke-dasharray]').length;
                 return { count: Math.max(removeBtns, thumbImgs, fileChips), uploading: spinners > 0 };
               })()
             `).catch(() => ({ count: 0, uploading: false }));
 
+          const attachFilesOnce = async (filesList) => {
+            const chosenId = await resolveComposerFileInputNode();
+            if (!chosenId) return false;
+            await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId: chosenId, files: filesList });
+            return true;
+          };
+
+          let attachSet = await attachFilesOnce(validFiles);
+          const uploadWaitStart = Date.now();
+          let attachVerified = false;
+          let triedSequentialFallback = false;
+          let lastAttachmentCount = 0;
+          const uploadTimeoutMs = validFiles.length > 1 ? 40000 : 25000;
+
+          while (Date.now() - uploadWaitStart < uploadTimeoutMs) {
+            if (isCancelled()) return { ok: false, cancelled: true };
+            const upProbe = await probeComposerUploads();
+
             lastAttachmentCount = upProbe.count;
             if (upProbe.count >= validFiles.length && !upProbe.uploading) {
               attachVerified = true;
               break;
             }
-            if (!retriedAttach && Date.now() - uploadWaitStart > 10000 && upProbe.count === 0 && !upProbe.uploading) {
-              retriedAttach = true;
-              attachSet = await attachFilesOnce();
+            // If batch attach didn't attach ALL files after 4.5s, fall back to sequential per-file attachment + paste fallback
+            if (!triedSequentialFallback && Date.now() - uploadWaitStart > 4500 && upProbe.count < validFiles.length && !upProbe.uploading) {
+              triedSequentialFallback = true;
+              const startIdx = Math.max(0, upProbe.count);
+              for (let fIdx = startIdx; fIdx < validFiles.length; fIdx++) {
+                if (isCancelled()) return { ok: false, cancelled: true };
+                const cur = await probeComposerUploads();
+                if (cur.count >= validFiles.length) break;
+                const okOne = await attachFilesOnce([validFiles[fIdx]]).catch(() => false);
+                if (okOne) attachSet = true;
+                await new Promise((r) => setTimeout(r, 700));
+                const afterFileInput = await probeComposerUploads();
+                if (afterFileInput.count <= cur.count) {
+                  // Clipboard DataTransfer paste fallback onto #prompt-textarea
+                  try {
+                    const fBuf = fs.readFileSync(validFiles[fIdx]);
+                    const ext = path.extname(validFiles[fIdx]).toLowerCase().replace('.', '') || 'png';
+                    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+                    const b64 = fBuf.toString('base64');
+                    const fname = path.basename(validFiles[fIdx]);
+                    const pastedOk = await wc.executeJavaScript(`
+                      (() => {
+                        try {
+                          const b64 = ${JSON.stringify(b64)};
+                          const mime = ${JSON.stringify(mime)};
+                          const fname = ${JSON.stringify(fname)};
+                          const bin = atob(b64);
+                          const arr = new Uint8Array(bin.length);
+                          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                          const file = new File([arr], fname, { type: mime });
+                          const dt = new DataTransfer();
+                          dt.items.add(file);
+                          const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea');
+                          if (!ed) return false;
+                          ed.focus();
+                          const pasteEvt = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+                          ed.dispatchEvent(pasteEvt);
+                          return true;
+                        } catch (_) { return false; }
+                      })()
+                    `).catch(() => false);
+                    if (pastedOk) attachSet = true;
+                    await new Promise((r) => setTimeout(r, 700));
+                  } catch (_) {}
+                }
+              }
             }
             await new Promise((r) => setTimeout(r, 300));
           }
-          if (!attachSet || !attachVerified) {
+          if (!attachSet || !attachVerified || lastAttachmentCount === 0) {
             await pruneComposerAttachments(0);
-            return { ok: false, retryable: true, error: 'Image attachment did not finish uploading inside ChatGPT composer' };
+            return {
+              ok: false,
+              retryable: true,
+              error: `Attached ${lastAttachmentCount} of ${validFiles.length} images inside ChatGPT composer`,
+            };
           }
           if (lastAttachmentCount > validFiles.length) {
             await pruneComposerAttachments(validFiles.length);
@@ -2794,7 +3111,11 @@ app.whenReady().then(async () => {
                 ed.dispatchEvent(new Event('input', { bubbles: true }));
                 return true;
               }
-              ed.innerHTML = '<p><br></p>';
+              ed.focus();
+              try {
+                document.execCommand('selectAll', false, null);
+                document.execCommand('delete', false, null);
+              } catch (_) {}
               const ok = document.execCommand('insertText', false, ${JSON.stringify(String(prompt))});
               if (!ok || !(ed.innerText || '').trim()) {
                 return false;
@@ -3359,18 +3680,25 @@ app.whenReady().then(async () => {
         }
         tabObj.status = 'done';
         const liveUrl = wc.getURL() || '';
-        if (liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
-          tabObj.url = liveUrl;
-          tabObj.memorizedUrl = liveUrl;
-        }
-        emitInsiteTabsState();
-        if (groupName && liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
-          reportInsiteMemorizedTabs(groupName).catch(() => {});
+        if (autoDeleteChat) {
+          await deleteChatGptConversationInInsiteTab(tabObj).catch(() => {});
+        } else {
+          if (liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
+            tabObj.url = liveUrl;
+            tabObj.memorizedUrl = liveUrl;
+          }
+          emitInsiteTabsState();
+          if (groupName && liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
+            reportInsiteMemorizedTabs(groupName).catch(() => {});
+          }
         }
         return { ok: true, imageUrl: saved.savedUrl, dataUrl: saved.dataUrl, localPath: saved.localPath, filename: saved.filename, text: resultText };
       }
 
       tabObj.status = resultText ? 'done' : 'error';
+      if (autoDeleteChat && resultText) {
+        await deleteChatGptConversationInInsiteTab(tabObj).catch(() => {});
+      }
       emitInsiteTabsState();
       return { ok: Boolean(resultText), text: resultText };
     } catch (err) {
@@ -3385,10 +3713,10 @@ app.whenReady().then(async () => {
   };
 
   ipcMain.handle('insite-tabs:run-enhance', async (_event, payload) => {
-    const myRunToken = ++insiteRunToken;
+    const myStopToken = insiteStopToken;
     insiteActiveRunCount += 1;
     emitInsiteTabsState();
-    const { profileKey, profileName, groupName, tabUrls, workerCount = 4, images = [], prompt = '', listingCode = '', reuseSessionTabs = true, isResume = false } = payload || {};
+    const { profileKey, profileName, groupName, tabUrls, workerCount = 4, images = [], prompt = '', listingCode = '', reuseSessionTabs = true, autoDeleteChat = false, isResume = false } = payload || {};
     try {
       if (!isResume) {
         clearInsiteOutputsDir();
@@ -3438,6 +3766,10 @@ app.whenReady().then(async () => {
         visible: insiteSession.visible,
         preserveExistingTabs: Boolean(isResume),
       });
+      if (myStopToken !== insiteStopToken) {
+        return { ok: false, cancelled: true, error: 'Stopped by user', photosMap: {}, enhancedList: [] };
+      }
+      const myRunToken = ++insiteRunToken;
       const desiredWorkers = Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1));
       const healthyFirst = [
         ...allPoolTabs.filter((t) => t.status !== 'error'),
@@ -3488,8 +3820,9 @@ app.whenReady().then(async () => {
               runToken: myRunToken,
               filenameHint: hintName,
               listingCode: cleanListingCode,
-              reuseSessionTabs,
-              forceFreshChat: task.attempts > 1 || Boolean(isResume) || tabObj.status === 'error',
+              reuseSessionTabs: autoDeleteChat ? false : reuseSessionTabs,
+              forceFreshChat: Boolean(autoDeleteChat) || task.attempts > 1 || Boolean(isResume) || tabObj.status === 'error',
+              autoDeleteChat: Boolean(autoDeleteChat),
               groupName: groupName || 'Enhance IMG',
             });
             if (myRunToken !== insiteRunToken) break;
@@ -3530,7 +3863,19 @@ app.whenReady().then(async () => {
       );
 
       enhancedList.sort((a, b) => a.position - b.position);
-      return { ok: myRunToken === insiteRunToken && completed > 0, photosMap, enhancedList, completed, total, listingCode };
+      const enhanceOk = myRunToken === insiteRunToken && completed > 0;
+      if (enhanceOk && autoDeleteChat) {
+        emitInsiteProgress({
+          kind: 'enhance',
+          groupName,
+          completed,
+          total,
+          autoClosed: true,
+          message: `✓ Enhanced & downloaded ${completed}/${total} photos — chats deleted & browser closed!`,
+        });
+        closeAllInsiteTabs();
+      }
+      return { ok: enhanceOk, photosMap, enhancedList, completed, total, listingCode };
     } catch (err) {
       return { ok: false, error: err.message, photosMap: {}, enhancedList: [] };
     } finally {
@@ -3540,13 +3885,14 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('insite-tabs:run-hero', async (_event, payload) => {
-    const myRunToken = ++insiteRunToken;
+    const myStopToken = insiteStopToken;
     insiteActiveRunCount += 1;
     emitInsiteTabsState();
     const {
       profileKey,
       profileName,
       groupName = 'FB Hero',
+      nodeId = '',
       tabUrls,
       skipTab1 = false,
       condoName = '',
@@ -3555,6 +3901,7 @@ app.whenReady().then(async () => {
       images = [],
       prefix = 'fb_hero',
       listingCode = '',
+      autoDeleteChat = false,
     } = payload || {};
     try {
       const workerCount = skipTab1 ? 1 : 2;
@@ -3566,8 +3913,15 @@ app.whenReady().then(async () => {
         workerCount,
         visible: insiteSession.visible,
       });
+      if (myStopToken !== insiteStopToken) {
+        return { ok: false, cancelled: true, error: 'Stopped by user' };
+      }
+      if (!Array.isArray(tabs) || tabs.length === 0) {
+        return { ok: false, error: 'Could not open worker tab inside Insite Browser' };
+      }
+      const myRunToken = ++insiteRunToken;
 
-      const reuseTabs = payload?.reuseSessionTabs !== false;
+      const reuseTabs = autoDeleteChat ? false : payload?.reuseSessionTabs !== false;
       let stage2Prompt = initialPrompt;
       if (!skipTab1 && tabs.length >= 2 && initialPrompt) {
         emitInsiteProgress({
@@ -3583,14 +3937,19 @@ app.whenReady().then(async () => {
           runToken: myRunToken,
           timeoutMs: 90000,
           reuseSessionTabs: reuseTabs,
+          forceFreshChat: Boolean(autoDeleteChat),
+          autoDeleteChat: Boolean(autoDeleteChat),
           groupName,
+          nodeId,
         });
         if (t1Res?.ok && t1Res.text) {
           stage2Prompt = t1Res.text;
         }
       }
 
-      if (myRunToken !== insiteRunToken) return { ok: false, cancelled: true };
+      if (myRunToken !== insiteRunToken || myStopToken !== insiteStopToken) {
+        return { ok: false, cancelled: true, error: 'Stopped by user' };
+      }
 
       const targetTab = (!skipTab1 && tabs.length >= 2) ? tabs[1] : tabs[0];
       insiteSession.activeTabId = targetTab.id;
@@ -3599,6 +3958,9 @@ app.whenReady().then(async () => {
 
       const rawAttachList = [referenceImage, ...images].filter(Boolean);
       const attachPaths = await materializeGroupImages(rawAttachList, false);
+      if (rawAttachList.length > 0 && attachPaths.length === 0) {
+        return { ok: false, error: 'Failed to prepare attached photos (check Drive link or local folder access)' };
+      }
 
       emitInsiteProgress({
         kind: 'hero',
@@ -3614,32 +3976,37 @@ app.whenReady().then(async () => {
         prompt: stage2Prompt || `Generate a luxury real estate hero image for ${condoName || 'condominium'}.`,
         expectImage: true,
         runToken: myRunToken,
-        timeoutMs: 180000,
+        timeoutMs: 360000,
         filenameHint: finalFile,
         listingCode,
         condoName,
         reuseSessionTabs: reuseTabs,
+        forceFreshChat: Boolean(autoDeleteChat),
+        autoDeleteChat: Boolean(autoDeleteChat),
         groupName,
+        nodeId,
       });
 
-      if (!genRes?.ok && genRes?.retryable && myRunToken === insiteRunToken) {
+      if (!genRes?.ok && genRes?.retryable && myRunToken === insiteRunToken && myStopToken === insiteStopToken) {
         genRes = await runChatGptPromptInInsiteTab(targetTab, {
           filePaths: attachPaths,
           prompt: stage2Prompt || `Generate a luxury real estate hero image for ${condoName || 'condominium'}.`,
           expectImage: true,
           runToken: myRunToken,
-          timeoutMs: 180000,
+          timeoutMs: 360000,
           filenameHint: finalFile,
           listingCode,
           condoName,
           reuseSessionTabs: reuseTabs,
           forceFreshChat: true,
+          autoDeleteChat: Boolean(autoDeleteChat),
           groupName,
+          nodeId,
         });
       }
 
       if (!genRes?.ok) {
-        return { ok: false, error: genRes?.error || 'Hero generation failed in Insite Browser' };
+        return { ok: false, error: genRes?.error || (genRes?.cancelled ? 'Stopped by user' : 'Hero generation failed in Insite Browser') };
       }
 
       const finalUrl = genRes.imageUrl || genRes.dataUrl;
@@ -3647,10 +4014,16 @@ app.whenReady().then(async () => {
         kind: 'hero',
         groupName,
         step: 'completed',
+        autoClosed: Boolean(autoDeleteChat),
         downloaded_image_url: finalUrl,
         downloaded_data_url: genRes.dataUrl || finalUrl,
-        message: `✓ Hero image downloaded inside Insite Browser [${groupName}]!`,
+        message: autoDeleteChat
+          ? `✓ Hero downloaded & chat deleted — browser closed [${groupName}]!`
+          : `✓ Hero image downloaded inside Insite Browser [${groupName}]!`,
       });
+      if (autoDeleteChat) {
+        closeAllInsiteTabs();
+      }
 
       return {
         ok: true,

@@ -1,5 +1,141 @@
 import type { SelectGroup } from '../../components/ui/Select';
-import { getCustomRunwareModels } from '../ai-models/aiModelStorage';
+import {
+  getCustomRunwareModels,
+  getModelRoutingPrefs,
+  isAIProviderActive,
+  RUNWARE_TEXT_LLM_CATALOG,
+} from '../ai-models/aiModelStorage';
+
+const RUNWARE_LLM_PREFIXES = [
+  'google-gemini-',
+  'google-gemma-',
+  'openai-gpt-',
+  'anthropic-claude-',
+  'deepseek-',
+  'minimax-',
+  'zai-glm-',
+  'xai-grok-',
+  'moonshotai-',
+  'qwen',
+];
+
+export const isRunwareTextModelId = (model?: string): boolean => {
+  const low = String(model || '').trim().toLowerCase();
+  if (!low) return false;
+  if (RUNWARE_TEXT_LLM_CATALOG.some((m) => m.id.toLowerCase() === low)) return true;
+  if (getCustomRunwareModels().some((m) => m.id.toLowerCase() === low && m.purpose === 'text')) return true;
+  return RUNWARE_LLM_PREFIXES.some((pfx) => low.startsWith(pfx));
+};
+
+/**
+ * Returns ONLY currently active & selected text AI model groups (respects Settings -> API Keys active toggles,
+ * Custom Runware Text Models, and Model Routing selection).
+ */
+export const getActiveTextAIModelGroups = (): SelectGroup[] => {
+  const groups: SelectGroup[] = [];
+  const runwareActive = isAIProviderActive('runware_ai');
+  const googleActive = isAIProviderActive('google_ai');
+  const openaiActive = isAIProviderActive('openai');
+  const routing = getModelRoutingPrefs();
+
+  if (runwareActive) {
+    const customTextModels = getCustomRunwareModels().filter(
+      (m) => m.active !== false && (m.purpose === 'text' || (m.purpose === 'all' && isRunwareTextModelId(m.id)))
+    );
+    const seen = new Set<string>();
+    const rwOptions: Array<{ value: string; label: string }> = [];
+
+    const routingLow = String(routing.copywriterModel || '').toLowerCase();
+    const isRoutingRunware = routing.copywriterProvider === 'runware_ai' || isRunwareTextModelId(routing.copywriterModel);
+
+    // 1. Add user-defined active Custom Runware Text Models first
+    for (const cm of customTextModels) {
+      const k = cm.id.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        const suffix = isRoutingRunware && k === routingLow ? ' (Active Default)' : '';
+        rwOptions.push({ value: cm.id, label: `${cm.name} (${cm.id})${suffix}` });
+      }
+    }
+
+    // 2. If a custom/routed Runware model isn't in RUNWARE_TEXT_LLM_CATALOG, include it explicitly
+    if (isRoutingRunware && routing.copywriterModel && !seen.has(routingLow)) {
+      const cat = RUNWARE_TEXT_LLM_CATALOG.find((r) => r.id.toLowerCase() === routingLow);
+      seen.add(routingLow);
+      rwOptions.push({
+        value: routing.copywriterModel,
+        label: cat ? `${cat.name} (Active Default)` : `Runware · ${routing.copywriterModel} (Active Default)`,
+      });
+    }
+
+    // 3. Always include all Runware AI Text Models configured in Settings -> Model Routing
+    for (const item of RUNWARE_TEXT_LLM_CATALOG) {
+      const k = item.id.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        rwOptions.push({ value: item.id, label: item.name });
+      }
+    }
+
+    if (rwOptions.length > 0) {
+      groups.push({ label: 'Runware AI (Active Credit)', options: rwOptions });
+    }
+  }
+
+  if (googleActive) {
+    groups.push({
+      label: 'Google Gemini',
+      options: [
+        { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Latest Fast)' },
+        { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Ultra Fast & Precise)' },
+        { value: 'gemini-flash-latest', label: 'Gemini Flash Latest' },
+        { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Deep Reasoning)' },
+        { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash (Balanced)' },
+        { value: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Next Gen)' },
+      ],
+    });
+  }
+
+  if (openaiActive) {
+    groups.push({
+      label: 'OpenAI',
+      options: [
+        { value: 'gpt-4o', label: 'GPT-4o (High Precision)' },
+        { value: 'gpt-4o-mini', label: 'GPT-4o-mini (Lightweight & Fast)' },
+      ],
+    });
+  }
+
+  if (groups.length === 0) {
+    groups.push({
+      label: 'Runware AI',
+      options: RUNWARE_TEXT_LLM_CATALOG.map((m) => ({ value: m.id, label: m.name })),
+    });
+  }
+
+  return groups;
+};
+
+export const getActiveDefaultCopywriterModel = (): { provider: string; model: string } => {
+  const routing = getModelRoutingPrefs();
+  if (isAIProviderActive('runware_ai') && (routing.copywriterProvider === 'runware_ai' || !isAIProviderActive('google_ai'))) {
+    const activeCustomText = getCustomRunwareModels().find(
+      (m) => m.active !== false && (m.purpose === 'text' || (m.purpose === 'all' && isRunwareTextModelId(m.id)))
+    );
+    const chosen =
+      (routing.copywriterProvider === 'runware_ai' || isRunwareTextModelId(routing.copywriterModel)) && routing.copywriterModel
+        ? routing.copywriterModel
+        : activeCustomText?.id || 'google-gemini-3-5-flash';
+    return { provider: 'runware_ai', model: chosen };
+  }
+  if (isAIProviderActive('google_ai')) {
+    return { provider: 'google_ai', model: routing.copywriterModel || 'gemini-3.5-flash' };
+  }
+  if (isAIProviderActive('openai')) {
+    return { provider: 'openai', model: 'gpt-4o' };
+  }
+  return { provider: 'runware_ai', model: 'google-gemini-3-5-flash' };
+};
 
 export const CONTENT_AI_MODEL_OPTIONS = [
   // Google Gemini Models (Active & Verified with Available Credits)
@@ -15,6 +151,7 @@ export const AI_ENGINE_MODEL_GROUPS: SelectGroup[] = [
   {
     label: 'Google Gemini',
     options: [
+      { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Latest Fast)' },
       { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Ultra Fast & Precise)' },
       { value: 'gemini-flash-latest', label: 'Gemini Flash Latest' },
       { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Deep Reasoning)' },
@@ -39,10 +176,16 @@ export const getAIModelDisplayName = (provider?: string, model?: string): string
     return 'Watermark Stamp';
   }
   if (model) {
+    const rwLlmMatch = RUNWARE_TEXT_LLM_CATALOG.find((m) => m.id.toLowerCase() === model.toLowerCase());
+    if (rwLlmMatch) return rwLlmMatch.name;
     const customMatch = getCustomRunwareModels().find((m) => m.id.toLowerCase() === model.toLowerCase());
     if (customMatch) return customMatch.name;
   }
+  if (provider === 'runware_ai' && isRunwareTextModelId(model)) {
+    return model || 'Runware LLM';
+  }
   if (
+    !isRunwareTextModelId(model) && (
     provider === 'runware_ai' ||
     model?.startsWith('runware:') ||
     model?.startsWith('civitai:') ||
@@ -51,7 +194,7 @@ export const getAIModelDisplayName = (provider?: string, model?: string): string
     model?.includes('nano-banana') ||
     model?.includes('nanobanana') ||
     model?.includes(':')
-  ) {
+  )) {
     if (model === 'runware:upscale') return 'Runware Upscale & Restore';
     if (model === 'topazlabs:wonder@3.5') return 'Topaz Labs Wonder 3.5';
     if (model?.startsWith('topazlabs:')) return `Topaz ${model.replace('topazlabs:', '')}`;
@@ -77,12 +220,20 @@ export const getAIModelDisplayName = (provider?: string, model?: string): string
     if (model === 'gpt-4o') return 'GPT-4o';
     return model || 'LaoZhang AI';
   }
-  if (provider === 'google_ai' || model?.includes('gemini')) {
+  if (provider === 'google_ai' || model?.includes('gemini') || model?.includes('gemma')) {
+    if (model === 'gemini-3-flash-preview') return 'Gemini 3 Flash Preview';
+    if (model === 'gemini-3.5-flash') return 'Gemini 3.5 Flash';
+    if (model === 'gemini-3.5-flash-lite') return 'Gemini 3.5 Flash Lite';
+    if (model?.startsWith('gemma-4')) return 'Gemma 4';
+    if (model?.includes('flash-lite')) return 'Gemini Flash Lite';
+    if (model?.includes('flash-latest')) return 'Gemini Flash Latest';
     if (model?.includes('2.5')) return 'Gemini 2.5 Flash';
     if (model?.includes('2.0') || model?.includes('2-flash')) return 'Gemini 2.0 Flash';
+    if (model?.includes('1.5') && model?.includes('flash')) return 'Gemini 1.5 Flash';
+    if (model?.includes('1.5') && model?.includes('pro')) return 'Gemini 1.5 Pro';
     if (model?.includes('flash')) return 'Gemini Flash';
-    if (model?.includes('pro')) return 'Gemini 1.5 Pro';
-    return 'Gemini';
+    if (model?.includes('pro')) return 'Gemini Pro';
+    return model || 'Gemini';
   }
   if (model === 'gpt-4o') return 'GPT-4o';
   if (model === 'gpt-4o-mini') return 'GPT-4o-mini';
@@ -102,6 +253,7 @@ export const getAIModelDisplayName = (provider?: string, model?: string): string
  */
 export const isImageModel = (model?: string, provider?: string): boolean => {
   if (!model && !provider) return false;
+  if (isRunwareTextModelId(model)) return false;
   if (provider === 'watermark' || model === 'watermark') return true;
   if (provider === 'runware_ai' || provider === 'runware') return true;
   if (
@@ -349,8 +501,9 @@ export const isTextFormatAIBox = (
   if (isN8NAIBox(box) || isExternalBrowserAIBox(box) || isInsiteExternalBrowserBox(box) || isGroupPostBox(box) || isGoogleSheetBox(box) || isExtensionAutofillBox(box) || isLineSendBox(box) || isLineQuickShareBox(box) || isFolderImagesBox(box)) return false;
   if (isCropStudioBox(box) || isWatermarkAIBox(box)) return false;
   if (Boolean(box.cropFormatId) || Boolean(box.watermarkPresetId)) return false;
-  if (box.processType === 'image_enhance' || box.processType === 'watermark' || box.provider === 'runware_ai' || box.provider === 'watermark') return false;
-  if (box.processType === 'text_format') return true;
+  if (box.processType === 'text_format' || box.subtitle === 'Format Preset') return true;
+  if (box.processType === 'image_enhance' || box.processType === 'watermark' || box.provider === 'watermark') return false;
+  if (box.provider === 'runware_ai' && !isRunwareTextModelId(box.model)) return false;
   if (box.title?.toLowerCase().startsWith('format:') || box.title?.toLowerCase().startsWith('ai format')) return true;
   // Specific prompt template boxes (e.g. BoltHaven-FB Hero Prompt, Get Condo Name, etc.) are prompt format presets
   if (

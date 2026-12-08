@@ -2033,6 +2033,40 @@ setInterval(async () => {
       return res.end(JSON.stringify({ ok: cookies.length > 0, cookies }));
     }
 
+    if (url.pathname === '/group-post/save-cookies' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const boxId = data.boxId || 'default';
+          const safe = String(boxId).replace(/[^a-zA-Z0-9_-]/g, '_');
+          const dir = path.join(os.homedir(), '.bolthaven-group-profiles', safe);
+          try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
+          const metaFile = path.join(dir, 'bolthaven_auth.json');
+          const cookies = Array.isArray(data.cookies) ? data.cookies : [];
+          const cUser = String(data.cUser || cookies.find((c) => c?.name === 'c_user' && c?.value)?.value || '');
+          const hasXs = cookies.some((c) => c?.name === 'xs' && c?.value);
+          fs.writeFileSync(
+            metaFile,
+            JSON.stringify({
+              connected: Boolean(cUser && hasXs),
+              cUser,
+              cookies,
+              updated_at: Date.now(),
+            }),
+            'utf8'
+          );
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, connected: Boolean(cUser && hasXs), cUser }));
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
     if (url.pathname === '/group-post/status' && req.method === 'GET') {
       const boxId = url.searchParams.get('boxId') || 'default';
       const safe = String(boxId).replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -4363,12 +4397,24 @@ function mergeTabGroups(scannedGroups, liveGroups) {
           console.log(`[COMPANION] ✓ Saved generated image in app cache:\n  - ${canvasCacheFilePath} (${buffer.length} bytes)`);
 
           // ONLY update twoStageState if this is an actual Hero image download, NOT a normal Enhance photo!
+          const reqNodeId = String(payload.node_id || payload.nodeId || '').trim();
+          const reqGroupName = String(payload.group_name || payload.groupName || '').trim();
           const isHeroDownload = filename.toLowerCase().startsWith('fb_hero') || filename.toLowerCase().includes('hero') || (twoStageState && twoStageState.is_running && twoStageState.step === 'downloading_image');
           if (isHeroDownload) {
             const actualFilePath = (saveToDownloads && fs.existsSync(downloadFilePath)) ? downloadFilePath : canvasCacheFilePath;
+            const fLow = filename.toLowerCase();
+            let inferredGroup = reqGroupName || 'Facebook Hero IMG';
+            if (!reqGroupName) {
+              if ((fLow.includes('bolthaven') || fLow.includes('bolt')) && fLow.includes('tiktok')) inferredGroup = 'Bolt Tiktok Hero IMG';
+              else if (fLow.includes('dot') && fLow.includes('tiktok')) inferredGroup = 'Dot Tiktok Hero IMG';
+              else if (fLow.includes('tiktok')) inferredGroup = 'TikTok Hero';
+            }
             const heroStateUpdate = {
               is_running: false,
               step: 'completed',
+              node_id: reqNodeId || undefined,
+              group_name: inferredGroup,
+              condo_name: condoName || undefined,
               result_url: imageUrl,
               downloaded_file: filename,
               downloaded_file_path: actualFilePath,
@@ -4378,23 +4424,16 @@ function mergeTabGroups(scannedGroups, liveGroups) {
             };
             twoStageState = { ...twoStageState, ...heroStateUpdate };
 
-            // Determine matching group name from filename prefix
-            const fLow = filename.toLowerCase();
-            let inferredGroup = 'Facebook Hero IMG';
-            if (fLow.includes('bolthaven') && fLow.includes('tiktok')) inferredGroup = 'BoltHaven Tiktok Hero IMG';
-            else if (fLow.includes('dot') && fLow.includes('tiktok')) inferredGroup = 'Dot Tiktok Hero IMG';
-            else if (fLow.includes('tiktok')) inferredGroup = 'TikTok Hero';
-
-            twoStageStates[inferredGroup] = { ...(twoStageStates[inferredGroup] || {}), ...heroStateUpdate };
-            twoStageStates['Facebook Hero IMG'] = { ...(twoStageStates['Facebook Hero IMG'] || {}), ...heroStateUpdate };
-            twoStageStates['FB Hero'] = { ...(twoStageStates['FB Hero'] || {}), ...heroStateUpdate };
-
-            for (const [k, v] of Object.entries(twoStageStates)) {
-              if (v && (v.group_name || v.groupName || '').toLowerCase().includes('hero')) {
-                twoStageStates[k] = { ...v, ...heroStateUpdate };
-              }
+            // Strictly isolate state to ONLY the matching node / group (never overwrite other hero boxes!)
+            if (reqNodeId) {
+              twoStageStates[reqNodeId] = { ...(twoStageStates[reqNodeId] || {}), ...heroStateUpdate };
             }
-            console.log(`[COMPANION] 🌟 Updated two-stage hero state for "${inferredGroup}": ${filename}`);
+            if (reqGroupName) {
+              twoStageStates[reqGroupName] = { ...(twoStageStates[reqGroupName] || {}), ...heroStateUpdate };
+            } else if (!reqNodeId) {
+              twoStageStates[inferredGroup] = { ...(twoStageStates[inferredGroup] || {}), ...heroStateUpdate };
+            }
+            console.log(`[COMPANION] 🌟 Updated two-stage hero state for "${reqNodeId || inferredGroup}": ${filename}`);
           }
 
           const servedUrl = `http://127.0.0.1:${PORT}/hero-downloaded-image?file=${encodeURIComponent(filename)}&t=${Date.now()}`;
@@ -4705,18 +4744,34 @@ function mergeTabGroups(scannedGroups, liveGroups) {
     return;
   }
 
-  function getGeminiApiKey() {
-    if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
-    if (process.env.GOOGLE_AI_API_KEY) return process.env.GOOGLE_AI_API_KEY;
-    try {
-      const envPath = path.join(__dirname, '..', '..', '.env');
-      if (fs.existsSync(envPath)) {
-        const content = fs.readFileSync(envPath, 'utf8');
-        const m = content.match(/^(?:GEMINI_API_KEY|GOOGLE_AI_API_KEY)=(.*)$/m);
-        if (m && m[1]) return m[1].trim();
-      }
-    } catch (_) {}
+  function getEnvKeyFromFiles(keyNames) {
+    for (const k of keyNames) {
+      if (process.env[k]) return process.env[k].trim();
+    }
+    const candidates = [
+      path.join(__dirname, '..', '.env'),
+      path.join(__dirname, '..', '..', '.env'),
+    ];
+    for (const envPath of candidates) {
+      try {
+        if (fs.existsSync(envPath)) {
+          const content = fs.readFileSync(envPath, 'utf8');
+          for (const k of keyNames) {
+            const m = content.match(new RegExp(`^${k}=(.*)$`, 'm'));
+            if (m && m[1] && m[1].trim()) return m[1].trim();
+          }
+        }
+      } catch (_) {}
+    }
     return '';
+  }
+
+  function getGeminiApiKey() {
+    return getEnvKeyFromFiles(['GEMINI_API_KEY', 'GOOGLE_AI_API_KEY']);
+  }
+
+  function getRunwareApiKey() {
+    return getEnvKeyFromFiles(['RUNWARE_API_KEY']);
   }
 
   // ── High-Speed Native Gemini AI Copywriter ──────────────────────────────────
@@ -4727,11 +4782,12 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       try {
         const payload = JSON.parse(body || '{}');
         const key = payload.apiKey || payload.api_key || getGeminiApiKey();
-        let model = payload.model || 'gemini-flash-lite-latest';
-        if (model.includes('gemini-2.5') || model.includes('gemini-2.0') || model.includes('gemini-1.5')) {
-          model = 'gemini-flash-lite-latest';
-        }
-        let prompt = payload.prompt || payload.template_text || payload.custom_prompt || '';
+        const requestedModel = String(payload.model || '').trim();
+        const tText = String(payload.prompt || payload.template_text || '').trim();
+        const cText = String(payload.custom_prompt || '').trim();
+        let prompt = (cText && tText && cText !== tText)
+          ? `${cText}\n\n${tText}`
+          : (cText || tText);
         const rawContent = payload.rawContent || payload.raw_content || '';
         const listingCode = payload.listingCode || payload.listing_code || '';
 
@@ -4758,49 +4814,115 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         const fullPrompt = `${prompt}\n\n=== SOURCE PROPERTY CONTENT ===\n${rawContent}`;
         const isJSONRequest = prompt.includes('JSON') || prompt.includes('headers') || prompt.includes('spreadsheet') || prompt.includes('parseable');
 
-        let initialModel = payload.model || 'gemini-flash-lite-latest';
-        if (initialModel.includes('gemini-2.5') || initialModel.includes('gemini-2.0') || initialModel.includes('gemini-1.5') || initialModel.includes('pro')) {
-          initialModel = 'gemini-flash-lite-latest';
-        }
-
-        const modelsToTry = [initialModel, 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest']
-          .filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i);
-
         let generatedText = null;
         let lastError = null;
+        const reqProvider = String(payload.provider || '').toLowerCase().trim();
+        const isRunwareReq = reqProvider === 'runware_ai' || reqProvider === 'runware';
 
-        for (const candidateModel of modelsToTry) {
-          try {
-            const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${key}`;
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 60000);
-
-            const aiResp = await fetch(geminiEndpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: isJSONRequest ? `${prompt}\n\n=== CONTENT ===\n${rawContent}` : fullPrompt }] }],
-                generationConfig: {
-                  maxOutputTokens: 8192,
-                  temperature: 0.2,
-                },
-              }),
-              signal: controller.signal,
-            });
-            clearTimeout(timeout);
-
-            const data = await aiResp.json();
-            if (aiResp.ok && data.candidates && data.candidates[0]?.content?.parts?.[0]?.text) {
-              generatedText = data.candidates[0].content.parts[0].text.trim();
-              console.log(`[COMPANION] /generate-ai succeeded with model: ${candidateModel}`);
-              break;
-            } else {
-              lastError = data.error?.message || `HTTP ${aiResp.status}`;
-              console.warn(`[COMPANION] /generate-ai model ${candidateModel} failed: ${lastError}`);
+        if (isRunwareReq) {
+          const rwKey = payload.apiKey || payload.api_key || getRunwareApiKey();
+          if (!rwKey) {
+            res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+            return res.end(JSON.stringify({ success: false, error: 'RUNWARE_API_KEY is not configured' }));
+          }
+          const mapLegacyToRunware = (m) => {
+            if (!m) return 'google-gemini-3-5-flash';
+            const low = m.toLowerCase();
+            if (low.startsWith('topazlabs:') || low.startsWith('runware:') || low.startsWith('civitai:')) {
+              return 'google-gemini-3-5-flash';
             }
-          } catch (modelErr) {
-            lastError = modelErr.message;
-            console.warn(`[COMPANION] /generate-ai model ${candidateModel} error: ${modelErr.message}`);
+            if (low === 'gemini-1.5-flash' || low === 'gemini-1.5-pro' || low === 'gemini-2.0-flash' || low === 'gemini-2.5-flash' || low === 'gemini-flash-latest') {
+              return 'google-gemini-3-5-flash';
+            }
+            if (low === 'gemini-flash-lite-latest') return 'google-gemini-3-1-flash-lite';
+            if (low === 'gpt-4o-mini') return 'openai-gpt-5-4-mini';
+            if (low === 'gpt-4o') return 'openai-gpt-5-4';
+            return m;
+          };
+          const primaryRw = mapLegacyToRunware(requestedModel);
+          const rwModelsToTry = [primaryRw, 'google-gemini-3-5-flash', 'google-gemini-3-1-flash-lite', 'openai-gpt-5-4-mini']
+            .filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i);
+          const userContent = isJSONRequest ? `${prompt}\n\n=== CONTENT ===\n${rawContent}` : fullPrompt;
+
+          for (const rwModel of rwModelsToTry) {
+            try {
+              const controller = new AbortController();
+              const timeout = setTimeout(() => controller.abort(), 45000);
+              const rwResp = await fetch('https://api.runware.ai/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${rwKey}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  model: rwModel,
+                  messages: [
+                    { role: 'system', content: 'You are a professional real estate marketing copywriter. Follow instructions precisely and output only the requested final text.' },
+                    { role: 'user', content: userContent },
+                  ],
+                  temperature: 0.2,
+                  max_tokens: 4096,
+                }),
+                signal: controller.signal,
+              });
+              clearTimeout(timeout);
+              const rwJson = await rwResp.json().catch(() => null);
+              const rwText = rwJson?.choices?.[0]?.message?.content;
+              if (rwResp.ok && typeof rwText === 'string' && rwText.trim()) {
+                generatedText = rwText.trim();
+                console.log(`[COMPANION] /generate-ai (Runware) succeeded with model: ${rwModel}`);
+                break;
+              } else {
+                lastError = rwJson?.error?.message || `Runware HTTP ${rwResp.status}`;
+                console.warn(`[COMPANION] /generate-ai Runware model ${rwModel} failed: ${lastError}`);
+                if (/insufficient|balance|credit|unauthorized|invalid api key/i.test(String(lastError))) break;
+              }
+            } catch (rwErr) {
+              lastError = rwErr.message;
+              console.warn(`[COMPANION] /generate-ai Runware model ${rwModel} error: ${rwErr.message}`);
+            }
+          }
+        } else {
+          const initialModel = (requestedModel && !requestedModel.startsWith('gpt-'))
+            ? requestedModel
+            : 'gemini-flash-lite-latest';
+
+          const modelsToTry = [initialModel, 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-flash-lite-latest', 'gemini-flash-latest']
+            .filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i);
+
+          for (const candidateModel of modelsToTry) {
+            try {
+              const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${key}`;
+              const controller = new AbortController();
+              const timeout = setTimeout(() => controller.abort(), 60000);
+
+              const aiResp = await fetch(geminiEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: isJSONRequest ? `${prompt}\n\n=== CONTENT ===\n${rawContent}` : fullPrompt }] }],
+                  generationConfig: {
+                    maxOutputTokens: 8192,
+                    temperature: 0.2,
+                  },
+                }),
+                signal: controller.signal,
+              });
+              clearTimeout(timeout);
+
+              const data = await aiResp.json();
+              if (aiResp.ok && data.candidates && data.candidates[0]?.content?.parts?.[0]?.text) {
+                generatedText = data.candidates[0].content.parts[0].text.trim();
+                console.log(`[COMPANION] /generate-ai succeeded with model: ${candidateModel}`);
+                break;
+              } else {
+                lastError = data.error?.message || `HTTP ${aiResp.status}`;
+                console.warn(`[COMPANION] /generate-ai model ${candidateModel} failed: ${lastError}`);
+              }
+            } catch (modelErr) {
+              lastError = modelErr.message;
+              console.warn(`[COMPANION] /generate-ai model ${candidateModel} error: ${modelErr.message}`);
+            }
           }
         }
 
@@ -5243,18 +5365,21 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       const reqListingCode = (url.searchParams.get('listing_code') || '').trim().toLowerCase();
 
       let state = (reqNodeId && twoStageStates[reqNodeId]) || (reqGroup && twoStageStates[reqGroup]) || null;
-      if (!state && reqGroup) {
+      if (!state && reqGroup && !reqNodeId) {
         const gLow = reqGroup.toLowerCase();
         state = Object.values(twoStageStates).find((s) => (s?.group_name || s?.groupName || '').toLowerCase() === gLow);
       }
-      if (!state && reqCondo) {
+      if (!state && !reqNodeId && !reqGroup && reqCondo) {
         state = Object.values(twoStageStates).find((s) => {
           const sCondo = (s?.condo_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           return sCondo && (sCondo.includes(reqCondo) || reqCondo.includes(sCondo));
         });
       }
-      if (!state) {
+      if (!state && !reqNodeId && !reqGroup) {
         state = twoStageState;
+      }
+      if (state && reqNodeId && state.node_id && state.node_id !== reqNodeId) {
+        state = null;
       }
 
       // If a listing_code was requested, STRICTLY verify state matches this listing code!
@@ -5296,11 +5421,14 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         if ((gLow.includes('facebook') || gLow.includes('fb')) && !gLow.includes('tiktok')) {
           return lower.includes('fb_hero') && !lower.includes('tiktok');
         }
-        if (gLow.includes('bolthaven') && gLow.includes('tiktok')) {
-          return lower.includes('bolthaven') && lower.includes('tiktok') && !lower.includes('dot_');
+        if (gLow.includes('bolt') && gLow.includes('tiktok')) {
+          return (lower.includes('bolthaven') || lower.includes('bolt_tiktok') || lower.includes('tiktok_hero')) && lower.includes('tiktok') && !lower.includes('dot_');
         }
         if (gLow.includes('dot') && gLow.includes('tiktok')) {
-          return lower.includes('dot') && lower.includes('tiktok') && !lower.includes('bolthaven');
+          return lower.includes('dot') && lower.includes('tiktok') && !lower.includes('bolthaven') && !lower.includes('bolt_');
+        }
+        if (gLow.includes('tiktok')) {
+          return lower.includes('tiktok');
         }
         return true;
       };
@@ -5340,12 +5468,14 @@ function mergeTabGroups(scannedGroups, liveGroups) {
               let isTargetType = false;
               if (reqGroup) {
                 const gLow = reqGroup.toLowerCase();
-                if (gLow.includes('facebook') || gLow.includes('fb')) {
-                  isTargetType = lower.includes('fb_hero');
-                } else if (gLow.includes('bolthaven') && gLow.includes('tiktok')) {
-                  isTargetType = lower.includes('bolthaven') && lower.includes('tiktok');
+                if ((gLow.includes('facebook') || gLow.includes('fb')) && !gLow.includes('tiktok')) {
+                  isTargetType = lower.includes('fb_hero') && !lower.includes('tiktok');
+                } else if (gLow.includes('bolt') && gLow.includes('tiktok')) {
+                  isTargetType = (lower.includes('bolthaven') || lower.includes('bolt_tiktok')) && lower.includes('tiktok') && !lower.includes('dot_');
                 } else if (gLow.includes('dot') && gLow.includes('tiktok')) {
-                  isTargetType = lower.includes('dot') && lower.includes('tiktok');
+                  isTargetType = lower.includes('dot') && lower.includes('tiktok') && !lower.includes('bolthaven') && !lower.includes('bolt_');
+                } else if (gLow.includes('tiktok')) {
+                  isTargetType = lower.includes('tiktok');
                 } else {
                   isTargetType = lower.includes('hero');
                 }
@@ -5643,14 +5773,18 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         const listingCode = (payload.listingCode || payload.listing_code || url.searchParams.get('listing_code') || '').trim();
 
         const safeName = filename ? path.basename(filename) : '';
+        const insiteOutDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
         const allDirs = [
           path.join(os.homedir(), 'Downloads'),
           backendStorageEnhancedDir,
           canvasCacheDir,
           defaultProcessingDir,
+          insiteOutDir,
         ].filter((d) => fs.existsSync(d));
 
         let deletedCount = 0;
+        const deletedNames = new Set();
+        if (safeName) deletedNames.add(safeName.toLowerCase());
         for (const d of allDirs) {
           try {
             if (safeName) {
@@ -5668,12 +5802,51 @@ function mergeTabGroups(scannedGroups, liveGroups) {
                 if (f.toLowerCase().includes(listingCode.toLowerCase()) && f.match(new RegExp(`[-_]${position}\\.(?:png|jpg|jpeg|webp)$`, 'i'))) {
                   try {
                     fs.unlinkSync(path.join(d, f));
+                    deletedNames.add(f.toLowerCase());
                     deletedCount++;
                   } catch (e) {}
                 }
               }
             }
           } catch (e) {}
+        }
+
+        // Remove deleted files from enhanced manifest so they are never restored
+        try {
+          if (fs.existsSync(CANVAS_ENHANCED_MANIFEST) && deletedNames.size > 0) {
+            const manifest = JSON.parse(fs.readFileSync(CANVAS_ENHANCED_MANIFEST, 'utf8') || '{}');
+            let changed = false;
+            for (const key of Object.keys(manifest)) {
+              if (deletedNames.has(key.toLowerCase())) {
+                delete manifest[key];
+                changed = true;
+              }
+            }
+            if (changed) {
+              fs.writeFileSync(CANVAS_ENHANCED_MANIFEST, JSON.stringify(manifest, null, 2), 'utf8');
+            }
+          }
+        } catch (e) {}
+
+        // Also clear matching two-stage Hero state so deleted hero images are never resurrected by status polling
+        const clearMatchingHeroState = (st) => {
+          if (!st || !st.downloaded_file) return st;
+          const fLow = path.basename(st.downloaded_file).toLowerCase();
+          if (deletedNames.has(fLow)) {
+            return {
+              ...st,
+              downloaded_file: '',
+              downloaded_file_path: '',
+              downloaded_image_url: '',
+              result_url: '',
+              step: st.step === 'completed' ? 'idle' : st.step,
+            };
+          }
+          return st;
+        };
+        if (twoStageState) twoStageState = clearMatchingHeroState(twoStageState);
+        for (const k of Object.keys(twoStageStates)) {
+          twoStageStates[k] = clearMatchingHeroState(twoStageStates[k]);
         }
 
         console.log(`[COMPANION] 🗑️ Explicitly deleted enhanced image ${safeName || `${listingCode}-${position}`} (${deletedCount} files removed)`);

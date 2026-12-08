@@ -94,7 +94,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   // Listen to live multi-tab state events from Electron main process
   useEffect(() => {
     if (!hasNative || !bridge?.onInsiteTabsStateChanged) return;
-    const unsub = bridge.onInsiteTabsStateChanged((state: any) => {
+    const applyState = (state: any) => {
       if (Array.isArray(state?.tabs)) setTabs(state.tabs);
       if (state?.activeTabId !== undefined) setActiveTabId(state.activeTabId);
       const act = Array.isArray(state?.tabs)
@@ -103,7 +103,11 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
       if (act?.url && !urlFocusedRef.current) {
         setUrlInput(act.url);
       }
-    });
+    };
+    const unsub = bridge.onInsiteTabsStateChanged(applyState);
+    bridge.insiteTabsGetState?.().then?.((state: any) => {
+      if (mountedRef.current && state) applyState(state);
+    }).catch?.(() => {});
     return () => {
       unsub?.();
     };
@@ -125,9 +129,18 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           bounds: getNativeBounds(pos, size),
           visible: !Boolean(session.minimized),
         });
-        if (cancelled || !mountedRef.current) {
-          await bridge?.insiteTabsSetVisible?.(false).catch?.(() => {});
-        } else {
+        if (!cancelled && mountedRef.current) {
+          const state = await bridge?.insiteTabsGetState?.().catch?.(() => null);
+          if (!cancelled && mountedRef.current && state) {
+            if (Array.isArray(state.tabs)) setTabs(state.tabs);
+            if (state.activeTabId !== undefined) setActiveTabId(state.activeTabId);
+            const act = Array.isArray(state.tabs)
+              ? state.tabs.find((t: InsiteTabInfo) => t.id === state.activeTabId)
+              : null;
+            if (act?.url && !urlFocusedRef.current) {
+              setUrlInput(act.url);
+            }
+          }
           await bridge?.insiteTabsSetVisible?.(!Boolean(session.minimized)).catch?.(() => {});
           if (!Boolean(session.minimized)) {
             await bridge?.insiteTabsSetBounds?.(getNativeBounds(pos, size)).catch?.(() => {});

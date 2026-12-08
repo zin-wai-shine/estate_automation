@@ -189,7 +189,22 @@ var htmlTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 var multiSpaceRe = regexp.MustCompile(`\s+`)
 
 var groupTitleHTTPClient = &http.Client{
-	Timeout: 6 * time.Second,
+	Timeout: 8 * time.Second,
+}
+
+var unresolvedGroupCooldown sync.Map // url -> time.Time
+
+func isPlaceholderGroupName(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return true
+	}
+	low := strings.ToLower(s)
+	return strings.HasPrefix(low, "group · ") ||
+		strings.HasPrefix(low, "group #") ||
+		strings.HasPrefix(low, "facebook group #") ||
+		low == "facebook" ||
+		low == "groups"
 }
 
 func cleanResolvedGroupTitle(raw string) string {
@@ -225,7 +240,7 @@ func fetchGroupNameFromURL(rawURL string) string {
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 96*1024))
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 160*1024))
 	if err != nil || len(bodyBytes) == 0 {
 		return ""
 	}
@@ -252,7 +267,7 @@ func fetchGroupNameFromURL(rawURL string) string {
 func resolveGroupNamesConcurrently(urls []string) map[string]string {
 	result := make(map[string]string, len(urls))
 	var mu sync.Mutex
-	sem := make(chan struct{}, 6)
+	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 
 	for _, u := range urls {
@@ -340,6 +355,56 @@ func deriveGroupName(rawURL string, fallback string, idx int) string {
 	return fmt.Sprintf("Group #%d", idx+1)
 }
 
+func resolveAndBackfillPlaceholderGroupLinks(links []models.GroupLink) []models.GroupLink {
+	now := time.Now()
+	var urlsToResolve []string
+	seen := make(map[string]bool)
+	for _, item := range links {
+		if !isPlaceholderGroupName(item.Name) {
+			continue
+		}
+		u := strings.TrimSpace(item.URL)
+		if u == "" || seen[u] {
+			continue
+		}
+		if lastFail, ok := unresolvedGroupCooldown.Load(u); ok {
+			if t, okT := lastFail.(time.Time); okT && now.Sub(t) < 5*time.Minute {
+				continue
+			}
+		}
+		seen[u] = true
+		urlsToResolve = append(urlsToResolve, u)
+	}
+	if len(urlsToResolve) == 0 {
+		return links
+	}
+
+	resolved := resolveGroupNamesConcurrently(urlsToResolve)
+	for _, u := range urlsToResolve {
+		if strings.TrimSpace(resolved[u]) == "" || isPlaceholderGroupName(resolved[u]) {
+			unresolvedGroupCooldown.Store(u, now)
+		}
+	}
+
+	for i := range links {
+		if !isPlaceholderGroupName(links[i].Name) {
+			continue
+		}
+		u := strings.TrimSpace(links[i].URL)
+		if title := strings.TrimSpace(resolved[u]); title != "" && !isPlaceholderGroupName(title) {
+			links[i].Name = title
+			links[i].UpdatedAt = now
+			_ = database.DB.Model(&models.GroupLink{}).
+				Where("id = ?", links[i].ID).
+				Updates(map[string]interface{}{
+					"name":       title,
+					"updated_at": now,
+				}).Error
+		}
+	}
+	return links
+}
+
 // GetGroupLinks handles GET /api/group-links
 func GetGroupLinks(c *fiber.Ctx) error {
 	var links []models.GroupLink
@@ -349,6 +414,7 @@ func GetGroupLinks(c *fiber.Ctx) error {
 			"error":  "Failed to load saved group links",
 		})
 	}
+	links = resolveAndBackfillPlaceholderGroupLinks(links)
 	return c.Status(http.StatusOK).JSON(fiber.Map{
 		"status": "success",
 		"data":   links,
@@ -503,7 +569,7 @@ func CreateGroupLinks(c *fiber.Ctx) error {
 		if customName != "" && len(parsed) == 1 {
 			continue
 		}
-		if preNamed[normKey] == "" {
+		if isPlaceholderGroupName(preNamed[normKey]) {
 			urlsNeedingFetch = append(urlsNeedingFetch, u)
 		}
 	}
@@ -527,9 +593,9 @@ func CreateGroupLinks(c *fiber.Ctx) error {
 		rowName := ""
 		if customName != "" && len(parsed) == 1 {
 			rowName = customName
-		} else if preNamed[normKey] != "" {
+		} else if !isPlaceholderGroupName(preNamed[normKey]) {
 			rowName = preNamed[normKey]
-		} else if fetchedNames[u] != "" {
+		} else if !isPlaceholderGroupName(fetchedNames[u]) {
 			rowName = fetchedNames[u]
 		} else {
 			rowName = deriveGroupName(u, customName, len(existing)+len(created)+idx)
