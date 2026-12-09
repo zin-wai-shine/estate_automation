@@ -47,6 +47,7 @@ export interface GroupPostSourceOption {
   title: string;
   text?: string;
   images?: string[];
+  isImageNode?: boolean;
 }
 
 interface GroupPostSharedProps {

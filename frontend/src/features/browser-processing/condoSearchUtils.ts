@@ -68,24 +68,25 @@ export function findBestMatchingCondoFolder(query: string, folders: string[]): s
     }
   }
 
-  const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const qTokens = normQ.split(' ').filter((t) => t.length >= 1);
   let best: string | null = null;
   let bestScore = 0;
 
   for (const d of folders) {
     const nd = normalizeCondoSearchText(d);
     if (!nd) continue;
-    const dTokens = nd.split(' ').filter((t) => t.length >= 2);
+    const dTokens = nd.split(' ').filter((t) => t.length >= 1);
+    const candCompact = nd.replace(/\s+/g, '');
     let score = 0;
 
-    if (nd.includes(normQ) || normQ.includes(nd)) {
+    if (nd.includes(normQ) || normQ.includes(nd) || (compactQ.length >= 2 && (candCompact.includes(compactQ) || compactQ.includes(candCompact)))) {
       score += 5;
     }
 
     for (const qt of qTokens) {
       if (dTokens.includes(qt)) {
         score += 3;
-      } else if (qt.length >= 3 && dTokens.some((dt) => dt.includes(qt) || qt.includes(dt))) {
+      } else if (qt.length >= 3 && (dTokens.some((dt) => dt.includes(qt) || qt.includes(dt)) || candCompact.includes(qt))) {
         score += 1.5;
       }
     }
@@ -98,5 +99,5 @@ export function findBestMatchingCondoFolder(query: string, folders: string[]): s
     }
   }
 
-  return bestScore >= 2.5 ? best : null;
+  return bestScore >= 2.0 ? best : null;
 }

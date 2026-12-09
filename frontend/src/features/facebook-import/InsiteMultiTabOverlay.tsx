@@ -15,7 +15,6 @@ import {
   FiLock,
   FiGlobe,
 } from 'react-icons/fi';
-import { FaChrome } from 'react-icons/fa';
 import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 
 export interface InsiteTabInfo {
@@ -23,6 +22,14 @@ export interface InsiteTabInfo {
   index: number;
   title: string;
   url: string;
+  profileKey?: string;
+  profileName?: string;
+  partition?: string;
+  boxId?: string;
+  boxLabel?: string;
+  platform?: string;
+  groupName?: string;
+  statusMessage?: string;
   isLoading: boolean;
   status: string;
 }
@@ -30,9 +37,11 @@ export interface InsiteTabInfo {
 export interface InsiteSocialAutofillPayload {
   boxId?: string;
   boxLabel?: string;
+  profileKey?: string;
+  profileName?: string;
   batchItemId?: string;
   dispatchId?: string;
-  platform?: 'auto' | 'meta' | 'tiktok' | 'facebook_group';
+  platform?: 'auto' | 'meta' | 'tiktok' | 'facebook_group' | 'marketplace';
   title?: string;
   description?: string;
   hashtags?: string[];
@@ -42,6 +51,22 @@ export interface InsiteSocialAutofillPayload {
   autoPublish?: boolean;
   targetUrl?: string;
   managedByCaller?: boolean;
+  cookies?: any[];
+  marketplacePayload?: {
+    listingType: 'Rent' | 'For Sale';
+    propertyType: 'Apartment' | 'House' | 'Townhouse';
+    bedrooms: string;
+    bathrooms: string;
+    price: string;
+    location: string;
+    description: string;
+    sqm: string;
+    imageUrls: string[];
+    autoNext: boolean;
+    autoPublish: boolean;
+    safeMode?: boolean;
+    safetyPace?: 'safe' | 'slow';
+  };
 }
 
 export interface InsiteMultiTabSessionState {
@@ -52,6 +77,8 @@ export interface InsiteMultiTabSessionState {
   workerCount?: number;
   minimized?: boolean;
   socialAutofill?: InsiteSocialAutofillPayload | null;
+  socialAutofillByBox?: Record<string, InsiteSocialAutofillPayload>;
+  updateNonce?: number;
 }
 
 interface InsiteMultiTabOverlayProps {
@@ -95,8 +122,9 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isUrlFocused, setIsUrlFocused] = useState<boolean>(false);
   const [showFallbackMenu, setShowFallbackMenu] = useState<boolean>(false);
-  const [socialFillBusy, setSocialFillBusy] = useState<boolean>(false);
-  const [socialBatchCursor, setSocialBatchCursor] = useState<number>(0);
+  const [socialFillBusyByBox, setSocialFillBusyByBox] = useState<Record<string, boolean>>({});
+  const [socialBatchCursorByBox, setSocialBatchCursorByBox] = useState<Record<string, number>>({});
+  const [marketplaceStageByBox, setMarketplaceStageByBox] = useState<Record<string, 'idle' | 'filled' | 'ready_publish' | 'published' | 'error'>>({});
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const urlFocusedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -134,21 +162,27 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     };
   }, [hasNative]);
 
-  // Open/attach tabs pool whenever session params change
+  // Open/attach tabs pool whenever session params change (never closes sibling profiles/boxes)
   useEffect(() => {
-    setIsMinimized(Boolean(session.minimized));
-    setSocialBatchCursor(0);
+    if (session.minimized !== undefined) {
+      setIsMinimized(Boolean(session.minimized));
+    }
     if (!hasNative) return;
     let cancelled = false;
     (async () => {
       try {
         if (!session.socialAutofill?.managedByCaller) {
+          const sa = session.socialAutofill;
           await bridge.insiteTabsOpen({
             profileKey: session.profileKey,
             profileName: session.profileName,
             groupName: session.groupName || '',
+            boxId: sa?.boxId || '',
+            boxLabel: sa?.boxLabel || '',
+            platform: sa?.platform || '',
             tabUrls: session.tabUrls,
             workerCount: session.workerCount || session.tabUrls.length || 1,
+            preserveExistingTabs: Boolean(session.groupName === 'social-autofill' || Object.keys(session.socialAutofillByBox || {}).length > 0),
             bounds: getNativeBounds(pos, size),
             visible: !Boolean(session.minimized),
           });
@@ -179,25 +213,29 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     };
   }, [session, hasNative]);
 
-  // Keep Fill pill & batch cursor synced with live social_autofill progress events
+  // Keep Fill pill & batch cursor synced with live parallel social_autofill progress events per box
   useEffect(() => {
     if (!hasNative || !bridge?.onInsiteTabsProgress) return;
     const unsub = bridge.onInsiteTabsProgress((p: any) => {
       if (!mountedRef.current || p?.kind !== 'social_autofill') return;
-      if (p?.step === 'uploading_media' || p?.step === 'filling' || p?.step === 'filling_text') {
-        setSocialFillBusy(true);
+      const key = String(p?.boxId || p?.tabId || '_default');
+      if (p?.marketplaceStage) {
+        setMarketplaceStageByBox((prev) => ({ ...prev, [key]: p.marketplaceStage }));
+      }
+      if (p?.step === 'uploading_media' || p?.step === 'filling' || p?.step === 'filling_text' || p?.step === 'publishing') {
+        setSocialFillBusyByBox((prev) => ({ ...prev, [key]: true }));
         if (typeof p.current === 'number' && p.current > 0) {
-          setSocialBatchCursor(p.current);
+          setSocialBatchCursorByBox((prev) => ({ ...prev, [key]: p.current }));
         }
         if (p?.message) setNotice(String(p.message));
-      } else if (p?.step === 'filled' || p?.step === 'published') {
-        setSocialFillBusy(false);
+      } else if (p?.step === 'filled' || p?.step === 'published' || p?.step === 'ready') {
+        setSocialFillBusyByBox((prev) => ({ ...prev, [key]: false }));
         if (typeof p.attachedCount === 'number' && p.attachedCount > 0) {
-          setSocialBatchCursor((prev) => Math.max(prev, p.attachedCount));
+          setSocialBatchCursorByBox((prev) => ({ ...prev, [key]: Math.max(prev[key] || 0, p.attachedCount) }));
         }
         if (p?.message) setNotice(String(p.message));
       } else if (p?.step === 'error') {
-        setSocialFillBusy(false);
+        setSocialFillBusyByBox((prev) => ({ ...prev, [key]: false }));
         if (p?.message) setNotice(String(p.message));
       }
     });
@@ -294,19 +332,44 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const textMuted = isDark ? '#8B949E' : '#64748B';
   const hoverBg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
 
+  const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0] || null;
+  const activeProfileKey = activeTab?.profileKey || session.profileKey;
+  const activeProfileName = activeTab?.profileName || activeTab?.profileKey || session.profileName || session.profileKey;
+  const activeSocialAutofill =
+    (activeTab?.boxId && session.socialAutofillByBox?.[activeTab.boxId]) ||
+    (activeProfileKey &&
+      Object.values(session.socialAutofillByBox || {}).find(
+        (s) => s.profileKey === activeProfileKey && (!activeTab?.platform || s.platform === activeTab.platform || s.platform === 'auto')
+      )) ||
+    session.socialAutofill ||
+    null;
+  const activeBoxKey = String(activeSocialAutofill?.boxId || activeTab?.boxId || activeTab?.id || '_default');
+  const socialFillBusy = Boolean(socialFillBusyByBox[activeBoxKey]);
+  const socialBatchCursor = Number(socialBatchCursorByBox[activeBoxKey] || 0);
+  const marketplaceStage = marketplaceStageByBox[activeBoxKey] || 'idle';
+  const isMarketplaceTab = Boolean(
+    activeTab?.platform === 'marketplace' ||
+      activeSocialAutofill?.platform === 'marketplace' ||
+      (activeSocialAutofill?.marketplacePayload && (urlInput || '').toLowerCase().includes('/marketplace'))
+  );
+
+  const uniqueProfileNames = Array.from(new Set(tabs.map((t) => t.profileName || t.profileKey).filter(Boolean)));
+  const runningTabCount = tabs.filter((t) => t.status === 'running' || t.isLoading).length;
+  const doneTabCount = tabs.filter((t) => t.status === 'done').length;
+
   const handleSyncCookies = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
     setNotice('Opening Chrome & syncing...');
     try {
       const currentUrl =
-        tabs.find((t) => t.id === activeTabId)?.url ||
+        activeTab?.url ||
         urlInput ||
         session.tabUrls?.[0] ||
         'https://chatgpt.com/';
       const res = await bridge?.insiteTabsSyncCookies?.({
-        profileKey: session.profileKey,
-        profileName: session.profileName,
+        profileKey: activeProfileKey,
+        profileName: activeProfileName,
         targetUrl: currentUrl,
       });
       if (res?.ok) {
@@ -338,7 +401,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
 
   const handleConfirmClearSession = async () => {
     setShowClearSessionConfirm(false);
-    await bridge?.insiteTabsClearSession?.(session.profileKey);
+    await bridge?.insiteTabsClearSession?.(activeProfileKey);
     setNotice('Session cleared');
     setTimeout(() => setNotice(''), 3000);
   };
@@ -350,7 +413,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
       const res = await bridge.insiteTabsShowSettingsMenu({
         x: Math.round(rect.right - 190),
         y: Math.round(rect.bottom + 6),
-        profileName: session.profileName || session.profileKey,
+        profileName: activeProfileName,
         isSyncing,
       });
       if (res?.action === 'sync') handleSyncCookies();
@@ -361,7 +424,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   };
 
   if (isMinimized) {
-    const anyTabActive = tabs.some((t) => t.isLoading || t.status === 'running');
+    const anyTabActive = runningTabCount > 0;
+    const activeStatusText = activeTab?.statusMessage || statusMessage || notice || `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} ready`;
     return (
       <div
         onMouseDown={(e) => e.stopPropagation()}
@@ -374,77 +438,158 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           zIndex: 9999,
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '0.65rem',
-          padding: '0.45rem 0.5rem 0.45rem 0.65rem',
+          gap: '0.6rem',
+          padding: '0.42rem 0.48rem 0.42rem 0.62rem',
           borderRadius: '999px',
-          backgroundColor: isDark ? 'rgba(22, 27, 34, 0.94)' : 'rgba(255, 255, 255, 0.95)',
-          border: `1px solid ${borderCol}`,
+          backgroundColor: isDark ? 'rgba(18, 22, 29, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+          border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
           boxShadow: isDark
             ? '0 14px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset'
             : '0 12px 32px rgba(15, 23, 42, 0.14)',
-          backdropFilter: 'blur(16px)',
+          backdropFilter: 'blur(18px)',
           color: textPrimary,
           maxWidth: 'calc(100vw - 32px)',
           userSelect: 'none',
         }}
       >
-          <div
+        <div
+          style={{
+            position: 'relative',
+            width: '28px',
+            height: '28px',
+            borderRadius: '999px',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : '#F1F5F9',
+            border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0'}`,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          <FiGlobe size={13} style={{ color: isDark ? '#CBD5E1' : '#334155' }} />
+          <span
             style={{
-              position: 'relative',
-              width: '28px',
-              height: '28px',
-              borderRadius: '999px',
-              backgroundColor: 'rgba(249, 115, 22, 0.14)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
+              position: 'absolute',
+              right: '-1px',
+              bottom: '-1px',
+              width: '8px',
+              height: '8px',
+              borderRadius: '50%',
+              backgroundColor: anyTabActive ? '#38BDF8' : '#10B981',
+              border: `2px solid ${isDark ? '#12161D' : '#FFFFFF'}`,
             }}
-          >
-            <FaChrome size={13} style={{ color: '#F97316' }} />
-            <span
-              style={{
-                position: 'absolute',
-                right: '-1px',
-                bottom: '-1px',
-                width: '8px',
-                height: '8px',
-                borderRadius: '50%',
-                backgroundColor: anyTabActive ? '#F97316' : '#10B981',
-                border: `2px solid ${isDark ? '#161B22' : '#FFFFFF'}`,
-              }}
-            />
-          </div>
+          />
+        </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0 }}>
-          <span
-            style={{
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              color: textPrimary,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {session.profileName || session.profileKey}
-          </span>
-          <span
-            style={{
-              fontSize: '0.6875rem',
-              color: textMuted,
-              maxWidth: '240px',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {statusMessage || `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} ready`}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <span
+              style={{
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                color: textPrimary,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {uniqueProfileNames.length > 1
+                ? `${uniqueProfileNames.length} Profiles · ${tabs.length} Tabs`
+                : activeProfileName}
+            </span>
+            {runningTabCount > 0 ? (
+              <span
+                style={{
+                  fontSize: '0.625rem',
+                  fontWeight: 600,
+                  padding: '1px 6px',
+                  borderRadius: '999px',
+                  backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#E0F2FE',
+                  color: isDark ? '#7DD3FC' : '#0369A1',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {runningTabCount} working
+              </span>
+            ) : doneTabCount > 0 && tabs.length > 1 ? (
+              <span
+                style={{
+                  fontSize: '0.625rem',
+                  fontWeight: 600,
+                  padding: '1px 6px',
+                  borderRadius: '999px',
+                  backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#DCFCE7',
+                  color: isDark ? '#6EE7B7' : '#15803D',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {doneTabCount}/{tabs.length} done
+              </span>
+            ) : null}
+          </div>
+
+          {tabs.length > 1 ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginTop: '3px', overflowX: 'auto', maxWidth: '420px' }}>
+              {tabs.map((t) => {
+                const isAct = t.id === activeTab?.id;
+                const dotColor =
+                  t.status === 'done'
+                    ? '#10B981'
+                    : t.status === 'error'
+                      ? '#EF4444'
+                      : t.isLoading || t.status === 'running'
+                        ? '#38BDF8'
+                        : '#64748B';
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      bridge?.insiteTabsSwitch?.(t.id);
+                      setIsMinimized(false);
+                    }}
+                    title={`${t.profileName || activeProfileName} · ${t.boxLabel || t.title}\n${t.statusMessage || t.url}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.28rem',
+                      height: '18px',
+                      padding: '0 0.45rem',
+                      borderRadius: '999px',
+                      border: `1px solid ${isAct ? (isDark ? 'rgba(255,255,255,0.2)' : '#CBD5E1') : (isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0')}`,
+                      backgroundColor: isAct ? (isDark ? 'rgba(255,255,255,0.1)' : '#F1F5F9') : 'transparent',
+                      color: isAct ? textPrimary : textMuted,
+                      fontSize: '0.625rem',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: dotColor, flexShrink: 0 }} />
+                    <span>{t.boxLabel || t.profileName || t.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span
+              style={{
+                fontSize: '0.6875rem',
+                color: textMuted,
+                maxWidth: '240px',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {activeStatusText}
+            </span>
+          )}
         </div>
 
         <div
           style={{
             width: '1px',
-            height: '18px',
+            height: '20px',
             backgroundColor: borderCol,
             flexShrink: 0,
           }}
@@ -458,22 +603,22 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               height: '28px',
               padding: '0 0.8rem',
               borderRadius: '999px',
-              border: 'none',
-              backgroundColor: isDark ? 'rgba(249, 115, 22, 0.16)' : '#F97316',
-              color: isDark ? '#FB923C' : '#FFFFFF',
+              border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1'}`,
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F8FAFC',
+              color: textPrimary,
               fontSize: '0.71875rem',
               fontWeight: 600,
               cursor: 'pointer',
-              transition: 'background-color 0.15s ease, transform 0.12s ease',
+              transition: 'background-color 0.15s ease, border-color 0.15s ease',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = isDark ? 'rgba(249, 115, 22, 0.25)' : '#EA580C';
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.14)' : '#F1F5F9';
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = isDark ? 'rgba(249, 115, 22, 0.16)' : '#F97316';
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#F8FAFC';
             }}
           >
-            Show Tabs
+            Show Browser
           </button>
           <button
             type="button"
@@ -493,8 +638,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               transition: 'background-color 0.15s ease, color 0.15s ease',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.16)';
-              e.currentTarget.style.color = '#F87171';
+              e.currentTarget.style.backgroundColor = hoverBg;
+              e.currentTarget.style.color = textPrimary;
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = 'transparent';
@@ -548,35 +693,47 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.32rem',
+              gap: '0.35rem',
               height: '24px',
               padding: '0 0.55rem',
               marginRight: '0.2rem',
               borderRadius: '999px',
-              backgroundColor: 'rgba(249, 115, 22, 0.14)',
-              color: '#FB923C',
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
+              border: `1px solid ${borderCol}`,
+              color: textPrimary,
               fontSize: '0.6875rem',
               fontWeight: 600,
               flexShrink: 0,
             }}
+            title={uniqueProfileNames.join(', ')}
           >
-            <FaChrome size={11} />
-            <span>{session.profileName || session.profileKey}</span>
+            <FiGlobe size={11} style={{ color: runningTabCount > 0 ? '#38BDF8' : '#10B981' }} />
+            <span>
+              {uniqueProfileNames.length > 1
+                ? `${uniqueProfileNames.length} Profiles`
+                : activeProfileName}
+            </span>
           </span>
 
           {tabs.map((tab) => {
             const active = tab.id === activeTabId;
+            const tabProfile = tab.profileName || tab.profileKey;
+            const tabLabel = tab.boxLabel
+              ? (tabProfile ? `${tabProfile} · ${tab.boxLabel}` : tab.boxLabel)
+              : (uniqueProfileNames.length > 1 && tabProfile
+                  ? `${tabProfile} · ${tab.title || `Tab ${tab.index}`}`
+                  : (tab.title || `Tab ${tab.index}`));
             return (
               <div
                 key={tab.id}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={() => bridge?.insiteTabsSwitch?.(tab.id)}
-                title={`${tab.title}\n${tab.url}`}
+                title={`${tabProfile ? `${tabProfile} · ` : ''}${tab.boxLabel || tab.title}\n${tab.statusMessage || tab.url}`}
                 style={{
                   alignSelf: 'flex-end',
                   height: '31px',
-                  maxWidth: '175px',
-                  minWidth: '96px',
+                  maxWidth: '220px',
+                  minWidth: '108px',
                   padding: '0 0.5rem 0 0.65rem',
                   borderRadius: '8px 8px 0 0',
                   backgroundColor: active ? bgFrame : 'transparent',
@@ -613,7 +770,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                   />
                 )}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                  {tab.title || `Tab ${tab.index}`}
+                  {tabLabel}
                 </span>
                 {tabs.length > 1 && (
                   <button
@@ -654,8 +811,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           <button
             type="button"
             onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => bridge?.insiteTabsNew?.({ url: 'https://chatgpt.com/' })}
-            title="New Tab"
+            onClick={() => bridge?.insiteTabsNew?.({ url: 'https://chatgpt.com/', profileKey: activeProfileKey, profileName: activeProfileName })}
+            title={`New Tab (${activeProfileName})`}
             style={{
               width: '26px',
               height: '26px',
@@ -925,43 +1082,187 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           />
         </form>
 
-        {(statusMessage || notice) && (
+        {(activeTab?.statusMessage || statusMessage || notice) && (
           <span
+            title={activeTab?.statusMessage || statusMessage || notice}
             style={{
               fontSize: '0.6875rem',
               fontWeight: 600,
-              color: '#FB923C',
-              backgroundColor: 'rgba(249, 115, 22, 0.12)',
+              color: isDark ? '#CBD5E1' : '#334155',
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
+              border: `1px solid ${borderCol}`,
               padding: '0.2rem 0.55rem',
               borderRadius: '999px',
-              maxWidth: '210px',
+              maxWidth: '220px',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
               flexShrink: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
             }}
           >
-            {statusMessage || notice}
+            <span
+              style={{
+                width: '6px',
+                height: '6px',
+                borderRadius: '50%',
+                backgroundColor:
+                  activeTab?.status === 'done'
+                    ? '#10B981'
+                    : activeTab?.status === 'error'
+                      ? '#EF4444'
+                      : runningTabCount > 0
+                        ? '#38BDF8'
+                        : '#10B981',
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {activeTab?.statusMessage || statusMessage || notice}
+            </span>
           </span>
         )}
 
-        {session.socialAutofill && (
+        {activeSocialAutofill && isMarketplaceTab && activeSocialAutofill.marketplacePayload ? (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+            <button
+              type="button"
+              disabled={socialFillBusy}
+              onClick={async () => {
+                const sa = activeSocialAutofill;
+                if (!sa?.marketplacePayload) return;
+                if (!bridge?.insiteTabsMarketplaceAutofill) {
+                  setNotice('Quit (Cmd+Q) and reopen Desktop app to load Marketplace fill bridge.');
+                  return;
+                }
+                const fillBoxKey = String(sa.boxId || activeTab?.boxId || activeTab?.id || '_default');
+                setSocialFillBusyByBox((prev) => ({ ...prev, [fillBoxKey]: true }));
+                setNotice('Running Marketplace steps...');
+                try {
+                  const res = await bridge.insiteTabsMarketplaceAutofill({
+                    profileKey: sa.profileKey || activeProfileKey,
+                    profileName: sa.profileName || activeProfileName,
+                    boxId: sa.boxId || activeTab?.boxId || '',
+                    boxLabel: sa.boxLabel || activeTab?.boxLabel || 'FB Marketplace',
+                    targetUrl: sa.targetUrl || urlInput,
+                    cookies: sa.cookies,
+                    autoFill: true,
+                    fillOnly: true,
+                    marketplacePayload: sa.marketplacePayload,
+                  });
+                  if (res?.ok) {
+                    const nextStage = res.status === 'published' ? 'published' : res.status === 'ready_publish' ? 'ready_publish' : 'filled';
+                    setMarketplaceStageByBox((prev) => ({ ...prev, [fillBoxKey]: nextStage }));
+                    setNotice(
+                      res.status === 'published'
+                        ? `Published (${res.attachedCount || 0} photos) ✓`
+                        : res.status === 'ready_publish'
+                          ? `Ready to Publish (${res.attachedCount || 0} photos) ✓`
+                          : `Filled (${res.attachedCount || 0} photos) ✓`
+                    );
+                  } else {
+                    setMarketplaceStageByBox((prev) => ({ ...prev, [fillBoxKey]: 'error' }));
+                    setNotice(res?.error || 'Marketplace fill failed');
+                  }
+                } catch (err: any) {
+                  setMarketplaceStageByBox((prev) => ({ ...prev, [fillBoxKey]: 'error' }));
+                  setNotice(err?.message || 'Marketplace fill error');
+                } finally {
+                  setSocialFillBusyByBox((prev) => ({ ...prev, [fillBoxKey]: false }));
+                }
+              }}
+              title="Run or re-fill Marketplace fields in the active tab"
+              style={{
+                height: '28px',
+                padding: '0 0.7rem',
+                borderRadius: '999px',
+                border: '1px solid rgba(59, 130, 246, 0.45)',
+                backgroundColor: socialFillBusy ? 'rgba(59, 130, 246, 0.28)' : 'rgba(59, 130, 246, 0.16)',
+                color: isDark ? '#93C5FD' : '#1D4ED8',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: socialFillBusy ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                flexShrink: 0,
+              }}
+            >
+              <span>
+                {socialFillBusy
+                  ? 'Filling...'
+                  : marketplaceStage === 'filled' || marketplaceStage === 'ready_publish'
+                    ? 'Re-Fill'
+                    : activeSocialAutofill?.boxLabel
+                      ? `Fill · ${activeSocialAutofill.boxLabel}`
+                      : 'Fill Marketplace'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={socialFillBusy || marketplaceStage === 'published'}
+              onClick={async () => {
+                if (!bridge?.insiteTabsMarketplacePublish) return;
+                const res = await bridge.insiteTabsMarketplacePublish({
+                  boxId: activeSocialAutofill.boxId || activeTab?.boxId || '',
+                  tabId: activeTab?.id || '',
+                });
+                if (res?.ok) {
+                  setMarketplaceStageByBox((prev) => ({ ...prev, [activeBoxKey]: 'published' }));
+                  setNotice('Published listing ✓');
+                } else {
+                  setNotice(res?.error || 'Publish button not visible yet — click Next first');
+                }
+              }}
+              title="Click Publish on Marketplace listing"
+              style={{
+                height: '28px',
+                padding: '0 0.7rem',
+                borderRadius: '999px',
+                border: `1px solid ${marketplaceStage === 'ready_publish' || marketplaceStage === 'published' ? 'rgba(16, 185, 129, 0.5)' : borderCol}`,
+                backgroundColor:
+                  marketplaceStage === 'ready_publish' || marketplaceStage === 'published'
+                    ? 'rgba(16, 185, 129, 0.18)'
+                    : isDark
+                      ? 'rgba(255, 255, 255, 0.06)'
+                      : '#F1F5F9',
+                color:
+                  marketplaceStage === 'ready_publish' || marketplaceStage === 'published'
+                    ? (isDark ? '#6EE7B7' : '#047857')
+                    : textPrimary,
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: socialFillBusy || marketplaceStage === 'published' ? 'default' : 'pointer',
+                opacity: marketplaceStage === 'published' ? 0.75 : 1,
+                flexShrink: 0,
+              }}
+            >
+              {marketplaceStage === 'published' ? 'Published ✓' : 'Publish'}
+            </button>
+          </div>
+        ) : activeSocialAutofill && (
           <button
             type="button"
             disabled={socialFillBusy}
             onClick={async () => {
-              const sa = session.socialAutofill;
+              const sa = activeSocialAutofill;
               if (!sa || !bridge?.insiteTabsSocialAutofill) return;
+              const fillProfKey = sa.profileKey || activeProfileKey;
+              const fillProfName = sa.profileName || activeProfileName;
+              const fillBoxKey = String(sa.boxId || activeTab?.boxId || activeTab?.id || '_default');
               const allImgs = Array.from(new Set((Array.isArray(sa.imageUrls) ? sa.imageUrls : []).filter(Boolean)));
               const batchSize = Math.max(1, Number(sa.batchSize) || 5);
               const isTikTokTarget =
                 sa.platform === 'tiktok' ||
                 (urlInput || '').toLowerCase().includes('tiktok.com');
-              const start = isTikTokTarget && socialBatchCursor > 0 && socialBatchCursor < allImgs.length
-                ? socialBatchCursor
+              const curCursor = Number(socialBatchCursorByBox[fillBoxKey] || 0);
+              const start = isTikTokTarget && curCursor > 0 && curCursor < allImgs.length
+                ? curCursor
                 : 0;
               const remainingImgs = isTikTokTarget ? allImgs.slice(start) : allImgs;
-              setSocialFillBusy(true);
+              setSocialFillBusyByBox((prev) => ({ ...prev, [fillBoxKey]: true }));
               setNotice(
                 isTikTokTarget && remainingImgs.length > batchSize
                   ? `Uploading ${remainingImgs.length} photos in batches of ${batchSize}...`
@@ -969,8 +1270,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               );
               try {
                 const res = await bridge.insiteTabsSocialAutofill({
-                  profileKey: session.profileKey,
-                  profileName: session.profileName,
+                  profileKey: fillProfKey,
+                  profileName: fillProfName,
                   targetUrl: sa.targetUrl || urlInput,
                   platform: sa.platform || 'auto',
                   title: sa.title || '',
@@ -980,6 +1281,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                   batchSize,
                   uploadMode: 'serial',
                   boxId: sa.boxId || '',
+                  boxLabel: sa.boxLabel || '',
                   batchItemId: sa.batchItemId || '',
                   dispatchId: sa.dispatchId || '',
                   autoFill: true,
@@ -989,7 +1291,10 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 if (res?.ok) {
                   const uploadedNow = Number(res?.attachedCount || remainingImgs.length);
                   const totalDone = Math.min(allImgs.length, start + uploadedNow);
-                  setSocialBatchCursor(totalDone >= allImgs.length ? allImgs.length : totalDone);
+                  setSocialBatchCursorByBox((prev) => ({
+                    ...prev,
+                    [fillBoxKey]: totalDone >= allImgs.length ? allImgs.length : totalDone,
+                  }));
                   setNotice(
                     isTikTokTarget && allImgs.length > 0
                       ? `Filled (${totalDone}/${allImgs.length} photos) ✓`
@@ -1001,7 +1306,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               } catch (err: any) {
                 setNotice(err?.message || 'Fill error');
               } finally {
-                setSocialFillBusy(false);
+                setSocialFillBusyByBox((prev) => ({ ...prev, [fillBoxKey]: false }));
               }
             }}
             title="Autofill staged post into the active Internal Browser tab"
@@ -1011,7 +1316,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               borderRadius: '999px',
               border: '1px solid rgba(59, 130, 246, 0.45)',
               backgroundColor: socialFillBusy ? 'rgba(59, 130, 246, 0.28)' : 'rgba(59, 130, 246, 0.16)',
-              color: '#93C5FD',
+              color: isDark ? '#93C5FD' : '#1D4ED8',
               fontSize: '0.72rem',
               fontWeight: 700,
               cursor: socialFillBusy ? 'wait' : 'pointer',
@@ -1023,7 +1328,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           >
             <span>
               {(() => {
-                const sa = session.socialAutofill;
+                const sa = activeSocialAutofill;
                 const total = sa?.imageUrls?.length || 0;
                 const isTik = sa?.platform === 'tiktok' || (urlInput || '').toLowerCase().includes('tiktok.com');
                 if (socialFillBusy) {
@@ -1053,8 +1358,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               height: '29px',
               borderRadius: '999px',
               border: 'none',
-              backgroundColor: isSyncing ? 'rgba(249, 115, 22, 0.16)' : 'transparent',
-              color: isSyncing ? '#FB923C' : textMuted,
+              backgroundColor: isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+              color: isSyncing ? '#38BDF8' : textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1066,8 +1371,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               e.currentTarget.style.color = textPrimary;
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = isSyncing ? 'rgba(249, 115, 22, 0.16)' : 'transparent';
-              e.currentTarget.style.color = isSyncing ? '#FB923C' : textMuted;
+              e.currentTarget.style.backgroundColor = isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent';
+              e.currentTarget.style.color = isSyncing ? '#38BDF8' : textMuted;
             }}
           >
             <FiSettings size={14} className={isSyncing ? 'animate-spin' : ''} />

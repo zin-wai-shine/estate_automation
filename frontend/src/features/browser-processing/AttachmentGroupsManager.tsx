@@ -471,12 +471,13 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
   stepsRef.current = steps;
 
   const inFlightFetchRef = React.useRef<Record<string, boolean>>({});
+  const lastLookupSigRef = React.useRef<Record<string, string>>({});
 
   const fetchImagesForStep = async (
     stepId: string,
     folder: string,
     forceReload: boolean = false,
-    overrideConfig?: { sourceType?: 'local' | 'gdrive'; basePath?: string; driveUrl?: string }
+    overrideConfig?: { sourceType?: 'local' | 'gdrive'; basePath?: string; driveUrl?: string; directQuery?: boolean }
   ) => {
     const currentSteps = stepsRef.current || steps;
     const stepSnapshot = currentSteps.find((s) => s.id === stepId);
@@ -502,9 +503,17 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     const trimmed = (folder || '').trim();
     if (srcType === 'local' && !trimmed && !overrideConfig?.basePath && !stepSnapshot?.folderBasePath) return;
 
+    const isAutoLookup = Boolean(
+      overrideConfig?.directQuery ||
+      (stepSnapshot?.folderLookupSourceId && stepSnapshot.folderLookupSourceId !== 'manual')
+    );
     const knownFolders = foldersByStep[stepId] || globalFoldersBySource[getSourceLocKey(effectiveStepCfg)] || (srcType === 'local' ? defaultLocalFolders : []);
+    const exactKnown = trimmed
+      ? knownFolders.find((f) => f.trim().toLowerCase() === trimmed.toLowerCase())
+      : undefined;
+    // Match Image 2 (Folder Images): for auto lookup, send the raw condo query directly to the backend resolver
     const matchedFolder = trimmed
-      ? (findBestMatchingCondoFolder(trimmed, knownFolders) || trimmed)
+      ? (isAutoLookup ? (exactKnown || trimmed) : (findBestMatchingCondoFolder(trimmed, knownFolders) || trimmed))
       : (srcType === 'local' ? (stepBaseDir.split('/').filter(Boolean).pop() || '') : '');
     const cacheKey = getStepCacheKey(effectiveStepCfg, matchedFolder);
     const fetchKey = `${stepId}:${cacheKey}`;
@@ -589,6 +598,9 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           return;
         }
       } else {
+        let mappedImages: Array<{ filename: string; data_url?: string; full_path?: string; index?: number }> = [];
+        let resolvedLocalFolder = '';
+
         const resp = await fetch(
           `http://127.0.0.1:9224/condo-images?condo_name=${encodeURIComponent(matchedFolder)}&folder=${encodeURIComponent(matchedFolder)}&base_dir=${encodeURIComponent(stepBaseDir)}`
         );
@@ -597,22 +609,45 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           const rawList = (data.available_images && data.available_images.length > 0)
             ? data.available_images
             : (data.images || []);
-
-          const mappedImages = rawList.map((im: any, idx: number) => ({
+          resolvedLocalFolder = String(data.matched_folder || data.matchedFolder || '').trim();
+          mappedImages = rawList.map((im: any, idx: number) => ({
             filename: im.filename || `Photo #${idx + 1}`,
             data_url: im.data_url || im.url || '',
             full_path: im.full_path || '',
             index: idx + 1,
           }));
+        }
 
-          if (mappedImages.length > 0) {
-            globalCondoImagesCache[cacheKey] = mappedImages;
-            handleUpdateStep(stepId, {
-              folderImages: mappedImages,
+        // Fallback to /list-folder-images (same resolver used by Folder Images node) when /condo-images finds none
+        if (mappedImages.length === 0) {
+          try {
+            const listResp = await fetch('http://127.0.0.1:9224/list-folder-images', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ basePath: stepBaseDir, folderName: matchedFolder, maxCount: 30 }),
             });
-            return;
-          }
-        } else if (data?.message && overrideConfig?.basePath) {
+            const listData = await listResp.json();
+            if (listData?.status === 'ok' && Array.isArray(listData.images) && listData.images.length > 0) {
+              resolvedLocalFolder = String(listData.matchedFolder || '').trim();
+              mappedImages = listData.images.map((im: any, idx: number) => ({
+                filename: im.name || im.filename || `Photo #${idx + 1}`,
+                data_url: im.url || im.data_url || '',
+                full_path: im.path || im.full_path || '',
+                index: idx + 1,
+              }));
+            }
+          } catch {}
+        }
+
+        if (mappedImages.length > 0) {
+          globalCondoImagesCache[cacheKey] = mappedImages;
+          handleUpdateStep(stepId, {
+            ...(resolvedLocalFolder && isAutoLookup ? { folderName: resolvedLocalFolder } : {}),
+            folderImages: mappedImages,
+          });
+          return;
+        }
+        if (data?.message && overrideConfig?.basePath) {
           setFolderErrorsByStep((prev) => ({ ...prev, [stepId]: String(data.message) }));
         }
       }
@@ -684,25 +719,22 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     const prevCondo = prevCondoNameRef.current;
     const normPrev = normalizeCondoSearchText(prevCondo);
     const normNext = normalizeCondoSearchText(trimmedCondo);
-    const nameChanged = Boolean(normPrev && normNext && normPrev !== normNext);
     prevCondoNameRef.current = trimmedCondo;
-
-    // Only force auto-sync if normalized condo name actually changed
-    if (!nameChanged) return;
 
     const current = stepsRef.current || steps;
     let changed = false;
     const next = current.map((s) => {
       if (s.folderLookupSourceId && s.folderLookupSourceId !== 'manual') return s;
+      const shouldSyncEmpty = !s.folderName && (!s.folderImages || s.folderImages.length === 0);
+      const nameChanged = Boolean(normNext && ((normPrev && normPrev !== normNext) || shouldSyncEmpty));
+      if (!nameChanged) return s;
       if (s.id === 'group-1' || s.sourceType === 'folder') {
         changed = true;
-        const stepFolders = foldersByStep[s.id] || globalFoldersBySource[getSourceLocKey(s)] || (s.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
-        const resolvedCondoFolder = findBestMatchingCondoFolder(trimmedCondo, stepFolders) || trimmedCondo;
-        fetchImagesForStep(s.id, resolvedCondoFolder, true);
+        fetchImagesForStep(s.id, trimmedCondo, true, { directQuery: true });
         return {
           ...s,
           sourceType: 'folder' as const,
-          folderName: resolvedCondoFolder,
+          folderName: trimmedCondo,
           selectedIndices: undefined,
         };
       }
@@ -714,7 +746,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     }
   }, [condoName]);
 
-  // Auto-match condo subfolder whenever a step's selected Workflow Text Source outputs/updates a condo name
+  // Auto-match condo subfolder whenever a step's selected Workflow Text Source outputs/updates a condo name (same process as Folder Images node)
   const workflowTextKey = workflowTextSources
     .map((src) => `${src.id}:${extractCondoLookupQuery(src.text)}`)
     .join('|');
@@ -724,32 +756,25 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
   useEffect(() => {
     const current = stepsRef.current || steps;
-    let changed = false;
-    const next = current.map((s) => {
-      if (s.sourceType !== 'folder') return s;
+    current.forEach((s) => {
+      if (s.sourceType !== 'folder') return;
       const srcId = (s.folderLookupSourceId || '').trim();
-      if (!srcId || srcId === 'manual') return s;
+      if (!srcId || srcId === 'manual') return;
       const matchedSrc = workflowTextSources.find((src) => src.id === srcId);
       const query = extractCondoLookupQuery(matchedSrc?.text);
-      if (!query) return s;
+      if (!query) return;
 
-      const stepFolders = foldersByStep[s.id] || globalFoldersBySource[getSourceLocKey(s)] || (s.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
-      const bestMatch = findBestMatchingCondoFolder(query, stepFolders) || query;
-      if (normalizeCondoSearchText(bestMatch) !== normalizeCondoSearchText(s.folderName || '') || !s.folderImages || s.folderImages.length === 0) {
-        changed = true;
-        fetchImagesForStep(s.id, bestMatch, true);
-        return {
-          ...s,
-          folderName: bestMatch,
-          selectedIndices: undefined,
-        };
+      const srcType = s.folderSourceType === 'gdrive' ? 'gdrive' : 'local';
+      const baseLoc = srcType === 'gdrive'
+        ? (s.folderDriveUrl || '').trim()
+        : (s.folderBasePath || DEFAULT_CONDO_BASE_DIR).trim();
+      const sig = `${srcId}::${srcType}::${baseLoc}::${normalizeCondoSearchText(query)}`;
+      const needsFetch = lastLookupSigRef.current[s.id] !== sig || !s.folderImages || s.folderImages.length === 0;
+      if (needsFetch) {
+        lastLookupSigRef.current[s.id] = sig;
+        fetchImagesForStep(s.id, query, true, { directQuery: true });
       }
-      return s;
     });
-    if (changed) {
-      stepsRef.current = next;
-      onChange(next);
-    }
   }, [workflowTextKey, lookupStepsKey]);
 
   // When step folderName or folder source/path/url changes and folderImages is missing, load from cache or backend/companion
@@ -1518,15 +1543,18 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                               const matchedSrc = workflowTextSources.find((src) => src.id === nextSrcId);
                               const query = extractCondoLookupQuery(matchedSrc?.text);
                               if (query) {
-                                const stepFolders = foldersByStep[step.id] || globalFoldersBySource[getSourceLocKey(step)] || (step.folderSourceType === 'gdrive' ? [] : defaultLocalFolders);
-                                const bestMatch = findBestMatchingCondoFolder(query, stepFolders) || query;
+                                const srcType = step.folderSourceType === 'gdrive' ? 'gdrive' : 'local';
+                                const baseLoc = srcType === 'gdrive'
+                                  ? (step.folderDriveUrl || '').trim()
+                                  : (step.folderBasePath || DEFAULT_CONDO_BASE_DIR).trim();
+                                lastLookupSigRef.current[step.id] = `${nextSrcId}::${srcType}::${baseLoc}::${normalizeCondoSearchText(query)}`;
                                 handleUpdateStep(step.id, {
                                   folderLookupSourceId: nextSrcId,
-                                  folderName: bestMatch,
+                                  folderName: query,
                                   folderImages: undefined,
                                   selectedIndices: undefined,
                                 });
-                                fetchImagesForStep(step.id, bestMatch, true);
+                                fetchImagesForStep(step.id, query, true, { directQuery: true });
                               } else {
                                 handleUpdateStep(step.id, {
                                   folderLookupSourceId: nextSrcId,
@@ -1737,14 +1765,19 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             disabled={isStepLoading}
                             onClick={async () => {
                               if (isStepLoading) return;
-                              const target = (step.folderName || (step.folderSourceType === 'gdrive' ? '' : condoName) || '').trim();
+                              const lookupSrcId = (step.folderLookupSourceId || '').trim();
+                              const lookupSrcObj = lookupSrcId && lookupSrcId !== 'manual'
+                                ? workflowTextSources.find((src) => src.id === lookupSrcId)
+                                : undefined;
+                              const lookupQuery = lookupSrcObj ? extractCondoLookupQuery(lookupSrcObj.text) : '';
+                              const target = (lookupQuery || step.folderName || (step.folderSourceType === 'gdrive' ? '' : condoName) || '').trim();
                               setReloadingStepId(step.id);
                               const minTimer = new Promise((resolve) => setTimeout(resolve, 650));
                               try {
                                 await Promise.all([
                                   loadCondoFolders(step.id),
                                   (target || step.folderSourceType === 'gdrive' || step.folderBasePath)
-                                    ? fetchImagesForStep(step.id, target, true)
+                                    ? fetchImagesForStep(step.id, target, true, lookupQuery ? { directQuery: true } : undefined)
                                     : Promise.resolve(),
                                   minTimer,
                                 ]);

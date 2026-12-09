@@ -646,9 +646,11 @@ app.whenReady().then(async () => {
         await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
           type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
         }).catch(() => {});
+        await humanDelay(90, 170);
         await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
           type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
         });
+        await new Promise((r) => setTimeout(r, 55 + Math.round(Math.random() * 45)));
         await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
           type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
         });
@@ -1726,6 +1728,1238 @@ app.whenReady().then(async () => {
     return { ok: true, results };
   });
 
+  // ── Isolated Facebook Marketplace Per-Node Login & Step-by-Step Automation ──
+  const getMarketplacePartition = (boxId) =>
+    `persist:marketplace-${String(boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+  const marketplaceViews = new Map(); // boxId -> { view, boxId, partition, profileKey, profileName, boxLabel, url, fillToken, status, statusMessage }
+  let activeMarketplaceBoxId = null;
+  let marketplaceVisible = true;
+  let marketplaceBounds = { x: 40, y: 100, width: 1080, height: 680 };
+
+  const buildMarketplaceStateSnapshot = () => ({
+    activeBoxId: activeMarketplaceBoxId,
+    visible: marketplaceVisible,
+    tabs: Array.from(marketplaceViews.values()).map((entry, idx) => ({
+      boxId: entry.boxId,
+      index: idx + 1,
+      profileKey: entry.profileKey || '',
+      profileName: entry.profileName || entry.profileKey || 'FB Account',
+      boxLabel: entry.boxLabel || `Marketplace ${idx + 1}`,
+      url: entry.url || 'https://www.facebook.com/marketplace',
+      status: entry.status || 'idle',
+      statusMessage: entry.statusMessage || '',
+    })),
+  });
+
+  const emitMarketplaceState = () => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('marketplace-view:state-changed', buildMarketplaceStateSnapshot());
+      }
+    } catch (_) {}
+  };
+
+  const layoutMarketplaceViews = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const viewBounds = {
+      x: Math.round(marketplaceBounds.x || 0),
+      y: Math.round(marketplaceBounds.y || 0),
+      width: Math.max(200, Math.round(marketplaceBounds.width || 800)),
+      height: Math.max(180, Math.round(marketplaceBounds.height || 600)),
+    };
+    for (const entry of marketplaceViews.values()) {
+      if (!entry.view || entry.view.webContents.isDestroyed()) continue;
+      try {
+        mainWindow.contentView.removeChildView(entry.view);
+      } catch (_) {}
+    }
+    if (!marketplaceVisible) return;
+    const allEntries = Array.from(marketplaceViews.values());
+    const inactiveEntries = allEntries.filter((e) => e.boxId !== activeMarketplaceBoxId);
+    const activeEntry = allEntries.find((e) => e.boxId === activeMarketplaceBoxId);
+    for (const entry of [...inactiveEntries, ...(activeEntry ? [activeEntry] : [])]) {
+      if (!entry.view || entry.view.webContents.isDestroyed()) continue;
+      try {
+        mainWindow.contentView.addChildView(entry.view);
+        entry.view.setBounds(viewBounds);
+      } catch (_) {}
+    }
+  };
+
+  const closeSingleMarketplaceView = (boxId) => {
+    const entry = marketplaceViews.get(boxId);
+    if (!entry) return;
+    entry.fillToken += 1;
+    marketplaceViews.delete(boxId);
+    try {
+      if (entry.partition) {
+        session.fromPartition(entry.partition).cookies.flushStore().catch(() => {});
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.contentView.removeChildView(entry.view);
+      }
+      if (entry.view && !entry.view.webContents.isDestroyed()) {
+        if (entry.view.webContents.debugger.isAttached()) {
+          try { entry.view.webContents.debugger.detach(); } catch (_) {}
+        }
+        entry.view.webContents.close();
+      }
+    } catch (_) {}
+    if (activeMarketplaceBoxId === boxId) {
+      const remaining = Array.from(marketplaceViews.keys());
+      activeMarketplaceBoxId = remaining[remaining.length - 1] || null;
+    }
+    layoutMarketplaceViews();
+    emitMarketplaceState();
+  };
+
+  const closeActiveMarketplaceView = () => {
+    for (const boxId of Array.from(marketplaceViews.keys())) {
+      closeSingleMarketplaceView(boxId);
+    }
+    activeMarketplaceBoxId = null;
+    marketplaceVisible = false;
+    emitMarketplaceState();
+  };
+
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.__eaMarketplaceReloadCleanupBound) {
+    mainWindow.__eaMarketplaceReloadCleanupBound = true;
+    mainWindow.webContents.on('did-start-loading', () => {
+      closeActiveMarketplaceView();
+      closeActiveGroupView();
+    });
+  }
+
+  const getMarketplaceSessionPartition = (boxId, profileKey) => {
+    const pk = String(profileKey || '').trim();
+    if (pk) {
+      return `persist:insite-profile-${pk.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    }
+    return getMarketplacePartition(boxId);
+  };
+
+  ipcMain.handle('marketplace-post:get-status', async (_event, { boxId, profileKey } = {}) => {
+    try {
+      const ses = session.fromPartition(getMarketplaceSessionPartition(boxId, profileKey));
+      const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+      const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+      return { ok: true, connected: Boolean(cUser && hasXs), cUser };
+    } catch (err) {
+      return { ok: false, connected: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-post:get-cookies', async (_event, { boxId }) => {
+    try {
+      const ses = session.fromPartition(getMarketplacePartition(boxId));
+      const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+      return { ok: true, cookies };
+    } catch (err) {
+      return { ok: false, cookies: [], error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-post:set-cookies', async (_event, { boxId, cookies }) => {
+    try {
+      const ses = session.fromPartition(getMarketplacePartition(boxId));
+      const applied = await applyPartitionCookies(ses, cookies);
+      const fbCookies = await ses.cookies.get({ domain: 'facebook.com' });
+      const cUser = fbCookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const hasXs = fbCookies.some((c) => c.name === 'xs' && c.value);
+      return { ok: true, applied, connected: Boolean(cUser && hasXs), cUser };
+    } catch (err) {
+      return { ok: false, connected: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-post:logout', async (_event, { boxId }) => {
+    try {
+      const ses = session.fromPartition(getMarketplacePartition(boxId));
+      await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] });
+      await ses.cookies.flushStore().catch(() => {});
+      return { ok: true, connected: false };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-post:open-login', async (_event, { boxId }) => {
+    const partition = getMarketplacePartition(boxId);
+    const ses = session.fromPartition(partition);
+    try {
+      ses.setUserAgent(getCleanChromeUserAgent(ses));
+    } catch (_) {}
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const loginWin = new BrowserWindow({
+        width: 1020,
+        height: 800,
+        title: `Facebook Login — Marketplace (${boxId})`,
+        backgroundColor: '#0b0f17',
+        autoHideMenuBar: true,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          partition,
+        },
+      });
+      try {
+        loginWin.webContents.setUserAgent(getCleanChromeUserAgent(loginWin.webContents.session));
+      } catch (_) {}
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(pollTimer);
+        if (!loginWin.isDestroyed()) loginWin.close();
+        resolve(result);
+      };
+
+      const checkCookies = async () => {
+        if (settled || loginWin.isDestroyed()) return;
+        try {
+          const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+          const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+          const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+          if (cUser && hasXs) {
+            await ses.cookies.flushStore().catch(() => {});
+            setTimeout(() => finish({ connected: true, cUser }), 500);
+          }
+        } catch (_) {}
+      };
+
+      const pollTimer = setInterval(checkCookies, 1200);
+      loginWin.webContents.on('did-navigate', checkCookies);
+      loginWin.webContents.on('did-finish-load', checkCookies);
+      loginWin.on('closed', () => {
+        if (!settled) {
+          settled = true;
+          clearInterval(pollTimer);
+          resolve({ connected: false, cUser: '', closed: true });
+        }
+      });
+
+      loginWin.loadURL('https://www.facebook.com/login');
+    });
+  });
+
+  ipcMain.handle('marketplace-view:open', async (_event, { boxId = 'default', url, bounds, cookies, profileKey, profileName, boxLabel } = {}) => {
+    try {
+      if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Main window unavailable' };
+      const targetBoxId = String(boxId || 'default');
+      const targetUrl = String(url || '').trim() || 'https://www.facebook.com/marketplace';
+      const partition = getMarketplaceSessionPartition(targetBoxId, profileKey);
+      const ses = session.fromPartition(partition);
+      try {
+        ses.setUserAgent(getCleanChromeUserAgent(ses));
+      } catch (_) {}
+
+      let existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+      let alreadyHasAuth =
+        existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
+        existingFbCookies.some((c) => c.name === 'xs' && c.value);
+
+      if (!alreadyHasAuth && profileKey && typeof syncChromeProfileCookiesIfNeeded === 'function') {
+        await syncChromeProfileCookiesIfNeeded(profileKey, profileName || profileKey, false, targetUrl).catch(() => {});
+        existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+        alreadyHasAuth =
+          existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
+          existingFbCookies.some((c) => c.name === 'xs' && c.value);
+      }
+
+      const incomingCUser = Array.isArray(cookies)
+        ? String(cookies.find((c) => c && c.name === 'c_user' && c.value)?.value || '')
+        : '';
+      const existingCUser = String(existingFbCookies.find((c) => c.name === 'c_user' && c.value)?.value || '');
+      if (Array.isArray(cookies) && cookies.length > 0 && (!alreadyHasAuth || (incomingCUser && incomingCUser !== existingCUser))) {
+        await applyPartitionCookies(ses, cookies);
+        await ses.cookies.flushStore().catch(() => {});
+      }
+
+      let entry = marketplaceViews.get(targetBoxId) || null;
+      if (entry && entry.partition !== partition) {
+        closeSingleMarketplaceView(targetBoxId);
+        entry = null;
+      }
+
+      if (!entry || !entry.view || entry.view.webContents.isDestroyed()) {
+        const view = new WebContentsView({
+          webPreferences: {
+            partition,
+            nodeIntegration: false,
+            contextIsolation: true,
+            backgroundThrottling: false,
+          },
+        });
+        try {
+          view.webContents.setUserAgent(getCleanChromeUserAgent(view.webContents.session));
+        } catch (_) {}
+        view.setBackgroundColor('#0b0f17');
+        entry = {
+          view,
+          boxId: targetBoxId,
+          partition,
+          profileKey: String(profileKey || ''),
+          profileName: String(profileName || profileKey || 'FB Account'),
+          boxLabel: String(boxLabel || 'FB Marketplace'),
+          url: targetUrl,
+          fillToken: 0,
+          status: 'idle',
+          statusMessage: 'Opening Marketplace...',
+        };
+        marketplaceViews.set(targetBoxId, entry);
+
+        const viewRef = entry;
+        view.webContents.on('did-navigate', (_e, nextUrl) => {
+          ses.cookies.flushStore().catch(() => {});
+          viewRef.url = nextUrl || viewRef.url;
+          emitMarketplaceState();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('marketplace-view:url-changed', { boxId: viewRef.boxId, url: nextUrl });
+          }
+        });
+        view.webContents.on('did-navigate-in-page', (_e, nextUrl) => {
+          viewRef.url = nextUrl || viewRef.url;
+          emitMarketplaceState();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('marketplace-view:url-changed', { boxId: viewRef.boxId, url: nextUrl });
+          }
+        });
+      } else {
+        entry.profileKey = String(profileKey || entry.profileKey || '');
+        entry.profileName = String(profileName || entry.profileName || 'FB Account');
+        entry.boxLabel = String(boxLabel || entry.boxLabel || 'FB Marketplace');
+      }
+
+      activeMarketplaceBoxId = targetBoxId;
+      marketplaceVisible = true;
+      if (bounds) marketplaceBounds = bounds;
+      layoutMarketplaceViews();
+      emitMarketplaceState();
+
+      await entry.view.webContents.loadURL(targetUrl).catch(() => {});
+      entry.url = entry.view.webContents.getURL() || targetUrl;
+      emitMarketplaceState();
+      return { ok: true, boxId: targetBoxId, url: entry.url };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-view:set-bounds', async (_event, bounds) => {
+    if (!bounds) return { ok: false };
+    try {
+      marketplaceBounds = bounds;
+      layoutMarketplaceViews();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-view:switch', async (_event, { boxId } = {}) => {
+    if (!boxId || !marketplaceViews.has(boxId)) return { ok: false };
+    activeMarketplaceBoxId = boxId;
+    layoutMarketplaceViews();
+    emitMarketplaceState();
+    const entry = marketplaceViews.get(boxId);
+    if (mainWindow && !mainWindow.isDestroyed() && entry && !entry.view.webContents.isDestroyed()) {
+      mainWindow.webContents.send('marketplace-view:url-changed', {
+        boxId,
+        url: entry.view.webContents.getURL() || entry.url,
+      });
+    }
+    return { ok: true, boxId };
+  });
+
+  ipcMain.handle('marketplace-view:set-visible', async (_event, { visible }) => {
+    marketplaceVisible = Boolean(visible);
+    layoutMarketplaceViews();
+    emitMarketplaceState();
+    return { ok: true, visible: marketplaceVisible };
+  });
+
+  ipcMain.handle('marketplace-view:get-state', () => buildMarketplaceStateSnapshot());
+
+  ipcMain.handle('marketplace-view:action', async (_event, { boxId, type, url }) => {
+    const targetEntry = marketplaceViews.get(boxId || activeMarketplaceBoxId);
+    if (!targetEntry || targetEntry.view.webContents.isDestroyed()) return { ok: false };
+    const wc = targetEntry.view.webContents;
+    try {
+      if (type === 'back' && wc.navigationHistory?.canGoBack?.()) wc.navigationHistory.goBack();
+      else if (type === 'back' && wc.canGoBack()) wc.goBack();
+      else if (type === 'forward' && wc.navigationHistory?.canGoForward?.()) wc.navigationHistory.goForward();
+      else if (type === 'forward' && wc.canGoForward()) wc.goForward();
+      else if (type === 'reload') wc.reload();
+      else if (type === 'goto' && url) {
+        const cleanUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+        await wc.loadURL(cleanUrl).catch(() => {});
+      }
+      targetEntry.url = wc.getURL() || targetEntry.url;
+      emitMarketplaceState();
+      return { ok: true, url: targetEntry.url };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-view:close', async (_event, payload = {}) => {
+    if (payload && payload.boxId) {
+      closeSingleMarketplaceView(payload.boxId);
+    } else {
+      closeActiveMarketplaceView();
+    }
+    return { ok: true };
+  });
+
+  const runMarketplaceAutofillOnEntry = async (targetEntry, payload = {}, opts = {}) => {
+    if (!targetEntry || !targetEntry.view || targetEntry.view.webContents.isDestroyed()) {
+      return { ok: false, status: 'error', error: 'Native Marketplace browser view is not open.' };
+    }
+    const wc = targetEntry.view.webContents;
+    const isInsiteTab = Boolean(opts.isInsite);
+    const myFillToken = ++targetEntry.fillToken;
+    const isStale = () => myFillToken !== targetEntry.fillToken || Boolean(targetEntry.closed) || wc.isDestroyed();
+    let debuggerAttachedByUs = false;
+
+    const {
+      listingType = 'Rent',
+      propertyType = 'Apartment',
+      bedrooms = '',
+      bathrooms = '',
+      price = '',
+      location = '',
+      description = '',
+      sqm = '',
+      imageUrls = [],
+      autoNext = true,
+      autoPublish = false,
+      safeMode = true,
+      safetyPace = 'safe',
+    } = payload;
+
+    const syncEntryState = () => {
+      if (isInsiteTab) {
+        emitInsiteTabsState();
+      } else {
+        emitMarketplaceState();
+      }
+    };
+
+    targetEntry.status = 'running';
+    targetEntry.statusMessage = 'Preparing Marketplace steps...';
+    syncEntryState();
+
+    const sendStep = (step, totalSteps, message, extra = {}) => {
+      targetEntry.statusMessage = message;
+      syncEntryState();
+      try {
+        if (isInsiteTab) {
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            platform: 'marketplace',
+            step: extra.stage || 'filling',
+            tabId: targetEntry.id,
+            boxId: targetEntry.boxId || '',
+            current: step,
+            total: totalSteps,
+            message,
+            ...extra,
+          });
+        } else if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('marketplace-view:progress', {
+            boxId: targetEntry.boxId,
+            step,
+            totalSteps,
+            message,
+          });
+        }
+      } catch (_) {}
+    };
+
+    const paceMult = !safeMode ? 0.35 : safetyPace === 'slow' ? 1.65 : 1.0;
+    const humanDelay = (minMs, maxMs = minMs + 280) => {
+      const span = Math.max(0, maxMs - minMs);
+      const raw = minMs + Math.random() * span;
+      return new Promise((r) => setTimeout(r, Math.max(120, Math.round(raw * paceMult))));
+    };
+
+    const checkMetaSafetyWarning = async () => {
+      return await wc.executeJavaScript(`
+        (() => {
+          const href = String(location.href || '').toLowerCase();
+          if (href.includes('checkpoint') || href.includes('two_step_verification') || href.includes('login/identify')) {
+            return { blocked: true, reason: 'Facebook security checkpoint or verification detected — paused to keep account safe.' };
+          }
+          const alertNodes = Array.from(document.querySelectorAll('[role="alert"], [role="dialog"]'));
+          for (const el of alertNodes) {
+            const r = el.getBoundingClientRect();
+            if (r.width < 100 || r.height < 24) continue;
+            const t = (el.innerText || '').trim();
+            const low = t.toLowerCase();
+            if (
+              low.includes('account restricted') ||
+              low.includes('temporarily blocked') ||
+              low.includes('you are blocked') ||
+              low.includes('confirm your identity') ||
+              low.includes('try again later') ||
+              low.includes("couldn't save") ||
+              low.includes('error saving') ||
+              low.includes('something went wrong')
+            ) {
+              return { blocked: true, reason: 'Meta warning detected: ' + t.slice(0, 140) };
+            }
+          }
+          return { blocked: false };
+        })()
+      `).catch(() => ({ blocked: false }));
+    };
+
+    try {
+      const cappedImages = Array.isArray(imageUrls) ? imageUrls.filter(Boolean).slice(0, 50) : [];
+      const imagesPromise = cappedImages.length > 0 ? materializeGroupImages(cappedImages) : Promise.resolve([]);
+
+      const waitLoad = async () => {
+        const start = Date.now();
+        while (wc.isLoading() && Date.now() - start < 12000) {
+          if (isStale()) return;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        await new Promise((r) => setTimeout(r, 700));
+      };
+      await waitLoad();
+      if (isStale()) return { ok: false, status: 'cancelled' };
+
+      try { wc.focus(); } catch (_) {}
+      if (!wc.debugger.isAttached()) {
+        wc.debugger.attach('1.3');
+        debuggerAttachedByUs = true;
+      }
+
+      const dispatchTrustedClick = async (x, y) => {
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
+        }).catch(() => {});
+        await humanDelay(90, 170);
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+        });
+        await new Promise((r) => setTimeout(r, 55 + Math.round(Math.random() * 45)));
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+        });
+      };
+
+      const checkFormMounted = () => wc.executeJavaScript(`
+        (() => {
+          const txt = (document.body?.innerText || '').toLowerCase();
+          const hasRentalForm =
+            (txt.includes('new home listing') || txt.includes('number of bedrooms') || txt.includes('property description')) &&
+            Boolean(document.querySelector('input[type="file"]'));
+          return {
+            hasRentalForm,
+            hasChooseType: txt.includes('choose listing type') || txt.includes('home for sale or rent'),
+            hasCreateBtn: txt.includes('create new listing'),
+            url: location.href,
+          };
+        })()
+      `).catch(() => ({ hasRentalForm: false, hasChooseType: false, hasCreateBtn: false, url: '' }));
+
+      // Step 1 & Step 2: If not on New home listing form yet, click "+ Create new listing" -> "Home for sale or rent"
+      sendStep(1, 7, 'Step 1/7 · Opening Marketplace Create Listing...');
+      const initialSafety = await checkMetaSafetyWarning();
+      if (initialSafety?.blocked) {
+        return { ok: false, status: 'meta_safety_stop', error: initialSafety.reason };
+      }
+
+      let stateProbe = await checkFormMounted();
+      if (!stateProbe.hasRentalForm) {
+        if (!stateProbe.hasChooseType) {
+          const createCoords = await wc.executeJavaScript(`
+            (() => {
+              const els = Array.from(document.querySelectorAll('a, [role="button"], button, span'));
+              for (const el of els) {
+                const t = (el.textContent || '').trim().toLowerCase();
+                const href = el.getAttribute?.('href') || '';
+                if (t === 'create new listing' || t === '+ create new listing' || href.includes('/marketplace/create')) {
+                  const target = el.closest('a, [role="button"], button') || el;
+                  const r = target.getBoundingClientRect();
+                  if (r.width > 30 && r.height > 18) {
+                    target.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    const rr = target.getBoundingClientRect();
+                    return { found: true, x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) };
+                  }
+                }
+              }
+              return { found: false };
+            })()
+          `).catch(() => ({ found: false }));
+
+          if (createCoords?.found) {
+            await humanDelay(350, 650);
+            await dispatchTrustedClick(createCoords.x, createCoords.y).catch(() => {});
+            const t0 = Date.now();
+            while (Date.now() - t0 < 8000) {
+              if (isStale()) return { ok: false, status: 'cancelled' };
+              stateProbe = await checkFormMounted();
+              if (stateProbe.hasChooseType || stateProbe.hasRentalForm) break;
+              await new Promise((r) => setTimeout(r, 350));
+            }
+          }
+        }
+
+        if (!stateProbe.hasRentalForm) {
+          sendStep(2, 7, 'Step 2/7 · Selecting Home for sale or rent...');
+          await humanDelay(450, 800);
+          const rentalCardCoords = await wc.executeJavaScript(`
+            (() => {
+              const directLink = document.querySelector('a[href*="/marketplace/create/rental"]');
+              if (directLink) {
+                directLink.scrollIntoView({ block: 'center', behavior: 'instant' });
+                const r = directLink.getBoundingClientRect();
+                return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+              }
+              const els = Array.from(document.querySelectorAll('a, [role="button"], div, span'));
+              for (const el of els) {
+                const t = (el.textContent || '').trim().toLowerCase();
+                if (t === 'home for sale or rent' || (t.includes('home for sale or rent') && t.length < 90)) {
+                  const target = el.closest('a, [role="button"]') || el;
+                  target.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  const r = target.getBoundingClientRect();
+                  if (r.width > 60 && r.height > 40) {
+                    return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                  }
+                }
+              }
+              return { found: false };
+            })()
+          `).catch(() => ({ found: false }));
+
+          if (rentalCardCoords?.found) {
+            await dispatchTrustedClick(rentalCardCoords.x, rentalCardCoords.y).catch(() => {});
+          } else {
+            await wc.loadURL('https://www.facebook.com/marketplace/create/rental').catch(() => {});
+          }
+
+          const t1 = Date.now();
+          while (Date.now() - t1 < 11000) {
+            if (isStale()) return { ok: false, status: 'cancelled' };
+            stateProbe = await checkFormMounted();
+            if (stateProbe.hasRentalForm) break;
+            await new Promise((r) => setTimeout(r, 350));
+          }
+          await humanDelay(600, 1000);
+        }
+      }
+
+      if (!stateProbe.hasRentalForm) {
+        return { ok: false, status: 'error', error: 'Marketplace listing form did not open (verify Facebook login).' };
+      }
+
+      const prePhotoSafety = await checkMetaSafetyWarning();
+      if (prePhotoSafety?.blocked) {
+        return { ok: false, status: 'meta_safety_stop', error: prePhotoSafety.reason };
+      }
+
+      // Step 3: Attach photos safely via CDP DOM.setFileInputFiles & wait until uploads settle
+      const tempFiles = await imagesPromise;
+      let attachedPhotos = 0;
+      if (tempFiles.length > 0) {
+        sendStep(3, 7, `Step 3/7 · Uploading ${tempFiles.length} photos safely...`);
+        try {
+          const { root } = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
+          const markRes = await wc.debugger.sendCommand('DOM.querySelectorAll', {
+            nodeId: root.nodeId,
+            selector: 'input[type="file"]',
+          }).catch(() => ({ nodeIds: [] }));
+          const nodeIds = markRes?.nodeIds || [];
+          let targetNodeId = 0;
+          for (const nid of nodeIds) {
+            const desc = await wc.debugger.sendCommand('DOM.describeNode', { nodeId: nid }).catch(() => null);
+            const attrs = desc?.node?.attributes || [];
+            const acceptIdx = attrs.indexOf('accept');
+            const acceptVal = acceptIdx >= 0 ? String(attrs[acceptIdx + 1] || '') : '';
+            if (!acceptVal || acceptVal.includes('image')) {
+              targetNodeId = nid;
+              break;
+            }
+          }
+          if (!targetNodeId && nodeIds.length > 0) targetNodeId = nodeIds[0];
+          if (targetNodeId) {
+            await humanDelay(350, 650);
+            await wc.debugger.sendCommand('DOM.setFileInputFiles', {
+              nodeId: targetNodeId,
+              files: tempFiles,
+            });
+            attachedPhotos = tempFiles.length;
+            // Poll Facebook's "Photos · N / 50" indicator until upload finishes or 12s elapses
+            const uploadWaitStart = Date.now();
+            while (Date.now() - uploadWaitStart < 12000) {
+              if (isStale()) return { ok: false, status: 'cancelled' };
+              const uploadProbe = await wc.executeJavaScript(`
+                (() => {
+                  const txt = document.body?.innerText || '';
+                  const m = txt.match(/Photos\\s*[·•]?\\s*(\\d+)\\s*\\/\\s*50/i);
+                  const count = m ? Number(m[1]) : 0;
+                  const spin = document.querySelectorAll('[role="progressbar"]').length;
+                  return { count, spin };
+                })()
+              `).catch(() => ({ count: 0, spin: 0 }));
+              if (uploadProbe.count >= tempFiles.length && uploadProbe.spin === 0) break;
+              await new Promise((r) => setTimeout(r, 600));
+            }
+            await humanDelay(700, 1200);
+          }
+        } catch (err) {
+          console.warn('[MARKETPLACE CDP PHOTO WARN]', err?.message);
+        }
+      }
+      if (isStale()) return { ok: false, status: 'cancelled' };
+
+      // Helper in page context to click a combobox matching label, always pick its first option, and verify selection
+      const selectFirstDropdownOption = async (labelCandidates) => {
+        const readTriggerState = async () => {
+          return await wc.executeJavaScript(`
+            (() => {
+              const wants = ${JSON.stringify(labelCandidates.map((s) => s.toLowerCase()))};
+              const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const findBox = () => {
+                const triggers = Array.from(document.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], label[aria-label], div[role="button"][aria-expanded]'));
+                for (const el of triggers) {
+                  if (el.getClientRects().length === 0) continue;
+                  const aria = norm(el.getAttribute('aria-label'));
+                  const txt = norm(el.innerText || el.textContent);
+                  const lblSpan = el.querySelector('span, label');
+                  const combined = (aria + ' ' + txt + ' ' + norm(lblSpan?.textContent)).trim();
+                  if (wants.some((w) => combined.includes(w))) return el;
+                }
+                const spans = Array.from(document.querySelectorAll('span, label'));
+                for (const sp of spans) {
+                  const st = norm(sp.textContent);
+                  if (wants.some((w) => st === w || st.startsWith(w))) {
+                    const box = sp.closest('[role="combobox"], [aria-haspopup="listbox"], [role="button"], label');
+                    if (box && box.getClientRects().length > 0) return box;
+                  }
+                }
+                return null;
+              };
+              const el = findBox();
+              if (!el) return { found: false };
+              el.scrollIntoView({ block: 'center', behavior: 'instant' });
+              const r = el.getBoundingClientRect();
+              if (r.width <= 40 || r.height <= 20) return { found: false };
+              const lines = String(el.innerText || el.textContent || '')
+                .split('\\n')
+                .map((s) => s.trim())
+                .filter(Boolean);
+              return {
+                found: true,
+                hasValue: lines.length >= 2,
+                text: norm(el.innerText || el.textContent),
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+                left: Math.round(r.left),
+                right: Math.round(r.right),
+                top: Math.round(r.top),
+                bottom: Math.round(r.bottom),
+              };
+            })()
+          `).catch(() => ({ found: false }));
+        };
+
+        // Wait up to 1.8s in case Facebook is still rendering/updating this dropdown after the previous one
+        let trigger = { found: false };
+        const waitTrigStart = Date.now();
+        while (Date.now() - waitTrigStart < 1800) {
+          if (isStale()) return false;
+          trigger = await readTriggerState();
+          if (trigger?.found) break;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        if (!trigger?.found) return false;
+        if (trigger.hasValue) return true;
+
+        const dispatchKey = async (key, code, vk) => {
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyDown', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+          });
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+          });
+        };
+
+        wc.focus();
+
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (isStale()) return false;
+          // Re-scroll & measure fresh coordinates cleanly before clicking
+          trigger = await readTriggerState();
+          if (!trigger?.found) return false;
+          if (trigger.hasValue) return true;
+          await new Promise((r) => setTimeout(r, 120));
+          trigger = await readTriggerState();
+          if (!trigger?.found) return false;
+
+          await dispatchTrustedClick(trigger.x, trigger.y).catch(() => {});
+
+          // Poll up to 1.5s for the opened dropdown option list to appear
+          let firstOpt = { found: false };
+          const waitOptStart = Date.now();
+          while (Date.now() - waitOptStart < 1500) {
+            if (isStale()) return false;
+            await new Promise((r) => setTimeout(r, 150));
+            firstOpt = await wc.executeJavaScript(`
+              (() => {
+                const trigLeft = ${Number(trigger.left || 0)};
+                const trigRight = ${Number(trigger.right || 0)};
+                const trigTop = ${Number(trigger.top || 0)};
+                const candidates = Array.from(document.querySelectorAll(
+                  '[role="listbox"] [role="option"], [role="listbox"] [role="menuitemradio"], [role="listbox"] [role="menuitem"], [role="listbox"] [role="radio"], [role="listbox"] [role="button"], [role="option"], [role="menuitemradio"], [role="menuitem"]'
+                ));
+                const valid = [];
+                for (const o of candidates) {
+                  if (o.getClientRects().length === 0) continue;
+                  const style = window.getComputedStyle(o);
+                  if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') continue;
+                  const txt = String(o.innerText || o.textContent || '').trim();
+                  if (!txt) continue;
+                  const r = o.getBoundingClientRect();
+                  const alignsHoriz = r.left >= trigLeft - 60 && r.left <= trigRight + 60;
+                  if (alignsHoriz && r.width > 30 && r.height >= 16 && r.height <= 90 && r.top >= trigTop - 20 && r.bottom <= window.innerHeight) {
+                    valid.push({ top: r.top, x: Math.round(r.left + Math.min(r.width / 2, 120)), y: Math.round(r.top + r.height / 2) });
+                  }
+                }
+                if (valid.length === 0) return { found: false };
+                valid.sort((a, b) => a.top - b.top);
+                return { found: true, x: valid[0].x, y: valid[0].y };
+              })()
+            `).catch(() => ({ found: false }));
+            if (firstOpt?.found) break;
+          }
+
+          if (firstOpt?.found) {
+            await dispatchTrustedClick(firstOpt.x, firstOpt.y).catch(() => {});
+            await new Promise((r) => setTimeout(r, 480));
+          } else {
+            await dispatchKey('ArrowDown', 'ArrowDown', 40).catch(() => {});
+            await new Promise((r) => setTimeout(r, 150));
+            await dispatchKey('Enter', 'Enter', 13).catch(() => {});
+            await new Promise((r) => setTimeout(r, 480));
+          }
+
+          const checkAfter = await readTriggerState();
+          if (checkAfter?.hasValue || (checkAfter?.text && trigger.text && checkAfter.text !== trigger.text)) return true;
+
+          // Close any lingering menu cleanly before next retry
+          await dispatchKey('Escape', 'Escape', 27).catch(() => {});
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        return false;
+      };
+
+      // Step 4 & Step 5: Always select the first option for both Listing type and Property/Rental type dropdowns
+      sendStep(4, 7, 'Step 4/7 · Selecting first sale/rent option...');
+      await selectFirstDropdownOption([
+        'home for sale or rent',
+        'property for sale or to let',
+        'sale or rent',
+        'for sale or to let',
+        'sale or to let',
+      ]);
+      if (isStale()) return { ok: false, status: 'cancelled' };
+      await humanDelay(750, 1050);
+
+      sendStep(5, 7, 'Step 5/7 · Selecting first property type option...');
+      await selectFirstDropdownOption([
+        'type of property for rent',
+        'type of property for sale',
+        'type of property',
+        'rental type',
+        'property type',
+        'home type',
+      ]);
+      if (isStale()) return { ok: false, status: 'cancelled' };
+      await humanDelay(550, 900);
+
+      // Helper to fill React text/number input or textarea reliably
+      const fillLabeledField = async (labelCandidates, rawVal, isLocation = false) => {
+        const val = String(rawVal ?? '').trim();
+        if (!val) return false;
+        const fieldInfo = await wc.executeJavaScript(`
+          (() => {
+            const wants = ${JSON.stringify(labelCandidates.map((s) => s.toLowerCase()))};
+            const isLoc = ${JSON.stringify(Boolean(isLocation))};
+            const inputs = Array.from(document.querySelectorAll('input:not([type="file"]):not([type="hidden"]), textarea'));
+            let target = null;
+            for (const inp of inputs) {
+              if (inp.getClientRects().length === 0) continue;
+              const aria = (inp.getAttribute('aria-label') || '').toLowerCase();
+              const ph = (inp.getAttribute('placeholder') || '').toLowerCase();
+              const id = inp.id || '';
+              const lbl = id ? (document.querySelector('label[for="' + CSS.escape(id) + '"]')?.innerText || '').toLowerCase() : '';
+              let ownContainerTxt = (inp.closest('label, [aria-label]')?.innerText || '').slice(0, 140).toLowerCase();
+              if (!ownContainerTxt) {
+                let p = inp.parentElement;
+                for (let step = 0; step < 4 && p; step += 1) {
+                  if (p.querySelectorAll('input:not([type="file"]):not([type="hidden"]), textarea').length === 1) {
+                    const txt = (p.innerText || '').trim();
+                    if (txt) {
+                      ownContainerTxt = txt.slice(0, 140).toLowerCase();
+                      break;
+                    }
+                  }
+                  p = p.parentElement;
+                }
+              }
+              const blob = aria + ' ' + ph + ' ' + lbl + ' ' + ownContainerTxt;
+              if (wants.some((w) => blob.includes(w))) {
+                target = inp;
+                break;
+              }
+            }
+            // Fallback for Location: Facebook renders a pin-icon combobox input (often without text placeholder)
+            if (!target && isLoc) {
+              target =
+                inputs.find((inp) => inp.getClientRects().length > 0 && inp.getAttribute('role') === 'combobox' && inp.tagName === 'INPUT') ||
+                inputs.find((inp) => {
+                  if (inp.getClientRects().length === 0 || inp.tagName !== 'INPUT') return false;
+                  const lblEl = inp.closest('label, div');
+                  return Boolean(lblEl && lblEl.querySelector('svg, i') && !(lblEl.innerText || '').trim());
+                }) ||
+                null;
+            }
+            if (!target) return { found: false };
+            target.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const r = target.getBoundingClientRect();
+            if (!isLoc) {
+              const isTextarea = target.tagName === 'TEXTAREA';
+              const proto = isTextarea ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              target.focus();
+              if (setter) {
+                setter.call(target, ${JSON.stringify(val)});
+                target.dispatchEvent(new Event('input', { bubbles: true }));
+                target.dispatchEvent(new Event('change', { bubbles: true }));
+              } else {
+                target.value = ${JSON.stringify(val)};
+                target.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            }
+            return {
+              found: true,
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2),
+              bottom: Math.round(r.bottom),
+              valueAfter: String(target.value ?? ''),
+            };
+          })()
+        `).catch(() => ({ found: false }));
+
+        if (!fieldInfo?.found) return false;
+        if (!isLocation && fieldInfo.valueAfter !== val) {
+          await dispatchTrustedClick(fieldInfo.x, fieldInfo.y).catch(() => {});
+          await new Promise((r) => setTimeout(r, 140));
+          await wc.debugger.sendCommand('Input.insertText', { text: val }).catch(() => {});
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        if (isLocation) {
+          // Click Location box, clear existing text, and paste via CDP Input.insertText so Facebook triggers typeahead results
+          await dispatchTrustedClick(fieldInfo.x, fieldInfo.y).catch(() => {});
+          await new Promise((r) => setTimeout(r, 200));
+          await wc.executeJavaScript(`
+            (() => {
+              const inp = document.activeElement;
+              if (inp && ('value' in inp)) {
+                inp.select?.();
+              }
+            })()
+          `).catch(() => {});
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
+          }).catch(() => {});
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
+          }).catch(() => {});
+          await wc.debugger.sendCommand('Input.insertText', { text: val }).catch(() => {});
+
+          // Wait up to 3.5s for autocomplete dropdown below Location field, then select the 1st result
+          let locPick = { found: false };
+          const waitLocStart = Date.now();
+          while (Date.now() - waitLocStart < 3500) {
+            if (isStale()) return false;
+            await new Promise((r) => setTimeout(r, 250));
+            locPick = await wc.executeJavaScript(`
+              (() => {
+                const fieldBottom = ${Number(fieldInfo.bottom || 0)};
+                const opts = Array.from(document.querySelectorAll(
+                  '[role="listbox"] [role="option"], ul[role="listbox"] li, [role="option"], [role="listbox"] [role="button"], [role="listbox"] > div > div'
+                ));
+                const valid = [];
+                for (const o of opts) {
+                  if (o.getClientRects().length === 0) continue;
+                  const t = (o.innerText || '').trim();
+                  if (!t || t.length < 3) continue;
+                  const r = o.getBoundingClientRect();
+                  if (r.width > 80 && r.height >= 24 && r.height <= 140 && r.top >= fieldBottom - 20 && r.bottom <= window.innerHeight) {
+                    valid.push({ el: o, top: r.top, x: Math.round(r.left + Math.min(r.width / 2, 140)), y: Math.round(r.top + r.height / 2) });
+                  }
+                }
+                if (valid.length === 0) return { found: false };
+                valid.sort((a, b) => a.top - b.top);
+                return { found: true, x: valid[0].x, y: valid[0].y };
+              })()
+            `).catch(() => ({ found: false }));
+            if (locPick?.found) break;
+          }
+
+          if (locPick?.found) {
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseMoved', x: locPick.x, y: locPick.y, button: 'none',
+            }).catch(() => {});
+            await new Promise((r) => setTimeout(r, 60));
+            await dispatchTrustedClick(locPick.x, locPick.y).catch(() => {});
+            await new Promise((r) => setTimeout(r, 450));
+          } else {
+            // Keyboard fallback: ArrowDown + Enter
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+              type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40,
+            }).catch(() => {});
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+              type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40,
+            }).catch(() => {});
+            await new Promise((r) => setTimeout(r, 150));
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+              type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+            }).catch(() => {});
+            await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+              type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+            }).catch(() => {});
+            await new Promise((r) => setTimeout(r, 350));
+          }
+        }
+        return true;
+      };
+
+      // Step 6: Fill Bedrooms, Bathrooms, Price, Location, Description, Square meters step-by-step with human delays
+      sendStep(6, 7, 'Step 6/7 · Filling Bedrooms, Price, Location & Description...');
+      if (bedrooms) {
+        await fillLabeledField(['number of bedrooms', 'bedrooms'], bedrooms);
+        await humanDelay(380, 680);
+      }
+      if (bathrooms) {
+        await fillLabeledField(['number of bathrooms', 'bathrooms'], bathrooms);
+        await humanDelay(380, 680);
+      }
+      if (price) {
+        await fillLabeledField(['price per month', 'price'], price);
+        await humanDelay(420, 750);
+      }
+      if (location) {
+        await fillLabeledField(['rental location', 'location', 'neighborhood', 'city', 'address', 'postal'], location, true);
+        await humanDelay(550, 900);
+      }
+      if (description) {
+        await fillLabeledField(['rental description', 'property description', 'description'], description);
+        await humanDelay(500, 850);
+      }
+      if (sqm) {
+        const cleanSqm = String(sqm).trim().match(/^\d+/)?.[0] || String(sqm).replace(/[^\d]/g, '').trim();
+        if (cleanSqm) {
+          const expandedAdvanced = await wc.executeJavaScript(`
+            (() => {
+              const els = Array.from(document.querySelectorAll('[aria-expanded="false"], [role="button"][aria-expanded="false"]'));
+              for (const el of els) {
+                if (el.getClientRects().length === 0) continue;
+                const txt = (el.innerText || '').toLowerCase();
+                if (txt.includes('advanced details')) {
+                  el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  const r = el.getBoundingClientRect();
+                  return { click: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                }
+              }
+              return { click: false };
+            })()
+          `).catch(() => ({ click: false }));
+          if (expandedAdvanced?.click) {
+            await dispatchTrustedClick(expandedAdvanced.x, expandedAdvanced.y).catch(() => {});
+            await humanDelay(300, 500);
+          }
+          await fillLabeledField(
+            ['square metres', 'square meters', 'sq metres', 'sq meters', 'square metre', 'square meter', 'sq. metres', 'sq. meters', 'sqm'],
+            cleanSqm,
+          );
+          await humanDelay(450, 780);
+        }
+      }
+
+      if (isStale()) return { ok: false, status: 'cancelled' };
+
+      const postFillSafety = await checkMetaSafetyWarning();
+      if (postFillSafety?.blocked) {
+        return { ok: false, status: 'meta_safety_stop', error: postFillSafety.reason };
+      }
+
+      // Step 7: Optional Next & Publish (waits for form/draft validation safely first)
+      let clickedNext = false;
+      let clickedPublish = false;
+      if (autoNext || autoPublish) {
+        sendStep(7, 7, 'Step 7/7 · Verifying listing draft before advancing...');
+        await humanDelay(1100, 1750);
+        const nextBtn = await wc.executeJavaScript(`
+          (() => {
+            const btns = Array.from(document.querySelectorAll('[aria-label="Next"], div[role="button"], button'));
+            for (const b of btns) {
+              const t = (b.textContent || '').trim().toLowerCase();
+              const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
+              const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
+              if (!disabled && (t === 'next' || aria === 'next')) {
+                b.scrollIntoView({ block: 'center', behavior: 'instant' });
+                const r = b.getBoundingClientRect();
+                if (r.width > 40 && r.height > 20) {
+                  return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                }
+              }
+            }
+            return { found: false };
+          })()
+        `).catch(() => ({ found: false }));
+
+        if (nextBtn?.found) {
+          await dispatchTrustedClick(nextBtn.x, nextBtn.y).catch(() => {});
+          clickedNext = true;
+          await humanDelay(1200, 1800);
+        }
+
+        const postNextSafety = await checkMetaSafetyWarning();
+        if (postNextSafety?.blocked) {
+          return { ok: false, status: 'meta_safety_stop', error: postNextSafety.reason };
+        }
+
+        if (autoPublish && clickedNext) {
+          const pubBtn = await wc.executeJavaScript(`
+            (() => {
+              const btns = Array.from(document.querySelectorAll('[aria-label="Publish"], div[role="button"], button'));
+              for (const b of btns) {
+                const t = (b.textContent || '').trim().toLowerCase();
+                const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
+                const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
+                if (!disabled && (t === 'publish' || aria === 'publish')) {
+                  b.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  const r = b.getBoundingClientRect();
+                  if (r.width > 40 && r.height > 20) {
+                    return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                  }
+                }
+              }
+              return { found: false };
+            })()
+          `).catch(() => ({ found: false }));
+          if (pubBtn?.found) {
+            await dispatchTrustedClick(pubBtn.x, pubBtn.y).catch(() => {});
+            clickedPublish = true;
+            await humanDelay(1800, 2500);
+          }
+        }
+      }
+
+      if (debuggerAttachedByUs && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        try { wc.debugger.detach(); } catch (_) {}
+      }
+
+      targetEntry.status = 'done';
+      targetEntry.statusMessage = clickedPublish
+        ? 'Published listing ✓'
+        : clickedNext
+          ? 'Ready to Publish ✓'
+          : `Filled (${attachedPhotos} photos) ✓`;
+      syncEntryState();
+      const doneStage = clickedPublish ? 'published' : clickedNext ? 'ready_publish' : 'filled';
+      if (isInsiteTab) {
+        emitInsiteProgress({
+          kind: 'social_autofill',
+          platform: 'marketplace',
+          step: clickedPublish ? 'published' : 'filled',
+          marketplaceStage: doneStage,
+          tabId: targetEntry.id,
+          boxId: targetEntry.boxId || '',
+          attachedCount: attachedPhotos,
+          message: targetEntry.statusMessage,
+        });
+      }
+      return {
+        ok: true,
+        boxId: targetEntry.boxId,
+        tabId: targetEntry.id || '',
+        status: doneStage,
+        attachedCount: attachedPhotos,
+        clickedNext,
+        clickedPublish,
+      };
+    } catch (err) {
+      targetEntry.status = 'error';
+      targetEntry.statusMessage = err?.message || 'Fill error';
+      syncEntryState();
+      if (isInsiteTab) {
+        emitInsiteProgress({
+          kind: 'social_autofill',
+          platform: 'marketplace',
+          step: 'error',
+          marketplaceStage: 'error',
+          tabId: targetEntry.id,
+          boxId: targetEntry.boxId || '',
+          message: targetEntry.statusMessage,
+        });
+      }
+      if (debuggerAttachedByUs && myFillToken === targetEntry.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        try { wc.debugger.detach(); } catch (_) {}
+      }
+      return { ok: false, boxId: targetEntry.boxId, status: 'error', error: err.message };
+    }
+  };
+
+  ipcMain.handle('marketplace-view:fill-current', async (_event, payload = {}) => {
+    const bid = payload?.boxId || activeMarketplaceBoxId;
+    const insiteMatch = bid
+      ? insiteSession.tabs.find((t) => t.boxId === String(bid) && t.view && !t.view.webContents.isDestroyed())
+      : null;
+    if (insiteMatch) {
+      return runMarketplaceAutofillOnEntry(insiteMatch, payload, { isInsite: true });
+    }
+    const targetEntry = marketplaceViews.get(bid);
+    return runMarketplaceAutofillOnEntry(targetEntry, payload, { isInsite: false });
+  });
+
+  ipcMain.handle('marketplace-view:click-publish', async (_event, payload = {}) => {
+    const targetEntry = marketplaceViews.get(payload?.boxId || activeMarketplaceBoxId);
+    if (!targetEntry || targetEntry.view.webContents.isDestroyed()) {
+      return { ok: false, error: 'Marketplace browser view not active' };
+    }
+    const wc = targetEntry.view.webContents;
+    try {
+      const res = await wc.executeJavaScript(`
+        (() => {
+          const btns = Array.from(document.querySelectorAll('[aria-label="Publish"], [aria-label="Next"], div[role="button"], button'));
+          for (const b of btns) {
+            const t = (b.textContent || '').trim().toLowerCase();
+            const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
+            const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
+            if (!disabled && (t === 'publish' || aria === 'publish')) {
+              b.click();
+              return { ok: true, action: 'publish' };
+            }
+          }
+          return { ok: false, error: 'Publish button not ready yet' };
+        })()
+      `);
+      return res;
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
   // ── In-App Multi-Tab Insite Browser Engine & CDP Tab Automation ──────────
   const getInsitePartition = (profileKey) =>
     `persist:insite-profile-${String(profileKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
@@ -1757,21 +2991,37 @@ app.whenReady().then(async () => {
   let insiteActiveRunCount = 0;
   let insiteCloseEpoch = 0;
 
-  const buildInsiteTabsSnapshot = () => ({
-    profileKey: insiteSession.profileKey,
-    groupName: insiteSession.groupName,
-    activeTabId: insiteSession.activeTabId,
-    visible: insiteSession.visible,
-    isRunning: insiteActiveRunCount > 0 || insiteSession.tabs.some((t) => t.status === 'running'),
-    tabs: insiteSession.tabs.map((t, idx) => ({
-      id: t.id,
-      index: idx + 1,
-      title: t.title || `Tab ${idx + 1}`,
-      url: t.url || '',
-      isLoading: Boolean(t.isLoading),
-      status: t.status || 'idle',
-    })),
-  });
+  const buildInsiteTabsSnapshot = () => {
+    const profileKeys = new Set(
+      insiteSession.tabs
+        .map((t) => t.profileKey || insiteSession.profileKey || 'default')
+        .filter(Boolean)
+    );
+    return {
+      profileKey: insiteSession.profileKey,
+      profileCount: profileKeys.size,
+      groupName: insiteSession.groupName,
+      activeTabId: insiteSession.activeTabId,
+      visible: insiteSession.visible,
+      isRunning: insiteActiveRunCount > 0 || insiteSession.tabs.some((t) => t.status === 'running'),
+      tabs: insiteSession.tabs.map((t, idx) => ({
+        id: t.id,
+        index: idx + 1,
+        title: t.title || `Tab ${idx + 1}`,
+        url: t.url || '',
+        profileKey: t.profileKey || insiteSession.profileKey || '',
+        profileName: t.profileName || t.profileKey || insiteSession.profileKey || 'Profile',
+        partition: t.partition || insiteSession.partition || '',
+        boxId: t.boxId || '',
+        boxLabel: t.boxLabel || '',
+        platform: t.platform || '',
+        groupName: t.groupName || '',
+        statusMessage: t.statusMessage || '',
+        isLoading: Boolean(t.isLoading),
+        status: t.status || 'idle',
+      })),
+    };
+  };
 
   const emitInsiteTabsState = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1781,6 +3031,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('insite-tabs:get-state', () => buildInsiteTabsSnapshot());
 
   const emitInsiteProgress = (payload) => {
+    if (payload && (payload.tabId || payload.boxId)) {
+      const targetTab = insiteSession.tabs.find(
+        (t) => (payload.tabId && t.id === payload.tabId) || (payload.boxId && t.boxId === String(payload.boxId))
+      );
+      if (targetTab) {
+        if (payload.message) targetTab.statusMessage = String(payload.message);
+        if (payload.step === 'filled' || payload.step === 'published') targetTab.status = 'done';
+        else if (payload.step === 'error') targetTab.status = 'error';
+        else if (['filling', 'uploading_media', 'publishing'].includes(payload.step)) targetTab.status = 'running';
+        emitInsiteTabsState();
+      }
+    }
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.webContents.send('insite-tabs:progress', payload);
   };
@@ -1813,12 +3075,45 @@ app.whenReady().then(async () => {
     }
   };
 
+  const closeSingleInsiteTab = (tabId) => {
+    const idx = insiteSession.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    const [removed] = insiteSession.tabs.splice(idx, 1);
+    removed.closed = true;
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.contentView.removeChildView(removed.view);
+      }
+      if (removed.view && !removed.view.webContents.isDestroyed()) {
+        if (removed.view.webContents.debugger.isAttached()) {
+          try { removed.view.webContents.debugger.detach(); } catch (_) {}
+        }
+        removed.view.webContents.close();
+      }
+    } catch (_) {}
+    if (insiteSession.activeTabId === tabId) {
+      const nextTab = insiteSession.tabs[Math.min(idx, insiteSession.tabs.length - 1)] || null;
+      insiteSession.activeTabId = nextTab?.id || null;
+      if (nextTab) {
+        insiteSession.profileKey = nextTab.profileKey || insiteSession.profileKey;
+        insiteSession.partition = nextTab.partition || insiteSession.partition;
+      }
+    }
+    if (insiteSession.tabs.length === 0) {
+      insiteSession.visible = false;
+    }
+    layoutInsiteActiveTab();
+    emitInsiteTabsState();
+  };
+
   const closeAllInsiteTabs = () => {
     insiteRunToken += 1;
+    insiteStopToken += 1;
     insiteCloseEpoch += 1;
     insiteSession.visible = false;
     insiteSession.activeTabId = null;
     for (const tab of insiteSession.tabs) {
+      tab.closed = true;
       try {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.contentView.removeChildView(tab.view);
@@ -1835,24 +3130,35 @@ app.whenReady().then(async () => {
     emitInsiteTabsState();
   };
 
-  const createInsiteTab = (targetUrl, titleHint) => {
+  const createInsiteTab = (targetUrl, titleHint, tabMeta = {}) => {
     const tabId = `it_${insiteTabSeq++}`;
+    const tabPartition = tabMeta.partition || insiteSession.partition || getInsitePartition(tabMeta.profileKey || 'default');
     const view = new WebContentsView({
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
         backgroundThrottling: false,
-        partition: insiteSession.partition,
+        partition: tabPartition,
       },
     });
     view.setBackgroundColor('#0b0f17');
 
     const tabObj = {
       id: tabId,
-      title: titleHint || 'New Tab',
+      title: titleHint || tabMeta.boxLabel || 'New Tab',
       url: targetUrl || 'https://chatgpt.com/',
+      profileKey: String(tabMeta.profileKey || insiteSession.profileKey || 'default'),
+      profileName: String(tabMeta.profileName || tabMeta.profileKey || insiteSession.profileKey || 'Default'),
+      partition: tabPartition,
+      boxId: String(tabMeta.boxId || ''),
+      boxLabel: String(tabMeta.boxLabel || ''),
+      platform: String(tabMeta.platform || ''),
+      groupName: String(tabMeta.groupName || insiteSession.groupName || ''),
+      statusMessage: '',
+      fillToken: 0,
       isLoading: true,
       status: 'idle',
+      closed: false,
       view,
     };
 
@@ -1862,7 +3168,14 @@ app.whenReady().then(async () => {
     } catch (_) {}
     wc.setWindowOpenHandler(({ url }) => {
       if (url && /^https?:\/\//i.test(url)) {
-        const opened = createInsiteTab(url, 'Tab');
+        const opened = createInsiteTab(url, 'Tab', {
+          profileKey: tabObj.profileKey,
+          profileName: tabObj.profileName,
+          partition: tabObj.partition,
+          boxId: '',
+          boxLabel: '',
+          groupName: tabObj.groupName,
+        });
         insiteSession.activeTabId = opened.id;
         layoutInsiteActiveTab();
         emitInsiteTabsState();
@@ -2009,36 +3322,39 @@ app.whenReady().then(async () => {
     }
   };
 
-  const ensureInsiteTabsPool = ({ profileKey, profileName, groupName, tabUrls, workerCount, bounds, cookies, visible = true, preserveExistingTabs = false }) =>
+  const ensureInsiteTabsPool = ({
+    profileKey,
+    profileName,
+    partition: explicitPartition = '',
+    groupName,
+    boxId = '',
+    boxLabel = '',
+    platform = '',
+    tabUrls,
+    workerCount,
+    bounds,
+    cookies,
+    visible = true,
+    preserveExistingTabs = false,
+  }) =>
     withInsitePoolLock(async () => {
-    const partition = getInsitePartition(profileKey);
+    const partition = explicitPartition || getInsitePartition(profileKey);
     const ses = session.fromPartition(partition);
-
-    if (insiteSession.partition && insiteSession.partition !== partition) {
-      closeAllInsiteTabs();
-    }
+    const resolvedProfileKey = String(profileKey || 'default');
+    const resolvedProfileName = String(profileName || resolvedProfileKey);
+    const resolvedBoxId = String(boxId || '').trim();
+    const resolvedBoxLabel = String(boxLabel || '').trim();
+    const resolvedPlatform = String(platform || '').trim();
 
     const myCloseEpoch = insiteCloseEpoch;
     const prevGroupName = String(insiteSession.groupName || '').trim();
     const nextGroupName = String(groupName || '').trim();
     const groupChanged = Boolean(nextGroupName && prevGroupName && nextGroupName.toLowerCase() !== prevGroupName.toLowerCase());
-    insiteSession.profileKey = String(profileKey || 'default');
+    insiteSession.profileKey = resolvedProfileKey;
     insiteSession.partition = partition;
     insiteSession.groupName = nextGroupName;
     if (bounds) insiteSession.bounds = bounds;
     insiteSession.visible = Boolean(visible);
-
-    if (Array.isArray(cookies) && cookies.length > 0) {
-      await applyPartitionCookies(ses, cookies);
-    } else {
-      await syncChromeProfileCookiesIfNeeded(profileKey, profileName, false).catch(() => {});
-    }
-
-    if (myCloseEpoch !== insiteCloseEpoch) {
-      insiteSession.visible = false;
-      layoutInsiteActiveTab();
-      return insiteSession.tabs;
-    }
 
     const desiredUrls = (Array.isArray(tabUrls) && tabUrls.length > 0 ? tabUrls : ['https://chatgpt.com/'])
       .map((u) => String(u || 'https://chatgpt.com/').trim())
@@ -2048,24 +3364,96 @@ app.whenReady().then(async () => {
       desiredUrls.push(desiredUrls[0] || 'https://chatgpt.com/');
     }
 
-    // Reuse existing tabs cleanly or create missing tabs inside Insite browser
-    if (!preserveExistingTabs) {
-      while (insiteSession.tabs.length > targetCount) {
-        const removed = insiteSession.tabs.pop();
+    if (Array.isArray(cookies) && cookies.length > 0) {
+      await applyPartitionCookies(ses, cookies);
+    } else {
+      await syncChromeProfileCookiesIfNeeded(resolvedProfileKey, resolvedProfileName, false, desiredUrls[0]).catch(() => {});
+    }
+
+    if (myCloseEpoch !== insiteCloseEpoch) {
+      insiteSession.visible = false;
+      layoutInsiteActiveTab();
+      return insiteSession.tabs;
+    }
+
+    const isAdditiveMode = Boolean(preserveExistingTabs || nextGroupName === 'social-autofill');
+
+    if (isAdditiveMode) {
+      let matchedTab = null;
+      const desiredUrl = desiredUrls[0];
+      if (resolvedBoxId) {
+        matchedTab = insiteSession.tabs.find(
+          (t) => t.partition === partition && t.boxId === resolvedBoxId && !t.view.webContents.isDestroyed()
+        ) || null;
+      }
+      if (!matchedTab) {
+        let wantHost = '';
+        try { wantHost = new URL(desiredUrl).hostname.replace(/^www\./, ''); } catch (_) {}
+        matchedTab = insiteSession.tabs.find((t) => {
+          if (t.partition !== partition || t.view.webContents.isDestroyed()) return false;
+          if (resolvedBoxId && t.boxId !== resolvedBoxId) return false;
+          try {
+            const curHost = new URL(t.view.webContents.getURL() || t.url || '').hostname.replace(/^www\./, '');
+            return Boolean(curHost && wantHost && (curHost === wantHost || curHost.endsWith(`.${wantHost}`) || wantHost.endsWith(`.${curHost}`)));
+          } catch {
+            return false;
+          }
+        }) || null;
+      }
+
+      if (matchedTab) {
+        matchedTab.profileKey = resolvedProfileKey;
+        matchedTab.profileName = resolvedProfileName;
+        if (resolvedBoxId) matchedTab.boxId = resolvedBoxId;
+        if (resolvedBoxLabel) matchedTab.boxLabel = resolvedBoxLabel;
+        if (resolvedPlatform) matchedTab.platform = resolvedPlatform;
+        const curUrl = matchedTab.view.webContents.getURL() || '';
+        let shouldNav = false;
+        try {
+          shouldNav = !curUrl || new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
+        } catch {
+          shouldNav = curUrl !== desiredUrl;
+        }
+        if (shouldNav && desiredUrl) {
+          matchedTab.url = desiredUrl;
+          matchedTab.view.webContents.loadURL(desiredUrl).catch(() => {});
+        }
+        insiteSession.activeTabId = matchedTab.id;
+      } else {
+        const created = createInsiteTab(desiredUrl, resolvedBoxLabel || `Tab ${insiteSession.tabs.length + 1}`, {
+          profileKey: resolvedProfileKey,
+          profileName: resolvedProfileName,
+          partition,
+          boxId: resolvedBoxId,
+          boxLabel: resolvedBoxLabel,
+          platform: resolvedPlatform,
+          groupName: nextGroupName,
+        });
+        insiteSession.activeTabId = created.id;
+      }
+    } else {
+      // Batch tab-pool mode (Enhance / Hero): keep any other profile's tabs or social-autofill tabs untouched
+      const matchingPoolTabs = insiteSession.tabs.filter(
+        (t) => t.partition === partition && t.groupName !== 'social-autofill'
+      );
+      while (matchingPoolTabs.length > targetCount) {
+        const removed = matchingPoolTabs.pop();
+        const globalIdx = insiteSession.tabs.indexOf(removed);
+        if (globalIdx !== -1) insiteSession.tabs.splice(globalIdx, 1);
         try {
           if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(removed.view);
           if (!removed.view.webContents.isDestroyed()) removed.view.webContents.close();
         } catch (_) {}
       }
-    }
 
-    for (let i = 0; i < targetCount; i++) {
-      const desiredUrl = desiredUrls[i];
-      const isMemorizedThread = Boolean(desiredUrl && desiredUrl.includes('/c/'));
-      if (insiteSession.tabs[i] && !insiteSession.tabs[i].view.webContents.isDestroyed()) {
-        const curUrl = insiteSession.tabs[i].view.webContents.getURL() || '';
-        const shouldNavigate = (() => {
-          if (!desiredUrl) return false;
+      for (let i = 0; i < targetCount; i++) {
+        const desiredUrl = desiredUrls[i];
+        const isMemorizedThread = Boolean(desiredUrl && desiredUrl.includes('/c/'));
+        const existingSlot = matchingPoolTabs[i];
+        if (existingSlot && !existingSlot.view.webContents.isDestroyed()) {
+          const curUrl = existingSlot.view.webContents.getURL() || '';
+          const shouldNavigate = (() => {
+            if (!desiredUrl) return false;
             if (isMemorizedThread) {
               return !curUrl.includes(desiredUrl.split('?')[0].replace(/^https?:\/\//, ''));
             }
@@ -2077,20 +3465,30 @@ app.whenReady().then(async () => {
             } catch {
               return curUrl !== desiredUrl;
             }
-        })();
-        insiteSession.tabs[i].memorizedUrl = isMemorizedThread ? desiredUrl : '';
-        if (shouldNavigate) {
-          insiteSession.tabs[i].url = desiredUrl;
-          insiteSession.tabs[i].view.webContents.loadURL(desiredUrl).catch(() => {});
+          })();
+          existingSlot.memorizedUrl = isMemorizedThread ? desiredUrl : '';
+          existingSlot.profileKey = resolvedProfileKey;
+          existingSlot.profileName = resolvedProfileName;
+          existingSlot.groupName = nextGroupName;
+          if (shouldNavigate) {
+            existingSlot.url = desiredUrl;
+            existingSlot.view.webContents.loadURL(desiredUrl).catch(() => {});
+          }
+        } else {
+          const created = createInsiteTab(desiredUrl, `Tab ${insiteSession.tabs.length + 1}`, {
+            profileKey: resolvedProfileKey,
+            profileName: resolvedProfileName,
+            partition,
+            groupName: nextGroupName,
+          });
+          created.memorizedUrl = isMemorizedThread ? desiredUrl : '';
+          matchingPoolTabs.push(created);
         }
-      } else {
-        const created = createInsiteTab(desiredUrl, `Tab ${i + 1}`);
-        created.memorizedUrl = isMemorizedThread ? desiredUrl : '';
       }
-    }
 
-    if (!insiteSession.activeTabId || !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
-      insiteSession.activeTabId = insiteSession.tabs[0]?.id || null;
+      if (!insiteSession.activeTabId || !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
+        insiteSession.activeTabId = matchingPoolTabs[0]?.id || insiteSession.tabs[0]?.id || null;
+      }
     }
 
     layoutInsiteActiveTab();
@@ -2108,8 +3506,11 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('insite-tabs:switch-tab', async (_event, { tabId }) => {
-    if (insiteSession.tabs.some((t) => t.id === tabId)) {
+    const targetTab = insiteSession.tabs.find((t) => t.id === tabId);
+    if (targetTab) {
       insiteSession.activeTabId = tabId;
+      if (targetTab.profileKey) insiteSession.profileKey = targetTab.profileKey;
+      if (targetTab.partition) insiteSession.partition = targetTab.partition;
       layoutInsiteActiveTab();
       emitInsiteTabsState();
       return { ok: true, activeTabId: tabId };
@@ -2117,12 +3518,17 @@ app.whenReady().then(async () => {
     return { ok: false };
   });
 
-  ipcMain.handle('insite-tabs:new-tab', async (_event, { url }) => {
-    if (!insiteSession.partition) {
-      insiteSession.partition = getInsitePartition('default');
-      insiteSession.profileKey = 'default';
-    }
-    const created = createInsiteTab(url || 'https://chatgpt.com/', `Tab ${insiteSession.tabs.length + 1}`);
+  ipcMain.handle('insite-tabs:new-tab', async (_event, payload = {}) => {
+    const { url, profileKey, profileName } = payload || {};
+    const activeTab = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId);
+    const resolvedKey = String(profileKey || activeTab?.profileKey || insiteSession.profileKey || 'default');
+    const resolvedName = String(profileName || activeTab?.profileName || resolvedKey);
+    const resolvedPartition = getInsitePartition(resolvedKey);
+    const created = createInsiteTab(url || 'https://chatgpt.com/', `Tab ${insiteSession.tabs.length + 1}`, {
+      profileKey: resolvedKey,
+      profileName: resolvedName,
+      partition: resolvedPartition,
+    });
     insiteSession.activeTabId = created.id;
     layoutInsiteActiveTab();
     emitInsiteTabsState();
@@ -2130,18 +3536,8 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('insite-tabs:close-tab', async (_event, { tabId }) => {
-    const idx = insiteSession.tabs.findIndex((t) => t.id === tabId);
-    if (idx === -1) return { ok: false };
-    const [removed] = insiteSession.tabs.splice(idx, 1);
-    try {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(removed.view);
-      if (removed.view && !removed.view.webContents.isDestroyed()) removed.view.webContents.close();
-    } catch (_) {}
-    if (insiteSession.activeTabId === tabId) {
-      insiteSession.activeTabId = insiteSession.tabs[Math.min(idx, insiteSession.tabs.length - 1)]?.id || null;
-    }
-    layoutInsiteActiveTab();
-    emitInsiteTabsState();
+    if (!insiteSession.tabs.some((t) => t.id === tabId)) return { ok: false };
+    closeSingleInsiteTab(tabId);
     return { ok: true };
   });
 
@@ -2190,19 +3586,20 @@ app.whenReady().then(async () => {
     const ses = session.fromPartition(partition);
     await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => {});
     for (const tab of insiteSession.tabs) {
-      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+      if (tab.partition === partition && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
     }
     return { ok: true };
   });
 
   ipcMain.handle('insite-tabs:sync-cookies', async (_event, { profileKey, profileName, targetUrl }) => {
+    const partition = getInsitePartition(profileKey || insiteSession.profileKey);
     const res = await syncChromeProfileCookiesIfNeeded(profileKey, profileName, true, targetUrl || '');
     if (res?.ok) {
       if (res.originStorage) {
         await applyOriginStorageToInsiteTabs(res.originStorage);
       }
       for (const tab of insiteSession.tabs) {
-        if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+        if (tab.partition === partition && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
       }
       if (mainWindow && !mainWindow.isDestroyed()) {
         try {
@@ -2265,6 +3662,34 @@ app.whenReady().then(async () => {
   ipcMain.handle('insite-tabs:clear-outputs', async () => {
     clearInsiteOutputsDir();
     return { ok: true };
+  });
+
+  ipcMain.handle('insite-tabs:read-output-file', async (_e, filename) => {
+    try {
+      const safeName = path.basename(String(filename || '').split('?')[0].split('#')[0]).trim();
+      if (!safeName) return { ok: false, dataUrl: '' };
+      const candidateDirs = [
+        path.join(os.homedir(), '.bolthaven-insite-outputs'),
+        path.join(os.homedir(), 'Pictures', 'BoltHavenProperty', 'Processing', 'canvas_cache'),
+        path.join(os.homedir(), 'Pictures', 'BoltHavenProperty', 'Processing'),
+      ];
+      for (const dir of candidateDirs) {
+        const target = path.join(dir, safeName);
+        if (fs.existsSync(target)) {
+          const buf = fs.readFileSync(target);
+          if (buf.length > 0) {
+            const lower = safeName.toLowerCase();
+            const mime = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : lower.endsWith('.webp')
+                ? 'image/webp'
+                : 'image/png';
+            return { ok: true, dataUrl: `data:${mime};base64,${buf.toString('base64')}` };
+          }
+        }
+      }
+    } catch (_) {}
+    return { ok: false, dataUrl: '' };
   });
 
   ipcMain.handle('insite-tabs:stop', async () => {
@@ -4061,6 +5486,7 @@ app.whenReady().then(async () => {
       reuseCurrentTab = true,
       uploadMode = 'serial',
       boxId = '',
+      boxLabel = '',
       batchItemId = '',
       dispatchId = '',
       bounds = null,
@@ -4075,8 +5501,11 @@ app.whenReady().then(async () => {
     const resolvedUrl = String(targetUrl || '').trim() || defaultUrlForPlatform(platform);
     const delayMs = (ms) => new Promise((r) => setTimeout(r, ms));
     const myStopToken = insiteStopToken;
-    let myRunToken = insiteRunToken;
-    const isAborted = () => myRunToken !== insiteRunToken || myStopToken !== insiteStopToken;
+    let existingTab = null;
+    const isAborted = () =>
+      myStopToken !== insiteStopToken ||
+      Boolean(existingTab?.closed) ||
+      (existingTab?.view && existingTab.view.webContents.isDestroyed());
     const isMacPlatform = process.platform === 'darwin';
 
     const showOverlayBounds = bounds || (mainWindow && !mainWindow.isDestroyed()
@@ -4110,13 +5539,20 @@ app.whenReady().then(async () => {
     try {
       const normalizedProfileKey = String(profileKey || insiteSession.profileKey || 'default');
       const normalizedProfileName = String(profileName || normalizedProfileKey);
+      const targetPartition = getInsitePartition(normalizedProfileKey);
+      const cleanBoxId = String(boxId || '').trim();
+      const resolvedPlatHint = normalizePlatformFromUrl(resolvedUrl, platform);
 
-      // Check if an active matching Insite tab is already open in the right partition
-      const samePartition = getInsitePartition(normalizedProfileKey) === insiteSession.partition;
-      let existingTab = null;
-      if (reuseCurrentTab && samePartition && insiteSession.tabs.length > 0) {
-        const curActive = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId) || insiteSession.tabs[0];
-        if (curActive && curActive.view && !curActive.view.webContents.isDestroyed()) {
+      // Match strictly by profile partition + boxId (or hostname if no boxId) so parallel boxes never overwrite each other
+      if (cleanBoxId) {
+        existingTab =
+          insiteSession.tabs.find(
+            (t) => t.partition === targetPartition && t.boxId === cleanBoxId && t.view && !t.view.webContents.isDestroyed()
+          ) || null;
+      }
+      if (!existingTab && reuseCurrentTab && !cleanBoxId && insiteSession.tabs.length > 0) {
+        const curActive = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId);
+        if (curActive && curActive.partition === targetPartition && curActive.view && !curActive.view.webContents.isDestroyed()) {
           const curUrl = (curActive.view.webContents.getURL() || '').toLowerCase();
           try {
             const wantHost = new URL(resolvedUrl).hostname.replace(/^www\./, '');
@@ -4133,15 +5569,30 @@ app.whenReady().then(async () => {
           profileKey: normalizedProfileKey,
           profileName: normalizedProfileName,
           groupName: 'social-autofill',
+          boxId: cleanBoxId,
+          boxLabel: String(boxLabel || ''),
+          platform: resolvedPlatHint,
           tabUrls: [resolvedUrl],
           workerCount: 1,
           bounds: showOverlayBounds,
           visible: true,
           preserveExistingTabs: true,
         });
-        existingTab = tabs.find((t) => t.id === insiteSession.activeTabId) || tabs[0];
+        existingTab =
+          (cleanBoxId
+            ? tabs.find((t) => t.partition === targetPartition && t.boxId === cleanBoxId)
+            : null) ||
+          tabs.find((t) => t.id === insiteSession.activeTabId) ||
+          tabs[tabs.length - 1];
       } else {
+        existingTab.profileKey = normalizedProfileKey;
+        existingTab.profileName = normalizedProfileName;
+        if (cleanBoxId) existingTab.boxId = cleanBoxId;
+        if (boxLabel) existingTab.boxLabel = String(boxLabel);
+        existingTab.platform = resolvedPlatHint;
         insiteSession.activeTabId = existingTab.id;
+        insiteSession.profileKey = normalizedProfileKey;
+        insiteSession.partition = targetPartition;
         insiteSession.visible = true;
         insiteSession.bounds = showOverlayBounds;
         layoutInsiteActiveTab();
@@ -4152,26 +5603,35 @@ app.whenReady().then(async () => {
         return { ok: false, error: 'Failed to open Internal Browser tab' };
       }
 
-      // Sync myRunToken after ensureInsiteTabsPool completes so switching profiles doesn't self-abort
-      myRunToken = insiteRunToken;
-      if (myStopToken !== insiteStopToken) {
+      if (myStopToken !== insiteStopToken || existingTab.closed) {
         return { ok: false, error: 'Aborted' };
       }
 
       targetWc = existingTab.view.webContents;
       try {
         mainWindow?.show?.();
-        targetWc.focus();
+        if (insiteSession.activeTabId === existingTab.id) {
+          targetWc.focus();
+        }
       } catch (_) {}
 
       if (openOnly || !autoFill) {
+        existingTab.status = 'idle';
         emitInsiteProgress({
           kind: 'social_autofill',
           step: 'ready',
-          message: `Internal Browser opened (${resolvedUrl}) — ready for Manual Fill`,
+          tabId: existingTab.id,
+          boxId: cleanBoxId,
+          profileKey: normalizedProfileKey,
+          profileName: normalizedProfileName,
+          message: `Ready (${normalizedProfileName}) — click Fill when ready`,
         });
-        return { ok: true, opened: true, filled: false, url: targetWc.getURL() || resolvedUrl };
+        return { ok: true, opened: true, filled: false, tabId: existingTab.id, url: targetWc.getURL() || resolvedUrl };
       }
+
+      existingTab.status = 'running';
+      existingTab.statusMessage = 'Preparing media & form...';
+      emitInsiteTabsState();
 
       // Normalize & deduplicate URLs before materializing local files so duplicates are never uploaded
       const normalizeSocialImgKey = (rawU) => {
@@ -4540,18 +6000,24 @@ app.whenReady().then(async () => {
             attachedHere = false;
           }
 
+          const closedTabId = existingTab?.id;
+          if (closedTabId) {
+            closeSingleInsiteTab(closedTabId);
+          } else {
+            closeAllInsiteTabs();
+          }
           emitInsiteProgress({
             kind: 'social_autofill',
             step: 'published',
-            autoClosed: true,
+            autoClosed: insiteSession.tabs.length === 0,
             platform: effPlat,
+            tabId: closedTabId || '',
             boxId,
             batchItemId,
             dispatchId,
             via: `auto_publish:${pubBtn.label}`,
-            message: confirmed ? 'Published ✓ — browser closed' : 'Publish triggered — browser closed',
+            message: confirmed ? 'Published ✓ — tab closed' : 'Publish triggered — tab closed',
           });
-          closeAllInsiteTabs();
           return true;
         } catch (pubErr) {
           console.warn('[INSITE AUTO PUBLISH ERR]', pubErr?.message || pubErr);
@@ -5418,13 +6884,231 @@ app.whenReady().then(async () => {
       }
       return { ok: okFb, platform: 'facebook_group', attachedCount: fbImgsOk, textFilled: fbTextOk, error: okFb ? undefined : msgFb };
     } catch (err) {
+      if (existingTab) {
+        existingTab.status = 'error';
+        existingTab.statusMessage = err?.message || 'Internal autofill failed';
+      }
       return { ok: false, error: err?.message || 'Internal autofill failed' };
     } finally {
+      if (existingTab && existingTab.status === 'running') {
+        existingTab.status = 'idle';
+      }
       if (attachedHere && targetWc && !targetWc.isDestroyed() && targetWc.debugger.isAttached()) {
         try { targetWc.debugger.detach(); } catch (_) {}
       }
       insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
       emitInsiteTabsState();
+    }
+  });
+
+  // ── Internal (Insite) Browser Marketplace Autofill & Publish (runs inside the unified InsiteMultiTabOverlay) ──
+  ipcMain.handle('insite-tabs:marketplace-autofill', async (_event, payload = {}) => {
+    const {
+      profileKey = '',
+      profileName = '',
+      boxId = 'default',
+      boxLabel = 'FB Marketplace',
+      targetUrl = 'https://www.facebook.com/marketplace',
+      cookies,
+      autoFill = true,
+      fillOnly = false,
+      bounds = null,
+      marketplacePayload = {},
+    } = payload || {};
+
+    const cleanBoxId = String(boxId || 'default').trim() || 'default';
+    const resolvedUrl = String(targetUrl || '').trim() || 'https://www.facebook.com/marketplace';
+    const rawProfKey = String(profileKey || '').trim();
+    const resolvedProfKey = rawProfKey || `mp_${cleanBoxId}`;
+    const resolvedProfName = String(profileName || rawProfKey || boxLabel || 'FB Account').trim();
+    const targetPartition = getMarketplaceSessionPartition(cleanBoxId, rawProfKey);
+
+    const showOverlayBounds = bounds || (mainWindow && !mainWindow.isDestroyed()
+      ? (() => {
+          const [w, h] = mainWindow.getContentSize();
+          const bw = Math.min(1160, Math.max(580, w - 110));
+          const bh = Math.min(760, Math.max(420, h - 110));
+          return {
+            x: Math.max(32, Math.round((w - bw) / 2)) + 1,
+            y: Math.max(32, Math.round((h - bh) / 2)) + 82,
+            width: Math.max(240, bw - 2),
+            height: Math.max(180, bh - 99),
+          };
+        })()
+      : { x: 64, y: 120, width: 1020, height: 620 });
+
+    insiteActiveRunCount += 1;
+    emitInsiteTabsState();
+
+    let targetTab = null;
+    try {
+      const ses = session.fromPartition(targetPartition);
+      try { ses.setUserAgent(getCleanChromeUserAgent(ses)); } catch (_) {}
+
+      let existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+      let alreadyHasAuth =
+        existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
+        existingFbCookies.some((c) => c.name === 'xs' && c.value);
+
+      if (!alreadyHasAuth && rawProfKey && typeof syncChromeProfileCookiesIfNeeded === 'function') {
+        await syncChromeProfileCookiesIfNeeded(rawProfKey, resolvedProfName, false, resolvedUrl).catch(() => {});
+        existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+        alreadyHasAuth =
+          existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
+          existingFbCookies.some((c) => c.name === 'xs' && c.value);
+      }
+
+      const incomingCUser = Array.isArray(cookies)
+        ? String(cookies.find((c) => c && c.name === 'c_user' && c.value)?.value || '')
+        : '';
+      const existingCUser = String(existingFbCookies.find((c) => c.name === 'c_user' && c.value)?.value || '');
+      if (Array.isArray(cookies) && cookies.length > 0 && (!alreadyHasAuth || (incomingCUser && incomingCUser !== existingCUser))) {
+        await applyPartitionCookies(ses, cookies);
+        await ses.cookies.flushStore().catch(() => {});
+      }
+
+      targetTab = insiteSession.tabs.find(
+        (t) => t.partition === targetPartition && t.boxId === cleanBoxId && t.view && !t.view.webContents.isDestroyed()
+      ) || null;
+
+      if (!targetTab) {
+        const tabs = await ensureInsiteTabsPool({
+          profileKey: resolvedProfKey,
+          profileName: resolvedProfName,
+          partition: targetPartition,
+          groupName: 'social-autofill',
+          boxId: cleanBoxId,
+          boxLabel: String(boxLabel || 'FB Marketplace'),
+          platform: 'marketplace',
+          tabUrls: [resolvedUrl],
+          workerCount: 1,
+          bounds: showOverlayBounds,
+          cookies,
+          visible: true,
+          preserveExistingTabs: true,
+        });
+        targetTab =
+          tabs.find((t) => t.partition === targetPartition && t.boxId === cleanBoxId) ||
+          tabs.find((t) => t.id === insiteSession.activeTabId) ||
+          tabs[tabs.length - 1] ||
+          null;
+      } else {
+        targetTab.profileKey = resolvedProfKey;
+        targetTab.profileName = resolvedProfName;
+        targetTab.boxId = cleanBoxId;
+        targetTab.boxLabel = String(boxLabel || targetTab.boxLabel || 'FB Marketplace');
+        targetTab.platform = 'marketplace';
+        insiteSession.activeTabId = targetTab.id;
+        insiteSession.profileKey = resolvedProfKey;
+        insiteSession.partition = targetPartition;
+        insiteSession.visible = true;
+        insiteSession.bounds = showOverlayBounds;
+        layoutInsiteActiveTab();
+        emitInsiteTabsState();
+
+        if (!fillOnly) {
+          targetTab.url = resolvedUrl;
+          await targetTab.view.webContents.loadURL(resolvedUrl).catch(() => {});
+        }
+      }
+
+      if (!targetTab || !targetTab.view || targetTab.view.webContents.isDestroyed()) {
+        return { ok: false, status: 'error', error: 'Failed to open Marketplace tab in Internal Browser.' };
+      }
+
+      try {
+        mainWindow?.show?.();
+        if (insiteSession.activeTabId === targetTab.id) {
+          targetTab.view.webContents.focus();
+        }
+      } catch (_) {}
+
+      if (!autoFill) {
+        targetTab.status = 'idle';
+        targetTab.statusMessage = `Ready (${resolvedProfName}) — click Fill Marketplace when ready`;
+        emitInsiteTabsState();
+        emitInsiteProgress({
+          kind: 'social_autofill',
+          platform: 'marketplace',
+          step: 'ready',
+          marketplaceStage: 'idle',
+          tabId: targetTab.id,
+          boxId: cleanBoxId,
+          message: targetTab.statusMessage,
+        });
+        return {
+          ok: true,
+          opened: true,
+          filled: false,
+          status: 'idle',
+          tabId: targetTab.id,
+          boxId: cleanBoxId,
+          url: targetTab.view.webContents.getURL() || resolvedUrl,
+        };
+      }
+
+      return await runMarketplaceAutofillOnEntry(targetTab, marketplacePayload || {}, { isInsite: true });
+    } catch (err) {
+      if (targetTab) {
+        targetTab.status = 'error';
+        targetTab.statusMessage = err?.message || 'Marketplace autofill failed';
+      }
+      return { ok: false, status: 'error', boxId: cleanBoxId, error: err?.message || 'Marketplace autofill failed' };
+    } finally {
+      if (targetTab && targetTab.status === 'running') {
+        targetTab.status = 'idle';
+      }
+      insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
+      emitInsiteTabsState();
+    }
+  });
+
+  ipcMain.handle('insite-tabs:marketplace-publish', async (_event, payload = {}) => {
+    const cleanBoxId = String(payload?.boxId || '').trim();
+    const cleanTabId = String(payload?.tabId || '').trim();
+    const targetTab =
+      (cleanTabId ? insiteSession.tabs.find((t) => t.id === cleanTabId) : null) ||
+      (cleanBoxId ? insiteSession.tabs.find((t) => t.boxId === cleanBoxId) : null) ||
+      insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId) ||
+      null;
+
+    if (!targetTab || !targetTab.view || targetTab.view.webContents.isDestroyed()) {
+      return { ok: false, error: 'Marketplace tab not active' };
+    }
+    const wc = targetTab.view.webContents;
+    try {
+      const res = await wc.executeJavaScript(`
+        (() => {
+          const btns = Array.from(document.querySelectorAll('[aria-label="Publish"], [aria-label="Next"], div[role="button"], button'));
+          for (const b of btns) {
+            const t = (b.textContent || '').trim().toLowerCase();
+            const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
+            const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
+            if (!disabled && (t === 'publish' || aria === 'publish')) {
+              b.click();
+              return { ok: true, action: 'publish' };
+            }
+          }
+          return { ok: false, error: 'Publish button not ready yet' };
+        })()
+      `);
+      if (res?.ok) {
+        targetTab.status = 'done';
+        targetTab.statusMessage = 'Published listing ✓';
+        emitInsiteProgress({
+          kind: 'social_autofill',
+          platform: 'marketplace',
+          step: 'published',
+          marketplaceStage: 'published',
+          tabId: targetTab.id,
+          boxId: targetTab.boxId || cleanBoxId,
+          message: targetTab.statusMessage,
+        });
+        emitInsiteTabsState();
+      }
+      return res;
+    } catch (err) {
+      return { ok: false, error: err.message };
     }
   });
 

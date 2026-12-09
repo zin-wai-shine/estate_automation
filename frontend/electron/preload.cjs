@@ -42,6 +42,51 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     return () => ipcRenderer.removeListener('group-view:url-changed', handler);
   },
 
+  // ── Isolated Facebook Marketplace Per-Node Login & Step-by-Step Browser Runner ──
+  marketplaceOpenLogin: (boxId) =>
+    ipcRenderer.invoke('marketplace-post:open-login', { boxId }),
+  marketplaceGetStatus: (boxId, profileKey) =>
+    ipcRenderer.invoke('marketplace-post:get-status', { boxId, profileKey }),
+  marketplaceGetCookies: (boxId) =>
+    ipcRenderer.invoke('marketplace-post:get-cookies', { boxId }),
+  marketplaceSetCookies: (boxId, cookies) =>
+    ipcRenderer.invoke('marketplace-post:set-cookies', { boxId, cookies }),
+  marketplaceLogout: (boxId) =>
+    ipcRenderer.invoke('marketplace-post:logout', { boxId }),
+  marketplaceViewOpen: (payload) =>
+    ipcRenderer.invoke('marketplace-view:open', payload),
+  marketplaceViewSetBounds: (bounds) =>
+    ipcRenderer.invoke('marketplace-view:set-bounds', bounds),
+  marketplaceViewAction: (payload) =>
+    ipcRenderer.invoke('marketplace-view:action', payload),
+  marketplaceViewClose: (boxId) =>
+    ipcRenderer.invoke('marketplace-view:close', boxId ? { boxId } : {}),
+  marketplaceViewSwitch: (boxId) =>
+    ipcRenderer.invoke('marketplace-view:switch', { boxId }),
+  marketplaceViewSetVisible: (visible) =>
+    ipcRenderer.invoke('marketplace-view:set-visible', { visible }),
+  marketplaceViewGetState: () =>
+    ipcRenderer.invoke('marketplace-view:get-state'),
+  marketplaceViewFillCurrent: (payload) =>
+    ipcRenderer.invoke('marketplace-view:fill-current', payload),
+  marketplaceViewClickPublish: (boxId) =>
+    ipcRenderer.invoke('marketplace-view:click-publish', boxId ? { boxId } : {}),
+  onMarketplaceViewUrlChanged: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('marketplace-view:url-changed', handler);
+    return () => ipcRenderer.removeListener('marketplace-view:url-changed', handler);
+  },
+  onMarketplaceViewProgress: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('marketplace-view:progress', handler);
+    return () => ipcRenderer.removeListener('marketplace-view:progress', handler);
+  },
+  onMarketplaceViewStateChanged: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('marketplace-view:state-changed', handler);
+    return () => ipcRenderer.removeListener('marketplace-view:state-changed', handler);
+  },
+
   // ── In-App Multi-Tab Insite Browser & Smart Tab Automation ──────────────
   insiteTabsOpen: (payload) =>
     ipcRenderer.invoke('insite-tabs:open', payload),
@@ -71,12 +116,18 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-tabs:run-hero', payload),
   insiteTabsSocialAutofill: (payload) =>
     ipcRenderer.invoke('insite-tabs:social-autofill', payload),
+  insiteTabsMarketplaceAutofill: (payload) =>
+    ipcRenderer.invoke('insite-tabs:marketplace-autofill', payload),
+  insiteTabsMarketplacePublish: (payload) =>
+    ipcRenderer.invoke('insite-tabs:marketplace-publish', payload),
   insiteTabsStop: () =>
     ipcRenderer.invoke('insite-tabs:stop'),
   insiteTabsGetState: () =>
     ipcRenderer.invoke('insite-tabs:get-state'),
   insiteTabsClearOutputs: () =>
     ipcRenderer.invoke('insite-tabs:clear-outputs'),
+  insiteTabsReadOutputFile: (filename) =>
+    ipcRenderer.invoke('insite-tabs:read-output-file', filename),
   onInsiteTabsStateChanged: (cb) => {
     const handler = (_e, data) => cb(data);
     ipcRenderer.on('insite-tabs:state-changed', handler);

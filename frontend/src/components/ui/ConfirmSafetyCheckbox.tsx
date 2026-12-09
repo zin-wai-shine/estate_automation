@@ -22,20 +22,12 @@ export const ConfirmSafetyCheckbox: React.FC<ConfirmSafetyCheckboxProps> = ({
   return (
     <label
       style={{
-        display: 'flex',
+        display: 'inline-flex',
         alignItems: 'center',
         gap: '0.625rem',
-        padding: '0.625rem 0.75rem',
-        borderRadius: '8px',
+        padding: '0.25rem 0',
         cursor: 'pointer',
         userSelect: 'none',
-        backgroundColor: checked
-          ? (isDark ? 'rgba(220, 38, 38, 0.12)' : 'rgba(220, 38, 38, 0.06)')
-          : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC'),
-        border: checked
-          ? `1px solid ${accentColor}`
-          : (isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1'),
-        transition: 'background-color 0.15s ease, border-color 0.15s ease',
       }}
     >
       <input

@@ -24,6 +24,20 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an unhandled error:', error, errorInfo);
+    try {
+      const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+      bridge?.insiteTabsSetVisible?.(false)?.catch?.(() => {});
+      bridge?.marketplaceViewSetVisible?.(false)?.catch?.(() => {});
+      localStorage.setItem(
+        'ea_last_error_boundary',
+        JSON.stringify({
+          message: error?.message || String(error),
+          stack: (error?.stack || '').slice(0, 1200),
+          componentStack: (errorInfo?.componentStack || '').slice(0, 1200),
+          at: new Date().toISOString(),
+        })
+      );
+    } catch {}
   }
 
   private handleResetStorage = () => {

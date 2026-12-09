@@ -45,7 +45,13 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
+import type { GroupPostSourceOption } from '../facebook-import/GroupPostSidebox';
+import {
+  extractMarketplaceFieldsWithAI,
+  resolveMarketplaceFieldSourceText,
+  resolveMarketplacePayload,
+} from '../facebook-import/MarketplaceSidebox';
 import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
 import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
 import { resolveAttachedPhotosFromSteps, resolveDynamicFolderStepsPhotos } from '../browser-processing/AttachmentGroupsManager';
@@ -97,6 +103,7 @@ import {
   FiX,
   FiFolder,
   FiFolderPlus,
+  FiChevronRight,
 } from 'react-icons/fi';
 import { FaFacebook, FaTiktok } from 'react-icons/fa';
 import { HiSparkles } from 'react-icons/hi2';
@@ -192,6 +199,166 @@ function resolveExtensionImagesWithSources(
   return deduped;
 }
 
+function buildMarketplaceJoinedSources(
+  box: any,
+  cfg: any,
+  outMap: Record<string, any>,
+  rawCaption: string,
+  fallbackImages: string[]
+): GroupPostSourceOption[] {
+  const conns = (cfg?.connections || []).filter((c: any) => c.toNodeId === box.id);
+  const seen = new Set<string>();
+  const sources: GroupPostSourceOption[] = [];
+  for (const c of conns) {
+    const srcId = String(c.fromNodeId || '');
+    if (!srcId || seen.has(srcId)) continue;
+    seen.add(srcId);
+    if (srcId === 'get-content') {
+      sources.push({ id: srcId, title: 'Get Content', text: String(rawCaption || ''), images: [] });
+      continue;
+    }
+    if (srcId === 'get-images') {
+      sources.push({ id: srcId, title: 'Get Images', text: '', images: fallbackImages, isImageNode: true });
+      continue;
+    }
+    const srcBox = (cfg?.aiBoxes || []).find((b: any) => b.id === srcId);
+    const titleLow = String(srcBox?.title || srcBox?.browserGroupName || '').toLowerCase();
+    const isImgProducer = Boolean(
+      srcBox &&
+        (isWatermarkAIBox(srcBox) ||
+          isCropStudioBox(srcBox) ||
+          isEnhanceAIBox(srcBox) ||
+          isCollectImagesBox(srcBox) ||
+          isInsiteTabGroupBox(srcBox) ||
+          isChromeTabGroupAIBox(srcBox) ||
+          isInsiteExternalBrowserMainBox(srcBox) ||
+          isExternalBrowserAIBox(srcBox) ||
+          titleLow.includes('enhance') ||
+          srcBox.processType === 'image_enhance')
+    );
+    const rawOut = outMap?.[srcId];
+    const outText = isImgProducer
+      ? ''
+      : typeof rawOut === 'string'
+        ? rawOut
+        : String(rawOut?.text || rawOut?.content || rawOut?.caption || '');
+    let outImgs: string[] = Array.isArray(rawOut?.images)
+      ? rawOut.images
+      : Array.isArray(rawOut)
+        ? rawOut
+        : rawOut?.imageUrl
+          ? [rawOut.imageUrl]
+          : [];
+    if (outImgs.length === 0) {
+      try {
+        const heroRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${srcId}`) : null;
+        const parsed = heroRaw ? JSON.parse(heroRaw) : null;
+        if (parsed?.url) outImgs = [String(parsed.url)];
+      } catch {}
+    }
+    if (outImgs.length === 0 && (isImgProducer || !outText)) {
+      outImgs = fallbackImages;
+    }
+    sources.push({
+      id: srcId,
+      title: srcBox?.title || srcId,
+      text: outText,
+      images: outImgs.filter(Boolean),
+      isImageNode: isImgProducer,
+    });
+  }
+  return sources;
+}
+
+function collectAllCanvasTextSources(
+  cfg: any,
+  outMap: Record<string, any>,
+  rawCaption: string
+): GroupPostSourceOption[] {
+  const list: GroupPostSourceOption[] = [
+    { id: 'get-content', title: 'Get Content', text: String(rawCaption || ''), images: [] },
+  ];
+  for (const b of cfg?.aiBoxes || []) {
+    const rawOut = outMap?.[b.id];
+    const outText =
+      typeof rawOut === 'string'
+        ? rawOut
+        : String(rawOut?.text || rawOut?.content || rawOut?.caption || '');
+    if (outText.trim()) {
+      list.push({ id: b.id, title: b.title || b.id, text: outText, images: [] });
+    }
+  }
+  return list;
+}
+
+async function runMarketplaceBoxStep(
+  box: any,
+  cfg: any,
+  outMap: Record<string, any>,
+  rawCaption: string,
+  primaryCopy: string,
+  mpImages: string[],
+  projName: string,
+  autoRunOpenBrowser: boolean
+): Promise<Record<string, any>> {
+  const joinedSources = buildMarketplaceJoinedSources(
+    box,
+    cfg,
+    outMap,
+    primaryCopy || rawCaption || '',
+    mpImages
+  );
+  const allTextSources = collectAllCanvasTextSources(cfg, outMap, rawCaption);
+  const payloadPreview = resolveMarketplacePayload(box, joinedSources, projName || '');
+
+  let aiExtractedFields: Record<string, any> | undefined;
+  if (box.marketplaceAutoExtract !== false) {
+    const sourceText = resolveMarketplaceFieldSourceText(
+      box,
+      joinedSources,
+      allTextSources,
+      payloadPreview.combinedDescription || primaryCopy || rawCaption || ''
+    );
+    if (sourceText.trim()) {
+      const extracted = await extractMarketplaceFieldsWithAI(sourceText, {
+        model: box.marketplaceAiModel,
+        provider: box.marketplaceAiProvider,
+        fallbackCondo: projName || '',
+      });
+      aiExtractedFields = {
+        ...(box.marketplaceListingType === 'Rent' || box.marketplaceListingType === 'For Sale'
+          ? {}
+          : { marketplaceListingType: extracted.listingType }),
+        ...(box.marketplacePropertyType === 'Apartment' ||
+        box.marketplacePropertyType === 'House' ||
+        box.marketplacePropertyType === 'Townhouse'
+          ? {}
+          : { marketplacePropertyType: extracted.propertyType }),
+        marketplaceBedrooms: extracted.bedrooms,
+        marketplaceBathrooms: extracted.bathrooms,
+        marketplaceSqm: extracted.sqm,
+        marketplacePrice: extracted.price,
+        marketplaceLocation: extracted.location,
+      };
+    }
+  }
+
+  window.dispatchEvent(
+    new CustomEvent('bave_run_marketplace_box', {
+      detail: {
+        boxId: box.id,
+        autoFill: autoRunOpenBrowser,
+        onlyUpdateFields: !autoRunOpenBrowser,
+        joinedSources,
+        aiExtractedFields,
+        fallbackCondo: projName || '',
+      },
+    })
+  );
+
+  return aiExtractedFields || {};
+}
+
 async function dispatchInternalSocialAutofill(
   box: any,
   params: {
@@ -271,6 +438,7 @@ async function dispatchInternalSocialAutofill(
     batchSize,
     uploadMode: 'serial',
     boxId,
+    boxLabel: box?.title || 'Internal Autofill',
     batchItemId,
     dispatchId,
     autoFill: fillMode === 'auto',
@@ -701,6 +869,16 @@ export const CreateWorkflowView: React.FC = () => {
   const closeTopParentModalRef = useRef<() => boolean>(() => false);
   const closeBottomParentPanelRef = useRef<() => boolean>(() => false);
   useEffect(() => {
+    const b = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    b?.marketplaceViewClose?.().catch?.(() => {});
+    b?.groupViewClose?.().catch?.(() => {});
+    return () => {
+      const bridgeOnLeave = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+      bridgeOnLeave?.marketplaceViewClose?.().catch?.(() => {});
+      bridgeOnLeave?.groupViewClose?.().catch?.(() => {});
+    };
+  }, []);
+  useEffect(() => {
     const syncRunKey = (e: Event) => {
       const detail = (e as CustomEvent<CanvasShortcutItem[]>).detail;
       const list = Array.isArray(detail) ? detail : loadCanvasShortcuts();
@@ -766,6 +944,18 @@ export const CreateWorkflowView: React.FC = () => {
     targetFormat: null,
   });
   const [cardMenuFormatId, setCardMenuFormatId] = useState<string | null>(null);
+  const [cardMenuPos, setCardMenuPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  } | null>(null);
+  const [cardMenuGroupSubmenuId, setCardMenuGroupSubmenuId] = useState<string | null>(null);
+  const [cardMenuGroupSubmenuPos, setCardMenuGroupSubmenuPos] = useState<{
+    left: number;
+    top: number;
+    maxHeight: number;
+  } | null>(null);
   const [workflowGroups, setWorkflowGroups] = useState<WorkflowGroup[]>(() => getSavedWorkflowGroups());
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
   const [groupModalName, setGroupModalName] = useState('');
@@ -818,10 +1008,30 @@ export const CreateWorkflowView: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!cardMenuFormatId) return;
-    const closeMenu = () => setCardMenuFormatId(null);
+    if (!cardMenuFormatId) {
+      setCardMenuGroupSubmenuId(null);
+      setCardMenuGroupSubmenuPos(null);
+      return;
+    }
+    const closeMenu = () => {
+      setCardMenuFormatId(null);
+      setCardMenuPos(null);
+      setCardMenuGroupSubmenuId(null);
+      setCardMenuGroupSubmenuPos(null);
+    };
+    const handleScrollClose = (e: Event) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest?.('[data-workflow-card-menu="true"]')) return;
+      closeMenu();
+    };
     window.addEventListener('click', closeMenu);
-    return () => window.removeEventListener('click', closeMenu);
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('scroll', handleScrollClose, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('click', closeMenu);
+      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('scroll', handleScrollClose, { capture: true });
+    };
   }, [cardMenuFormatId]);
   const [headerTitleEl, setHeaderTitleEl] = useState<HTMLElement | null>(null);
   const [headerCenterEl, setHeaderCenterEl] = useState<HTMLElement | null>(null);
@@ -3911,6 +4121,7 @@ export const CreateWorkflowView: React.FC = () => {
         const isTextFormat = isTextFormatAIBox(box);
         const isN8N = isN8NAIBox(box);
         const isExtensionAutofill = isExtensionAutofillBox(box);
+        const isMarketplace = isMarketplaceBox(box);
         const isGoogleSheet = isGoogleSheetBox(box);
         const isExternalBrowser = isExternalBrowserAIBox(box);
         const isInsiteBrowser = isInsiteExternalBrowserMainBox(box);
@@ -4024,6 +4235,16 @@ export const CreateWorkflowView: React.FC = () => {
         }
 
         if (isExtensionAutofill) {
+          const isExtAutoRun = (box as any).autoRun !== false && (box as any).extensionAutoRunOnWorkflow !== false;
+          if (!isExtAutoRun) {
+            updateBranchNodes(
+              [],
+              [],
+              [],
+              `⏸️ [${(box as any).extensionBoxId || box.title || 'Extension'}] Auto-Run is Off (Manual click). Ready.`
+            );
+            return true;
+          }
           const inConns = (cfg.connections || []).filter((c: any) => c.toNodeId === box.id);
           const inIds = inConns.map((c: any) => c.fromNodeId);
           const extPlatform = (box as any).extensionPlatform || 'auto';
@@ -4119,6 +4340,32 @@ export const CreateWorkflowView: React.FC = () => {
           emitExtensionQueued(extDispatchId);
 
           updateBranchNodes([], [], [box.id], `✓ Pushed to Extension [${(box as any).extensionBoxId || box.title}]`);
+          return true;
+        }
+
+        if (isMarketplace) {
+          const isMpAutoRun = (box as any).autoRun !== false && (box as any).marketplaceAutoRunOnWorkflow !== false;
+          const mpImages = imageList
+            .map((img: any, idx: number) => localWatermarkedMap[idx] || img.stored_url || img.source_url)
+            .filter(Boolean);
+          await runMarketplaceBoxStep(
+            box,
+            cfg,
+            generatedOutputsMap,
+            rawCaption || '',
+            primaryCopy || '',
+            mpImages,
+            projName || '',
+            isMpAutoRun
+          );
+          updateBranchNodes(
+            [],
+            [],
+            isMpAutoRun ? [box.id] : [],
+            isMpAutoRun
+              ? `🏷️ AI filled fields & opening FB Marketplace [${box.title || 'FB Marketplace'}]...`
+              : `⏸️ [${box.title || 'FB Marketplace'}] AI filled fields · Auto-Run is Off (Manual click).`
+          );
           return true;
         }
 
@@ -6830,6 +7077,7 @@ export const CreateWorkflowView: React.FC = () => {
         const isCropStudio = isCropStudioBox(nextBox);
         const isTextFormat = isTextFormatAIBox(nextBox);
         const isExtensionAutofill = isExtensionAutofillBox(nextBox);
+        const isMarketplace = isMarketplaceBox(nextBox);
 
         safeSetExecutionState(myRunId, (prev) => ({
           ...prev!,
@@ -6838,6 +7086,8 @@ export const CreateWorkflowView: React.FC = () => {
             ? `✂️ Processing Studio crop formats [${nextBox.title || 'Photo Format & Crop'}]...`
             : isWatermark
             ? `✂️ Applying photo crop & frame preset [${nextBox.title || 'Format'}]...`
+            : isMarketplace
+            ? `🏷️ Opening FB Marketplace [${nextBox.title || 'FB Marketplace'}]...`
             : isExtensionAutofill
             ? `🔌 Pushing joined data to Extension [${(nextBox as any).extensionBoxId || nextBox.title || 'Extension Autofill'}]...`
             : isTextFormat
@@ -6845,7 +7095,43 @@ export const CreateWorkflowView: React.FC = () => {
             : `⚡ Generating AI copy with [${nextBox.title || 'AI Model'}]...`,
         }));
 
+        if (isMarketplace) {
+          const isMpAutoRun = (nextBox as any).autoRun !== false && (nextBox as any).marketplaceAutoRunOnWorkflow !== false;
+          const mpImages = (ctx.imageList || [])
+            .map((img: any, idx: number) => ctx.localWatermarkedMap?.[idx] || img.stored_url || img.source_url)
+            .filter(Boolean);
+          await runMarketplaceBoxStep(
+            nextBox,
+            cfg,
+            ctx.generatedOutputsMap || {},
+            ctx.rawCaption || '',
+            ctx.primaryCopy || '',
+            mpImages,
+            ctx.projName || '',
+            isMpAutoRun
+          );
+          if (isMpAutoRun && !updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
+          safeSetExecutionState(myRunId, (prev) => ({
+            ...prev!,
+            completedNodeIds: [...updatedCompleted],
+            activeNodeIds: [],
+            currentStepMessage: isMpAutoRun
+              ? `🏷️ AI filled fields & opening FB Marketplace [${nextBox.title || 'FB Marketplace'}]...`
+              : `⏸️ [${nextBox.title || 'FB Marketplace'}] AI filled fields · Auto-Run is Off (Manual click).`,
+          }));
+          continue;
+        }
+
         if (isExtensionAutofill) {
+          const isExtAutoRun = (nextBox as any).autoRun !== false && (nextBox as any).extensionAutoRunOnWorkflow !== false;
+          if (!isExtAutoRun) {
+            safeSetExecutionState(myRunId, (prev) => ({
+              ...prev!,
+              activeNodeIds: [],
+              currentStepMessage: `⏸️ [${(nextBox as any).extensionBoxId || nextBox.title || 'Extension'}] Auto-Run is Off (Manual click). Ready.`,
+            }));
+            continue;
+          }
           const inConns = (cfg.connections || []).filter((c: any) => c.toNodeId === nextBox.id);
           const inIds = inConns.map((c: any) => c.fromNodeId);
           const extPlatform = (nextBox as any).extensionPlatform || 'auto';
@@ -7207,7 +7493,7 @@ export const CreateWorkflowView: React.FC = () => {
       let doneCount = 0;
       let errCount = 0;
       let cursor = 0;
-      const isOrderedBox = Boolean(targetBox && (isGoogleSheetBox(targetBox) || isLineSendBox(targetBox) || isExtensionAutofillBox(targetBox)));
+      const isOrderedBox = Boolean(targetBox && (isGoogleSheetBox(targetBox) || isLineSendBox(targetBox) || isExtensionAutofillBox(targetBox) || isMarketplaceBox(targetBox)));
       const concurrency = isOrderedBox ? 1 : Math.min(4, runnableItems.length);
 
       const runForItem = async (item: BatchLinkItem) => {
@@ -7222,6 +7508,23 @@ export const CreateWorkflowView: React.FC = () => {
           return;
         }
         if (!targetBox) return;
+
+        if (isMarketplaceBox(targetBox)) {
+          const mpImages = (item.extractedImages || [])
+            .map((img: any, idx: number) => item.watermarkedPhotos?.[idx] || img.stored_url || img.source_url)
+            .filter(Boolean);
+          await runMarketplaceBoxStep(
+            targetBox,
+            cfg,
+            item.aiGeneratedOutputs || {},
+            item.rawCaption || '',
+            item.aiGeneratedCopy || '',
+            mpImages,
+            item.title || '',
+            true
+          );
+          return;
+        }
 
         if (isExtensionAutofillBox(targetBox)) {
           const inConns = (cfg.connections || []).filter((c: any) => c.toNodeId === targetBox.id);
@@ -8711,6 +9014,7 @@ export const CreateWorkflowView: React.FC = () => {
                 cursor: 'pointer',
                 transition: 'border-color 0.15s ease, background-color 0.15s ease',
                 position: 'relative',
+                zIndex: cardMenuFormatId === format.id ? 60 : undefined,
                 boxShadow: 'none',
               }}
               onMouseEnter={(e) => {
@@ -8720,18 +9024,13 @@ export const CreateWorkflowView: React.FC = () => {
                 e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
               }}
             >
-              {/* Card Top: Title, Active Badge & Pin Button */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: 0 }}>
-                  <div
+              {/* Card Top: Title & Actions */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 0 }}>
+                  <span
                     style={{
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '7px',
-                      backgroundColor: isDark ? 'var(--bg-surface)' : '#F8FAFC',
-                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                       color: isActive ? '#34D399' : 'var(--text-secondary)',
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       fontSize: '0.95rem',
@@ -8739,7 +9038,7 @@ export const CreateWorkflowView: React.FC = () => {
                     }}
                   >
                     <FiGitBranch />
-                  </div>
+                  </span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     {inlineRenamingId === format.id ? (
                       <div
@@ -8794,9 +9093,6 @@ export const CreateWorkflowView: React.FC = () => {
                         </h3>
                       </div>
                     )}
-                    <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      Updated {new Date(format.updatedAt).toLocaleDateString()}
-                    </div>
                   </div>
                 </div>
 
@@ -8806,49 +9102,78 @@ export const CreateWorkflowView: React.FC = () => {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setCardMenuFormatId((prev) => (prev === format.id ? null : format.id));
+                      setCardMenuGroupSubmenuId(null);
+                      setCardMenuGroupSubmenuPos(null);
+                      if (cardMenuFormatId === format.id) {
+                        setCardMenuFormatId(null);
+                        setCardMenuPos(null);
+                        return;
+                      }
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const menuWidth = 172;
+                      const estHeight = 250;
+                      const spaceBelow = window.innerHeight - rect.bottom - 12;
+                      const spaceAbove = rect.top - 12;
+                      const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
+                      const left = Math.min(window.innerWidth - menuWidth - 12, Math.max(12, rect.right - menuWidth));
+                      setCardMenuPos(
+                        openUp
+                          ? {
+                              left,
+                              bottom: Math.max(12, window.innerHeight - rect.top + 6),
+                              maxHeight: Math.max(140, spaceAbove),
+                            }
+                          : {
+                              left,
+                              top: Math.max(12, rect.bottom + 6),
+                              maxHeight: Math.max(140, spaceBelow),
+                            }
+                      );
+                      setCardMenuFormatId(format.id);
                     }}
                     title="Workflow actions"
                     style={{
-                      height: '26px',
-                      width: '26px',
-                      display: 'flex',
+                      padding: '4px',
+                      display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      borderRadius: '6px',
-                      backgroundColor: cardMenuFormatId === format.id
-                        ? (isDark ? '#2D333B' : '#F1F5F9')
-                        : 'transparent',
-                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                      color: 'var(--text-secondary)',
+                      backgroundColor: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                      color: cardMenuFormatId === format.id ? 'var(--text-primary)' : 'var(--text-secondary)',
                       cursor: 'pointer',
-                      transition: 'all 0.15s ease',
+                      transition: 'color 0.15s ease',
                     }}
                   >
-                    <FiMoreVertical size={13} />
+                    <FiMoreVertical size={15} />
                   </button>
 
-                  {cardMenuFormatId === format.id && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      style={{
-                        position: 'absolute',
-                        top: '32px',
-                        right: 0,
-                        minWidth: '160px',
-                        padding: '4px',
-                        borderRadius: '8px',
-                        backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                        border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                        boxShadow: isDark
-                          ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
-                          : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
-                        zIndex: 50,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '2px',
-                      }}
-                    >
+                  {cardMenuFormatId === format.id && cardMenuPos && createPortal(
+                    <>
+                      <div
+                        data-workflow-card-menu="true"
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          position: 'fixed',
+                          left: `${cardMenuPos.left}px`,
+                          ...(cardMenuPos.top !== undefined ? { top: `${cardMenuPos.top}px` } : {}),
+                          ...(cardMenuPos.bottom !== undefined ? { bottom: `${cardMenuPos.bottom}px` } : {}),
+                          minWidth: '166px',
+                          maxHeight: `${cardMenuPos.maxHeight}px`,
+                          overflowY: 'auto',
+                          padding: '4px',
+                          borderRadius: '8px',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          boxShadow: isDark
+                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
+                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
+                          zIndex: 9999,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px',
+                        }}
+                      >
                       <div
                         style={{
                           padding: '3px 9px 2px',
@@ -8968,117 +9293,60 @@ export const CreateWorkflowView: React.FC = () => {
                         <span>Rename</span>
                       </button>
 
-                      <div
-                        style={{
-                          height: '1px',
-                          margin: '3px 4px',
-                          backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                        }}
-                      />
-
-                      <div
-                        style={{
-                          padding: '2px 9px',
-                          fontSize: '0.6875rem',
-                          fontWeight: 600,
-                          color: isDark ? '#8B949E' : '#64748B',
-                        }}
-                      >
-                        Move to Group
-                      </div>
-
-                      {workflowGroups.map((group) => {
-                        const isInGroup = format.groupId === group.id;
-                        return (
-                          <button
-                            key={group.id}
-                            type="button"
-                            className="ea-soft-menu-item"
-                            onClick={() => {
-                              setCardMenuFormatId(null);
-                              handleMoveFormatToGroup(format.id, isInGroup ? undefined : group.id);
-                            }}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '8px',
-                              width: '100%',
-                              padding: '6px 9px',
-                              borderRadius: '6px',
-                              border: 'none',
-                              backgroundColor: isInGroup ? (isDark ? 'rgba(56, 139, 253, 0.12)' : 'rgba(37, 99, 235, 0.08)') : 'transparent',
-                              color: isInGroup ? (isDark ? '#79C0FF' : '#2563EB') : 'var(--text-primary)',
-                              fontSize: '0.75rem',
-                              fontWeight: 500,
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                            }}
-                          >
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              <FiFolder size={12} style={{ flexShrink: 0 }} />
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.name}</span>
-                            </span>
-                            {isInGroup && <FiCheck size={12} style={{ flexShrink: 0 }} />}
-                          </button>
-                        );
-                      })}
-
-                      {format.groupId && (
-                        <button
-                          type="button"
-                          className="ea-soft-menu-item"
-                          onClick={() => {
-                            setCardMenuFormatId(null);
-                            handleMoveFormatToGroup(format.id, undefined);
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            width: '100%',
-                            padding: '6px 9px',
-                            borderRadius: '6px',
-                            border: 'none',
-                            backgroundColor: 'transparent',
-                            color: isDark ? '#8B949E' : '#64748B',
-                            fontSize: '0.75rem',
-                            fontWeight: 500,
-                            cursor: 'pointer',
-                            textAlign: 'left',
-                          }}
-                        >
-                          <FiX size={12} />
-                          <span>Remove from Group</span>
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         className="ea-soft-menu-item"
-                        onClick={() => {
-                          setCardMenuFormatId(null);
-                          setGroupModalName('');
-                          setIsGroupModalOpen(true);
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (cardMenuGroupSubmenuId === format.id) {
+                            setCardMenuGroupSubmenuId(null);
+                            setCardMenuGroupSubmenuPos(null);
+                            return;
+                          }
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const submenuWidth = 185;
+                          const estSubHeight = Math.min(340, workflowGroups.length * 32 + (format.groupId ? 32 : 0) + 74);
+                          const spaceRight = window.innerWidth - rect.right - 12;
+                          const left =
+                            spaceRight >= submenuWidth
+                              ? rect.right + 6
+                              : Math.max(12, rect.left - submenuWidth - 6);
+                          const top = Math.max(
+                            12,
+                            Math.min(rect.top - 4, window.innerHeight - estSubHeight - 12)
+                          );
+                          setCardMenuGroupSubmenuPos({
+                            left,
+                            top,
+                            maxHeight: Math.max(140, window.innerHeight - top - 12),
+                          });
+                          setCardMenuGroupSubmenuId(format.id);
                         }}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
+                          justifyContent: 'space-between',
                           gap: '8px',
                           width: '100%',
                           padding: '6px 9px',
                           borderRadius: '6px',
                           border: 'none',
-                          backgroundColor: 'transparent',
-                          color: isDark ? '#8B949E' : '#64748B',
+                          backgroundColor:
+                            cardMenuGroupSubmenuId === format.id
+                              ? (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9')
+                              : 'transparent',
+                          color: 'var(--text-primary)',
                           fontSize: '0.75rem',
                           fontWeight: 500,
                           cursor: 'pointer',
                           textAlign: 'left',
                         }}
                       >
-                        <FiFolderPlus size={12} />
-                        <span>New Group...</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                          <FiFolder size={12} />
+                          <span>Group</span>
+                        </span>
+                        <FiChevronRight size={13} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
                       </button>
 
                       <div
@@ -9105,6 +9373,7 @@ export const CreateWorkflowView: React.FC = () => {
                         className="ea-soft-menu-item ea-soft-menu-item--danger"
                         onClick={(e) => {
                           setCardMenuFormatId(null);
+                          setCardMenuPos(null);
                           handleDeleteFormat(format.id, format.name, e);
                         }}
                         style={{
@@ -9127,6 +9396,167 @@ export const CreateWorkflowView: React.FC = () => {
                         <span>Delete</span>
                       </button>
                     </div>
+
+                    {cardMenuGroupSubmenuId === format.id && cardMenuGroupSubmenuPos && (
+                      <div
+                        data-workflow-card-menu="true"
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          position: 'fixed',
+                          left: `${cardMenuGroupSubmenuPos.left}px`,
+                          top: `${cardMenuGroupSubmenuPos.top}px`,
+                          minWidth: '175px',
+                          maxWidth: '220px',
+                          maxHeight: `${cardMenuGroupSubmenuPos.maxHeight}px`,
+                          overflowY: 'auto',
+                          padding: '4px',
+                          borderRadius: '8px',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          boxShadow: isDark
+                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
+                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
+                          zIndex: 10000,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            padding: '3px 9px 2px',
+                            fontSize: '0.6875rem',
+                            fontWeight: 600,
+                            color: isDark ? '#8B949E' : '#64748B',
+                          }}
+                        >
+                          Move to Group
+                        </div>
+
+                        {workflowGroups.map((group) => {
+                          const isInGroup = format.groupId === group.id;
+                          return (
+                            <button
+                              key={group.id}
+                              type="button"
+                              className="ea-soft-menu-item"
+                              onClick={() => {
+                                setCardMenuGroupSubmenuId(null);
+                                setCardMenuGroupSubmenuPos(null);
+                                setCardMenuFormatId(null);
+                                setCardMenuPos(null);
+                                handleMoveFormatToGroup(format.id, isInGroup ? undefined : group.id);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '8px',
+                                width: '100%',
+                                padding: '6px 9px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: isInGroup ? (isDark ? 'rgba(56, 139, 253, 0.12)' : 'rgba(37, 99, 235, 0.08)') : 'transparent',
+                                color: isInGroup ? (isDark ? '#79C0FF' : '#2563EB') : 'var(--text-primary)',
+                                fontSize: '0.75rem',
+                                fontWeight: 500,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                <FiFolder size={12} style={{ flexShrink: 0 }} />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.name}</span>
+                              </span>
+                              {isInGroup && <FiCheck size={12} style={{ flexShrink: 0 }} />}
+                            </button>
+                          );
+                        })}
+
+                        <div
+                          style={{
+                            height: '1px',
+                            margin: '5px 4px',
+                            backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                          }}
+                        />
+
+                        <button
+                          type="button"
+                          className="ea-soft-menu-item"
+                          onClick={() => {
+                            setCardMenuGroupSubmenuId(null);
+                            setCardMenuGroupSubmenuPos(null);
+                            setCardMenuFormatId(null);
+                            setCardMenuPos(null);
+                            setGroupModalName('');
+                            setIsGroupModalOpen(true);
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            width: '100%',
+                            padding: '6px 9px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            backgroundColor: 'transparent',
+                            color: isDark ? '#8B949E' : '#64748B',
+                            fontSize: '0.75rem',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <FiFolderPlus size={12} />
+                          <span>New Group...</span>
+                        </button>
+
+                        {format.groupId && (
+                          <>
+                            <div
+                              style={{
+                                height: '1px',
+                                margin: '7px 4px',
+                                backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                              }}
+                            />
+
+                            <button
+                              type="button"
+                              className="ea-soft-menu-item ea-soft-menu-item--danger"
+                              onClick={() => {
+                                setCardMenuGroupSubmenuId(null);
+                                setCardMenuGroupSubmenuPos(null);
+                                setCardMenuFormatId(null);
+                                setCardMenuPos(null);
+                                handleMoveFormatToGroup(format.id, undefined);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                width: '100%',
+                                padding: '6px 9px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: 'transparent',
+                                color: isDark ? '#F87171' : '#DC2626',
+                                fontSize: '0.75rem',
+                                fontWeight: 500,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <FiX size={12} />
+                              <span>Remove from Group</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    </>,
+                    document.body
                   )}
                 </div>
               </div>

@@ -8,6 +8,7 @@ import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox
 import { Input } from '../../components/ui/Input';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import type { DropdownOption } from '../../components/ui/CustomDropdown';
+import { showMacNotification } from '../../components/ui/MacNotification';
 import {
   FiFileText,
   FiPlus,
@@ -174,11 +175,19 @@ export const PromptTemplatesView: React.FC = () => {
 
   const toggleActive = (id: number | string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    const target = prompts.find((p) => String(p.id) === String(id));
+    if (!target) return;
+    const nextActive = !target.active;
     const updated = prompts.map((p) =>
-      String(p.id) === String(id) ? { ...p, active: !p.active } : p
+      String(p.id) === String(id) ? { ...p, active: nextActive } : p
     );
     persistPromptTemplates(updated);
     setPrompts(updated);
+    showMacNotification({
+      title: nextActive ? 'Template Activated' : 'Template Deactivated',
+      message: `"${target.name}" is now ${nextActive ? 'Active' : 'Inactive'}.`,
+      type: nextActive ? 'success' : 'info',
+    });
   };
 
   const handleDeletePrompt = (id: number | string, e?: React.MouseEvent) => {
@@ -191,6 +200,7 @@ export const PromptTemplatesView: React.FC = () => {
 
   const confirmDeletePrompt = () => {
     if (!deletePromptTarget) return;
+    const deletedName = deletePromptTarget.name;
     const updated = prompts.filter((p) => String(p.id) !== String(deletePromptTarget.id));
     persistPromptTemplates(updated);
     setPrompts(updated);
@@ -198,10 +208,22 @@ export const PromptTemplatesView: React.FC = () => {
       setActivePrompt(null);
     }
     setDeletePromptTarget(null);
+    showMacNotification({
+      title: 'Template Deleted',
+      message: `"${deletedName}" was permanently removed.`,
+      type: 'danger',
+    });
   };
 
   const handleCreateNew = () => {
-    if (!newTemplate.name.trim() || !newTemplate.templateText.trim()) return;
+    if (!newTemplate.name.trim() || !newTemplate.templateText.trim()) {
+      showMacNotification({
+        title: 'Missing Required Fields',
+        message: 'Please enter both a template name and prompt text.',
+        type: 'danger',
+      });
+      return;
+    }
     const created: PromptTemplate = {
       id: String(Date.now()),
       name: newTemplate.name.trim(),
@@ -216,6 +238,11 @@ export const PromptTemplatesView: React.FC = () => {
     setPrompts(updated);
     setIsCreating(false);
     setNewTemplate({ name: '', category: 'FACEBOOK_SALE', templateText: '' });
+    showMacNotification({
+      title: 'Template Created',
+      message: `"${created.name}" was added to your library.`,
+      type: 'success',
+    });
   };
 
   const formatCategoryLabel = (category: string) => {
@@ -272,7 +299,6 @@ export const PromptTemplatesView: React.FC = () => {
   ];
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [importNotification, setImportNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
 
@@ -285,6 +311,11 @@ export const PromptTemplatesView: React.FC = () => {
         setCopiedPrompt(true);
         setTimeout(() => setCopiedPrompt(false), 2000);
       }
+      showMacNotification({
+        title: 'Copied to Clipboard',
+        message: 'Prompt template text copied to clipboard.',
+        type: 'success',
+      });
     };
     try {
       await navigator.clipboard.writeText(text);
@@ -357,9 +388,18 @@ export const PromptTemplatesView: React.FC = () => {
 
       const dateStr = new Date().toISOString().slice(0, 10);
       XLSX.writeFile(workbook, `prompt_templates_${dateStr}.xlsx`);
+      showMacNotification({
+        title: 'Export Complete',
+        message: `Exported ${dataToExport.length} template(s) to Excel.`,
+        type: 'success',
+      });
     } catch (err) {
       console.error('Failed to export Excel file:', err);
-      alert('Failed to export templates to Excel.');
+      showMacNotification({
+        title: 'Export Failed',
+        message: 'Failed to export templates to Excel.',
+        type: 'danger',
+      });
     }
   };
 
@@ -372,8 +412,11 @@ export const PromptTemplatesView: React.FC = () => {
       const workbook = XLSX.read(arrayBuffer, { type: 'array' });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) {
-        setImportNotification({ message: 'The uploaded file does not contain any sheets.', type: 'error' });
-        setTimeout(() => setImportNotification(null), 4000);
+        showMacNotification({
+          title: 'Import Failed',
+          message: 'The uploaded file does not contain any sheets.',
+          type: 'danger',
+        });
         return;
       }
 
@@ -381,8 +424,11 @@ export const PromptTemplatesView: React.FC = () => {
       const rows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 
       if (!rows || rows.length === 0) {
-        setImportNotification({ message: 'The uploaded Excel file has no rows.', type: 'error' });
-        setTimeout(() => setImportNotification(null), 4000);
+        showMacNotification({
+          title: 'Import Failed',
+          message: 'The uploaded Excel file has no rows.',
+          type: 'danger',
+        });
         return;
       }
 
@@ -451,8 +497,11 @@ export const PromptTemplatesView: React.FC = () => {
       });
 
       if (importedTemplates.length === 0) {
-        setImportNotification({ message: 'No valid prompt templates found in file.', type: 'error' });
-        setTimeout(() => setImportNotification(null), 4000);
+        showMacNotification({
+          title: 'Import Failed',
+          message: 'No valid prompt templates found in file.',
+          type: 'danger',
+        });
         return;
       }
 
@@ -477,18 +526,18 @@ export const PromptTemplatesView: React.FC = () => {
 
       persistPromptTemplates(updatedPrompts);
       setPrompts(updatedPrompts);
-      setImportNotification({
-        message: `✓ Successfully imported ${importedTemplates.length} template(s)!`,
+      showMacNotification({
+        title: 'Import Complete',
+        message: `Successfully imported ${importedTemplates.length} template(s).`,
         type: 'success',
       });
-      setTimeout(() => setImportNotification(null), 4000);
     } catch (err: any) {
       console.error('Error importing Excel file:', err);
-      setImportNotification({
-        message: `Failed to import Excel: ${err?.message || 'Invalid file format'}`,
-        type: 'error',
+      showMacNotification({
+        title: 'Import Failed',
+        message: err?.message || 'Invalid Excel file format.',
+        type: 'danger',
       });
-      setTimeout(() => setImportNotification(null), 4000);
     } finally {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -524,33 +573,6 @@ export const PromptTemplatesView: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%', maxWidth: '1280px', margin: '0 auto', boxSizing: 'border-box' }}>
-      {/* Notification Toast */}
-      {importNotification && (
-        <div
-          style={{
-            padding: '0.625rem 1rem',
-            borderRadius: '0.5rem',
-            fontSize: '0.8125rem',
-            fontWeight: 600,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            backgroundColor: importNotification.type === 'success' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
-            color: importNotification.type === 'success' ? '#10B981' : '#EF4444',
-            border: importNotification.type === 'success' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)',
-          }}
-        >
-          <span>{importNotification.message}</span>
-          <button
-            type="button"
-            onClick={() => setImportNotification(null)}
-            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '0.875rem' }}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
       {/* Clean Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -564,7 +586,7 @@ export const PromptTemplatesView: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#8B949E',
+              color: 'var(--text-secondary)',
               flexShrink: 0,
             }}
           >
@@ -572,7 +594,7 @@ export const PromptTemplatesView: React.FC = () => {
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <h2 style={{ fontSize: '1.125rem', fontWeight: 600, color: '#E6EDF3', margin: 0, letterSpacing: '-0.01em' }}>
+              <h2 style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.01em' }}>
                 Prompt Templates
               </h2>
               <span
@@ -583,13 +605,13 @@ export const PromptTemplatesView: React.FC = () => {
                   borderRadius: '9999px',
                   backgroundColor: 'var(--bg-surface)',
                   border: '1px solid var(--border-color)',
-                  color: '#8B949E',
+                  color: 'var(--text-secondary)',
                 }}
               >
                 {prompts.length} Templates
               </span>
             </div>
-            <p style={{ fontSize: '0.75rem', color: '#8B949E', margin: '0.2rem 0 0 0' }}>
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
               Manage structured AI copy prompts and dynamic variables for listings and marketing copy.
             </p>
           </div>
@@ -614,7 +636,7 @@ export const PromptTemplatesView: React.FC = () => {
               borderRadius: '6px',
               backgroundColor: 'var(--bg-surface)',
               border: '1px solid var(--border-color)',
-              color: '#E6EDF3',
+              color: 'var(--text-primary)',
               fontSize: '0.75rem',
               fontWeight: 500,
               display: 'inline-flex',
@@ -623,7 +645,7 @@ export const PromptTemplatesView: React.FC = () => {
               cursor: 'pointer',
               transition: 'background-color 0.15s ease',
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
             onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
           >
             <FiUpload size={13} />
@@ -639,7 +661,7 @@ export const PromptTemplatesView: React.FC = () => {
               borderRadius: '6px',
               backgroundColor: 'var(--bg-surface)',
               border: '1px solid var(--border-color)',
-              color: '#E6EDF3',
+              color: 'var(--text-primary)',
               fontSize: '0.75rem',
               fontWeight: 500,
               display: 'inline-flex',
@@ -648,7 +670,7 @@ export const PromptTemplatesView: React.FC = () => {
               cursor: 'pointer',
               transition: 'background-color 0.15s ease',
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
             onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
           >
             <FiDownload size={13} />
@@ -664,7 +686,7 @@ export const PromptTemplatesView: React.FC = () => {
               borderRadius: '6px',
               backgroundColor: 'var(--bg-surface-hover)',
               border: '1px solid var(--border-color)',
-              color: '#F0F6FC',
+              color: 'var(--text-primary)',
               fontSize: '0.75rem',
               fontWeight: 600,
               display: 'inline-flex',
@@ -673,7 +695,7 @@ export const PromptTemplatesView: React.FC = () => {
               cursor: 'pointer',
               transition: 'background-color 0.15s ease',
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--border-color)')}
             onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
           >
             <FiPlus size={14} />
@@ -687,7 +709,7 @@ export const PromptTemplatesView: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: '280px' }}>
           {/* Search Bar */}
           <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
-            <FiSearch style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#8B949E', fontSize: '0.875rem' }} />
+            <FiSearch style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)', fontSize: '0.875rem' }} />
             <input
               type="text"
               placeholder="Search templates or variables..."
@@ -698,7 +720,7 @@ export const PromptTemplatesView: React.FC = () => {
                 height: '34px',
                 padding: '0 0.75rem 0 2.125rem',
                 backgroundColor: 'var(--bg-secondary)',
-                color: '#E6EDF3',
+                color: 'var(--text-primary)',
                 border: '1px solid var(--border-color)',
                 borderRadius: '6px',
                 outline: 'none',
@@ -718,7 +740,7 @@ export const PromptTemplatesView: React.FC = () => {
           </div>
         </div>
 
-        <span style={{ fontSize: '0.75rem', color: '#8B949E', fontWeight: 500 }}>
+        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
           Showing {filteredPrompts.length} of {prompts.length} Templates
         </span>
       </div>
@@ -741,19 +763,19 @@ export const PromptTemplatesView: React.FC = () => {
                 borderBottom: '1px solid var(--border-color)',
               }}
             >
-              <th style={{ padding: '0.625rem 1rem', fontSize: '0.6875rem', fontWeight: 600, color: '#8B949E', textTransform: 'uppercase', letterSpacing: '0.04em', width: '48%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.625rem 1rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '48%', whiteSpace: 'nowrap' }}>
                 Template
               </th>
-              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: '#8B949E', textTransform: 'uppercase', letterSpacing: '0.04em', width: '18%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '18%', whiteSpace: 'nowrap' }}>
                 Category
               </th>
-              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: '#8B949E', textTransform: 'uppercase', letterSpacing: '0.04em', width: '10%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '10%', whiteSpace: 'nowrap' }}>
                 Version
               </th>
-              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: '#8B949E', textTransform: 'uppercase', letterSpacing: '0.04em', width: '10%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '10%', whiteSpace: 'nowrap' }}>
                 Status
               </th>
-              <th style={{ padding: '0.625rem 1rem', fontSize: '0.6875rem', fontWeight: 600, color: '#8B949E', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', width: '14%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.625rem 1rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', width: '14%', whiteSpace: 'nowrap' }}>
                 Actions
               </th>
             </tr>
@@ -762,7 +784,7 @@ export const PromptTemplatesView: React.FC = () => {
           <tbody>
             {filteredPrompts.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ padding: '3rem 1rem', textAlign: 'center', color: '#8B949E', fontSize: '0.8125rem' }}>
+                <td colSpan={5} style={{ padding: '3rem 1rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8125rem' }}>
                   No prompt templates found matching your search.
                 </td>
               </tr>
@@ -772,7 +794,7 @@ export const PromptTemplatesView: React.FC = () => {
                   key={prompt.id}
                   onClick={() => setActivePrompt(prompt)}
                   style={{
-                    borderBottom: idx === paginatedPrompts.length - 1 ? 'none' : '1px solid var(--bg-surface-hover)',
+                    borderBottom: idx === paginatedPrompts.length - 1 ? 'none' : '1px solid var(--border-color)',
                     cursor: 'pointer',
                     transition: 'background-color 0.12s ease',
                   }}
@@ -789,7 +811,7 @@ export const PromptTemplatesView: React.FC = () => {
                           borderRadius: '6px',
                           backgroundColor: 'var(--bg-surface)',
                           border: '1px solid var(--border-color)',
-                          color: '#8B949E',
+                          color: 'var(--text-secondary)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -800,13 +822,13 @@ export const PromptTemplatesView: React.FC = () => {
                         <FiFileText />
                       </div>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#E6EDF3', marginBottom: '0.15rem' }}>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.15rem' }}>
                           {prompt.name}
                         </div>
                         <div
                           style={{
                             fontSize: '0.75rem',
-                            color: '#8B949E',
+                            color: 'var(--text-secondary)',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -832,7 +854,7 @@ export const PromptTemplatesView: React.FC = () => {
                         fontWeight: 500,
                         backgroundColor: 'var(--bg-surface)',
                         border: '1px solid var(--border-color)',
-                        color: '#C9D1D9',
+                        color: 'var(--text-secondary)',
                       }}
                     >
                       {formatCategoryLabel(prompt.category)}
@@ -841,7 +863,7 @@ export const PromptTemplatesView: React.FC = () => {
 
                   {/* Version */}
                   <td style={{ padding: '0.75rem 0.875rem', whiteSpace: 'nowrap' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 500, color: '#8B949E', fontFamily: 'monospace' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
                       {prompt.version}
                     </span>
                   </td>
@@ -858,12 +880,12 @@ export const PromptTemplatesView: React.FC = () => {
                           width: '6px',
                           height: '6px',
                           borderRadius: '50%',
-                          backgroundColor: prompt.active ? '#3FB950' : '#6E7681',
+                          backgroundColor: prompt.active ? 'var(--status-success)' : 'var(--text-muted)',
                           display: 'inline-block',
                           flexShrink: 0,
                         }}
                       />
-                      <span style={{ color: prompt.active ? '#E6EDF3' : '#8B949E', fontWeight: 500 }}>
+                      <span style={{ color: prompt.active ? 'var(--text-primary)' : 'var(--text-secondary)', fontWeight: 500 }}>
                         {prompt.active ? 'Active' : 'Inactive'}
                       </span>
                     </div>
@@ -879,9 +901,9 @@ export const PromptTemplatesView: React.FC = () => {
                           height: '28px',
                           padding: '0 0.625rem',
                           borderRadius: '6px',
-                          backgroundColor: copiedRowId === prompt.id ? 'rgba(63, 185, 80, 0.12)' : 'var(--bg-surface)',
-                          border: `1px solid ${copiedRowId === prompt.id ? 'rgba(63, 185, 80, 0.5)' : 'var(--border-color)'}`,
-                          color: copiedRowId === prompt.id ? '#3FB950' : '#E6EDF3',
+                          backgroundColor: copiedRowId === prompt.id ? 'var(--status-success-bg)' : 'var(--bg-surface)',
+                          border: `1px solid ${copiedRowId === prompt.id ? 'var(--status-success)' : 'var(--border-color)'}`,
+                          color: copiedRowId === prompt.id ? 'var(--status-success)' : 'var(--text-primary)',
                           fontSize: '0.75rem',
                           fontWeight: 500,
                           display: 'inline-flex',
@@ -891,7 +913,7 @@ export const PromptTemplatesView: React.FC = () => {
                           transition: 'background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease',
                         }}
                         onMouseEnter={(e) => {
-                          if (copiedRowId !== prompt.id) e.currentTarget.style.backgroundColor = '#2D333B';
+                          if (copiedRowId !== prompt.id) e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)';
                         }}
                         onMouseLeave={(e) => {
                           if (copiedRowId !== prompt.id) e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
@@ -910,7 +932,7 @@ export const PromptTemplatesView: React.FC = () => {
                           borderRadius: '6px',
                           backgroundColor: 'var(--bg-surface)',
                           border: '1px solid var(--border-color)',
-                          color: '#E6EDF3',
+                          color: 'var(--text-primary)',
                           fontSize: '0.75rem',
                           fontWeight: 500,
                           display: 'inline-flex',
@@ -919,7 +941,7 @@ export const PromptTemplatesView: React.FC = () => {
                           cursor: 'pointer',
                           transition: 'background-color 0.12s ease',
                         }}
-                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
                         onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
                         title="View & Edit Template"
                       >
@@ -936,7 +958,7 @@ export const PromptTemplatesView: React.FC = () => {
                           borderRadius: '6px',
                           backgroundColor: 'var(--bg-surface)',
                           border: '1px solid var(--border-color)',
-                          color: '#8B949E',
+                          color: 'var(--text-secondary)',
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -944,14 +966,14 @@ export const PromptTemplatesView: React.FC = () => {
                           transition: 'background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease',
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.backgroundColor = 'rgba(248, 81, 73, 0.12)';
-                          e.currentTarget.style.borderColor = 'rgba(248, 81, 73, 0.45)';
-                          e.currentTarget.style.color = '#F85149';
+                          e.currentTarget.style.backgroundColor = 'var(--status-danger-bg)';
+                          e.currentTarget.style.borderColor = 'var(--status-danger)';
+                          e.currentTarget.style.color = 'var(--status-danger)';
                         }}
                         onMouseLeave={(e) => {
                           e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
                           e.currentTarget.style.borderColor = 'var(--border-color)';
-                          e.currentTarget.style.color = '#8B949E';
+                          e.currentTarget.style.color = 'var(--text-secondary)';
                         }}
                         title="Delete Template"
                       >
@@ -980,16 +1002,16 @@ export const PromptTemplatesView: React.FC = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.75rem', color: '#8B949E' }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
                 Showing{' '}
-                <strong style={{ color: '#E6EDF3', fontWeight: 600 }}>
+                <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
                   {pageStartIndex + 1}–{Math.min(pageStartIndex + pageSize, filteredPrompts.length)}
                 </strong>{' '}
-                of <strong style={{ color: '#E6EDF3', fontWeight: 600 }}>{filteredPrompts.length}</strong>
+                of <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{filteredPrompts.length}</strong>
               </span>
 
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                <span style={{ fontSize: '0.75rem', color: '#8B949E', marginRight: '0.25rem' }}>Rows:</span>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginRight: '0.25rem' }}>Rows:</span>
                 {[10, 20, 50].map((size) => (
                   <button
                     key={size}
@@ -999,9 +1021,9 @@ export const PromptTemplatesView: React.FC = () => {
                       height: '26px',
                       padding: '0 0.5rem',
                       borderRadius: '6px',
-                      border: `1px solid ${pageSize === size ? '#484F58' : 'var(--border-color)'}`,
-                      backgroundColor: pageSize === size ? '#2D333B' : 'var(--bg-secondary)',
-                      color: pageSize === size ? '#F0F6FC' : '#8B949E',
+                      border: `1px solid ${pageSize === size ? 'var(--border-color-hover)' : 'var(--border-color)'}`,
+                      backgroundColor: pageSize === size ? 'var(--bg-surface-hover)' : 'var(--bg-secondary)',
+                      color: pageSize === size ? 'var(--text-primary)' : 'var(--text-secondary)',
                       fontSize: '0.75rem',
                       fontWeight: pageSize === size ? 600 : 500,
                       cursor: 'pointer',
@@ -1025,7 +1047,7 @@ export const PromptTemplatesView: React.FC = () => {
                   borderRadius: '6px',
                   border: '1px solid var(--border-color)',
                   backgroundColor: 'var(--bg-secondary)',
-                  color: safeCurrentPage <= 1 ? '#484F58' : '#E6EDF3',
+                  color: safeCurrentPage <= 1 ? 'var(--text-muted)' : 'var(--text-primary)',
                   fontSize: '0.75rem',
                   fontWeight: 500,
                   display: 'inline-flex',
@@ -1051,9 +1073,9 @@ export const PromptTemplatesView: React.FC = () => {
                       height: '28px',
                       padding: '0 0.5rem',
                       borderRadius: '6px',
-                      border: `1px solid ${isActive ? '#484F58' : 'var(--border-color)'}`,
-                      backgroundColor: isActive ? '#2D333B' : 'var(--bg-secondary)',
-                      color: isActive ? '#F0F6FC' : '#8B949E',
+                      border: `1px solid ${isActive ? 'var(--border-color-hover)' : 'var(--border-color)'}`,
+                      backgroundColor: isActive ? 'var(--bg-surface-hover)' : 'var(--bg-secondary)',
+                      color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
                       fontSize: '0.75rem',
                       fontWeight: isActive ? 600 : 500,
                       cursor: 'pointer',
@@ -1075,7 +1097,7 @@ export const PromptTemplatesView: React.FC = () => {
                   borderRadius: '6px',
                   border: '1px solid var(--border-color)',
                   backgroundColor: 'var(--bg-secondary)',
-                  color: safeCurrentPage >= totalPages ? '#484F58' : '#E6EDF3',
+                  color: safeCurrentPage >= totalPages ? 'var(--text-muted)' : 'var(--text-primary)',
                   fontSize: '0.75rem',
                   fontWeight: 500,
                   display: 'inline-flex',
@@ -1109,23 +1131,23 @@ export const PromptTemplatesView: React.FC = () => {
                   fontWeight: 500,
                   backgroundColor: 'var(--bg-secondary)',
                   border: '1px solid var(--border-color)',
-                  color: '#C9D1D9',
+                  color: 'var(--text-secondary)',
                 }}
               >
                 {formatCategoryLabel(activePrompt.category)}
               </span>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: '#8B949E', fontFamily: 'monospace' }}>{activePrompt.version}</span>
-                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: activePrompt.active ? '#E6EDF3' : '#8B949E', display: 'inline-flex', alignItems: 'center', gap: '0.375rem' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: activePrompt.active ? '#3FB950' : '#6E7681' }} />
+                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{activePrompt.version}</span>
+                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: activePrompt.active ? 'var(--text-primary)' : 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '0.375rem' }}>
+                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: activePrompt.active ? 'var(--status-success)' : 'var(--text-muted)' }} />
                   {activePrompt.active ? 'Active' : 'Inactive'}
                 </span>
               </div>
             </div>
 
             <div>
-              <label style={{ fontSize: '0.75rem', fontWeight: 500, color: '#8B949E', display: 'block', marginBottom: '0.375rem' }}>
+              <label style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.375rem' }}>
                 Template Name
               </label>
               <input
@@ -1137,7 +1159,7 @@ export const PromptTemplatesView: React.FC = () => {
                   height: '36px',
                   padding: '0 0.75rem',
                   backgroundColor: 'var(--bg-secondary)',
-                  color: '#E6EDF3',
+                  color: 'var(--text-primary)',
                   border: '1px solid var(--border-color)',
                   borderRadius: '6px',
                   outline: 'none',
@@ -1158,7 +1180,7 @@ export const PromptTemplatesView: React.FC = () => {
 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.375rem', gap: '0.5rem' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 500, color: '#8B949E' }}>
+                <label style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
                   Prompt Structure & Dynamic Variables ({'{title}'}, {'{price}'}, {'{location}'})
                 </label>
                 <button
@@ -1168,9 +1190,9 @@ export const PromptTemplatesView: React.FC = () => {
                     height: '26px',
                     padding: '0 0.625rem',
                     borderRadius: '6px',
-                    backgroundColor: 'var(--bg-surface)',
-                    border: `1px solid ${copiedPrompt ? 'rgba(63, 185, 80, 0.5)' : 'var(--border-color)'}`,
-                    color: copiedPrompt ? '#3FB950' : '#E6EDF3',
+                    backgroundColor: copiedPrompt ? 'var(--status-success-bg)' : 'var(--bg-surface)',
+                    border: `1px solid ${copiedPrompt ? 'var(--status-success)' : 'var(--border-color)'}`,
+                    color: copiedPrompt ? 'var(--status-success)' : 'var(--text-primary)',
                     fontSize: '0.75rem',
                     fontWeight: 500,
                     display: 'inline-flex',
@@ -1181,10 +1203,10 @@ export const PromptTemplatesView: React.FC = () => {
                     flexShrink: 0,
                   }}
                   onMouseEnter={(e) => {
-                    if (!copiedPrompt) e.currentTarget.style.backgroundColor = '#2D333B';
+                    if (!copiedPrompt) e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)';
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
+                    e.currentTarget.style.backgroundColor = copiedPrompt ? 'var(--status-success-bg)' : 'var(--bg-surface)';
                   }}
                   title="Copy prompt text to clipboard"
                 >
@@ -1200,7 +1222,7 @@ export const PromptTemplatesView: React.FC = () => {
                   width: '100%',
                   padding: '0.75rem',
                   backgroundColor: 'var(--bg-main)',
-                  color: '#E6EDF3',
+                  color: 'var(--text-primary)',
                   border: '1px solid var(--border-color)',
                   borderRadius: '6px',
                   outline: 'none',
@@ -1213,7 +1235,7 @@ export const PromptTemplatesView: React.FC = () => {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.75rem', borderTop: '1px solid var(--bg-surface-hover)', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.75rem', borderTop: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '0.5rem' }}>
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                 <button
                   type="button"
@@ -1225,6 +1247,11 @@ export const PromptTemplatesView: React.FC = () => {
                     const updatedList = prompts.map((p) => (String(p.id) === String(updated.id) ? updated : p));
                     persistPromptTemplates(updatedList);
                     setPrompts(updatedList);
+                    showMacNotification({
+                      title: updated.active ? 'Template Activated' : 'Template Deactivated',
+                      message: `"${updated.name}" is now ${updated.active ? 'Active' : 'Inactive'}.`,
+                      type: updated.active ? 'success' : 'info',
+                    });
                   }}
                   style={{
                     height: '32px',
@@ -1245,7 +1272,7 @@ export const PromptTemplatesView: React.FC = () => {
                       width: '28px',
                       height: '16px',
                       borderRadius: '9999px',
-                      backgroundColor: activePrompt.active ? '#238636' : 'var(--border-color)',
+                      backgroundColor: activePrompt.active ? 'var(--status-success)' : 'var(--border-color)',
                       position: 'relative',
                       transition: 'background-color 0.15s ease',
                       flexShrink: 0,
@@ -1264,7 +1291,7 @@ export const PromptTemplatesView: React.FC = () => {
                       }}
                     />
                   </div>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 500, color: activePrompt.active ? '#E6EDF3' : '#8B949E' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 500, color: activePrompt.active ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
                     {activePrompt.active ? 'Active' : 'Inactive'}
                   </span>
                 </button>
@@ -1278,7 +1305,7 @@ export const PromptTemplatesView: React.FC = () => {
                     borderRadius: '6px',
                     backgroundColor: 'var(--bg-surface)',
                     border: '1px solid var(--border-color)',
-                    color: '#8B949E',
+                    color: 'var(--text-secondary)',
                     fontSize: '0.75rem',
                     fontWeight: 500,
                     display: 'inline-flex',
@@ -1288,14 +1315,14 @@ export const PromptTemplatesView: React.FC = () => {
                     transition: 'background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = 'rgba(248, 81, 73, 0.12)';
-                    e.currentTarget.style.borderColor = 'rgba(248, 81, 73, 0.45)';
-                    e.currentTarget.style.color = '#F85149';
+                    e.currentTarget.style.backgroundColor = 'var(--status-danger-bg)';
+                    e.currentTarget.style.borderColor = 'var(--status-danger)';
+                    e.currentTarget.style.color = 'var(--status-danger)';
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
                     e.currentTarget.style.borderColor = 'var(--border-color)';
-                    e.currentTarget.style.color = '#8B949E';
+                    e.currentTarget.style.color = 'var(--text-secondary)';
                   }}
                 >
                   <FiTrash2 size={13} />
@@ -1313,13 +1340,13 @@ export const PromptTemplatesView: React.FC = () => {
                     borderRadius: '6px',
                     backgroundColor: 'var(--bg-surface)',
                     border: '1px solid var(--border-color)',
-                    color: '#E6EDF3',
+                    color: 'var(--text-primary)',
                     fontSize: '0.75rem',
                     fontWeight: 500,
                     cursor: 'pointer',
                     transition: 'background-color 0.12s ease',
                   }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
                 >
                   Cancel
@@ -1327,7 +1354,14 @@ export const PromptTemplatesView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!activePrompt.name.trim() || !activePrompt.templateText.trim()) return;
+                    if (!activePrompt.name.trim() || !activePrompt.templateText.trim()) {
+                      showMacNotification({
+                        title: 'Missing Required Fields',
+                        message: 'Please enter both a template name and prompt text.',
+                        type: 'danger',
+                      });
+                      return;
+                    }
                     const savedItem: PromptTemplate = {
                       ...activePrompt,
                       name: activePrompt.name.trim(),
@@ -1337,6 +1371,11 @@ export const PromptTemplatesView: React.FC = () => {
                     persistPromptTemplates(updatedList);
                     setPrompts(updatedList);
                     setActivePrompt(null);
+                    showMacNotification({
+                      title: 'Template Saved',
+                      message: `Changes to "${savedItem.name}" were saved.`,
+                      type: 'success',
+                    });
                   }}
                   style={{
                     height: '32px',
@@ -1344,7 +1383,7 @@ export const PromptTemplatesView: React.FC = () => {
                     borderRadius: '6px',
                     backgroundColor: 'var(--bg-surface-hover)',
                     border: '1px solid var(--border-color)',
-                    color: '#F0F6FC',
+                    color: 'var(--text-primary)',
                     fontSize: '0.75rem',
                     fontWeight: 600,
                     display: 'inline-flex',
@@ -1353,7 +1392,7 @@ export const PromptTemplatesView: React.FC = () => {
                     cursor: 'pointer',
                     transition: 'background-color 0.12s ease',
                   }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--border-color)')}
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
                 >
                   <FiCheckCircle size={13} />
@@ -1370,7 +1409,7 @@ export const PromptTemplatesView: React.FC = () => {
         <Modal isOpen={isCreating} onClose={() => setIsCreating(false)} title="Create Prompt Template" maxWidth="560px">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div>
-              <label style={{ fontSize: '0.75rem', fontWeight: 500, color: '#8B949E', display: 'block', marginBottom: '0.375rem' }}>
+              <label style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.375rem' }}>
                 Template Name
               </label>
               <input
@@ -1383,7 +1422,7 @@ export const PromptTemplatesView: React.FC = () => {
                   height: '36px',
                   padding: '0 0.75rem',
                   backgroundColor: 'var(--bg-secondary)',
-                  color: '#E6EDF3',
+                  color: 'var(--text-primary)',
                   border: '1px solid var(--border-color)',
                   borderRadius: '6px',
                   outline: 'none',
@@ -1403,7 +1442,7 @@ export const PromptTemplatesView: React.FC = () => {
             </div>
 
             <div>
-              <label style={{ fontSize: '0.75rem', fontWeight: 500, color: '#8B949E', display: 'block', marginBottom: '0.375rem' }}>
+              <label style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.375rem' }}>
                 Prompt Structure & Variables ({'{title}'}, {'{price}'}, {'{location}'})
               </label>
               <textarea
@@ -1415,7 +1454,7 @@ export const PromptTemplatesView: React.FC = () => {
                   width: '100%',
                   padding: '0.75rem',
                   backgroundColor: 'var(--bg-main)',
-                  color: '#E6EDF3',
+                  color: 'var(--text-primary)',
                   border: '1px solid var(--border-color)',
                   borderRadius: '6px',
                   outline: 'none',
@@ -1428,7 +1467,7 @@ export const PromptTemplatesView: React.FC = () => {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', paddingTop: '0.75rem', borderTop: '1px solid var(--bg-surface-hover)' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-color)' }}>
               <button
                 type="button"
                 onClick={() => setIsCreating(false)}
@@ -1438,13 +1477,13 @@ export const PromptTemplatesView: React.FC = () => {
                   borderRadius: '6px',
                   backgroundColor: 'var(--bg-surface)',
                   border: '1px solid var(--border-color)',
-                  color: '#E6EDF3',
+                  color: 'var(--text-primary)',
                   fontSize: '0.75rem',
                   fontWeight: 500,
                   cursor: 'pointer',
                   transition: 'background-color 0.12s ease',
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
                 onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
               >
                 Cancel
@@ -1458,7 +1497,7 @@ export const PromptTemplatesView: React.FC = () => {
                   borderRadius: '6px',
                   backgroundColor: 'var(--bg-surface-hover)',
                   border: '1px solid var(--border-color)',
-                  color: '#F0F6FC',
+                  color: 'var(--text-primary)',
                   fontSize: '0.75rem',
                   fontWeight: 600,
                   display: 'inline-flex',
@@ -1467,7 +1506,7 @@ export const PromptTemplatesView: React.FC = () => {
                   cursor: 'pointer',
                   transition: 'background-color 0.12s ease',
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#2D333B')}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--border-color)')}
                 onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
               >
                 <FiCheckCircle size={13} />
@@ -1525,11 +1564,11 @@ export const PromptTemplatesView: React.FC = () => {
                 style={{
                   marginTop: '0.75rem',
                   padding: '0.625rem 0.75rem',
-                  backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                  border: '1px solid rgba(239, 68, 68, 0.2)',
+                  backgroundColor: 'var(--status-danger-bg)',
+                  border: '1px solid var(--status-danger)',
                   borderRadius: '0.375rem',
                   fontSize: '0.75rem',
-                  color: '#F87171',
+                  color: 'var(--status-danger)',
                   lineHeight: 1.5,
                 }}
               >

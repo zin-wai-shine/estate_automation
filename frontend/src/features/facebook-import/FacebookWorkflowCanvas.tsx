@@ -93,10 +93,11 @@ import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS, getActiveTextAIModelGroups, getActiveDefaultCopywriterModel, isRunwareTextModelId } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isMarketplaceBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS, getActiveTextAIModelGroups, getActiveDefaultCopywriterModel, isRunwareTextModelId } from './aiModelUtils';
 import { InsiteBrowserCanvasBox } from './InsiteBrowserCanvasBox';
 import { InsiteMultiTabOverlay, type InsiteMultiTabSessionState } from './InsiteMultiTabOverlay';
 import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload, computeGroupPostRunKey, getMemorizedPostedGroups, saveMemorizedPostedGroups } from './GroupPostSidebox';
+import { MarketplaceSettingsSidebox, MarketplacePayloadPanel, resolveMarketplacePayload } from './MarketplaceSidebox';
 import { LineQuickShareSettingsPanel, LineQuickSharePayloadPanel } from './LineQuickShareSidebox';
 import { GroupFloatingBrowserOverlay, type GroupFloatingBrowserState } from './GroupFloatingBrowserOverlay';
 import {
@@ -4367,13 +4368,27 @@ export const FacebookWorkflowCanvas = forwardRef<
     const normalized: Record<number, string> = {};
     for (const [k, v] of Object.entries(rawObj || {})) {
       if (!v) continue;
-      let clean = String(v);
-      if (clean.includes('/storage/uploads/facebook-import/enhanced/')) {
-        const fname = clean.split('/').pop();
-        if (fname) clean = `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(fname)}`;
-      } else if (clean.includes('localhost:8085/storage/')) {
-        const fname = clean.split('/').pop();
-        if (fname) clean = `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(fname)}`;
+      let clean = String(v).trim();
+      if (clean.startsWith('data:') || clean.startsWith('blob:')) {
+        // Strip any accidentally appended cache-buster suffix from data/blob URIs
+        clean = clean.replace(/[?&]_cb=\d+$/i, '');
+      } else if (clean.includes('/storage/uploads/facebook-import/enhanced/') || clean.includes('localhost:8085/storage/')) {
+        const pathOnly = clean.split('?')[0].split('#')[0];
+        const rawFname = pathOnly.split('/').pop() || '';
+        let decodedFname = rawFname;
+        try { decodedFname = decodeURIComponent(rawFname); } catch {}
+        const cleanFname = decodedFname.split('?')[0].split('#')[0].trim();
+        if (cleanFname) clean = `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(cleanFname)}`;
+      } else if (clean.includes('127.0.0.1:9224/') && clean.includes('file=')) {
+        try {
+          const parsed = new URL(clean);
+          const rawFile = parsed.searchParams.get('file') || '';
+          const cleanFile = rawFile.split('?')[0].split('#')[0].trim();
+          if (cleanFile) {
+            parsed.searchParams.set('file', cleanFile);
+            clean = parsed.toString();
+          }
+        } catch {}
       }
       normalized[Number(k)] = clean;
     }
@@ -4544,7 +4559,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   }, [executionState?.propertyId, images?.length, executionState?.listingCode, previewSampleCode, locallyRunningNodeIds.length, executionState?.isRunning, enhancedOrderKey]);
 
   const allEnhancedPhotos = useMemo(() => {
-    return { ...enhancedPhotos, ...companionEnhancedMap };
+    return { ...normalizeEnhancedEntryMap(enhancedPhotos || {}), ...companionEnhancedMap };
   }, [enhancedPhotos, companionEnhancedMap]);
 
   const memoizedFormattedEnhancedImages = useMemo(() => {
@@ -7713,17 +7728,47 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [insiteMultiTabSession, setInsiteMultiTabSession] = useState<InsiteMultiTabSessionState | null>(null);
   const [insiteLiveStatusMsg, setInsiteLiveStatusMsg] = useState<string>('');
 
+  const mergeInsiteMultiTabSession = (detail: InsiteMultiTabSessionState) => {
+    if (!detail || !detail.profileKey) return;
+    setInsiteMultiTabSession((prev) => {
+      const boxId = String(detail.socialAutofill?.boxId || '');
+      const nextMap = {
+        ...(prev?.socialAutofillByBox || {}),
+        ...(detail.socialAutofill
+          ? {
+              [boxId || `_box_${Date.now()}`]: {
+                ...detail.socialAutofill,
+                profileKey: String(detail.profileKey),
+                profileName: String(detail.profileName || detail.profileKey),
+              },
+            }
+          : {}),
+      };
+      return {
+        profileKey: String(detail.profileKey),
+        profileName: String(detail.profileName || detail.profileKey),
+        groupName: detail.groupName ? String(detail.groupName) : prev?.groupName,
+        tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
+        workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
+        minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : prev?.minimized,
+        socialAutofill: detail.socialAutofill || prev?.socialAutofill || null,
+        socialAutofillByBox: nextMap,
+        updateNonce: Date.now(),
+      };
+    });
+  };
+
   useEffect(() => {
     const onOpenInsiteTabsEvent = (e: any) => {
       const detail = e?.detail;
       if (detail && detail.profileKey) {
-        setInsiteMultiTabSession({
+        mergeInsiteMultiTabSession({
           profileKey: String(detail.profileKey),
           profileName: String(detail.profileName || detail.profileKey),
           groupName: detail.groupName ? String(detail.groupName) : undefined,
           tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
           workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
-          minimized: Boolean(detail.minimized),
+          minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : undefined,
           socialAutofill: detail.socialAutofill || null,
         });
       }
@@ -7739,8 +7784,19 @@ export const FacebookWorkflowCanvas = forwardRef<
     const unsubProg = bridge?.onInsiteTabsProgress?.((p: any) => {
       if (p?.message) setInsiteLiveStatusMsg(String(p.message));
       if (p?.kind === 'social_autofill' && p?.boxId) {
-        const targetNodeId = config.aiBoxes.find((b) => (b as any).extensionBoxId === p.boxId || b.id === p.boxId)?.id || String(p.boxId);
-        if (p?.step === 'uploading_media' || p?.step === 'filling_text' || p?.step === 'filling') {
+        const targetNodeId = configAiBoxesRef.current.find((b) => (b as any).extensionBoxId === p.boxId || b.id === p.boxId)?.id || String(p.boxId);
+        if (p?.platform === 'marketplace') {
+          if (p?.message) {
+            const isCompletedStage = p?.step === 'filled' || p?.step === 'published';
+            handleUpdateAIBoxRef.current?.(targetNodeId, {
+              marketplaceLastStatus: String(p.message),
+              ...(isCompletedStage ? { marketplaceLastRunAt: new Date().toISOString() } : {}),
+            });
+            if (isCompletedStage) {
+              setLocallyCompletedNodeIds((prev) => (prev.includes(targetNodeId) ? prev : [...prev, targetNodeId]));
+            }
+          }
+        } else if (p?.step === 'uploading_media' || p?.step === 'filling_text' || p?.step === 'filling') {
           setExtInternalFillStatus((prev) => ({
             ...prev,
             [targetNodeId]: { ok: true, msg: String(p.message || 'Filling...') },
@@ -7808,55 +7864,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       return;
     }
 
-    const joinedSources = (config.connections || [])
-      .filter((c) => c.toNodeId === targetBox.id)
-      .filter((c, idx, arr) => arr.findIndex((x) => x.fromNodeId === c.fromNodeId) === idx)
-      .map((c) => {
-        const srcId = c.fromNodeId;
-        const normImg = (im: any): string => {
-          const raw = typeof im === 'string' ? im : String(im?.finalUrl || im?.stored_url || im?.source_url || im?.url || im?.dataUrl || im?.src || '');
-          if (!raw) return '';
-          return raw.startsWith('/') ? `http://localhost:8085${raw}` : raw;
-        };
-        if (srcId === 'get-content') {
-          return { id: srcId, title: 'Get Content', text: String(rawContent || ''), images: [] };
-        }
-        if (srcId === 'get-images') {
-          return { id: srcId, title: 'Get Images', text: '', images: rawExtractedImages.map((im) => im.finalUrl).filter(Boolean) };
-        }
-        const srcBox = config.aiBoxes.find((b) => b.id === srcId);
-        const out = (aiGeneratedOutputs as any)?.[srcId];
-        const directAssets = combineMediaAssets
-          .filter((a) => a.formatId === srcId && a.url)
-          .map((a) => normImg(a.url))
-          .filter(Boolean);
-        const folderAssets = isFolderImagesBox(srcBox)
-          ? (folderImagesMap[srcId]?.images || []).map((fImg) => normImg(fImg)).filter(Boolean)
-          : [];
-        const outImgs: string[] = (
-          directAssets.length > 0
-            ? directAssets
-            : folderAssets.length > 0
-              ? folderAssets
-              : Array.isArray(out?.images)
-                ? out.images
-                : Array.isArray(out)
-                  ? out
-                  : out?.imageUrl
-                    ? [out.imageUrl]
-                    : []
-        ).map(normImg).filter(Boolean);
-        const outText =
-          typeof out === 'string'
-            ? out
-            : String(out?.text || out?.content || out?.caption || '');
-        return {
-          id: srcId,
-          title: srcBox?.title || srcId,
-          text: outText,
-          images: outImgs,
-        };
-      });
+    const joinedSources = resolveTerminalJoinedSources(targetBox.id);
 
     const { combinedDescription, orderedImages } = resolveGroupPostPayload(targetBox, joinedSources);
     const autoPublish = Boolean(targetBox.groupAutoPublish);
@@ -7970,6 +7978,621 @@ export const FacebookWorkflowCanvas = forwardRef<
         });
     }
   };
+
+  const resolveMarketplaceFallbackCondo = (boxId: string): string => {
+    const connFromIds = new Set((config.connections || []).filter((c) => c.toNodeId === boxId).map((c) => c.fromNodeId));
+    const connectedFolder = Object.entries(folderImagesMap || {}).find(([fid, v]) => connFromIds.has(fid) && v?.matchedFolder);
+    if (connectedFolder?.[1]?.matchedFolder) return String(connectedFolder[1].matchedFolder);
+    const anyFolder = Object.values(folderImagesMap || {}).find((v) => v?.matchedFolder);
+    if (anyFolder?.matchedFolder) return String(anyFolder.matchedFolder);
+    const condoAiBox = config.aiBoxes.find((b) =>
+      String(b.title || '').toLowerCase().includes('condo') ||
+      String(b.title || '').toLowerCase().includes('project')
+    );
+    if (condoAiBox) {
+      const out = (aiGeneratedOutputs as any)?.[condoAiBox.id];
+      const txt = typeof out === 'string' ? out : String(out?.text || out?.content || out?.caption || '');
+      if (txt.trim()) return txt.trim().split('\n')[0].trim();
+    }
+    return '';
+  };
+
+  const resolveAllCanvasTextSources = () => {
+    const list: Array<{ id: string; title: string; text: string; images: string[] }> = [];
+    if (config.getContent?.enabled !== false) {
+      list.push({ id: 'get-content', title: 'Get Content', text: String(rawContent || ''), images: [] });
+    }
+    config.aiBoxes.forEach((b) => {
+      if (
+        isGroupPostBox(b) ||
+        isMarketplaceBox(b) ||
+        isExtensionAutofillBox(b) ||
+        isLineSendBox(b) ||
+        isLineQuickShareBox(b) ||
+        isFolderImagesBox(b) ||
+        isCollectImagesBox(b) ||
+        isCropStudioBox(b) ||
+        isWatermarkAIBox(b) ||
+        isGoogleSheetBox(b) ||
+        isExternalBrowserAIBox(b) ||
+        isInsiteExternalBrowserBox(b) ||
+        isChromeProfileAIBox(b) ||
+        isChromeTabGroupAIBox(b) ||
+        isInsiteProfileBox(b) ||
+        isInsiteTabGroupBox(b)
+      ) {
+        return;
+      }
+      const out = (aiGeneratedOutputs as any)?.[b.id];
+      const txt =
+        typeof out === 'string'
+          ? out
+          : String(out?.text || out?.content || out?.caption || '');
+      list.push({
+        id: b.id,
+        title: b.title || 'AI Text Node',
+        text: txt,
+        images: [],
+      });
+    });
+    return list;
+  };
+
+  const resolveExtensionBoxPayload = (box: any) => {
+    const isSrcEnabled = (id: string) => {
+      if (id === 'get-content') return config.getContent?.enabled !== false;
+      if (id === 'get-images') return config.getImages?.enabled !== false;
+      const ai = config.aiBoxes.find((b) => b.id === id);
+      if (ai) return ai.enabled !== false;
+      const comb = (config.combineBoxes || []).find((b) => b.id === id);
+      if (comb) return comb.enabled !== false;
+      return true;
+    };
+    const joinedConns = (config.connections || []).filter((c) => c.toNodeId === box.id && isSrcEnabled(c.fromNodeId));
+    const joinedIds = new Set(joinedConns.map((c) => c.fromNodeId));
+    const extPlatform = (box as any).extensionPlatform || 'auto';
+    const descSrcIds = getExtSourceIds(box, 'extensionDescriptionSourceIds', 'extensionDescriptionSourceId', joinedIds);
+    const titleSrcIds = getExtSourceIds(box, 'extensionTitleSourceIds', 'extensionTitleSourceId', joinedIds);
+    const hashtagsSrcIds = getExtSourceIds(box, 'extensionHashtagsSourceIds', 'extensionHashtagsSourceId', joinedIds);
+
+    const resolvedDesc = joinedConns.length > 0
+      ? resolveExtTextFromIds(descSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
+      : '';
+    const resolvedHashtags = extPlatform !== 'meta' && extPlatform !== 'facebook_group' && hashtagsSrcIds.length > 0
+      ? parseHashtagsFromText(resolveExtTextFromIds(hashtagsSrcIds, joinedConns, aiGeneratedOutputs, rawContent))
+      : [];
+
+    let resolvedTitle = '';
+    if (extPlatform !== 'meta' && extPlatform !== 'facebook_group' && joinedConns.length > 0) {
+      const titleText = titleSrcIds.length > 0
+        ? resolveExtTextFromIds(titleSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
+        : '';
+      if (titleText) {
+        resolvedTitle = titleText.split('\n')[0]?.trim() || '';
+      } else if (resolvedDesc) {
+        resolvedTitle = resolvedDesc.split('\n').map((l) => l.trim()).find(Boolean) || _projectName || '';
+      }
+    }
+
+    const imgSrcIds = getExtSourceIds(box, 'extensionImageSourceIds', 'extensionImageSourceId', joinedIds);
+    const rawImgEntries: Array<{ url: string; sourceLabel: string }> = [];
+
+    const getNodeLabel = (nodeId: string): string => {
+      if (nodeId === 'get-images') return 'Get Images';
+      const cb = (config.combineBoxes || []).find((x) => x.id === nodeId);
+      if (cb) return cb.title || 'Combine Box';
+      const nb = config.aiBoxes.find((x) => x.id === nodeId);
+      return nb?.title || nodeId;
+    };
+
+    const isImgCapable = (nodeId: string): boolean => {
+      if (nodeId === 'get-images') return true;
+      if ((config.combineBoxes || []).some((cb) => cb.id === nodeId)) return true;
+      const nb = config.aiBoxes.find((x) => x.id === nodeId);
+      if (!nb) return false;
+      return (
+        isWatermarkAIBox(nb) ||
+        isCropStudioBox(nb) ||
+        isEnhanceAIBox(nb) ||
+        isCollectImagesBox(nb) ||
+        isImageAIBox(nb) ||
+        isFolderImagesBox(nb) ||
+        isChromeTabGroupAIBox(nb) ||
+        isInsiteTabGroupBox(nb) ||
+        isInsiteExternalBrowserBox(nb) ||
+        nb.processType === 'chrome_tab_group' ||
+        nb.processType === 'insite_tab_group' ||
+        nb.processType === 'external_browser' ||
+        nb.processType === 'insite_external_browser'
+      );
+    };
+
+    const connImgIds = joinedConns.map((c) => c.fromNodeId).filter(isImgCapable);
+    if (connImgIds.length > 0 && imgSrcIds.length > 0) {
+      for (const tid of imgSrcIds) {
+        const srcLabel = getNodeLabel(tid);
+        const directAssets = combineMediaAssets.filter((a) => a.formatId === tid && a.url);
+        if (directAssets.length > 0) {
+          directAssets.forEach((a) => rawImgEntries.push({ url: a.url, sourceLabel: a.formatTitle || srcLabel }));
+          continue;
+        }
+        const combineNode = (config.combineBoxes || []).find((cb) => cb.id === tid);
+        if (combineNode) {
+          const cbConns = (config.connections || []).filter((c) => c.toNodeId === combineNode.id).map((c) => c.fromNodeId);
+          const cbAssets = combineMediaAssets.filter((a) => cbConns.includes(a.formatId || '') && a.url);
+          if (cbAssets.length > 0) {
+            cbAssets.forEach((a) => rawImgEntries.push({ url: a.url, sourceLabel: a.formatTitle || srcLabel }));
+            continue;
+          }
+        }
+        const nb = config.aiBoxes.find((x) => x.id === tid);
+        if (isFolderImagesBox(nb)) {
+          (folderImagesMap[tid]?.images || []).forEach((fImg) => {
+            if (fImg?.url) rawImgEntries.push({ url: fImg.url, sourceLabel: srcLabel });
+          });
+          continue;
+        }
+        if (nb && (isChromeTabGroupAIBox(nb) || isInsiteTabGroupBox(nb))) {
+          const titleLower = (nb.title || (nb as any).browserGroupName || '').toLowerCase();
+          const isHeroTab =
+            (nb as any).tabGroupMode === 'generate' ||
+            (nb as any).processKind === 'generate_image' ||
+            titleLower.includes('hero') ||
+            titleLower.includes('generate');
+          let tabUrls: string[] = [];
+          if (isHeroTab) {
+            try {
+              const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${nb.id}`) : null;
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed?.url) tabUrls = [String(parsed.url)];
+              }
+            } catch {}
+            if (tabUrls.length === 0 && heroImage?.url) tabUrls = [String(heroImage.url)];
+            if (tabUrls.length === 0) {
+              try {
+                const savedHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
+                if (savedHero) {
+                  const parsed = JSON.parse(savedHero);
+                  if (parsed?.url) tabUrls = [String(parsed.url)];
+                }
+              } catch {}
+            }
+          } else {
+            tabUrls = Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
+          }
+          tabUrls.forEach((u) => rawImgEntries.push({ url: u, sourceLabel: srcLabel }));
+          continue;
+        }
+        if (nb && (isWatermarkAIBox(nb) || isCropStudioBox(nb))) {
+          const directUp = (config.connections || []).filter((c) => c.toNodeId === nb.id).map((c) => c.fromNodeId);
+          const cropParents = directUp.filter((pid) => isCropStudioBox(config.aiBoxes.find((x) => x.id === pid)));
+          const cropParentUp = (config.connections || []).filter((c) => cropParents.includes(c.toNodeId)).map((c) => c.fromNodeId);
+          const allUpIds = Array.from(new Set([...directUp, ...cropParentUp]));
+          const upFolderIds = allUpIds.filter((fid) => isFolderImagesBox(config.aiBoxes.find((x) => x.id === fid)));
+          if (upFolderIds.length > 0) {
+            upFolderIds.forEach((fid) => {
+              (folderImagesMap[fid]?.images || []).forEach((fImg) => {
+                if (fImg?.url) rawImgEntries.push({ url: fImg.url, sourceLabel: srcLabel });
+              });
+            });
+            continue;
+          }
+          const isHeroCut =
+            nb.imageSource === 'generate' ||
+            (nb.title || '').toLowerCase().includes('hero') ||
+            (nb.cropFormatId || '').toLowerCase() === 'format-grid-2split';
+          if (isHeroCut) {
+            if (heroImage?.url) rawImgEntries.push({ url: String(heroImage.url), sourceLabel: srcLabel });
+            continue;
+          }
+        }
+        const isEnhance = nb && (nb.title?.toLowerCase().includes('enhance') || nb.id.includes('enhance') || nb.processType === 'image_enhance');
+        if (isEnhance || isWatermarkAIBox(nb) || isCropStudioBox(nb)) {
+          if (Object.keys(allEnhancedPhotos || {}).length > 0) {
+            Object.values(allEnhancedPhotos || {}).forEach((u) => {
+              if (u) rawImgEntries.push({ url: String(u), sourceLabel: srcLabel });
+            });
+          } else if (nb?.imageSource === 'get_images') {
+            (effectiveImages || images || []).forEach((img: any) => {
+              const u = normalizeMediaUrl(img.stored_url || img.source_url || img.url) || img.stored_url || img.source_url || img.url || '';
+              if (u) rawImgEntries.push({ url: u, sourceLabel: srcLabel });
+            });
+          }
+          continue;
+        }
+        if (tid === 'get-images') {
+          (effectiveImages || images || []).forEach((img: any) => {
+            const u = normalizeMediaUrl(img.stored_url || img.source_url || img.url) || img.stored_url || img.source_url || img.url || '';
+            if (u) rawImgEntries.push({ url: u, sourceLabel: srcLabel });
+          });
+        }
+      }
+    }
+
+    const seenKeys = new Set<string>();
+    const dedupedImgEntries: Array<{ url: string; sourceLabel: string }> = [];
+    for (const entry of rawImgEntries) {
+      const raw = String(entry?.url || '').trim();
+      if (!raw) continue;
+      const dedupKey = raw.startsWith('data:')
+        ? `data:${raw.length}:${raw.slice(0, 64)}:${raw.slice(-64)}`
+        : raw.replace(/([?&])(_cb|t)=\d+(&?)/g, (_m, p1, _p2, p3) => (p3 ? p1 : '')).replace(/[?&]$/, '');
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+      dedupedImgEntries.push({ url: raw, sourceLabel: entry.sourceLabel });
+    }
+
+    const previewImgs = dedupedImgEntries.map((entry, idx: number) => ({
+      id: `${box.id}_img_${idx}`,
+      name: `photo_${idx + 1}.jpg`,
+      url: entry.url,
+      sourceLabel: entry.sourceLabel,
+      selected: true,
+    }));
+
+    return {
+      extPlatform,
+      resolvedDesc,
+      resolvedHashtags,
+      resolvedTitle,
+      previewImgs,
+      resolvedImgUrls: previewImgs.map((p) => p.url),
+    };
+  };
+
+  const handleStartExtensionRun = async (targetBox: any, shouldAutoFill: boolean = true) => {
+    if (!targetBox) return;
+    const {
+      extPlatform,
+      resolvedTitle,
+      resolvedDesc,
+      resolvedHashtags,
+      previewImgs,
+      resolvedImgUrls,
+    } = resolveExtensionBoxPayload(targetBox);
+
+    if ((targetBox as any).extensionBrowserMode === 'internal') {
+      const bridge = (window as any).electronInsiteBridge;
+      const defaultUrl =
+        extPlatform === 'tiktok'
+          ? 'https://www.tiktok.com/tiktokstudio/upload'
+          : extPlatform === 'facebook_group'
+            ? 'https://www.facebook.com/'
+            : 'https://business.facebook.com/latest/composer';
+      const targetUrl = String((targetBox as any).extensionInternalUrl || '').trim() || defaultUrl;
+      const profKey =
+        (targetBox as any).extensionInternalProfileKey ||
+        browserProfilesList[0]?.profile_key ||
+        'Profile 14';
+      const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
+      const profName =
+        (targetBox as any).extensionInternalProfileName ||
+        matchedProf?.display_name ||
+        profKey;
+      const batchLimit = Math.max(1, Number((targetBox as any).extensionBatchSize) || 5);
+      const socialPayload = {
+        boxId: (targetBox as any).extensionBoxId || targetBox.id,
+        boxLabel: targetBox.title || 'Internal Autofill',
+        batchItemId: activeBatchItem?.id || '',
+        dispatchId: activeBatchItem ? `ext_${targetBox.id}_${activeBatchItem.id}` : `ext_${targetBox.id}`,
+        platform: extPlatform,
+        title: extPlatform === 'meta' || extPlatform === 'facebook_group' ? '' : resolvedTitle.slice(0, 90),
+        description: resolvedDesc,
+        hashtags: extPlatform === 'meta' || extPlatform === 'facebook_group' ? [] : resolvedHashtags,
+        imageUrls: resolvedImgUrls,
+        batchSize: batchLimit,
+        fillMode: (shouldAutoFill ? 'auto' : 'manual') as 'auto' | 'manual',
+        autoPublish: Boolean((targetBox as any).extensionInternalAutoPublish),
+        targetUrl,
+        managedByCaller: Boolean(shouldAutoFill && bridge?.insiteTabsSocialAutofill),
+      };
+
+      mergeInsiteMultiTabSession({
+        profileKey: profKey,
+        profileName: profName,
+        groupName: 'social-autofill',
+        tabUrls: [targetUrl],
+        workerCount: 1,
+        minimized: false,
+        socialAutofill: socialPayload,
+      });
+
+      if (!shouldAutoFill) {
+        setExtInternalFillStatus((prev) => ({
+          ...prev,
+          [targetBox.id]: { ok: true, msg: 'Opened in Internal Browser — click Fill when ready' },
+        }));
+        return;
+      }
+
+      if (!bridge?.insiteTabsSocialAutofill) {
+        setExtInternalFillStatus((prev) => ({
+          ...prev,
+          [targetBox.id]: {
+            ok: false,
+            msg: bridge?.isElectron
+              ? 'Please restart Electron Desktop app to load Internal Fill bridge'
+              : 'Electron Desktop required for Internal Fill',
+          },
+        }));
+        return;
+      }
+
+      setExtInternalBusyId(targetBox.id);
+      setLocallyRunningNodeIds((prev) => (prev.includes(targetBox.id) ? prev : [...prev, targetBox.id]));
+      setExtInternalFillStatus((prev) => ({
+        ...prev,
+        [targetBox.id]: { ok: true, msg: 'Opening & filling in Internal Browser...' },
+      }));
+      try {
+        const res = await bridge.insiteTabsSocialAutofill({
+          profileKey: profKey,
+          profileName: profName,
+          targetUrl,
+          platform: extPlatform,
+          title: socialPayload.title,
+          description: socialPayload.description,
+          hashtags: socialPayload.hashtags,
+          imageUrls: resolvedImgUrls,
+          batchSize: batchLimit,
+          uploadMode: 'serial',
+          boxId: socialPayload.boxId,
+          boxLabel: socialPayload.boxLabel,
+          batchItemId: socialPayload.batchItemId,
+          dispatchId: socialPayload.dispatchId,
+          autoFill: true,
+          autoPublish: Boolean((targetBox as any).extensionInternalAutoPublish),
+          reuseCurrentTab: true,
+        });
+        setExtInternalFillStatus((prev) => ({
+          ...prev,
+          [targetBox.id]: res?.ok
+            ? {
+                ok: true,
+                msg: res?.published
+                  ? 'Published & closed Internal Browser ✓'
+                  : `Filled in Internal Browser (${res?.attachedCount ?? resolvedImgUrls.length} photos) ✓`,
+              }
+            : { ok: false, msg: res?.error || 'Could not fill page' },
+        }));
+        if (res?.ok) {
+          setLocallyCompletedNodeIds((prev) => (prev.includes(targetBox.id) ? prev : [...prev, targetBox.id]));
+        }
+      } catch (err: any) {
+        setExtInternalFillStatus((prev) => ({
+          ...prev,
+          [targetBox.id]: { ok: false, msg: err?.message || 'Fill error' },
+        }));
+      } finally {
+        setExtInternalBusyId((prev) => (prev === targetBox.id ? null : prev));
+        setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
+      }
+      return;
+    }
+
+    try {
+      await fetch('http://127.0.0.1:9224/dispatch-post', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: activeBatchItem ? `ext_${targetBox.id}_${activeBatchItem.id}` : `ext_${targetBox.id}`,
+          boxId: (targetBox as any).extensionBoxId || targetBox.id,
+          boxLabel: targetBox.title || 'Extension Autofill',
+          profileKey: (targetBox as any).extensionProfileKey || '',
+          platform: extPlatform,
+          title: extPlatform === 'meta' || extPlatform === 'facebook_group' ? '' : resolvedTitle.slice(0, 90),
+          description: resolvedDesc,
+          hashtags: extPlatform === 'meta' || extPlatform === 'facebook_group' ? [] : resolvedHashtags,
+          images: previewImgs,
+          batchSize: Number((targetBox as any).extensionBatchSize) || 5,
+          ...(activeBatchItem
+            ? {
+                batchItemId: activeBatchItem.id,
+                batchIndex: activeBatchItem.index,
+                listingCode: activeBatchItem.listingCode || '',
+                sourceUrl: activeBatchItem.sourceUrl || sourceUrl || '',
+              }
+            : {}),
+        }),
+      });
+      setCopiedPromptId(`ext-sync-${targetBox.id}`);
+      setLocallyCompletedNodeIds((prev) => (prev.includes(targetBox.id) ? prev : [...prev, targetBox.id]));
+      setTimeout(() => setCopiedPromptId(null), 2000);
+    } catch (_) {}
+  };
+
+  const handleStartMarketplaceRun = async (
+    targetBox: any,
+    autoFill: boolean = true,
+    overrides?: { joinedSources?: any[]; fallbackCondo?: string; aiExtractedFields?: Record<string, any> }
+  ) => {
+    if (!targetBox) return;
+    const effectiveBox = overrides?.aiExtractedFields
+      ? { ...targetBox, ...overrides.aiExtractedFields }
+      : targetBox;
+    const joinedSources = Array.isArray(overrides?.joinedSources) && overrides.joinedSources.length > 0
+      ? overrides.joinedSources
+      : resolveTerminalJoinedSources(targetBox.id);
+    const payload = resolveMarketplacePayload(
+      effectiveBox,
+      joinedSources,
+      overrides?.fallbackCondo || resolveMarketplaceFallbackCondo(targetBox.id)
+    );
+    const targetUrl =
+      String(effectiveBox.marketplaceUrl || 'https://www.facebook.com/marketplace').trim() ||
+      'https://www.facebook.com/marketplace';
+    const syncedProfileKey = String(effectiveBox.marketplaceProfileKey || '').trim();
+    const matchedProf = syncedProfileKey
+      ? browserProfilesList.find((p) => p.profile_key === syncedProfileKey)
+      : null;
+    const syncedProfileName =
+      String(effectiveBox.marketplaceProfileName || '').trim() ||
+      matchedProf?.display_name ||
+      effectiveBox.marketplaceFbAccountName ||
+      syncedProfileKey ||
+      'FB Account';
+    const resolvedProfKey = syncedProfileKey || `mp_${effectiveBox.id}`;
+    const mpPayload = {
+      listingType: payload.listingType,
+      propertyType: payload.propertyType,
+      bedrooms: payload.bedrooms,
+      bathrooms: payload.bathrooms,
+      price: payload.price,
+      location: payload.location,
+      description: payload.combinedDescription,
+      sqm: payload.sqm,
+      imageUrls: payload.orderedImages.slice(0, 50),
+      autoNext: effectiveBox.marketplaceAutoNext !== false,
+      autoPublish: Boolean(effectiveBox.marketplaceAutoPublish),
+      safeMode: effectiveBox.marketplaceSafeMode !== false,
+      safetyPace: (effectiveBox.marketplaceSafetyPace === 'slow' ? 'slow' : 'safe') as 'safe' | 'slow',
+    };
+
+    const bridge = (window as any).electronInsiteBridge;
+    const socialPayload = {
+      boxId: effectiveBox.id,
+      boxLabel: effectiveBox.title || 'FB Marketplace',
+      profileKey: resolvedProfKey,
+      profileName: syncedProfileName,
+      platform: 'marketplace' as const,
+      targetUrl,
+      fillMode: (autoFill ? 'auto' : 'manual') as 'auto' | 'manual',
+      autoPublish: Boolean(effectiveBox.marketplaceAutoPublish),
+      managedByCaller: Boolean(bridge?.insiteTabsMarketplaceAutofill),
+      marketplacePayload: mpPayload,
+    };
+
+    mergeInsiteMultiTabSession({
+      profileKey: resolvedProfKey,
+      profileName: syncedProfileName,
+      groupName: 'social-autofill',
+      tabUrls: [targetUrl],
+      workerCount: 1,
+      minimized: false,
+      socialAutofill: socialPayload,
+    });
+
+    if (!bridge?.insiteTabsMarketplaceAutofill) {
+      handleUpdateAIBox(targetBox.id, {
+        marketplaceLastStatus: bridge?.isElectron
+          ? 'Quit (Cmd+Q) and reopen Desktop app to load Marketplace fill bridge.'
+          : 'Electron Desktop app required for Marketplace Internal Browser.',
+      });
+      return;
+    }
+
+    let profileCookies: any[] = [];
+    if (syncedProfileKey) {
+      try {
+        const pcRes = await fetch(
+          `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(syncedProfileKey)}&profileName=${encodeURIComponent(syncedProfileName)}`
+        );
+        const pcData = await pcRes.json().catch(() => null);
+        if (Array.isArray(pcData?.cookies) && pcData.cookies.length > 0) {
+          profileCookies = pcData.cookies;
+        }
+      } catch (_) {}
+    }
+
+    mergeInsiteMultiTabSession({
+      profileKey: resolvedProfKey,
+      profileName: syncedProfileName,
+      groupName: 'social-autofill',
+      tabUrls: [targetUrl],
+      workerCount: 1,
+      minimized: false,
+      socialAutofill: {
+        ...socialPayload,
+        cookies: profileCookies.length > 0 ? profileCookies : undefined,
+      },
+    });
+
+    handleUpdateAIBox(targetBox.id, {
+      marketplaceLastStatus: autoFill
+        ? 'Opening Marketplace in unified browser & preparing steps...'
+        : 'Opened Marketplace URL in unified browser',
+    });
+    if (autoFill) {
+      setLocallyRunningNodeIds((prev) => (prev.includes(targetBox.id) ? prev : [...prev, targetBox.id]));
+    }
+
+    try {
+      const res = await bridge.insiteTabsMarketplaceAutofill({
+        profileKey: syncedProfileKey,
+        profileName: syncedProfileName,
+        boxId: effectiveBox.id,
+        boxLabel: effectiveBox.title || 'FB Marketplace',
+        targetUrl,
+        cookies: profileCookies.length > 0 ? profileCookies : undefined,
+        autoFill,
+        fillOnly: false,
+        marketplacePayload: mpPayload,
+      });
+
+      if (!autoFill) {
+        if (res?.ok) {
+          handleUpdateAIBox(targetBox.id, {
+            marketplaceLastStatus: `Opened (${syncedProfileName}) — click Fill Marketplace when ready`,
+          });
+        }
+        return;
+      }
+
+      if (res?.ok) {
+        const msg =
+          res.status === 'published'
+            ? `Published Marketplace listing (${res.attachedCount || 0} photos) ✓`
+            : res.status === 'ready_publish'
+              ? `Filled (${res.attachedCount || 0} photos) & clicked Next — ready to Publish ✓`
+              : `Filled Marketplace form (${res.attachedCount || 0} photos) ✓`;
+        handleUpdateAIBox(targetBox.id, {
+          marketplaceLastStatus: msg,
+          marketplaceLastRunAt: new Date().toISOString(),
+        });
+        setLocallyCompletedNodeIds((prev) => (prev.includes(targetBox.id) ? prev : [...prev, targetBox.id]));
+      } else if (res?.status !== 'cancelled') {
+        handleUpdateAIBox(targetBox.id, {
+          marketplaceLastStatus: res?.error || 'Could not complete Marketplace fill steps.',
+        });
+      }
+    } catch (err: any) {
+      handleUpdateAIBox(targetBox.id, {
+        marketplaceLastStatus: err?.message || 'Marketplace fill error',
+      });
+    } finally {
+      if (autoFill) {
+        setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
+      }
+    }
+  };
+
+  const handleStartMarketplaceRunRef = useRef(handleStartMarketplaceRun);
+  handleStartMarketplaceRunRef.current = handleStartMarketplaceRun;
+  const configAiBoxesRef = useRef(config.aiBoxes);
+  configAiBoxesRef.current = config.aiBoxes;
+  const handleUpdateAIBoxRef = useRef<((id: string, partial: Partial<DynamicAIBoxConfig>) => void) | null>(null);
+
+  useEffect(() => {
+    const onRunMarketplaceEvent = (e: any) => {
+      const detail = e?.detail || {};
+      const boxId = String(detail.boxId || '');
+      if (!boxId) return;
+      const targetBox = configAiBoxesRef.current.find((b) => b.id === boxId);
+      if (!targetBox) return;
+      if (detail.aiExtractedFields && typeof detail.aiExtractedFields === 'object') {
+        handleUpdateAIBoxRef.current?.(boxId, detail.aiExtractedFields);
+      }
+      if (detail.onlyUpdateFields) return;
+      handleStartMarketplaceRunRef.current(targetBox, detail.autoFill !== false, {
+        joinedSources: detail.joinedSources,
+        fallbackCondo: detail.fallbackCondo,
+        aiExtractedFields: detail.aiExtractedFields,
+      });
+    };
+    window.addEventListener('bave_run_marketplace_box', onRunMarketplaceEvent);
+    return () => window.removeEventListener('bave_run_marketplace_box', onRunMarketplaceEvent);
+  }, []);
   const [liveBrowserBoxSize, setLiveBrowserBoxSize] = useState<{ width: number; height: number }>({ width: 540, height: 400 });
   const [isLiveBrowserPaused, setIsLiveBrowserPaused] = useState(false);
   const [liveBrowserUrlInput, setLiveBrowserUrlInput] = useState('');
@@ -8727,7 +9350,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     const toBox = config.aiBoxes.find((b) => b.id === toId);
 
     // Extension Autofill, LINE Send, Group Post & LINE Share Boxes are terminal hubs: nothing connects out of them
-    if (fromBox && (isExtensionAutofillBox(fromBox) || isLineSendBox(fromBox) || isGroupPostBox(fromBox) || isLineQuickShareBox(fromBox))) {
+    if (fromBox && (isExtensionAutofillBox(fromBox) || isLineSendBox(fromBox) || isGroupPostBox(fromBox) || isMarketplaceBox(fromBox) || isLineQuickShareBox(fromBox))) {
       return false;
     }
     if (toBox && isLineQuickShareBox(toBox)) {
@@ -8738,6 +9361,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isExtensionAutofillBox(fromBox) ||
         isLineSendBox(fromBox) ||
         isGroupPostBox(fromBox) ||
+        isMarketplaceBox(fromBox) ||
         isLineQuickShareBox(fromBox) ||
         isGoogleSheetBox(fromBox) ||
         isN8NAIBox(fromBox) ||
@@ -8762,7 +9386,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isImageAIBox(fromBox, config.connections)
       );
     }
-    if (toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox))) {
+    if (toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox))) {
       return true;
     }
 
@@ -8781,6 +9405,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isExtensionAutofillBox(toBox) ||
         isLineSendBox(toBox) ||
         isLineQuickShareBox(toBox) ||
+        isMarketplaceBox(toBox) ||
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
         isInsiteTabGroupBox(toBox) ||
@@ -8818,7 +9443,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         isInsiteTabGroupBox(toBox) ||
         isExtensionAutofillBox(toBox) ||
         isLineSendBox(toBox) ||
-        isLineQuickShareBox(toBox)
+        isLineQuickShareBox(toBox) ||
+        isMarketplaceBox(toBox)
       );
     }
 
@@ -8864,9 +9490,9 @@ export const FacebookWorkflowCanvas = forwardRef<
       return true;
     }
 
-    // Source is a Combine Box: can connect to destinations, another Combine Box, External Browser, Insite External Browser, Group Post, or LINE Share
+    // Source is a Combine Box: can connect to destinations, another Combine Box, External Browser, Insite External Browser, Group Post, Marketplace, or LINE Share
     if (isSourceCombine) {
-      if (toBox && (isExternalBrowserAIBox(toBox) || isInsiteExternalBrowserMainBox(toBox) || isGroupPostBox(toBox) || isLineQuickShareBox(toBox))) return true;
+      if (toBox && (isExternalBrowserAIBox(toBox) || isInsiteExternalBrowserMainBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isLineQuickShareBox(toBox))) return true;
       const activeDests = getNormalizedDestinations(config).filter((d) => d.enabled !== false);
       if (toId === 'destination' || toId.startsWith('dest-')) return activeDests.length > 0;
       if (isTargetCombine && toId !== fromId) return true;
@@ -8891,7 +9517,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (!toId.startsWith('ai-box-')) return false;
       const targetBox = config.aiBoxes.find((b) => b.id === toId);
       if (!targetBox) return false;
-      if (isGroupPostBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
+      if (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
         return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
       }
       // Cannot connect if already connected to get-images
@@ -8907,7 +9533,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (!toId.startsWith('ai-box-')) return false;
       const targetBox = config.aiBoxes.find((b) => b.id === toId);
       if (!targetBox) return false;
-      if (isGroupPostBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
+      if (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
         return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
       }
       // Cannot connect if connected to get-content
@@ -8928,7 +9554,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (toId === 'output' || toId === 'destination' || toId.startsWith('dest-') || isTargetCombine) {
         return true;
       }
-      if (targetBox && isGroupPostBox(targetBox) && fromId !== toId) {
+      if (targetBox && (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox)) && fromId !== toId) {
         return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
       }
 
@@ -9030,7 +9656,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     let updatedBoxes = config.aiBoxes;
     if (sourceId === 'get-content') {
       updatedBoxes = config.aiBoxes.map((b) => {
-        if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isGroupPostBox(b) && !isLineQuickShareBox(b)) {
+        if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isGroupPostBox(b) && !isMarketplaceBox(b) && !isLineQuickShareBox(b)) {
           const isImg = isImageModel(b.model, b.provider) || b.processType === 'image_enhance';
           return {
             ...b,
@@ -9043,7 +9669,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       });
     } else if (sourceId === 'get-images') {
       updatedBoxes = config.aiBoxes.map((b) => {
-        if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b) && !isGroupPostBox(b) && !isLineQuickShareBox(b)) {
+        if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b) && !isGroupPostBox(b) && !isMarketplaceBox(b) && !isLineQuickShareBox(b)) {
           return {
             ...b,
             processType: 'image_enhance',
@@ -10956,7 +11582,54 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
-  // Resolve unique joined upstream text & image sources for terminal delivery boxes (Group Post, LINE Share)
+  // Add isolated Facebook Marketplace Listing node (independent from Group Post & other processes)
+  const handleAddMarketplaceNodeConnectedFrom = (fromNodeId?: string): string => {
+    const mpBoxes = config.aiBoxes.filter((b) => isMarketplaceBox(b));
+    const idx = mpBoxes.length + 1;
+    const newId = `ai-box-marketplace-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const coords = getSmartNextNodeCoords(fromNodeId, config);
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: idx > 1 ? `FB Marketplace #${idx}` : 'FB Marketplace',
+      subtitle: 'FB Marketplace',
+      processType: 'fb_marketplace',
+      provider: 'facebook_marketplace' as any,
+      model: 'fb-marketplace',
+      templateId: 'fb-marketplace',
+      templateText: '',
+      customPrompt: '',
+      enabled: true,
+      autoRun: true,
+      marketplaceAutoRunOnWorkflow: true,
+      x: coords.x,
+      y: coords.y,
+      marketplaceUrl: 'https://www.facebook.com/marketplace',
+      marketplaceListingType: 'Rent',
+      marketplacePropertyType: 'Apartment',
+      marketplaceAutoNext: true,
+      marketplaceAutoPublish: false,
+    } as any;
+
+    const nextConns = [...(config.connections || [])];
+    if (fromNodeId) {
+      nextConns.push({
+        id: `wire-${fromNodeId}-${newId}-${Date.now()}`,
+        fromNodeId,
+        toNodeId: newId,
+      });
+    }
+
+    updateConfig({
+      ...config,
+      aiBoxes: [...config.aiBoxes, newBox],
+      connections: nextConns,
+    });
+    setSelectedBoxId(newId);
+    return newId;
+  };
+
+  // Resolve unique joined upstream text & image sources for terminal delivery boxes (Group Post, Marketplace, LINE Share)
   const resolveTerminalJoinedSources = (boxId: string) => {
     const normImg = (im: any): string => {
       const raw = typeof im === 'string' ? im : String(im?.finalUrl || im?.stored_url || im?.source_url || im?.url || im?.dataUrl || im?.src || '');
@@ -10972,8 +11645,30 @@ export const FacebookWorkflowCanvas = forwardRef<
           return { id: srcId, title: 'Get Content', text: String(rawContent || ''), images: [] as string[] };
         }
         if (srcId === 'get-images') {
-          return { id: srcId, title: 'Get Images', text: '', images: rawExtractedImages.map((im) => im.finalUrl).filter(Boolean) };
+          return {
+            id: srcId,
+            title: 'Get Images',
+            text: '',
+            images: rawExtractedImages.map((im) => normImg(im.finalUrl || im.url)).filter(Boolean),
+            isImageNode: true,
+          };
         }
+        const combineNode = (config.combineBoxes || []).find((cb) => cb.id === srcId);
+        if (combineNode) {
+          const cbConns = (config.connections || []).filter((cx) => cx.toNodeId === combineNode.id).map((cx) => cx.fromNodeId);
+          const cbImgs = combineMediaAssets
+            .filter((a) => cbConns.includes(a.formatId || '') && a.url)
+            .map((a) => normImg(a.url))
+            .filter(Boolean);
+          return {
+            id: srcId,
+            title: combineNode.title || 'Combine Box',
+            text: '',
+            images: Array.from(new Set(cbImgs)),
+            isImageNode: true,
+          };
+        }
+
         const srcBox = config.aiBoxes.find((b) => b.id === srcId);
         const out = (aiGeneratedOutputs as any)?.[srcId];
         const directAssets = combineMediaAssets
@@ -10983,21 +11678,121 @@ export const FacebookWorkflowCanvas = forwardRef<
         const folderAssets = isFolderImagesBox(srcBox)
           ? (folderImagesMap[srcId]?.images || []).map((fImg) => normImg(fImg)).filter(Boolean)
           : [];
-        const outImgs: string[] = (
-          directAssets.length > 0
-            ? directAssets
-            : folderAssets.length > 0
-              ? folderAssets
-              : Array.isArray(out?.images)
-                ? out.images
-                : Array.isArray(out)
-                  ? out
-                  : out?.imageUrl
-                    ? [out.imageUrl]
-                    : []
-        ).map(normImg).filter(Boolean);
-        const outText =
-          typeof out === 'string'
+
+        const titleLower = String(srcBox?.title || (srcBox as any)?.browserGroupName || '').toLowerCase();
+        const isImgProducer = Boolean(
+          srcBox &&
+            (isWatermarkAIBox(srcBox) ||
+              isCropStudioBox(srcBox) ||
+              isEnhanceAIBox(srcBox) ||
+              isCollectImagesBox(srcBox) ||
+              isImageAIBox(srcBox) ||
+              isFolderImagesBox(srcBox) ||
+              isChromeTabGroupAIBox(srcBox) ||
+              isInsiteTabGroupBox(srcBox) ||
+              isInsiteExternalBrowserBox(srcBox) ||
+              isExternalBrowserAIBox(srcBox) ||
+              titleLower.includes('enhance') ||
+              (srcBox as any).processType === 'image_enhance' ||
+              (srcBox as any).processType === 'chrome_tab_group' ||
+              (srcBox as any).processType === 'insite_tab_group' ||
+              (srcBox as any).processType === 'external_browser' ||
+              (srcBox as any).processType === 'insite_external_browser')
+        );
+
+        let resolvedImgs: string[] = [];
+        if (directAssets.length > 0) {
+          resolvedImgs = directAssets;
+        } else if (folderAssets.length > 0) {
+          resolvedImgs = folderAssets;
+        } else if (
+          srcBox &&
+          (isChromeTabGroupAIBox(srcBox) ||
+            isInsiteTabGroupBox(srcBox) ||
+            isInsiteExternalBrowserBox(srcBox) ||
+            isExternalBrowserAIBox(srcBox))
+        ) {
+          const isHeroTab =
+            (srcBox as any).tabGroupMode === 'generate' ||
+            (srcBox as any).processKind === 'generate_image' ||
+            titleLower.includes('hero') ||
+            titleLower.includes('generate');
+          if (isHeroTab) {
+            try {
+              const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${srcBox.id}`) : null;
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed?.url) resolvedImgs = [String(parsed.url)];
+              }
+            } catch {}
+            if (resolvedImgs.length === 0 && heroImage?.url) resolvedImgs = [String(heroImage.url)];
+            if (resolvedImgs.length === 0) {
+              try {
+                const savedHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
+                if (savedHero) {
+                  const parsed = JSON.parse(savedHero);
+                  if (parsed?.url) resolvedImgs = [String(parsed.url)];
+                }
+              } catch {}
+            }
+          } else {
+            resolvedImgs = Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
+          }
+        } else if (srcBox && (isWatermarkAIBox(srcBox) || isCropStudioBox(srcBox))) {
+          const directUp = (config.connections || []).filter((cx) => cx.toNodeId === srcBox.id).map((cx) => cx.fromNodeId);
+          const cropParents = directUp.filter((pid) => isCropStudioBox(config.aiBoxes.find((x) => x.id === pid)));
+          const cropParentUp = (config.connections || []).filter((cx) => cropParents.includes(cx.toNodeId)).map((cx) => cx.fromNodeId);
+          const allUpIds = Array.from(new Set([...directUp, ...cropParentUp]));
+          const upFolderIds = allUpIds.filter((fid) => isFolderImagesBox(config.aiBoxes.find((x) => x.id === fid)));
+          if (upFolderIds.length > 0) {
+            resolvedImgs = upFolderIds.flatMap((fid) =>
+              (folderImagesMap[fid]?.images || []).map((fImg) => normImg(fImg)).filter(Boolean)
+            );
+          } else {
+            const isHeroCut =
+              srcBox.imageSource === 'generate' ||
+              titleLower.includes('hero') ||
+              (srcBox.cropFormatId || '').toLowerCase() === 'format-grid-2split';
+            if (isHeroCut && heroImage?.url) {
+              resolvedImgs = [String(heroImage.url)];
+            } else if (Object.keys(allEnhancedPhotos || {}).length > 0) {
+              resolvedImgs = Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
+            } else if (srcBox.imageSource === 'get_images') {
+              resolvedImgs = (effectiveImages || images || [])
+                .map((img: any) => normalizeMediaUrl(img.stored_url || img.source_url || img.url) || img.stored_url || img.source_url || img.url || '')
+                .filter(Boolean);
+            }
+          }
+        } else if (
+          srcBox &&
+          (isEnhanceAIBox(srcBox) ||
+            titleLower.includes('enhance') ||
+            srcBox.id.includes('enhance') ||
+            (srcBox as any).processType === 'image_enhance')
+        ) {
+          if (Object.keys(allEnhancedPhotos || {}).length > 0) {
+            resolvedImgs = Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
+          } else if (srcBox.imageSource === 'get_images') {
+            resolvedImgs = (effectiveImages || images || [])
+              .map((img: any) => normalizeMediaUrl(img.stored_url || img.source_url || img.url) || img.stored_url || img.source_url || img.url || '')
+              .filter(Boolean);
+          }
+        }
+
+        if (resolvedImgs.length === 0) {
+          resolvedImgs = Array.isArray(out?.images)
+            ? out.images
+            : Array.isArray(out)
+              ? out
+              : out?.imageUrl
+                ? [out.imageUrl]
+                : [];
+        }
+
+        const outImgs: string[] = Array.from(new Set(resolvedImgs.map(normImg).filter(Boolean)));
+        const outText = isImgProducer
+          ? ''
+          : typeof out === 'string'
             ? out
             : String(out?.text || out?.content || out?.caption || '');
         return {
@@ -11005,6 +11800,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           title: srcBox?.title || srcId,
           text: outText,
           images: outImgs,
+          isImageNode: isImgProducer,
         };
       });
   };
@@ -11328,6 +12124,8 @@ export const FacebookWorkflowCanvas = forwardRef<
       templateText: '',
       customPrompt: '',
       enabled: true,
+      autoRun: true,
+      extensionAutoRunOnWorkflow: true,
       extensionBoxId: `Box-${newCount}`,
       extensionPlatform: 'auto',
       extensionProfileKey: '',
@@ -11598,6 +12396,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
   const getAIBoxIdPrefix = (box: DynamicAIBoxConfig): string => {
     if (isGroupPostBox(box)) return 'ai-box-group-post';
+    if (isMarketplaceBox(box)) return 'ai-box-marketplace';
     if (isInsiteExternalBrowserMainBox(box)) return 'ai-box-insite-main';
     if (isInsiteProfileBox(box)) return 'ai-box-insite-profile';
     if (isInsiteTabGroupBox(box)) return 'ai-box-insite-tabgroup';
@@ -11875,6 +12674,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (b.id === 'get-images') return <FiImage style={{ fontSize: `${size}px`, color: '#10B981' }} />;
     if (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) return <FiLayers style={{ fontSize: `${size}px`, color: isInsiteTabGroupBox(b) ? '#F97316' : '#06B6D4' }} />;
     if (isGroupPostBox(b)) return <FaFacebook style={{ fontSize: `${size}px`, color: '#1877F2' }} />;
+    if (isMarketplaceBox(b)) return <FiTag style={{ fontSize: `${size}px`, color: '#1877F2' }} />;
     if (isInsiteExternalBrowserBox(b)) return <FaChrome style={{ fontSize: `${size}px`, color: '#F97316' }} />;
     if (isExternalBrowserAIBox(b) || b.processType === 'chrome_profile') return <FiMonitor style={{ fontSize: `${size}px`, color: '#06B6D4' }} />;
     const isWatermark = isWatermarkAIBox(b);
@@ -12386,6 +13186,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     const pastedAiBoxes: DynamicAIBoxConfig[] = clip.aiBoxes.map((box, idx) => {
       const isGp = isGroupPostBox(box);
+      const isMp = isMarketplaceBox(box);
       const isInsite = isInsiteExternalBrowserMainBox(box);
       const isLineQuick = isLineQuickShareBox(box);
       const prefix = getAIBoxIdPrefix(box);
@@ -12394,6 +13195,19 @@ export const FacebookWorkflowCanvas = forwardRef<
       newIds.push(newId);
       return {
         ...box,
+        ...(isMp
+          ? {
+              processType: 'fb_marketplace' as any,
+              provider: 'facebook_marketplace' as any,
+              marketplaceFbConnected: false,
+              marketplaceFbUserId: '',
+              marketplaceFbAccountName: '',
+              marketplaceDescSourceId: undefined,
+              marketplaceDescSourceIds: undefined,
+              marketplaceImageSourceIds: undefined,
+              marketplaceLastStatus: '',
+            }
+          : {}),
         ...(isGp
           ? {
               processType: 'group_post' as any,
@@ -12642,6 +13456,8 @@ export const FacebookWorkflowCanvas = forwardRef<
           }
           const hasHeroSidebox =
             isExtensionAutofillBox(modalBox) ||
+            isGroupPostBox(modalBox) ||
+            isMarketplaceBox(modalBox) ||
             isLineSendBox(modalBox) ||
             isLineQuickShareBox(modalBox) ||
             isFolderImagesBox(modalBox) ||
@@ -12994,6 +13810,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       aiBoxes: newBoxes,
     });
   };
+  handleUpdateAIBoxRef.current = handleUpdateAIBox;
 
   // Execute Reset Layout to compact aligned grid with clean gaps (75% zoom)
   // Preserves existing connections untouched - layout only aligns the boxes without connecting any new wires!
@@ -13656,7 +14473,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       setViewingPromptTemplate(null);
       setShowPhotoCropSettingsSidebox(false);
       const clickedAiBox = node.type === 'ai-box' ? config.aiBoxes.find((b) => b.id === node.boxId) : undefined;
-      setShowFBHeroSettingsSidebox(Boolean(clickedAiBox && isLineQuickShareBox(clickedAiBox)));
+      setShowFBHeroSettingsSidebox(Boolean(clickedAiBox && (isLineQuickShareBox(clickedAiBox) || isMarketplaceBox(clickedAiBox))));
       setShowCombineMediaSidebox(false);
       setShowGoogleSheetSettingsSidebox(false);
       setActiveModalNode(node);
@@ -14972,7 +15789,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
               // 1. Format presets are vertically attached above AI Model only;
               // Never render outgoing wires from format presets to combine boxes, output, or destinations!
-              const isToExtensionAutofill = Boolean(toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isLineQuickShareBox(toBox)));
+              const isToExtensionAutofill = Boolean(toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isLineQuickShareBox(toBox)));
               const isToFolderImages = Boolean(toBox && isFolderImagesBox(toBox));
               const isToEnhance = Boolean(toBox && isEnhanceAIBox(toBox, config.connections) && !isCollectImagesBox(toBox));
               const hasCentralTextAI = config.aiBoxes.some((b) => isTextAIBox(b, config.connections) && !isTextFormatAIBox(b));
@@ -15049,7 +15866,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
               const isTopDotDataWire =
                 (conn.fromNodeId === 'get-content' || conn.fromNodeId === 'get-images') &&
-                Boolean(toBox && (isExtensionAutofillBox(toBox) || isGroupPostBox(toBox) || isLineQuickShareBox(toBox)));
+                Boolean(toBox && (isExtensionAutofillBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isLineQuickShareBox(toBox)));
               if (isTopDotDataWire) {
                 const srcNode = conn.fromNodeId === 'get-content' ? config.getContent : config.getImages;
                 fromPos = { x: srcNode.x + HALF_CIRCLE, y: srcNode.y };
@@ -15643,7 +16460,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   (config.connections || []).some(
                     (c) =>
                       c.fromNodeId === 'get-content' &&
-                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isLineQuickShareBox(b)))
+                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isMarketplaceBox(b) || isLineQuickShareBox(b)))
                   )) && (
                   <div
                     title="Drag to bring Get Content data into Extension Autofill"
@@ -15885,7 +16702,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   (config.connections || []).some(
                     (c) =>
                       c.fromNodeId === 'get-images' &&
-                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isLineQuickShareBox(b)))
+                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isMarketplaceBox(b) || isLineQuickShareBox(b)))
                   )) && (
                   <div
                     title="Drag to bring Get Images data into Extension Autofill"
@@ -16062,10 +16879,11 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isExtensionAutofill = isExtensionAutofillBox(box);
             const isLineSend = isLineSendBox(box);
             const isGroupPost = isGroupPostBox(box);
+            const isMarketplace = isMarketplaceBox(box);
             const isLineQuickShare = isLineQuickShareBox(box);
-            const isImageNode = !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare && (isImageAIBox(box, config.connections) || isWatermark);
-            const isGoogle = !isImageNode && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
-            const isLaoZhang = !isImageNode && !isLineSend && !isGroupPost && !isLineQuickShare && box.provider === 'laozhang_ai';
+            const isImageNode = !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare && (isImageAIBox(box, config.connections) || isWatermark);
+            const isGoogle = !isImageNode && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
+            const isLaoZhang = !isImageNode && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare && box.provider === 'laozhang_ai';
             const isRunware = isImageNode && !isWatermark;
             const themeColor = PRIMARY_NODE_COLOR;
             const isBoxReceptive = Boolean(
@@ -16083,7 +16901,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     ? RECEPTIVE_COLOR
                     : (isDark ? 'var(--border-color)' : '#D0D7DE');
             const strokeDasharray = !isEffectiveEnabled ? '5, 4' : 'none';
-            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare;
+            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare;
             const isBoxInputConnected = (config.connections || []).some((c) => c.toNodeId === box.id);
             const isBoxOutputConnected = (config.connections || []).some((c) => c.fromNodeId === box.id);
             const boxHasReceiver = isEffectiveEnabled && (
@@ -16178,7 +16996,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isThisTextFormatBelow = parentTextAIBox ? (box.y ?? 0) >= (parentTextAIBox.y ?? 0) : false;
             const isWideNode = isExternalBrowser || isInsiteMain || isTextAI || isCropStudio;
             const isChildCircleNode = isInsiteTabGroup || isChromeTabGroup || isTextFormat || isAttachedCropFormat;
-            const isEndReceiverNode = !isChildCircleNode && (isExtensionAutofill || isLineSend || isGroupPost || isLineQuickShare);
+            const isEndReceiverNode = !isChildCircleNode && (isExtensionAutofill || isLineSend || isGroupPost || isMarketplace || isLineQuickShare);
             const nodeWidth = isWideNode ? 216 : CIRCLE_SIZE;
 
             return (
@@ -16209,8 +17027,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     nodeType: 'ai-box',
                     title: box.title || 'AI Box',
                     box,
-                    canRun: Boolean(onRunFromStep) || isGroupPostBox(box),
-                    canConnectNext: !isGroupPostBox(box) && !isLineQuickShareBox(box),
+                    canRun: Boolean(onRunFromStep) || isGroupPostBox(box) || isMarketplaceBox(box),
+                    canConnectNext: !isGroupPostBox(box) && !isMarketplaceBox(box) && !isLineQuickShareBox(box),
                     canDelete: true,
                     canRevertRow: Boolean(isThisSheetCompleted),
                   });
@@ -16236,7 +17054,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               >
                 <MergedNodeShape
                   isCircle={isChildCircleNode}
-                  sockets={(isChromeProfile || isInsiteProfile) ? 'none' : (isChromeTabGroup || isInsiteTabGroup) ? 'right' : (isExtensionAutofill || isLineSend || isGroupPost || isLineQuickShare) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
+                  sockets={(isChromeProfile || isInsiteProfile) ? 'none' : (isChromeTabGroup || isInsiteTabGroup) ? 'right' : (isExtensionAutofill || isLineSend || isGroupPost || isMarketplace || isLineQuickShare) ? 'left' : (isTextFormat || isAttachedCropFormat) ? 'right' : 'both'}
                   hasTopSocket={isChromeProfile || isChromeTabGroup || isInsiteProfile || isInsiteTabGroup || (isAttachedCropFormat && isThisFormatBelow) || (isTextFormat && isThisTextFormatBelow)}
                   hasBottomSocket={(isTextFormat && !isThisTextFormatBelow) || (isAttachedCropFormat && !isThisFormatBelow)}
                   hasBottomOutputSocket={isExternalBrowser || isChromeProfile || isInsiteMain || isInsiteProfile}
@@ -16251,8 +17069,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                   highlightInput={isBoxReceptive}
                   highlightOutput={dragWire?.fromType === 'input' && isValidConnection(box.id, dragWire.fromNodeId)}
                   hasReceiver={boxHasReceiver}
-                  hasSource={boxHasSource && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare}
-                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isInsiteProfile && !isInsiteTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill && !isLineSend && !isGroupPost && !isLineQuickShare}
+                  hasSource={boxHasSource && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare}
+                  showAddButton={!isChromeProfile && !isChromeTabGroup && !isInsiteProfile && !isInsiteTabGroup && !isTextFormat && !isAttachedCropFormat && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare}
                   showTopAddButton={(isTextAI && showAITopAdd) || (isCropStudio && hasCropFormatsAbove)}
                   softWhiteTopAddButton={isCropStudio || (isTextAI && attachedTextFormats.length > 0)}
                   showBottomAddButton={isExternalBrowser || isInsiteMain || (isTextAI && showAIBottomAdd) || (isCropStudio && hasCropFormatsBelow)}
@@ -16551,6 +17369,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FiServer style={{ fontSize: '28px', color: isEffectiveEnabled ? '#FF6D5A' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isGroupPostBox(box) ? (
                     <FaFacebook style={{ fontSize: '28px', color: isEffectiveEnabled ? '#1877F2' : '#8B949E', transition: 'color 0.2s ease' }} />
+                  ) : isMarketplaceBox(box) ? (
+                    <FiTag style={{ fontSize: '28px', color: isEffectiveEnabled ? '#1877F2' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isExtensionAutofillBox(box) ? (
                     <FiSend style={{ fontSize: '28px', color: isEffectiveEnabled ? '#3B82F6' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isLineSendBox(box) || isLineQuickShareBox(box) ? (
@@ -16804,9 +17624,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                             : isTextFormatAIBox(box)
                               ? 'Format Preset'
                               : isExtensionAutofillBox(box)
-                                ? ((box as any).extensionBrowserMode === 'internal'
-                                    ? `Insite · ${(box as any).extensionBoxId || (box as any).extensionInternalProfileName || 'Internal'}`
-                                    : ((box as any).extensionBoxId ? `Extension · ${(box as any).extensionBoxId}` : 'Meta & TikTok Extension'))
+                                ? (() => {
+                                    const isExtManual = (box as any).autoRun === false || (box as any).extensionAutoRunOnWorkflow === false;
+                                    const modeSuffix = isExtManual ? ' · Manual' : '';
+                                    return (box as any).extensionBrowserMode === 'internal'
+                                      ? `Insite · ${(box as any).extensionBoxId || (box as any).extensionInternalProfileName || 'Internal'}${modeSuffix}`
+                                      : ((box as any).extensionBoxId ? `Extension · ${(box as any).extensionBoxId}${modeSuffix}` : `Meta & TikTok Extension${modeSuffix}`);
+                                  })()
                                 : isLineSendBox(box)
                                   ? (() => {
                                       const ovGrp = String((box as any).lineOverrideGroupId || '').trim();
@@ -16818,6 +17642,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     })()
                                   : isGroupPostBox(box)
                                     ? 'FB Groups'
+                                    : isMarketplaceBox(box)
+                                      ? ((box as any).autoRun === false || (box as any).marketplaceAutoRunOnWorkflow === false ? 'Marketplace · Manual' : 'FB Marketplace')
                                     : isLineQuickShareBox(box)
                                       ? 'LINE · Quick Share'
                                       : isTextAIBox(box, config.connections)
@@ -18184,6 +19010,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 !isInsiteProfileBox(b) &&
                 !isInsiteTabGroupBox(b) &&
                 !isGroupPostBox(b) &&
+                !isMarketplaceBox(b) &&
                 !isGoogleSheetBox(b) &&
                 (b.processType === 'text_ai' || isTextAIBox(b, config.connections) || b.title?.toLowerCase().includes('prompt') || b.title?.toLowerCase().includes('condo') || b.templateId || b.templateText)
             )
@@ -18895,6 +19722,30 @@ export const FacebookWorkflowCanvas = forwardRef<
                     />
                   )}
 
+                  {/* 1a-mp. Facebook Marketplace Settings Panel */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && isMarketplaceBox(currentModalAIBox) && (
+                    <MarketplaceSettingsSidebox
+                      key={currentModalAIBox.id}
+                      box={currentModalAIBox}
+                      isDark={isDark}
+                      joinedSources={resolveTerminalJoinedSources(currentModalAIBox.id)}
+                      allTextDataSources={resolveAllCanvasTextSources()}
+                      otherConnectedFbAccounts={config.aiBoxes
+                        .filter((b: any) => b.id !== currentModalAIBox.id && ((isMarketplaceBox(b) && b.marketplaceFbConnected && b.marketplaceFbUserId) || (isGroupPostBox(b) && b.groupFbConnected && b.groupFbUserId)))
+                        .map((b: any) => ({
+                          boxId: b.id,
+                          boxTitle: b.title || (isMarketplaceBox(b) ? 'FB Marketplace' : 'Group Post'),
+                          cUser: String(isMarketplaceBox(b) ? (b.marketplaceFbUserId || '') : (b.groupFbUserId || '')),
+                          accountName: String(isMarketplaceBox(b) ? (b.marketplaceFbAccountName || '') : (b.groupFbAccountName || '')),
+                          pages: Array.isArray(b.groupFbPages) ? b.groupFbPages : [],
+                        }))}
+                      fallbackCondo={resolveMarketplaceFallbackCondo(currentModalAIBox.id)}
+                      onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                      onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                      onRunMarketplace={(autoFill) => handleStartMarketplaceRun(currentModalAIBox, autoFill)}
+                    />
+                  )}
+
                   {/* 1a-lqs. LINE Quick Share Settings Panel */}
                   {showFBHeroSettingsSidebox && currentModalAIBox && isLineQuickShareBox(currentModalAIBox) && (
                     <LineQuickShareSettingsPanel
@@ -19009,6 +19860,70 @@ export const FacebookWorkflowCanvas = forwardRef<
                             />
                           </div>
                         </div>
+
+                        {/* Auto-Run on Workflow Toggle Row */}
+                        {(() => {
+                          const isExtAutoRun = (currentModalAIBox as any).autoRun !== false && (currentModalAIBox as any).extensionAutoRunOnWorkflow !== false;
+                          return (
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                padding: '0 0 12px 0',
+                                borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                  Auto-Run on Workflow
+                                </div>
+                                <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                  {isExtAutoRun
+                                    ? 'Auto-runs (opens & fills) automatically during workflow run'
+                                    : 'Manual mode — prepared on workflow run; click button to open & fill'}
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                                <span
+                                  style={{
+                                    fontSize: '0.75rem',
+                                    fontWeight: 600,
+                                    color: isExtAutoRun ? '#10B981' : 'var(--text-muted)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      width: '6px',
+                                      height: '6px',
+                                      borderRadius: '50%',
+                                      backgroundColor: isExtAutoRun ? '#10B981' : '#6B7280',
+                                    }}
+                                  />
+                                  <span>{isExtAutoRun ? 'Auto-Run' : 'Manual'}</span>
+                                </span>
+                                <ToggleSwitch
+                                  checked={isExtAutoRun}
+                                  onChange={(checked) => {
+                                    updateConfig({
+                                      ...config,
+                                      aiBoxes: config.aiBoxes.map((b) =>
+                                        b.id === currentModalAIBox.id
+                                          ? ({ ...b, autoRun: checked, extensionAutoRunOnWorkflow: checked } as any)
+                                          : b
+                                      ),
+                                    });
+                                  }}
+                                  activeColor="#10B981"
+                                  size="md"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Platform */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
@@ -19625,13 +20540,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         matchedProf?.display_name ||
                                         profKey;
 
-                                      setInsiteMultiTabSession({
+                                      mergeInsiteMultiTabSession({
                                         profileKey: profKey,
                                         profileName: profName,
                                         groupName: 'social-autofill',
                                         tabUrls: [targetUrl],
                                         workerCount: 1,
                                         minimized: false,
+                                        socialAutofill: {
+                                          boxId: (currentModalAIBox as any).extensionBoxId || currentModalAIBox.id,
+                                          boxLabel: currentModalAIBox.title || 'Internal Autofill',
+                                          platform: plat,
+                                          targetUrl,
+                                        },
                                       });
                                     }}
                                     style={{
@@ -19853,7 +20774,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   )}
 
                   {/* 1b. FB Hero / Browser Settings (never for dedicated Chrome/Insite Profile nodes) */}
-                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserChildBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isGroupPostBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isInsiteExternalBrowserMainBox(currentModalAIBox) && !isInsiteTabGroupBox(currentModalAIBox)) && (
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserChildBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isInsiteExternalBrowserMainBox(currentModalAIBox) && !isInsiteTabGroupBox(currentModalAIBox)) && (
                     <FBHeroSettingsSidebox
                       embedded
                       key={currentModalAIBox.id}
@@ -19861,7 +20782,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       onClose={() => setShowFBHeroSettingsSidebox(false)}
                       onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                       executionEngine={isNodeInsiteEngine(currentModalAIBox, connectedProfileBox) ? 'insite' : 'external'}
-                      onOpenInsiteTabs={(opts) => setInsiteMultiTabSession(opts)}
+                      onOpenInsiteTabs={(opts) => mergeInsiteMultiTabSession(opts)}
                       isDark={isDark}
                       boxConfig={effectiveBoxConfig}
                       onUpdateBoxConfig={(updated) => {
@@ -21182,6 +22103,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {isOutput && <FiCheckCircle size={18} color="#10B981" />}
                     {isAIBox && currentModalAIBox && (() => {
                       if (isGroupPostBox(currentModalAIBox)) return <FaFacebook size={18} color="#1877F2" />;
+                      if (isMarketplaceBox(currentModalAIBox)) return <FiTag size={18} color="#1877F2" />;
                       if (isInsiteExternalBrowserBox(currentModalAIBox)) return <FaChrome size={18} color="#F97316" />;
                       if (isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox)) return <SiLine size={18} color="#06C755" />;
                       if (isGoogleSheetBox(currentModalAIBox)) return <SiGooglesheets size={18} color="#0F9D58" />;
@@ -21304,8 +22226,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {/* Extension Autofill / LINE Send / LINE Share / Folder Images Sidebar Toggle */}
-                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isGroupPostBox(currentModalAIBox) || isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
+                  {/* Extension Autofill / LINE Send / LINE Share / Folder Images / Marketplace Sidebar Toggle */}
+                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isGroupPostBox(currentModalAIBox) || isMarketplaceBox(currentModalAIBox) || isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -21315,7 +22237,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                         setShowFBHeroSettingsSidebox((prev) => !prev);
                       }}
                       title={
-                        isLineQuickShareBox(currentModalAIBox)
+                        isMarketplaceBox(currentModalAIBox)
+                          ? 'Marketplace Account, URL & Listing Settings'
+                          : isLineQuickShareBox(currentModalAIBox)
                           ? 'LINE Share Source & Send Settings'
                           : isLineSendBox(currentModalAIBox)
                           ? 'LINE Account & Source Settings'
@@ -21324,7 +22248,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                           : 'Extension Autofill Settings'
                       }
                       aria-label={
-                        isLineQuickShareBox(currentModalAIBox)
+                        isMarketplaceBox(currentModalAIBox)
+                          ? 'Marketplace Account, URL & Listing Settings'
+                          : isLineQuickShareBox(currentModalAIBox)
                           ? 'LINE Share Source & Send Settings'
                           : isLineSendBox(currentModalAIBox)
                           ? 'LINE Account & Source Settings'
@@ -21400,7 +22326,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && (
+                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && (
                     isChromeTabGroupAIBox(currentModalAIBox) ||
                     isExternalBrowserAIBox(currentModalAIBox) ||
                     isInsiteExternalBrowserMainBox(currentModalAIBox) ||
@@ -24484,6 +25410,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       isGoogleSheetBox(currentModalAIBox) ||
                       isExtensionAutofillBox(currentModalAIBox) ||
                       isGroupPostBox(currentModalAIBox) ||
+                      isMarketplaceBox(currentModalAIBox) ||
                       isInsiteExternalBrowserBox(currentModalAIBox) ||
                       isLineSendBox(currentModalAIBox) ||
                       isLineQuickShareBox(currentModalAIBox) ||
@@ -25671,121 +26598,57 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', paddingTop: '2px' }}>
                                     {(() => {
                                       const launchInternalAutofill = async (shouldAutoFill: boolean) => {
-                                        const bridge = (window as any).electronInsiteBridge;
-                                        const defaultUrl =
-                                          extPlatform === 'tiktok'
-                                            ? 'https://www.tiktok.com/tiktokstudio/upload'
-                                            : extPlatform === 'facebook_group'
-                                              ? 'https://www.facebook.com/'
-                                              : 'https://business.facebook.com/latest/composer';
-                                        const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
-                                        const profKey =
-                                          (currentModalAIBox as any).extensionInternalProfileKey ||
-                                          browserProfilesList[0]?.profile_key ||
-                                          'Profile 14';
-                                        const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
-                                        const profName =
-                                          (currentModalAIBox as any).extensionInternalProfileName ||
-                                          matchedProf?.display_name ||
-                                          profKey;
-                                        const imgUrlList = previewImgs.map((im: any) => im.url).filter(Boolean);
-                                        const batchLimit = Math.max(1, Number((currentModalAIBox as any).extensionBatchSize) || 5);
-                                        const socialPayload = {
-                                          boxId: (currentModalAIBox as any).extensionBoxId || currentModalAIBox.id,
-                                          boxLabel: currentModalAIBox.title || 'Internal Autofill',
-                                          batchItemId: activeBatchItem?.id || '',
-                                          dispatchId: activeBatchItem ? `ext_${currentModalAIBox.id}_${activeBatchItem.id}` : `ext_${currentModalAIBox.id}`,
-                                          platform: extPlatform,
-                                          title: extPlatform === 'meta' || extPlatform === 'facebook_group' ? '' : resolvedTitle.slice(0, 90),
-                                          description: resolvedDesc,
-                                          hashtags: extPlatform === 'meta' || extPlatform === 'facebook_group' ? [] : resolvedHashtags,
-                                          imageUrls: imgUrlList,
-                                          batchSize: batchLimit,
-                                          fillMode: (shouldAutoFill ? 'auto' : 'manual') as 'auto' | 'manual',
-                                          autoPublish: Boolean((currentModalAIBox as any).extensionInternalAutoPublish),
-                                          targetUrl,
-                                          managedByCaller: Boolean(shouldAutoFill && bridge?.insiteTabsSocialAutofill),
-                                        };
-
-                                        setInsiteMultiTabSession({
-                                          profileKey: profKey,
-                                          profileName: profName,
-                                          groupName: 'social-autofill',
-                                          tabUrls: [targetUrl],
-                                          workerCount: 1,
-                                          minimized: false,
-                                          socialAutofill: socialPayload,
-                                        });
-
-                                        if (!shouldAutoFill) {
-                                          setExtInternalFillStatus((prev) => ({
-                                            ...prev,
-                                            [currentModalAIBox.id]: { ok: true, msg: 'Opened in Internal Browser — click Fill when ready' },
-                                          }));
-                                          return;
-                                        }
-
-                                        if (!bridge?.insiteTabsSocialAutofill) {
-                                          setExtInternalFillStatus((prev) => ({
-                                            ...prev,
-                                            [currentModalAIBox.id]: {
-                                              ok: false,
-                                              msg: bridge?.isElectron
-                                                ? 'Please restart Electron Desktop app to load Internal Fill bridge'
-                                                : 'Electron Desktop required for Internal Fill',
-                                            },
-                                          }));
-                                          return;
-                                        }
-
-                                        setExtInternalBusyId(currentModalAIBox.id);
-                                        setExtInternalFillStatus((prev) => ({
-                                          ...prev,
-                                          [currentModalAIBox.id]: { ok: true, msg: 'Opening & filling in Internal Browser...' },
-                                        }));
-                                        try {
-                                          const res = await bridge.insiteTabsSocialAutofill({
-                                            profileKey: profKey,
-                                            profileName: profName,
-                                            targetUrl,
-                                            platform: extPlatform,
-                                            title: socialPayload.title,
-                                            description: socialPayload.description,
-                                            hashtags: socialPayload.hashtags,
-                                            imageUrls: imgUrlList,
-                                            batchSize: batchLimit,
-                                            uploadMode: 'serial',
-                                            boxId: socialPayload.boxId,
-                                            batchItemId: socialPayload.batchItemId,
-                                            dispatchId: socialPayload.dispatchId,
-                                            autoFill: true,
-                                            autoPublish: Boolean((currentModalAIBox as any).extensionInternalAutoPublish),
-                                            reuseCurrentTab: true,
-                                          });
-                                          setExtInternalFillStatus((prev) => ({
-                                            ...prev,
-                                            [currentModalAIBox.id]: res?.ok
-                                              ? {
-                                                  ok: true,
-                                                  msg: res?.published
-                                                    ? 'Published & closed Internal Browser ✓'
-                                                    : `Filled in Internal Browser (${res?.attachedCount ?? imgUrlList.length} photos) ✓`,
-                                                }
-                                              : { ok: false, msg: res?.error || 'Could not fill page' },
-                                          }));
-                                        } catch (err: any) {
-                                          setExtInternalFillStatus((prev) => ({
-                                            ...prev,
-                                            [currentModalAIBox.id]: { ok: false, msg: err?.message || 'Fill error' },
-                                          }));
-                                        } finally {
-                                          setExtInternalBusyId(null);
-                                        }
+                                        await handleStartExtensionRun(currentModalAIBox, shouldAutoFill);
                                       };
 
                                       const isAutoFillEnabled = (currentModalAIBox as any).extensionInternalFillMode === 'auto';
+                                      const isExtAutoRun = (currentModalAIBox as any).autoRun !== false && (currentModalAIBox as any).extensionAutoRunOnWorkflow !== false;
                                       return (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                          <div
+                                            style={{
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'space-between',
+                                              padding: '6px 10px',
+                                              borderRadius: '6px',
+                                              background: isExtAutoRun ? 'rgba(16, 185, 129, 0.08)' : isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
+                                              border: isExtAutoRun ? '1px solid rgba(16, 185, 129, 0.25)' : '1px solid var(--border-color)',
+                                            }}
+                                          >
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                              <span
+                                                style={{
+                                                  width: '7px',
+                                                  height: '7px',
+                                                  borderRadius: '50%',
+                                                  backgroundColor: isExtAutoRun ? '#10B981' : '#94A3B8',
+                                                  boxShadow: isExtAutoRun ? '0 0 8px rgba(16, 185, 129, 0.6)' : 'none',
+                                                }}
+                                              />
+                                              <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : 'var(--text-secondary)' }}>
+                                                {isExtAutoRun
+                                                  ? 'Auto-Run: Active (Auto-opens & fills on workflow run)'
+                                                  : 'Auto-Run: Off (Manual click)'}
+                                              </span>
+                                            </div>
+                                            <ToggleSwitch
+                                              checked={isExtAutoRun}
+                                              onChange={(checked) => {
+                                                updateConfig({
+                                                  ...config,
+                                                  aiBoxes: config.aiBoxes.map((b) =>
+                                                    b.id === currentModalAIBox.id
+                                                      ? ({ ...b, autoRun: checked, extensionAutoRunOnWorkflow: checked } as any)
+                                                      : b
+                                                  ),
+                                                });
+                                              }}
+                                              activeColor="#10B981"
+                                              size="sm"
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                           <button
                                             type="button"
                                             disabled={extInternalBusyId === currentModalAIBox.id}
@@ -25832,6 +26695,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             <FiSend size={13} />
                                             <span>{extInternalBusyId === currentModalAIBox.id ? 'Filling...' : 'Open & Fill in Internal Browser'}</span>
                                           </button>
+                                          </div>
                                         </div>
                                       );
                                     })()}
@@ -25848,7 +26712,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     )}
                                   </div>
                                 ) : (
-                                  !Boolean((currentModalAIBox as any).extensionAutoSync) && (
+                                  (!Boolean((currentModalAIBox as any).extensionAutoSync) ||
+                                    (currentModalAIBox as any).autoRun === false ||
+                                    (currentModalAIBox as any).extensionAutoRunOnWorkflow === false) && (
                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingTop: '2px' }}>
                                       <button
                                         type="button"
@@ -27143,6 +28009,27 @@ export const FacebookWorkflowCanvas = forwardRef<
                       onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                         onRunGroupPost={() => handleStartGroupPostRun(currentModalAIBox)}
                       />
+                    ) : isMarketplaceBox(currentModalAIBox) ? (
+                      <MarketplacePayloadPanel
+                        key={currentModalAIBox.id}
+                        box={currentModalAIBox}
+                        isDark={isDark}
+                        joinedSources={resolveTerminalJoinedSources(currentModalAIBox.id)}
+                        allTextDataSources={resolveAllCanvasTextSources()}
+                        otherConnectedFbAccounts={config.aiBoxes
+                          .filter((b: any) => b.id !== currentModalAIBox.id && ((isMarketplaceBox(b) && b.marketplaceFbConnected && b.marketplaceFbUserId) || (isGroupPostBox(b) && b.groupFbConnected && b.groupFbUserId)))
+                          .map((b: any) => ({
+                            boxId: b.id,
+                            boxTitle: b.title || (isMarketplaceBox(b) ? 'FB Marketplace' : 'Group Post'),
+                            cUser: String(isMarketplaceBox(b) ? (b.marketplaceFbUserId || '') : (b.groupFbUserId || '')),
+                            accountName: String(isMarketplaceBox(b) ? (b.marketplaceFbAccountName || '') : (b.groupFbAccountName || '')),
+                            pages: Array.isArray(b.groupFbPages) ? b.groupFbPages : [],
+                          }))}
+                        fallbackCondo={resolveMarketplaceFallbackCondo(currentModalAIBox.id)}
+                        onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                        onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
+                        onRunMarketplace={(autoFill) => handleStartMarketplaceRun(currentModalAIBox, autoFill)}
+                      />
                     ) : isLineQuickShareBox(currentModalAIBox) ? (
                       <LineQuickSharePayloadPanel
                         key={currentModalAIBox.id}
@@ -27474,7 +28361,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                               isProfileNode={isProfileNode}
                               isTabGroupNode={isTabGroupNode}
                               executionEngine={isInsiteNode ? 'insite' : 'external'}
-                              onOpenInsiteTabs={(opts) => setInsiteMultiTabSession(opts)}
+                              onOpenInsiteTabs={(opts) => mergeInsiteMultiTabSession(opts)}
                               connectedProfileNodeId={connectedProfileBox?.id}
                               connectedProfileName={connectedProfileBox?.title || connectedProfileBox?.browserProfileName}
                               connectedTabGroupNodes={connectedTabGroupNodes}
@@ -28611,7 +29498,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               </div>
 
               {/* Bottom Pinned Footer: Render when node has a Run button (direct or via ExternalBrowserSidebar portal) */}
-              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
+              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
                 <div
                   id="workflow-sidebar-pinned-footer"
                   style={{
@@ -31470,16 +32357,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isCrop = isWatermarkAIBox(box);
             const isExtBrowser = isExternalBrowserAIBox(box);
             const isExtAutofill = isExtensionAutofillBox(box);
+            const isMp = isMarketplaceBox(box);
+            const isGp = isGroupPostBox(box);
             const isLine = isLineSendBox(box);
-            const isEnh = isEnhanceAIBox(box, config.connections || []) && !isExtBrowser && !isExtAutofill && !isLine;
+            const isEnh = isEnhanceAIBox(box, config.connections || []) && !isExtBrowser && !isExtAutofill && !isLine && !isMp && !isGp;
             const isTxtAI = isTextAIBox(box, config.connections);
             const isTxtFmt = isTextFormatAIBox(box);
             pushValidCandidate({
               id: box.id,
               title: box.title || 'AI Processor',
-              subtitle: isLine ? 'LINE Messaging API Push' : isExtAutofill ? 'Meta & TikTok Extension' : isExtBrowser ? 'Chrome / ChatGPT auto' : isCrop ? 'Format & watermark' : isEnh ? 'Photo enhancement' : isTxtAI ? 'AI Engine (Text Model)' : isTxtFmt ? 'Text Format Preset' : 'Text / copywriting',
-              icon: isLine ? SiLine : isExtAutofill ? FiSend : isExtBrowser ? FiMonitor : isCrop ? FiScissors : isEnh ? FiCpu : isTxtFmt ? FiFileText : FiCpu,
-              color: isLine ? '#06C755' : isExtAutofill ? '#3B82F6' : isExtBrowser ? '#06B6D4' : isCrop ? '#8B5CF6' : isEnh ? '#EC4899' : isTxtFmt ? '#6366F1' : '#3B82F6',
+              subtitle: isMp ? 'Facebook Marketplace Listing' : isGp ? 'Facebook Group Post' : isLine ? 'LINE Messaging API Push' : isExtAutofill ? 'Meta & TikTok Extension' : isExtBrowser ? 'Chrome / ChatGPT auto' : isCrop ? 'Format & watermark' : isEnh ? 'Photo enhancement' : isTxtAI ? 'AI Engine (Text Model)' : isTxtFmt ? 'Text Format Preset' : 'Text / copywriting',
+              icon: isMp ? FiTag : isGp ? FaFacebook : isLine ? SiLine : isExtAutofill ? FiSend : isExtBrowser ? FiMonitor : isCrop ? FiScissors : isEnh ? FiCpu : isTxtFmt ? FiFileText : FiCpu,
+              color: isMp ? '#1877F2' : isGp ? '#1877F2' : isLine ? '#06C755' : isExtAutofill ? '#3B82F6' : isExtBrowser ? '#06B6D4' : isCrop ? '#8B5CF6' : isEnh ? '#EC4899' : isTxtFmt ? '#6366F1' : '#3B82F6',
             });
           }
         });
@@ -32442,6 +33331,62 @@ export const FacebookWorkflowCanvas = forwardRef<
                       </div>
                       <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                         Post to Facebook Groups (Isolated Account or Extension)
+                      </div>
+                    </div>
+                    <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
+                  </button>
+
+                  {/* Facebook Marketplace Node */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newMpId = handleAddMarketplaceNodeConnectedFrom(fromNodeId);
+                      setConnectDrawerNode(null);
+                      setShowFBHeroSettingsSidebox(true);
+                      setActiveModalNode({ type: 'ai-box', boxId: newMpId });
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.55rem 0.65rem',
+                      borderRadius: '7px',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                      backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'all 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = '#1877F2';
+                      e.currentTarget.style.backgroundColor = isDark ? '#0F1E36' : '#EFF6FF';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
+                      e.currentTarget.style.backgroundColor = isDark ? '#25282B' : '#F8FAFC';
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '6px',
+                        backgroundColor: '#1877F2',
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <FiTag size={14} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.71875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                        + FB Marketplace
+                      </div>
+                      <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                        Auto-fill Home for sale or rent in Marketplace (Isolated FB Login)
                       </div>
                     </div>
                     <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
@@ -35474,6 +36419,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               !isRunningCtx &&
               batchTotalCount > 1 &&
               !(ctxBox && isGroupPostBox(ctxBox)) &&
+              !(ctxBox && isMarketplaceBox(ctxBox)) &&
               !(ctxBox && isLineQuickShareBox(ctxBox));
 
             if (showMultiBatchChoice) {
@@ -35485,7 +36431,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                     className="context-menu-item"
                     onClick={() => {
                       setContextMenu(null);
-                      onRunFromStep?.(id, { scope: 'current' });
+                      if (ctxBox && isExtensionAutofillBox(ctxBox)) {
+                        void handleStartExtensionRun(ctxBox, true);
+                      } else {
+                        onRunFromStep?.(id, { scope: 'current' });
+                      }
                     }}
                     style={{
                       display: 'flex',
@@ -35598,6 +36548,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                     } else {
                       handleStartGroupPostRun(ctxBox);
                     }
+                  } else if (ctxBox && isMarketplaceBox(ctxBox)) {
+                    handleStartMarketplaceRun(ctxBox, true);
+                  } else if (ctxBox && isExtensionAutofillBox(ctxBox)) {
+                    void handleStartExtensionRun(ctxBox, true);
                   } else if (isRunningCtx) {
                     window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
                     stopAutomation().catch(() => {});
@@ -37532,6 +38486,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             icon: <FaFacebook size={14} />,
             onSelect: () => {
               const newId = handleAddGroupPostNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'fb-marketplace',
+            title: '+ FB Marketplace',
+            subtitle: 'Create Home for sale or rent listing via isolated Facebook session',
+            accent: '#1877F2',
+            iconBg: '#1877F2',
+            icon: <FiTag size={14} />,
+            onSelect: () => {
+              const newId = handleAddMarketplaceNodeConnectedFrom();
               setSelectedBoxId(newId);
             },
           },

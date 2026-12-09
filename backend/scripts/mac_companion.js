@@ -67,6 +67,12 @@ function persistCanvasImage(sourceFilePath, fileName) {
       try { fs.copyFileSync(sourceFilePath, procPath); } catch (e) {}
     }
 
+    // 3. Copy to backendStorageEnhancedDir so http://localhost:8085/storage/... also persists
+    const backendPath = path.join(backendStorageEnhancedDir, safeName);
+    if (!fs.existsSync(backendPath) || fs.statSync(backendPath).size !== sourceStat.size || fs.statSync(backendPath).mtimeMs < sourceStat.mtimeMs) {
+      try { fs.copyFileSync(sourceFilePath, backendPath); } catch (e) {}
+    }
+
     // 3. Update manifest
     let manifest = {};
     try {
@@ -3210,10 +3216,11 @@ setInterval(async () => {
       }
 
       // Token match scoring (exact token + prefix/substring token similarity)
+      const candCompact = nd.replace(/\s+/g, '');
       for (const qt of qTokens) {
         if (dTokens.includes(qt)) {
           score += 3;
-        } else if (qt.length >= 3 && dTokens.some((dt) => dt.includes(qt) || qt.includes(dt))) {
+        } else if (qt.length >= 3 && (dTokens.some((dt) => dt.includes(qt) || qt.includes(dt)) || candCompact.includes(qt))) {
           score += 1.5;
         }
       }
@@ -3228,7 +3235,7 @@ setInterval(async () => {
       }
     }
 
-    const minRequired = qTokens.length === 1 ? 2.5 : 3.5;
+    const minRequired = 2.0;
     return bestScore >= minRequired ? best : null;
   }
 
@@ -3614,9 +3621,10 @@ setInterval(async () => {
             const needle = rawFolderName.toLowerCase();
             const exactCI = entries.find((d) => d.name.toLowerCase() === needle);
             const partial = exactCI || entries.find((d) => d.name.toLowerCase().includes(needle) || needle.includes(d.name.toLowerCase()));
-            if (partial) {
-              targetDir = path.join(basePath, partial.name);
-              matchedFolder = partial.name;
+            const fuzzyMatch = partial ? partial.name : findCondoDirectory(rawFolderName, basePath);
+            if (fuzzyMatch) {
+              targetDir = path.join(basePath, fuzzyMatch);
+              matchedFolder = fuzzyMatch;
             }
           }
         }
@@ -4436,7 +4444,9 @@ function mergeTabGroups(scannedGroups, liveGroups) {
             console.log(`[COMPANION] 🌟 Updated two-stage hero state for "${reqNodeId || inferredGroup}": ${filename}`);
           }
 
-          const servedUrl = `http://127.0.0.1:${PORT}/hero-downloaded-image?file=${encodeURIComponent(filename)}&t=${Date.now()}`;
+          const servedUrl = isHeroDownload
+            ? `http://127.0.0.1:${PORT}/hero-downloaded-image?file=${encodeURIComponent(filename)}&t=${Date.now()}`
+            : `http://127.0.0.1:${PORT}/downloaded-image?file=${encodeURIComponent(filename)}&t=${Date.now()}`;
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({
             status: 'success',
@@ -5893,10 +5903,17 @@ function mergeTabGroups(scannedGroups, liveGroups) {
 
         let deletedCount = 0;
 
-        // 1. Clear canvasCacheDir completely
+        const belongsToOtherListing = (fname) => {
+          if (!codeToPurge) return false;
+          const m = String(fname || '').match(/^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)[-_](\d+)\.(?:png|jpg|jpeg|webp)$/i);
+          return Boolean(m && m[1].toLowerCase() !== codeToPurge.toLowerCase());
+        };
+
+        // 1. Clear canvasCacheDir for active workflow (preserve other listing codes)
         if (fs.existsSync(canvasCacheDir)) {
           const files = fs.readdirSync(canvasCacheDir);
           for (const f of files) {
+            if (belongsToOtherListing(f)) continue;
             try {
               fs.unlinkSync(path.join(canvasCacheDir, f));
               deletedCount++;
@@ -5908,6 +5925,7 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         if (fs.existsSync(defaultProcessingDir)) {
           const files = fs.readdirSync(defaultProcessingDir);
           for (const f of files) {
+            if (belongsToOtherListing(f)) continue;
             const lower = f.toLowerCase();
             if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp')) {
               try {
@@ -5918,10 +5936,11 @@ function mergeTabGroups(scannedGroups, liveGroups) {
           }
         }
 
-        // 3. Clear backendStorageEnhancedDir completely
+        // 3. Clear backendStorageEnhancedDir for active workflow (preserve other listing codes)
         if (fs.existsSync(backendStorageEnhancedDir)) {
           const files = fs.readdirSync(backendStorageEnhancedDir);
           for (const f of files) {
+            if (belongsToOtherListing(f)) continue;
             try {
               fs.unlinkSync(path.join(backendStorageEnhancedDir, f));
               deletedCount++;
@@ -5934,6 +5953,7 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         if (fs.existsSync(insiteOutDir)) {
           try {
             for (const f of fs.readdirSync(insiteOutDir)) {
+              if (belongsToOtherListing(f)) continue;
               try {
                 fs.unlinkSync(path.join(insiteOutDir, f));
                 deletedCount++;

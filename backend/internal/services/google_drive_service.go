@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // DriveImageItem matches the frontend FolderImages item shape.
@@ -246,7 +247,7 @@ func (s *GoogleDriveService) ListPublicFolderImages(ctx context.Context, driveUR
 func compactAlphaNum(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(r)
 		}
 	}
@@ -257,7 +258,7 @@ func alphaNumWords(s string) []string {
 	var words []string
 	var cur strings.Builder
 	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			cur.WriteRune(r)
 		} else if cur.Len() > 0 {
 			words = append(words, cur.String())
@@ -270,14 +271,27 @@ func alphaNumWords(s string) []string {
 	return words
 }
 
+func normalizeCondoAliases(s string) string {
+	replacer := strings.NewReplacer(
+		"on nut", "onnut",
+		"huai khwang", "huaikhwang",
+		"huai kwang", "huaikhwang",
+		"lat phrao", "ladprao",
+		"phrama", "rama",
+		"srinagarindra", "srinakarin",
+		"huamark", "huamak",
+	)
+	return replacer.Replace(strings.ToLower(strings.TrimSpace(s)))
+}
+
 func matchDriveSubfolder(entries []driveEntry, query string) *driveEntry {
-	needle := strings.ToLower(strings.TrimSpace(query))
+	needle := normalizeCondoAliases(query)
 	if needle == "" {
 		return nil
 	}
 	// 1. Exact case-insensitive match
 	for i := range entries {
-		if entries[i].IsFolder && strings.ToLower(entries[i].Name) == needle {
+		if entries[i].IsFolder && normalizeCondoAliases(entries[i].Name) == needle {
 			return &entries[i]
 		}
 	}
@@ -285,22 +299,22 @@ func matchDriveSubfolder(entries []driveEntry, query string) *driveEntry {
 	needleCompact := compactAlphaNum(needle)
 	if needleCompact != "" {
 		for i := range entries {
-			if entries[i].IsFolder && compactAlphaNum(entries[i].Name) == needleCompact {
+			if entries[i].IsFolder && compactAlphaNum(normalizeCondoAliases(entries[i].Name)) == needleCompact {
 				return &entries[i]
 			}
 		}
 	}
-	// 3. Substring match (raw or compact alphanumeric)
+	// 3. Substring match (raw or compact alphanumeric, both directions)
 	for i := range entries {
 		if !entries[i].IsFolder {
 			continue
 		}
-		lower := strings.ToLower(entries[i].Name)
+		lower := normalizeCondoAliases(entries[i].Name)
 		if strings.Contains(lower, needle) || strings.Contains(needle, lower) {
 			return &entries[i]
 		}
 		if needleCompact != "" {
-			candCompact := compactAlphaNum(entries[i].Name)
+			candCompact := compactAlphaNum(lower)
 			if candCompact != "" && (strings.Contains(candCompact, needleCompact) || strings.Contains(needleCompact, candCompact)) {
 				return &entries[i]
 			}
@@ -313,7 +327,7 @@ func matchDriveSubfolder(entries []driveEntry, query string) *driveEntry {
 			if !entries[i].IsFolder {
 				continue
 			}
-			candCompact := compactAlphaNum(entries[i].Name)
+			candCompact := compactAlphaNum(normalizeCondoAliases(entries[i].Name))
 			allPresent := true
 			for _, w := range qWords {
 				if !strings.Contains(candCompact, w) {
@@ -325,6 +339,67 @@ func matchDriveSubfolder(entries []driveEntry, query string) *driveEntry {
 				return &entries[i]
 			}
 		}
+	}
+	// 5. Reverse containment & scored token overlap (handles long queries with extra words like "@BTS" or "Station")
+	var bestEntry *driveEntry
+	bestScore := 0.0
+	for i := range entries {
+		if !entries[i].IsFolder {
+			continue
+		}
+		candWords := alphaNumWords(normalizeCondoAliases(entries[i].Name))
+		if len(candWords) == 0 {
+			continue
+		}
+		candCompact := compactAlphaNum(normalizeCondoAliases(entries[i].Name))
+		allCandInQuery := true
+		for _, cw := range candWords {
+			if !strings.Contains(needleCompact, cw) {
+				allCandInQuery = false
+				break
+			}
+		}
+		if allCandInQuery {
+			return &entries[i]
+		}
+		score := 0.0
+		matchedCount := 0
+		for _, qw := range qWords {
+			wordHit := false
+			for _, cw := range candWords {
+				if cw == qw {
+					score += 3.0
+					wordHit = true
+					break
+				} else if len(qw) >= 3 && (strings.Contains(cw, qw) || strings.Contains(qw, cw)) {
+					score += 1.5
+					wordHit = true
+					break
+				}
+			}
+			if !wordHit && len(qw) >= 3 && strings.Contains(candCompact, qw) {
+				score += 1.5
+				wordHit = true
+			}
+			if wordHit {
+				matchedCount++
+			}
+		}
+		if matchedCount == 0 {
+			continue
+		}
+		extraDiff := len(candWords) - len(qWords)
+		if extraDiff < 0 {
+			extraDiff = -extraDiff
+		}
+		finalScore := score - float64(extraDiff)*0.15
+		if finalScore > bestScore && (matchedCount >= 2 || (len(qWords) == 1 && matchedCount == 1)) {
+			bestScore = finalScore
+			bestEntry = &entries[i]
+		}
+	}
+	if bestScore >= 2.0 {
+		return bestEntry
 	}
 	return nil
 }

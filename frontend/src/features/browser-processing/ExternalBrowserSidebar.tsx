@@ -103,6 +103,88 @@ import type {
   DownloadManagerStatus,
 } from './types';
 
+const withCacheBust = (url?: string, ts?: number): string => {
+  if (!url) return '';
+  if (url.startsWith('data:') || url.startsWith('blob:')) {
+    return url.replace(/[?&]_cb=\d+$/i, '');
+  }
+  const stamp = ts || Date.now();
+  try {
+    const u = new URL(url, window.location.origin);
+    u.searchParams.set('_cb', String(stamp));
+    return url.startsWith('http://') || url.startsWith('https://') ? u.toString() : `${u.pathname}${u.search}`;
+  } catch {
+    return url.includes('?') ? `${url}&_cb=${stamp}` : `${url}?_cb=${stamp}`;
+  }
+};
+
+const extractFilenameFromUrl = (url?: string, fallbackName?: string): string => {
+  if (url && url.includes('file=')) {
+    try {
+      const u = new URL(url, window.location.origin);
+      const f = (u.searchParams.get('file') || '').split('?')[0].split('#')[0].trim();
+      if (f) return f;
+    } catch {}
+  }
+  if (url && !url.startsWith('data:') && !url.startsWith('blob:')) {
+    const seg = url.split('?')[0].split('#')[0].split('/').pop() || '';
+    if (seg && /\.(png|jpe?g|webp|gif)$/i.test(seg)) {
+      try { return decodeURIComponent(seg); } catch { return seg; }
+    }
+  }
+  const fb = String(fallbackName || '').trim();
+  return fb && /\.(png|jpe?g|webp|gif)$/i.test(fb) ? fb : '';
+};
+
+const handleEnhancedThumbError = async (
+  el: HTMLImageElement,
+  rawUrl?: string,
+  filename?: string
+): Promise<void> => {
+  const step = Number(el.dataset.fbStep || '0');
+  const file = extractFilenameFromUrl(rawUrl, filename);
+
+  if (step === 0 && rawUrl && (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) && /[?&]_cb=\d+/i.test(rawUrl)) {
+    el.dataset.fbStep = '1';
+    el.src = rawUrl.replace(/[?&]_cb=\d+$/i, '');
+    return;
+  }
+
+  if (step < 2 && file) {
+    el.dataset.fbStep = '2';
+    const nextUrl = rawUrl?.includes('/hero-downloaded-image')
+      ? `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(file)}`
+      : `http://localhost:8085/storage/uploads/facebook-import/enhanced/${encodeURIComponent(file)}`;
+    if (el.src !== nextUrl) {
+      el.src = nextUrl;
+      return;
+    }
+  }
+
+  if (step < 3 && file) {
+    el.dataset.fbStep = '3';
+    const backendUrl = `http://localhost:8085/storage/uploads/facebook-import/enhanced/${encodeURIComponent(file)}`;
+    if (!el.src.includes('localhost:8085/storage/')) {
+      el.src = backendUrl;
+      return;
+    }
+  }
+
+  if (step < 4 && file) {
+    el.dataset.fbStep = '4';
+    try {
+      const bridge = (window as any)?.electronInsiteBridge;
+      if (bridge?.insiteTabsReadOutputFile) {
+        const res = await bridge.insiteTabsReadOutputFile(file);
+        if (res?.ok && res.dataUrl) {
+          el.src = res.dataUrl;
+          return;
+        }
+      }
+    } catch {}
+  }
+};
+
 interface ExternalBrowserSidebarProps {
   isDark: boolean;
   boxConfig: any;
@@ -382,12 +464,16 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     mapContextEnhancedImages(propertyContext?.enhancedImages)
   );
   useEffect(() => {
-    if (enhancedImages.length === 0 && Array.isArray(propertyContext?.enhancedImages) && propertyContext.enhancedImages.length > 0) {
+    if (lastEnhancedSigRef.current.startsWith('insite:')) return;
+    if (Array.isArray(propertyContext?.enhancedImages) && propertyContext.enhancedImages.length > 0) {
       const hydrated = mapContextEnhancedImages(propertyContext.enhancedImages);
       if (hydrated.length > 0) {
         const { sorted } = sortEnhancedByCustomOrder(hydrated, (boxConfig as any).enhancedImagesOrder);
-        lastEnhancedSigRef.current = `ctx:${sorted.map((img) => `${img.position}:${img.url}`).join('|')}`;
-        setEnhancedImages(sorted);
+        const ctxSig = `ctx:${sorted.map((img) => `${img.position}:${img.url}`).join('|')}`;
+        if (enhancedImages.length === 0 || (lastEnhancedSigRef.current.startsWith('ctx:') && ctxSig !== lastEnhancedSigRef.current)) {
+          lastEnhancedSigRef.current = ctxSig;
+          setEnhancedImages(sorted);
+        }
       }
     }
   }, [propertyContext?.enhancedImages, boxConfig.id]);
@@ -1351,10 +1437,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       if (freshList && freshList.length > 0) {
         const valid = freshList.filter((img) => (img.position || 1) <= (receivedImages.length || 99));
         if (valid.length > 0) {
-          // Guarantee fresh URLs with timestamp for immediate browser re-rendering
+          // Guarantee fresh URLs without corrupting data: or blob: URIs
           const cacheBusted = valid.map((img) => ({
             ...img,
-            url: img.url.includes('?') ? `${img.url}&_cb=${newTs}` : `${img.url}?_cb=${newTs}`,
+            url: withCacheBust(img.url, newTs),
           }));
           const { sorted, hasCustomOrder } = sortEnhancedByCustomOrder(
             cacheBusted,
@@ -1405,7 +1491,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             setCacheBustTimestamp(newTs);
             const cacheBusted = valid.map((img) => ({
               ...img,
-              url: img.url.includes('?') ? `${img.url}&_cb=${newTs}` : `${img.url}?_cb=${newTs}`,
+              url: withCacheBust(img.url, newTs),
             }));
             const { sorted, hasCustomOrder } = sortEnhancedByCustomOrder(
               cacheBusted,
@@ -5526,6 +5612,19 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             useCondoImages={true}
                             onToggleUseCondoImages={() => { }}
                             workflowImageSources={effectiveWorkflowImageSources}
+                            workflowTextSources={[
+                              ...(rawPostContent !== undefined
+                                ? [{ id: 'get-content', title: 'Get Content', subtitle: 'Raw Post', text: rawPostContent }]
+                                : []),
+                              ...(propertyContext?.upstreamPrompts || [])
+                                .filter((p) => p?.id && p.id !== 'ai-box-fb-hero-prompt-default')
+                                .map((p) => ({
+                                  id: p.id,
+                                  title: p.title,
+                                  subtitle: p.generatedOutput ? 'Output Ready' : 'Workflow Node',
+                                  text: p.generatedOutput || p.text || '',
+                                })),
+                            ]}
                             propertyImages={propertyContext?.images}
                             enhancedImages={availableEnhancedPhotos}
                             storageScopeId={boxConfig.id || ''}
@@ -6783,7 +6882,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 setCacheBustTimestamp(newTs);
                                 const cacheBusted = refreshedList.map((img) => ({
                                   ...img,
-                                  url: img.url.includes('?') ? `${img.url}&_cb=${newTs}` : `${img.url}?_cb=${newTs}`,
+                                  url: withCacheBust(img.url, newTs),
                                 }));
                                 const { sorted, hasCustomOrder } = sortEnhancedByCustomOrder(
                                   cacheBusted,
@@ -7087,11 +7186,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     const posNum = img.position || item.position;
                     const cardKey = `${img.filename || posNum}-${img.size || 0}-${cacheBustTimestamp}`;
                     const isHovered = hoveredEnhancedCardKey === cardKey;
-                    const displayUrl = img.url
-                      ? img.url.includes('?')
-                        ? `${img.url}&_cb=${cacheBustTimestamp}`
-                        : `${img.url}?_cb=${cacheBustTimestamp}`
-                      : '';
+                    const displayUrl = withCacheBust(img.url, cacheBustTimestamp);
                     const overlayBtnStyle: React.CSSProperties = {
                       width: '24px',
                       height: '24px',
@@ -7142,6 +7237,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           key={displayUrl}
                           alt={img.filename}
                           loading="eager"
+                          onError={(e) => {
+                            void handleEnhancedThumbError(e.currentTarget, img.url, img.filename);
+                          }}
                           style={{
                             width: '100%',
                             height: '100%',
@@ -8414,9 +8512,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               }}
             >
               {orderDraft.map((img, idx) => {
-                const imgSrc = img.url
-                  ? (img.url.includes('?') ? `${img.url}&_cb=${cacheBustTimestamp}` : `${img.url}?_cb=${cacheBustTimestamp}`)
-                  : '';
+                const imgSrc = withCacheBust(img.url, cacheBustTimestamp);
                 const applyOrderNow = (nextList: EnhancedDownloadedImage[], hasCustom: boolean) => {
                   const nextOrder = nextList.map((item) => item.filename || String(item.position || ''));
                   updateMultiConfig({ enhancedImagesOrder: hasCustom ? nextOrder : [] });
@@ -8470,6 +8566,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       <img
                         src={imgSrc}
                         alt={img.filename}
+                        onError={(e) => {
+                          void handleEnhancedThumbError(e.currentTarget, img.url, img.filename);
+                        }}
                         style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', pointerEvents: 'none' }}
                       />
                       {/* New slot badge */}
