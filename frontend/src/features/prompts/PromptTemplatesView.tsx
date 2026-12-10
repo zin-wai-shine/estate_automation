@@ -801,7 +801,7 @@ export const PromptTemplatesView: React.FC = () => {
                   onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
-                  {/* Template Name & Preview */}
+                  {/* Template Name */}
                   <td style={{ padding: '0.75rem 1rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                       <div
@@ -822,21 +822,8 @@ export const PromptTemplatesView: React.FC = () => {
                         <FiFileText />
                       </div>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.15rem' }}>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                           {prompt.name}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '0.75rem',
-                            color: 'var(--text-secondary)',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            maxWidth: '520px',
-                            fontFamily: 'monospace',
-                          }}
-                        >
-                          {prompt.templateText.replace(/\n/g, ' ')}
                         </div>
                       </div>
                     </div>

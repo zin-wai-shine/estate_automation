@@ -7731,7 +7731,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   const mergeInsiteMultiTabSession = (detail: InsiteMultiTabSessionState) => {
     if (!detail || !detail.profileKey) return;
     setInsiteMultiTabSession((prev) => {
-      const boxId = String(detail.socialAutofill?.boxId || '');
+      const boxId = String(detail.socialAutofill?.boxId || detail.boxId || '');
       const nextMap = {
         ...(prev?.socialAutofillByBox || {}),
         ...(detail.socialAutofill
@@ -7748,6 +7748,9 @@ export const FacebookWorkflowCanvas = forwardRef<
         profileKey: String(detail.profileKey),
         profileName: String(detail.profileName || detail.profileKey),
         groupName: detail.groupName ? String(detail.groupName) : prev?.groupName,
+        boxId: detail.boxId ? String(detail.boxId) : prev?.boxId,
+        boxLabel: detail.boxLabel ? String(detail.boxLabel) : prev?.boxLabel,
+        managedByCaller: detail.managedByCaller,
         tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
         workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
         minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : prev?.minimized,
@@ -7766,6 +7769,9 @@ export const FacebookWorkflowCanvas = forwardRef<
           profileKey: String(detail.profileKey),
           profileName: String(detail.profileName || detail.profileKey),
           groupName: detail.groupName ? String(detail.groupName) : undefined,
+          boxId: detail.boxId ? String(detail.boxId) : undefined,
+          boxLabel: detail.boxLabel ? String(detail.boxLabel) : undefined,
+          managedByCaller: detail.managedByCaller !== undefined ? Boolean(detail.managedByCaller) : undefined,
           tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
           workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
           minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : undefined,
@@ -8495,18 +8501,20 @@ export const FacebookWorkflowCanvas = forwardRef<
       } catch (_) {}
     }
 
-    mergeInsiteMultiTabSession({
-      profileKey: resolvedProfKey,
-      profileName: syncedProfileName,
-      groupName: 'social-autofill',
-      tabUrls: [targetUrl],
-      workerCount: 1,
-      minimized: false,
-      socialAutofill: {
-        ...socialPayload,
-        cookies: profileCookies.length > 0 ? profileCookies : undefined,
-      },
-    });
+    if (profileCookies.length > 0) {
+      mergeInsiteMultiTabSession({
+        profileKey: resolvedProfKey,
+        profileName: syncedProfileName,
+        groupName: 'social-autofill',
+        tabUrls: [targetUrl],
+        workerCount: 1,
+        minimized: false,
+        socialAutofill: {
+          ...socialPayload,
+          cookies: profileCookies,
+        },
+      });
+    }
 
     handleUpdateAIBox(targetBox.id, {
       marketplaceLastStatus: autoFill

@@ -293,7 +293,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
   const keyBorder = isDark ? 'var(--border-color-hover, #3C3E45)' : '#CBD5E1';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? '0.875rem' : '1.125rem', flex: 1, minHeight: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? '0.875rem' : '1.125rem', flex: 1, height: '100%', minHeight: 0, overflow: 'hidden' }}>
       {/* Visual Keyboard Section */}
       <div
         style={{
@@ -446,9 +446,11 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
         style={{
           display: 'grid',
           gridTemplateColumns: '1fr 1.35fr',
+          gridTemplateRows: 'minmax(0, 1fr)',
           gap: '12px',
           flex: 1,
-          minHeight: '210px',
+          minHeight: 0,
+          overflow: 'hidden',
           padding: compact ? '0 12px 12px 12px' : '0 14px 14px 14px',
           boxSizing: 'border-box',
         }}
@@ -458,6 +460,8 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
           style={{
             display: 'flex',
             flexDirection: 'column',
+            minHeight: 0,
+            height: '100%',
             borderRadius: '8px',
             border: `1px solid ${borderCol}`,
             backgroundColor: panelBg,
@@ -472,6 +476,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
               padding: '8px 10px',
               borderBottom: `1px solid ${borderCol}`,
               backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : '#F1F5F9',
+              flexShrink: 0,
             }}
           >
             <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
@@ -507,13 +512,14 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
               fontWeight: 600,
               color: 'var(--text-muted)',
               borderBottom: `1px solid ${borderCol}`,
+              flexShrink: 0,
             }}
           >
             <span>Panel</span>
             <span>Commands</span>
           </div>
 
-          <div style={{ flex: 1, overflowY: 'auto' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
             {activeKeyBindings.length > 0 ? (
               activeKeyBindings.map((b) => (
                 <div
@@ -543,6 +549,8 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
           style={{
             display: 'flex',
             flexDirection: 'column',
+            minHeight: 0,
+            height: '100%',
             borderRadius: '8px',
             border: `1px solid ${borderCol}`,
             backgroundColor: panelBg,
@@ -558,6 +566,7 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
               padding: '7px 10px',
               borderBottom: `1px solid ${borderCol}`,
               backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : '#F1F5F9',
+              flexShrink: 0,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -632,13 +641,14 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
               fontWeight: 600,
               color: 'var(--text-muted)',
               borderBottom: `1px solid ${borderCol}`,
+              flexShrink: 0,
             }}
           >
             <span>Command</span>
             <span style={{ textAlign: 'center' }}>Keystroke</span>
           </div>
 
-          <div style={{ flex: 1, overflowY: 'auto' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
             {filteredCommands.map((item) => {
               const keys = getShortcutKeys(item);
               const isCapturingForCmd = capturingTarget?.cmdId === item.id;

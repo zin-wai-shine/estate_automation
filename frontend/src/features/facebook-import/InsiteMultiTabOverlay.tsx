@@ -73,6 +73,9 @@ export interface InsiteMultiTabSessionState {
   profileKey: string;
   profileName: string;
   groupName?: string;
+  boxId?: string;
+  boxLabel?: string;
+  managedByCaller?: boolean;
   tabUrls: string[];
   workerCount?: number;
   minimized?: boolean;
@@ -128,6 +131,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const urlFocusedRef = useRef(false);
   const mountedRef = useRef(true);
+  const lastSentVisRef = useRef<boolean | null>(null);
+  const lastSentBoundsKeyRef = useRef<string>('');
 
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const hasNative = Boolean(bridge?.insiteTabsOpen);
@@ -171,18 +176,22 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     let cancelled = false;
     (async () => {
       try {
-        if (!session.socialAutofill?.managedByCaller) {
+        if (!session.managedByCaller && !session.socialAutofill?.managedByCaller) {
           const sa = session.socialAutofill;
           await bridge.insiteTabsOpen({
             profileKey: session.profileKey,
             profileName: session.profileName,
             groupName: session.groupName || '',
-            boxId: sa?.boxId || '',
-            boxLabel: sa?.boxLabel || '',
+            boxId: sa?.boxId || session.boxId || '',
+            boxLabel: sa?.boxLabel || session.boxLabel || '',
             platform: sa?.platform || '',
             tabUrls: session.tabUrls,
             workerCount: session.workerCount || session.tabUrls.length || 1,
-            preserveExistingTabs: Boolean(session.groupName === 'social-autofill' || Object.keys(session.socialAutofillByBox || {}).length > 0),
+            preserveExistingTabs: Boolean(
+              session.groupName === 'social-autofill' ||
+                session.boxId ||
+                Object.keys(session.socialAutofillByBox || {}).length > 0
+            ),
             bounds: getNativeBounds(pos, size),
             visible: !Boolean(session.minimized),
           });
@@ -199,9 +208,18 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               setUrlInput(act.url);
             }
           }
-          await bridge?.insiteTabsSetVisible?.(!Boolean(session.minimized)).catch?.(() => {});
-          if (!Boolean(session.minimized)) {
-            await bridge?.insiteTabsSetBounds?.(getNativeBounds(pos, size)).catch?.(() => {});
+          const nextVis = !Boolean(session.minimized);
+          if (lastSentVisRef.current !== nextVis) {
+            lastSentVisRef.current = nextVis;
+            await bridge?.insiteTabsSetVisible?.(nextVis).catch?.(() => {});
+          }
+          if (nextVis) {
+            const b = getNativeBounds(pos, size);
+            const bKey = `${b.x},${b.y},${b.width},${b.height}`;
+            if (lastSentBoundsKeyRef.current !== bKey) {
+              lastSentBoundsKeyRef.current = bKey;
+              await bridge?.insiteTabsSetBounds?.(b).catch?.(() => {});
+            }
           }
         }
       } catch (e: any) {
@@ -244,21 +262,49 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     };
   }, [hasNative]);
 
-  // Keep native WebContentsView bounds & visibility synced with overlay state
+  // Keep native WebContentsView bounds & visibility synced with overlay state (only when changed)
   useEffect(() => {
     if (!hasNative || !mountedRef.current) return;
-    bridge.insiteTabsSetVisible?.(!isMinimized).catch?.(() => {});
-    if (!isMinimized) {
-      bridge.insiteTabsSetBounds?.(getNativeBounds(pos, size)).catch?.(() => {});
+    const nextVis = !isMinimized;
+    if (lastSentVisRef.current !== nextVis) {
+      lastSentVisRef.current = nextVis;
+      bridge.insiteTabsSetVisible?.(nextVis).catch?.(() => {});
+    }
+    if (nextVis) {
+      const b = getNativeBounds(pos, size);
+      const bKey = `${b.x},${b.y},${b.width},${b.height}`;
+      if (lastSentBoundsKeyRef.current !== bKey) {
+        lastSentBoundsKeyRef.current = bKey;
+        bridge.insiteTabsSetBounds?.(b).catch?.(() => {});
+      }
     }
   }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative, syncBanner]);
 
-  // Hide native view on unmount (do NOT kill running background tabs if closed only via minimize, only closeAll on explicit Close)
+  // Hide native view on unmount (defer slightly so React StrictMode double-mount never hides/flashes the view)
+  const unmountHideTimerRef = useRef<any>(null);
   useEffect(() => {
     mountedRef.current = true;
+    if (unmountHideTimerRef.current) {
+      clearTimeout(unmountHideTimerRef.current);
+      unmountHideTimerRef.current = null;
+    }
+    const nextVis = !isMinimized;
+    lastSentVisRef.current = nextVis;
+    bridge?.insiteTabsSetVisible?.(nextVis).catch?.(() => {});
+    if (nextVis) {
+      const b = getNativeBounds(pos, size);
+      lastSentBoundsKeyRef.current = `${b.x},${b.y},${b.width},${b.height}`;
+      bridge?.insiteTabsSetBounds?.(b).catch?.(() => {});
+    }
     return () => {
       mountedRef.current = false;
-      bridge?.insiteTabsSetVisible?.(false).catch?.(() => {});
+      lastSentVisRef.current = null;
+      lastSentBoundsKeyRef.current = '';
+      unmountHideTimerRef.current = setTimeout(() => {
+        if (!mountedRef.current) {
+          bridge?.insiteTabsSetVisible?.(false).catch?.(() => {});
+        }
+      }, 60);
     };
   }, []);
 

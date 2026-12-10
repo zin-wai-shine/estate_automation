@@ -2983,13 +2983,35 @@ app.whenReady().then(async () => {
     tabs: [], // [{ id, title, url, isLoading, status, view }]
     activeTabId: null,
     bounds: { x: 80, y: 120, width: 1080, height: 680 },
+    hasRendererBounds: false,
     visible: false,
   };
+
+  const resolveDefaultInsiteOverlayBounds = (explicitBounds = null) => {
+    if (explicitBounds) return explicitBounds;
+    if (insiteSession.hasRendererBounds && insiteSession.bounds) {
+      return insiteSession.bounds;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const [w, h] = mainWindow.getContentSize();
+      const bw = Math.min(1160, Math.max(580, w - 110));
+      const bh = Math.min(760, Math.max(420, h - 110));
+      return {
+        x: Math.max(32, Math.round((w - bw) / 2)) + 1,
+        y: Math.max(32, Math.round((h - bh) / 2)) + 82,
+        width: Math.max(240, bw - 2),
+        height: Math.max(180, bh - 99),
+      };
+    }
+    return { x: 64, y: 120, width: 1020, height: 620 };
+  };
   let insiteTabSeq = 1;
+  let insiteRunSeq = 1;
   let insiteRunToken = 0;
   let insiteStopToken = 0;
   let insiteActiveRunCount = 0;
   let insiteCloseEpoch = 0;
+  const activeInsiteRuns = new Map(); // runId -> { runId, nodeId, boxId, groupName, profileKey, kind, cancelled }
 
   const buildInsiteTabsSnapshot = () => {
     const profileKeys = new Set(
@@ -2997,13 +3019,26 @@ app.whenReady().then(async () => {
         .map((t) => t.profileKey || insiteSession.profileKey || 'default')
         .filter(Boolean)
     );
+    const activeRuns = Array.from(activeInsiteRuns.values())
+      .filter((r) => !r.cancelled)
+      .map((r) => ({
+        runId: r.runId,
+        nodeId: r.nodeId || '',
+        boxId: r.boxId || '',
+        groupName: r.groupName || '',
+        profileKey: r.profileKey || '',
+        kind: r.kind || '',
+      }));
     return {
       profileKey: insiteSession.profileKey,
       profileCount: profileKeys.size,
       groupName: insiteSession.groupName,
       activeTabId: insiteSession.activeTabId,
       visible: insiteSession.visible,
-      isRunning: insiteActiveRunCount > 0 || insiteSession.tabs.some((t) => t.status === 'running'),
+      isRunning: insiteActiveRunCount > 0 || activeRuns.length > 0 || insiteSession.tabs.some((t) => t.status === 'running'),
+      activeRuns,
+      runningNodeIds: Array.from(new Set(activeRuns.flatMap((r) => [r.nodeId, r.boxId].filter(Boolean)))),
+      runningGroupNames: Array.from(new Set(activeRuns.map((r) => r.groupName).filter(Boolean))),
       tabs: insiteSession.tabs.map((t, idx) => ({
         id: t.id,
         index: idx + 1,
@@ -3055,22 +3090,74 @@ app.whenReady().then(async () => {
       width: Math.max(240, Math.round(insiteSession.bounds.width || 1000)),
       height: Math.max(200, Math.round(insiteSession.bounds.height || 640)),
     };
-    for (const tab of insiteSession.tabs) {
-      if (!tab.view || tab.view.webContents.isDestroyed()) continue;
-      try {
-        mainWindow.contentView.removeChildView(tab.view);
-      } catch (_) {}
+    const currentChildren = mainWindow.contentView.children || [];
+    const hasChild = (view) => {
+      if (!view) return false;
+      if (currentChildren.includes(view)) return true;
+      return Boolean(view.__eaAttached);
+    };
+    if (!insiteSession.visible) {
+      insiteSession._lastTopTabId = null;
+      for (const tab of insiteSession.tabs) {
+        if (!tab.view || tab.view.webContents.isDestroyed()) continue;
+        if (hasChild(tab.view)) {
+          try {
+            mainWindow.contentView.removeChildView(tab.view);
+            tab.view.__eaAttached = false;
+            tab._lastBounds = null;
+          } catch (_) {}
+        }
+      }
+      return;
     }
-    if (!insiteSession.visible) return;
 
-    // Attach inactive tabs behind activeTab at full bounds so Chromium keeps layout/compositor active for all parallel workers
+    const syncBoundsIfChanged = (tab, force = false) => {
+      const b = tab._lastBounds;
+      if (
+        force ||
+        !b ||
+        b.x !== viewBounds.x ||
+        b.y !== viewBounds.y ||
+        b.width !== viewBounds.width ||
+        b.height !== viewBounds.height
+      ) {
+        tab.view.setBounds(viewBounds);
+        tab._lastBounds = { ...viewBounds };
+      }
+    };
+
+    // Attach missing inactive tabs without detaching already-mounted views (avoids macOS CALayer flicker)
     const inactiveTabs = insiteSession.tabs.filter((t) => t.id !== insiteSession.activeTabId);
     const activeTab = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId);
-    for (const tab of [...inactiveTabs, ...(activeTab ? [activeTab] : [])]) {
+    for (const tab of inactiveTabs) {
       if (!tab.view || tab.view.webContents.isDestroyed()) continue;
       try {
-        mainWindow.contentView.addChildView(tab.view);
-        tab.view.setBounds(viewBounds);
+        const wasAttached = hasChild(tab.view);
+        if (!wasAttached) {
+          mainWindow.contentView.addChildView(tab.view);
+          tab.view.__eaAttached = true;
+        }
+        syncBoundsIfChanged(tab, !wasAttached);
+      } catch (_) {}
+    }
+
+    if (activeTab && activeTab.view && !activeTab.view.webContents.isDestroyed()) {
+      try {
+        const latestChildren = mainWindow.contentView.children || [];
+        const wasAttached = hasChild(activeTab.view);
+        const isAlreadyTop =
+          wasAttached &&
+          ((latestChildren.length > 0 && latestChildren[latestChildren.length - 1] === activeTab.view) ||
+            insiteSession._lastTopTabId === activeTab.id);
+        if (!isAlreadyTop) {
+          mainWindow.contentView.addChildView(activeTab.view);
+          activeTab.view.__eaAttached = true;
+          insiteSession._lastTopTabId = activeTab.id;
+        }
+        if (typeof activeTab.view.setVisible === 'function') {
+          activeTab.view.setVisible(true);
+        }
+        syncBoundsIfChanged(activeTab, !wasAttached);
       } catch (_) {}
     }
   };
@@ -3083,6 +3170,12 @@ app.whenReady().then(async () => {
     try {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.contentView.removeChildView(removed.view);
+      }
+      if (removed.view) {
+        removed.view.__eaAttached = false;
+      }
+      if (insiteSession._lastTopTabId === tabId) {
+        insiteSession._lastTopTabId = null;
       }
       if (removed.view && !removed.view.webContents.isDestroyed()) {
         if (removed.view.webContents.debugger.isAttached()) {
@@ -3112,6 +3205,8 @@ app.whenReady().then(async () => {
     insiteCloseEpoch += 1;
     insiteSession.visible = false;
     insiteSession.activeTabId = null;
+    insiteSession._lastTopTabId = null;
+    insiteSession.hasRendererBounds = false;
     for (const tab of insiteSession.tabs) {
       tab.closed = true;
       try {
@@ -3353,7 +3448,10 @@ app.whenReady().then(async () => {
     insiteSession.profileKey = resolvedProfileKey;
     insiteSession.partition = partition;
     insiteSession.groupName = nextGroupName;
-    if (bounds) insiteSession.bounds = bounds;
+    if (bounds) {
+      insiteSession.bounds = bounds;
+      insiteSession.hasRendererBounds = true;
+    }
     insiteSession.visible = Boolean(visible);
 
     const desiredUrls = (Array.isArray(tabUrls) && tabUrls.length > 0 ? tabUrls : ['https://chatgpt.com/'])
@@ -3432,10 +3530,13 @@ app.whenReady().then(async () => {
         insiteSession.activeTabId = created.id;
       }
     } else {
-      // Batch tab-pool mode (Enhance / Hero): keep any other profile's tabs or social-autofill tabs untouched
-      const matchingPoolTabs = insiteSession.tabs.filter(
-        (t) => t.partition === partition && t.groupName !== 'social-autofill'
-      );
+      // Batch tab-pool mode (Enhance / Hero): keep each node/group's own tabs isolated from sibling nodes & social-autofill
+      const matchingPoolTabs = insiteSession.tabs.filter((t) => {
+        if (t.partition !== partition || t.groupName === 'social-autofill') return false;
+        if (resolvedBoxId) return t.boxId === resolvedBoxId;
+        if (nextGroupName) return t.groupName === nextGroupName && !t.boxId;
+        return !t.boxId && !t.groupName;
+      });
       while (matchingPoolTabs.length > targetCount) {
         const removed = matchingPoolTabs.pop();
         const globalIdx = insiteSession.tabs.indexOf(removed);
@@ -3470,15 +3571,21 @@ app.whenReady().then(async () => {
           existingSlot.profileKey = resolvedProfileKey;
           existingSlot.profileName = resolvedProfileName;
           existingSlot.groupName = nextGroupName;
+          if (resolvedBoxId) existingSlot.boxId = resolvedBoxId;
+          if (resolvedBoxLabel) existingSlot.boxLabel = resolvedBoxLabel;
+          if (resolvedPlatform) existingSlot.platform = resolvedPlatform;
           if (shouldNavigate) {
             existingSlot.url = desiredUrl;
             existingSlot.view.webContents.loadURL(desiredUrl).catch(() => {});
           }
         } else {
-          const created = createInsiteTab(desiredUrl, `Tab ${insiteSession.tabs.length + 1}`, {
+          const created = createInsiteTab(desiredUrl, resolvedBoxLabel || nextGroupName || `Tab ${insiteSession.tabs.length + 1}`, {
             profileKey: resolvedProfileKey,
             profileName: resolvedProfileName,
             partition,
+            boxId: resolvedBoxId,
+            boxLabel: resolvedBoxLabel || nextGroupName || '',
+            platform: resolvedPlatform,
             groupName: nextGroupName,
           });
           created.memorizedUrl = isMemorizedThread ? desiredUrl : '';
@@ -3564,13 +3671,27 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('insite-tabs:set-bounds', async (_event, bounds) => {
     if (!bounds) return { ok: false };
-    insiteSession.bounds = bounds;
+    const nx = Math.round(bounds.x || 80);
+    const ny = Math.round(bounds.y || 120);
+    const nw = Math.max(240, Math.round(bounds.width || 1000));
+    const nh = Math.max(200, Math.round(bounds.height || 640));
+    insiteSession.hasRendererBounds = true;
+    const prev = insiteSession.bounds || {};
+    if (prev.x === nx && prev.y === ny && prev.width === nw && prev.height === nh) {
+      return { ok: true };
+    }
+    insiteSession.bounds = { x: nx, y: ny, width: nw, height: nh };
     layoutInsiteActiveTab();
     return { ok: true };
   });
 
   ipcMain.handle('insite-tabs:set-visible', async (_event, { visible }) => {
-    insiteSession.visible = Boolean(visible);
+    const nextVis = Boolean(visible);
+    if (insiteSession.visible === nextVis) {
+      layoutInsiteActiveTab();
+      return { ok: true, visible: insiteSession.visible };
+    }
+    insiteSession.visible = nextVis;
     layoutInsiteActiveTab();
     emitInsiteTabsState();
     return { ok: true, visible: insiteSession.visible };
@@ -3692,10 +3813,45 @@ app.whenReady().then(async () => {
     return { ok: false, dataUrl: '' };
   });
 
-  ipcMain.handle('insite-tabs:stop', async () => {
+  ipcMain.handle('insite-tabs:stop', async (_event, payload = {}) => {
+    const cleanNodeId = String(payload?.nodeId || '').trim();
+    const cleanBoxId = String(payload?.boxId || '').trim();
+    const cleanGroupName = String(payload?.groupName || '').trim();
+    const hasFilter = Boolean(cleanNodeId || cleanBoxId || cleanGroupName);
+
+    if (hasFilter) {
+      for (const runEntry of activeInsiteRuns.values()) {
+        const matchesNode =
+          (cleanNodeId && (runEntry.nodeId === cleanNodeId || runEntry.boxId === cleanNodeId)) ||
+          (cleanBoxId && (runEntry.boxId === cleanBoxId || runEntry.nodeId === cleanBoxId)) ||
+          (cleanGroupName && !runEntry.nodeId && !runEntry.boxId && runEntry.groupName === cleanGroupName);
+        if (matchesNode) {
+          runEntry.cancelled = true;
+        }
+      }
+      for (const tab of insiteSession.tabs) {
+        const tabMatches =
+          (cleanNodeId && tab.boxId === cleanNodeId) ||
+          (cleanBoxId && tab.boxId === cleanBoxId) ||
+          (cleanGroupName && !tab.boxId && tab.groupName === cleanGroupName);
+        if (tabMatches) {
+          tab.status = 'idle';
+          tab.statusMessage = 'Stopped';
+          if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.debugger.isAttached()) {
+            try { tab.view.webContents.debugger.detach(); } catch (_) {}
+          }
+        }
+      }
+      emitInsiteTabsState();
+      return { ok: true, targeted: true };
+    }
+
     insiteRunToken += 1;
     insiteStopToken += 1;
     insiteActiveRunCount = 0;
+    for (const runEntry of activeInsiteRuns.values()) {
+      runEntry.cancelled = true;
+    }
     for (const tab of insiteSession.tabs) {
       tab.status = 'idle';
       if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.debugger.isAttached()) {
@@ -3703,7 +3859,7 @@ app.whenReady().then(async () => {
       }
     }
     emitInsiteTabsState();
-    return { ok: true };
+    return { ok: true, targeted: false };
   });
 
   // Direct per-session download capture for Insite tabs (no OS Save-As dialog, captures full-res directly)
@@ -3947,11 +4103,14 @@ app.whenReady().then(async () => {
 
   const runChatGptPromptInInsiteTab = async (
     tabObj,
-    { filePaths = [], prompt = '', expectImage = true, runToken, timeoutMs = 360000, filenameHint = '', listingCode = '', condoName = '', reuseSessionTabs = true, forceFreshChat = false, autoDeleteChat = false, groupName = '', nodeId = '' }
+    { filePaths = [], prompt = '', expectImage = true, runToken, isRunCancelled, timeoutMs = 360000, filenameHint = '', listingCode = '', condoName = '', reuseSessionTabs = true, forceFreshChat = false, autoDeleteChat = false, groupName = '', nodeId = '' }
   ) => {
     const wc = tabObj.view.webContents;
-    const isCancelled = () => runToken !== insiteRunToken || wc.isDestroyed();
-    const ses = session.fromPartition(insiteSession.partition);
+    const isCancelled = () =>
+      (typeof isRunCancelled === 'function' ? Boolean(isRunCancelled()) : runToken !== insiteRunToken) ||
+      Boolean(tabObj.closed) ||
+      wc.isDestroyed();
+    const ses = session.fromPartition(tabObj.partition || insiteSession.partition);
     attachInsiteDownloadHandler(ses);
     let attached = false;
 
@@ -5140,9 +5299,40 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('insite-tabs:run-enhance', async (_event, payload) => {
     const myStopToken = insiteStopToken;
+    const {
+      profileKey,
+      profileName,
+      groupName = 'Enhance IMG',
+      nodeId = '',
+      boxId = '',
+      boxLabel = '',
+      tabUrls,
+      workerCount = 4,
+      images = [],
+      prompt = '',
+      listingCode = '',
+      reuseSessionTabs = true,
+      autoDeleteChat = false,
+      isResume = false,
+    } = payload || {};
+    const resolvedNodeId = String(nodeId || boxId || '').trim();
+    const resolvedBoxId = String(boxId || nodeId || '').trim();
+    const resolvedBoxLabel = String(boxLabel || groupName || 'Enhance IMG').trim();
+    const runId = `run_${insiteRunSeq++}`;
+    const runEntry = {
+      runId,
+      nodeId: resolvedNodeId,
+      boxId: resolvedBoxId,
+      groupName: String(groupName || 'Enhance IMG'),
+      profileKey: String(profileKey || ''),
+      kind: 'enhance',
+      cancelled: false,
+    };
+    const isRunAborted = () => runEntry.cancelled || myStopToken !== insiteStopToken;
+    activeInsiteRuns.set(runId, runEntry);
     insiteActiveRunCount += 1;
     emitInsiteTabsState();
-    const { profileKey, profileName, groupName, tabUrls, workerCount = 4, images = [], prompt = '', listingCode = '', reuseSessionTabs = true, autoDeleteChat = false, isResume = false } = payload || {};
+
     try {
       // Strictly deduplicate & sort selected images ascending by original_position (matches Extension process)
       const cleanListingCode = listingCode ? String(listingCode).replace(/[\/\\?%*:|"<>]/g, '').trim() : '';
@@ -5180,23 +5370,29 @@ app.whenReady().then(async () => {
         }))
         .filter((t) => Boolean(t.localPath));
 
+      const desiredWorkers = Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1));
       const allPoolTabs = await ensureInsiteTabsPool({
         profileKey,
         profileName,
         groupName: groupName || 'Enhance IMG',
+        boxId: resolvedBoxId,
+        boxLabel: resolvedBoxLabel,
+        platform: 'enhance',
         tabUrls,
-        workerCount: Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1)),
-        visible: insiteSession.visible,
-        preserveExistingTabs: Boolean(isResume),
+        workerCount: desiredWorkers,
+        visible: true,
+        preserveExistingTabs: false,
       });
-      if (myStopToken !== insiteStopToken) {
+      if (isRunAborted()) {
         return { ok: false, cancelled: true, error: 'Stopped by user', photosMap: {}, enhancedList: [] };
       }
-      const myRunToken = ++insiteRunToken;
-      const desiredWorkers = Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1));
+      const myRunToken = insiteRunToken;
+      const nodePool = allPoolTabs.filter((t) =>
+        resolvedBoxId ? t.boxId === resolvedBoxId : t.groupName === (groupName || 'Enhance IMG')
+      );
       const healthyFirst = [
-        ...allPoolTabs.filter((t) => t.status !== 'error'),
-        ...allPoolTabs.filter((t) => t.status === 'error'),
+        ...nodePool.filter((t) => t.status !== 'error'),
+        ...nodePool.filter((t) => t.status === 'error'),
       ];
       const tabs = healthyFirst.slice(0, desiredWorkers);
 
@@ -5221,13 +5417,15 @@ app.whenReady().then(async () => {
       await Promise.all(
         tabs.map(async (tabObj, tIdx) => {
           let task = initialTasks[tIdx];
-          while (task && myRunToken === insiteRunToken) {
+          while (task && !isRunAborted()) {
             task.attempts += 1;
             const posNum = task.posNum;
             activeByTab.set(tIdx + 1, posNum);
             emitInsiteProgress({
               kind: 'enhance',
               groupName,
+              nodeId: resolvedNodeId,
+              boxId: resolvedBoxId,
               tabIndex: tIdx + 1,
               completed,
               total,
@@ -5241,14 +5439,16 @@ app.whenReady().then(async () => {
               prompt: task.imgPrompt,
               expectImage: true,
               runToken: myRunToken,
+              isRunCancelled: isRunAborted,
               filenameHint: hintName,
               listingCode: cleanListingCode,
               reuseSessionTabs: autoDeleteChat ? false : reuseSessionTabs,
               forceFreshChat: Boolean(autoDeleteChat) || task.attempts > 1 || Boolean(isResume) || tabObj.status === 'error',
               autoDeleteChat: Boolean(autoDeleteChat),
               groupName: groupName || 'Enhance IMG',
+              nodeId: resolvedNodeId,
             });
-            if (myRunToken !== insiteRunToken) break;
+            if (isRunAborted()) break;
             if (res?.ok && (res.imageUrl || res.dataUrl)) {
               const outUrl = res.imageUrl || res.dataUrl;
               photosMap[task.origPos] = outUrl;
@@ -5267,6 +5467,8 @@ app.whenReady().then(async () => {
               emitInsiteProgress({
                 kind: 'enhance',
                 groupName,
+                nodeId: resolvedNodeId,
+                boxId: resolvedBoxId,
                 completed,
                 total,
                 photosMap: { ...photosMap },
@@ -5275,7 +5477,7 @@ app.whenReady().then(async () => {
               });
             } else {
               console.warn(`[INSITE WORKER #${tIdx + 1}] ✕ Image #${posNum} attempt ${task.attempts} failed:`, res?.error || 'unknown');
-              if (task.attempts < 3 && res?.retryable !== false && myRunToken === insiteRunToken) {
+              if (task.attempts < 3 && res?.retryable !== false && !isRunAborted()) {
                 taskQueue.push(task);
               }
               activeByTab.delete(tIdx + 1);
@@ -5286,22 +5488,31 @@ app.whenReady().then(async () => {
       );
 
       enhancedList.sort((a, b) => a.position - b.position);
-      const enhanceOk = myRunToken === insiteRunToken && completed > 0;
+      const enhanceOk = !isRunAborted() && completed > 0;
+      let allTabsClosed = false;
       if (enhanceOk && autoDeleteChat) {
+        for (const t of tabs) {
+          closeSingleInsiteTab(t.id);
+        }
+        allTabsClosed = insiteSession.tabs.length === 0;
         emitInsiteProgress({
           kind: 'enhance',
           groupName,
+          nodeId: resolvedNodeId,
+          boxId: resolvedBoxId,
           completed,
           total,
-          autoClosed: true,
-          message: `✓ Enhanced & downloaded ${completed}/${total} photos — chats deleted & browser closed!`,
+          autoClosed: allTabsClosed,
+          message: allTabsClosed
+            ? `✓ Enhanced & downloaded ${completed}/${total} photos — chats deleted & browser closed!`
+            : `✓ Enhanced & downloaded ${completed}/${total} photos — chats deleted!`,
         });
-        closeAllInsiteTabs();
       }
-      return { ok: enhanceOk, photosMap, enhancedList, completed, total, listingCode };
+      return { ok: enhanceOk, photosMap, enhancedList, completed, total, listingCode, allTabsClosed };
     } catch (err) {
       return { ok: false, error: err.message, photosMap: {}, enhancedList: [] };
     } finally {
+      activeInsiteRuns.delete(runId);
       insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
       emitInsiteTabsState();
     }
@@ -5309,13 +5520,13 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('insite-tabs:run-hero', async (_event, payload) => {
     const myStopToken = insiteStopToken;
-    insiteActiveRunCount += 1;
-    emitInsiteTabsState();
     const {
       profileKey,
       profileName,
       groupName = 'FB Hero',
       nodeId = '',
+      boxId = '',
+      boxLabel = '',
       tabUrls,
       skipTab1 = false,
       condoName = '',
@@ -5326,23 +5537,48 @@ app.whenReady().then(async () => {
       listingCode = '',
       autoDeleteChat = false,
     } = payload || {};
+    const resolvedNodeId = String(nodeId || boxId || '').trim();
+    const resolvedBoxId = String(boxId || nodeId || '').trim();
+    const resolvedBoxLabel = String(boxLabel || groupName || 'FB Hero').trim();
+    const runId = `run_${insiteRunSeq++}`;
+    const runEntry = {
+      runId,
+      nodeId: resolvedNodeId,
+      boxId: resolvedBoxId,
+      groupName: String(groupName || 'FB Hero'),
+      profileKey: String(profileKey || ''),
+      kind: 'hero',
+      cancelled: false,
+    };
+    const isRunAborted = () => runEntry.cancelled || myStopToken !== insiteStopToken;
+    activeInsiteRuns.set(runId, runEntry);
+    insiteActiveRunCount += 1;
+    emitInsiteTabsState();
+
     try {
       const workerCount = skipTab1 ? 1 : 2;
-      const tabs = await ensureInsiteTabsPool({
+      const allPoolTabs = await ensureInsiteTabsPool({
         profileKey,
         profileName,
         groupName,
+        boxId: resolvedBoxId,
+        boxLabel: resolvedBoxLabel,
+        platform: 'hero',
         tabUrls,
         workerCount,
-        visible: insiteSession.visible,
+        visible: true,
+        preserveExistingTabs: false,
       });
-      if (myStopToken !== insiteStopToken) {
+      if (isRunAborted()) {
         return { ok: false, cancelled: true, error: 'Stopped by user' };
       }
+      const tabs = allPoolTabs.filter((t) =>
+        resolvedBoxId ? t.boxId === resolvedBoxId : t.groupName === groupName
+      );
       if (!Array.isArray(tabs) || tabs.length === 0) {
         return { ok: false, error: 'Could not open worker tab inside Insite Browser' };
       }
-      const myRunToken = ++insiteRunToken;
+      const myRunToken = insiteRunToken;
 
       const reuseTabs = autoDeleteChat ? false : payload?.reuseSessionTabs !== false;
       let stage2Prompt = initialPrompt;
@@ -5350,6 +5586,8 @@ app.whenReady().then(async () => {
         emitInsiteProgress({
           kind: 'hero',
           groupName,
+          nodeId: resolvedNodeId,
+          boxId: resolvedBoxId,
           step: 'stage1_running',
           message: `Insite Tab #1: generating prompt for ${condoName || 'Hero'}...`,
         });
@@ -5358,19 +5596,20 @@ app.whenReady().then(async () => {
           prompt: initialPrompt,
           expectImage: false,
           runToken: myRunToken,
+          isRunCancelled: isRunAborted,
           timeoutMs: 90000,
           reuseSessionTabs: reuseTabs,
           forceFreshChat: Boolean(autoDeleteChat),
           autoDeleteChat: Boolean(autoDeleteChat),
           groupName,
-          nodeId,
+          nodeId: resolvedNodeId,
         });
         if (t1Res?.ok && t1Res.text) {
           stage2Prompt = t1Res.text;
         }
       }
 
-      if (myRunToken !== insiteRunToken || myStopToken !== insiteStopToken) {
+      if (isRunAborted()) {
         return { ok: false, cancelled: true, error: 'Stopped by user' };
       }
 
@@ -5388,6 +5627,8 @@ app.whenReady().then(async () => {
       emitInsiteProgress({
         kind: 'hero',
         groupName,
+        nodeId: resolvedNodeId,
+        boxId: resolvedBoxId,
         step: 'generating_image',
         message: `Insite Tab: attaching ${attachPaths.length} photo(s) & generating Hero image...`,
       });
@@ -5399,6 +5640,7 @@ app.whenReady().then(async () => {
         prompt: stage2Prompt || `Generate a luxury real estate hero image for ${condoName || 'condominium'}.`,
         expectImage: true,
         runToken: myRunToken,
+        isRunCancelled: isRunAborted,
         timeoutMs: 360000,
         filenameHint: finalFile,
         listingCode,
@@ -5407,15 +5649,16 @@ app.whenReady().then(async () => {
         forceFreshChat: Boolean(autoDeleteChat),
         autoDeleteChat: Boolean(autoDeleteChat),
         groupName,
-        nodeId,
+        nodeId: resolvedNodeId,
       });
 
-      if (!genRes?.ok && genRes?.retryable && myRunToken === insiteRunToken && myStopToken === insiteStopToken) {
+      if (!genRes?.ok && genRes?.retryable && !isRunAborted()) {
         genRes = await runChatGptPromptInInsiteTab(targetTab, {
           filePaths: attachPaths,
           prompt: stage2Prompt || `Generate a luxury real estate hero image for ${condoName || 'condominium'}.`,
           expectImage: true,
           runToken: myRunToken,
+          isRunCancelled: isRunAborted,
           timeoutMs: 360000,
           filenameHint: finalFile,
           listingCode,
@@ -5424,7 +5667,7 @@ app.whenReady().then(async () => {
           forceFreshChat: true,
           autoDeleteChat: Boolean(autoDeleteChat),
           groupName,
-          nodeId,
+          nodeId: resolvedNodeId,
         });
       }
 
@@ -5434,24 +5677,31 @@ app.whenReady().then(async () => {
 
       const finalUrl = genRes.imageUrl || genRes.dataUrl;
       const resolvedFilename = genRes.filename || finalFile;
+      let allTabsClosed = false;
+      if (autoDeleteChat) {
+        for (const t of tabs) {
+          closeSingleInsiteTab(t.id);
+        }
+        allTabsClosed = insiteSession.tabs.length === 0;
+      }
       emitInsiteProgress({
         kind: 'hero',
         groupName,
-        nodeId,
+        nodeId: resolvedNodeId,
+        boxId: resolvedBoxId,
         condoName,
         filename: resolvedFilename,
         localPath: genRes.localPath || '',
         step: 'completed',
-        autoClosed: Boolean(autoDeleteChat),
+        autoClosed: Boolean(autoDeleteChat && allTabsClosed),
         downloaded_image_url: finalUrl,
         downloaded_data_url: genRes.dataUrl || finalUrl,
         message: autoDeleteChat
-          ? `✓ Hero downloaded & chat deleted — browser closed [${groupName}]!`
+          ? (allTabsClosed
+              ? `✓ Hero downloaded & chat deleted — browser closed [${groupName}]!`
+              : `✓ Hero downloaded & tab deleted [${groupName}]!`)
           : `✓ Hero image downloaded inside Insite Browser [${groupName}]!`,
       });
-      if (autoDeleteChat) {
-        closeAllInsiteTabs();
-      }
 
       return {
         ok: true,
@@ -5459,10 +5709,12 @@ app.whenReady().then(async () => {
         downloaded_data_url: genRes.dataUrl || finalUrl,
         filename: resolvedFilename,
         localPath: genRes.localPath || '',
+        allTabsClosed,
       };
     } catch (err) {
       return { ok: false, error: err.message };
     } finally {
+      activeInsiteRuns.delete(runId);
       insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
       emitInsiteTabsState();
     }
@@ -5508,19 +5760,7 @@ app.whenReady().then(async () => {
       (existingTab?.view && existingTab.view.webContents.isDestroyed());
     const isMacPlatform = process.platform === 'darwin';
 
-    const showOverlayBounds = bounds || (mainWindow && !mainWindow.isDestroyed()
-      ? (() => {
-          const [w, h] = mainWindow.getContentSize();
-          const bw = Math.min(1160, Math.max(580, w - 110));
-          const bh = Math.min(760, Math.max(420, h - 110));
-          return {
-            x: Math.max(32, Math.round((w - bw) / 2)) + 1,
-            y: Math.max(32, Math.round((h - bh) / 2)) + 82,
-            width: Math.max(240, bw - 2),
-            height: Math.max(180, bh - 99),
-          };
-        })()
-      : { x: 64, y: 120, width: 1020, height: 620 });
+    const showOverlayBounds = resolveDefaultInsiteOverlayBounds(bounds);
 
     const normalizePlatformFromUrl = (urlStr, explicitPlat) => {
       if (explicitPlat && explicitPlat !== 'auto') return explicitPlat;
@@ -5574,7 +5814,7 @@ app.whenReady().then(async () => {
           platform: resolvedPlatHint,
           tabUrls: [resolvedUrl],
           workerCount: 1,
-          bounds: showOverlayBounds,
+          bounds: (!insiteSession.hasRendererBounds || bounds) ? showOverlayBounds : undefined,
           visible: true,
           preserveExistingTabs: true,
         });
@@ -5594,7 +5834,9 @@ app.whenReady().then(async () => {
         insiteSession.profileKey = normalizedProfileKey;
         insiteSession.partition = targetPartition;
         insiteSession.visible = true;
-        insiteSession.bounds = showOverlayBounds;
+        if (!insiteSession.hasRendererBounds || bounds) {
+          insiteSession.bounds = showOverlayBounds;
+        }
         layoutInsiteActiveTab();
         emitInsiteTabsState();
       }
@@ -5609,7 +5851,9 @@ app.whenReady().then(async () => {
 
       targetWc = existingTab.view.webContents;
       try {
-        mainWindow?.show?.();
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+          mainWindow.show();
+        }
         if (insiteSession.activeTabId === existingTab.id) {
           targetWc.focus();
         }
@@ -6923,19 +7167,7 @@ app.whenReady().then(async () => {
     const resolvedProfName = String(profileName || rawProfKey || boxLabel || 'FB Account').trim();
     const targetPartition = getMarketplaceSessionPartition(cleanBoxId, rawProfKey);
 
-    const showOverlayBounds = bounds || (mainWindow && !mainWindow.isDestroyed()
-      ? (() => {
-          const [w, h] = mainWindow.getContentSize();
-          const bw = Math.min(1160, Math.max(580, w - 110));
-          const bh = Math.min(760, Math.max(420, h - 110));
-          return {
-            x: Math.max(32, Math.round((w - bw) / 2)) + 1,
-            y: Math.max(32, Math.round((h - bh) / 2)) + 82,
-            width: Math.max(240, bw - 2),
-            height: Math.max(180, bh - 99),
-          };
-        })()
-      : { x: 64, y: 120, width: 1020, height: 620 });
+    const showOverlayBounds = resolveDefaultInsiteOverlayBounds(bounds);
 
     insiteActiveRunCount += 1;
     emitInsiteTabsState();
@@ -6982,7 +7214,7 @@ app.whenReady().then(async () => {
           platform: 'marketplace',
           tabUrls: [resolvedUrl],
           workerCount: 1,
-          bounds: showOverlayBounds,
+          bounds: (!insiteSession.hasRendererBounds || bounds) ? showOverlayBounds : undefined,
           cookies,
           visible: true,
           preserveExistingTabs: true,
@@ -7002,7 +7234,9 @@ app.whenReady().then(async () => {
         insiteSession.profileKey = resolvedProfKey;
         insiteSession.partition = targetPartition;
         insiteSession.visible = true;
-        insiteSession.bounds = showOverlayBounds;
+        if (!insiteSession.hasRendererBounds || bounds) {
+          insiteSession.bounds = showOverlayBounds;
+        }
         layoutInsiteActiveTab();
         emitInsiteTabsState();
 
@@ -7017,7 +7251,9 @@ app.whenReady().then(async () => {
       }
 
       try {
-        mainWindow?.show?.();
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+          mainWindow.show();
+        }
         if (insiteSession.activeTabId === targetTab.id) {
           targetTab.view.webContents.focus();
         }

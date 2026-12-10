@@ -27,7 +27,6 @@ const FacebookImportView = lazyNamed(() => import('./features/facebook-import/Fa
 const FacebookPropertyFinderView = lazyNamed(() => import('./features/facebook-property-finder/FacebookPropertyFinderView'), 'FacebookPropertyFinderView');
 const RemainingPostsView = lazyNamed(() => import('./features/remaining-posts/RemainingPostsView'), 'RemainingPostsView');
 const CreateWorkflowView = lazyNamed(() => import('./features/workflow/CreateWorkflowView'), 'CreateWorkflowView');
-const AutoPostView = lazyNamed(() => import('./features/autopost/AutoPostView'), 'AutoPostView');
 const PostHistoryView = lazyNamed(() => import('./features/autopost/PostHistoryView'), 'PostHistoryView');
 const AuthManagerView = lazyNamed(() => import('./features/autopost/AuthManagerView'), 'AuthManagerView');
 const WatermarkView = lazyNamed(() => import('./features/watermark/WatermarkView'), 'WatermarkView');
@@ -249,12 +248,11 @@ const MainApp: React.FC = () => {
             <Route path="/collection-sources" element={<FacebookPropertyFinderView initialTab="sources" />} />
             <Route path="/scan-settings" element={<FacebookPropertyFinderView initialTab="settings" />} />
             <Route path="/remaining-posts" element={<RemainingPostsView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-            <Route path="/auto-post" element={<AutoPostView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
             <Route path="/watermark" element={<WatermarkView />} />
             <Route path="/ai-models" element={<SettingsView initialSection="ai_models" onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
-            <Route path="/post-history" element={<PostHistoryView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-            <Route path="/auth-manager" element={<AuthManagerView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-            <Route path="/facebook-tokens" element={<AuthManagerView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
+            <Route path="/post-history" element={<PostHistoryView />} />
+            <Route path="/auth-manager" element={<AuthManagerView />} />
+            <Route path="/facebook-tokens" element={<AuthManagerView />} />
             <Route path="/create-workflow" element={<CreateWorkflowView />} />
             <Route path="/inbox" element={<PropertyInboxView properties={properties} onProcessProperty={(id) => handleProcessBatch([id])} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
             <Route path="/prompts" element={<PromptTemplatesView />} />

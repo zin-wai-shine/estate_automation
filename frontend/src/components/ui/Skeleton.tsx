@@ -995,7 +995,7 @@ export const RouteSkeleton: React.FC<{
     return <SettingsSkeleton />;
   }
 
-  if (p.startsWith('/auto-post') || p.startsWith('/watermark') || p.startsWith('/facebook-import') || p.startsWith('/testing')) {
+  if (p.startsWith('/watermark') || p.startsWith('/facebook-import') || p.startsWith('/testing')) {
     return <SplitWorkspaceSkeleton />;
   }
 

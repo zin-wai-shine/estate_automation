@@ -7,8 +7,6 @@ import {
   FiTrash2,
   FiX,
   FiEdit3,
-  FiArrowRight,
-  FiShare2,
   FiEye,
   FiEyeOff,
   FiCopy,
@@ -197,12 +195,10 @@ const getTikTokAvatar = (account?: ManagedTikTokAccount | null): string | undefi
 };
 
 interface AuthManagerViewProps {
-  onNavigateTab?: (tab: string) => void;
   initialPlatformTab?: 'meta' | 'tiktok';
 }
 
 export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
-  onNavigateTab,
   initialPlatformTab = 'meta',
 }) => {
   const { actualTheme } = useTheme();
@@ -1053,7 +1049,7 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
         <span>Workspace</span>
         <span>/</span>
-        <span>Auto Post</span>
+        <span>Post &amp; Auth</span>
         <span>/</span>
         <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>Auth Manager</span>
       </div>
@@ -1135,29 +1131,6 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
           >
             <FiCheckCircle style={{ color: '#10B981' }} />
             <span>{isTestingAll ? 'Testing...' : 'Test Connections'}</span>
-          </Button>
-
-          <Button
-            variant="primary"
-            onClick={() => {
-              if (onNavigateTab) onNavigateTab('auto-post');
-              else window.location.assign('/auto-post');
-            }}
-            style={{
-              backgroundColor: '#1877F2',
-              borderColor: '#1877F2',
-              height: '34px',
-              padding: '0 14px',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiShare2 />
-            <span>Back to Auto Post</span>
-            <FiArrowRight />
           </Button>
         </div>
       </div>
@@ -1694,7 +1667,7 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                   lineHeight: 1.5,
                 }}
               >
-                Connect your Instagram Professional or Creator account to enable multi-channel auto-publishing. If no account is added here, Instagram cards remain hidden from the Auto Post page.
+                Connect your Instagram Professional or Creator account to enable multi-channel auto-publishing. If no account is added here, Instagram cards will not be available for publishing.
               </p>
               <Button
                 variant="primary"
@@ -3334,7 +3307,7 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                       Active for Auto-Posting
                     </div>
                     <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      Show card in Auto Post and enable automatic publishing
+                      Enable automatic publishing for this account
                     </div>
                   </div>
                   <SwitchToggle
@@ -3569,7 +3542,7 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                       Active for Auto-Posting
                     </div>
                     <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      Show card in Auto Post and enable automatic publishing
+                      Enable automatic publishing for this account
                     </div>
                   </div>
                   <SwitchToggle
@@ -3895,5 +3868,4 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
   );
 };
 
-export const FacebookPageTokenManagerView = AuthManagerView;
 export default AuthManagerView;

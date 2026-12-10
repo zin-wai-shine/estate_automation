@@ -5549,7 +5549,17 @@ export const CreateWorkflowView: React.FC = () => {
               }
               if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
-                  detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
+                  detail: {
+                    profileKey: profKey,
+                    profileName: profName,
+                    groupName,
+                    boxId: tabGroupNodeId,
+                    boxLabel: connectedTabGroupBox?.title || groupName,
+                    managedByCaller: true,
+                    tabUrls: targetUrls,
+                    workerCount,
+                    minimized: false,
+                  },
                 }));
               }
               updateBranchNodes(
@@ -5562,6 +5572,9 @@ export const CreateWorkflowView: React.FC = () => {
                 profileKey: profKey,
                 profileName: profName,
                 groupName,
+                nodeId: tabGroupNodeId,
+                boxId: tabGroupNodeId,
+                boxLabel: connectedTabGroupBox?.title || groupName,
                 tabUrls: targetUrls,
                 workerCount,
                 images: missingImgs,
@@ -5576,7 +5589,7 @@ export const CreateWorkflowView: React.FC = () => {
                 localCtx.localWatermarkedMap = { ...localCtx.localWatermarkedMap, ...res.photosMap };
                 syncLocalCtxToGlobal();
               }
-              if (autoDeleteChat && res?.ok && typeof window !== 'undefined') {
+              if (autoDeleteChat && res?.ok && res?.allTabsClosed && typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
               }
               updateBranchNodes(
@@ -5627,7 +5640,17 @@ export const CreateWorkflowView: React.FC = () => {
               }
               if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
-                  detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
+                  detail: {
+                    profileKey: profKey,
+                    profileName: profName,
+                    groupName,
+                    boxId: tabGroupNodeId,
+                    boxLabel: connectedTabGroupBox?.title || groupName,
+                    managedByCaller: true,
+                    tabUrls: targetUrls,
+                    workerCount,
+                    minimized: false,
+                  },
                 }));
               }
               updateBranchNodes(
@@ -5678,6 +5701,8 @@ export const CreateWorkflowView: React.FC = () => {
                 profileName: profName,
                 groupName,
                 nodeId: tabGroupNodeId,
+                boxId: tabGroupNodeId,
+                boxLabel: connectedTabGroupBox?.title || groupName,
                 tabUrls: targetUrls,
                 skipTab1: isDirectStagingGroup,
                 condoName: effectiveCondoName,
@@ -5710,7 +5735,7 @@ export const CreateWorkflowView: React.FC = () => {
                   window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroResultUrl, fileName: heroRes?.filename || '', condoName: effectiveCondoName, nodeId: tabGroupNodeId } }));
                 } catch {}
               }
-              if (autoDeleteChat && heroRes?.ok && typeof window !== 'undefined') {
+              if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
               }
               updateBranchNodes(
@@ -7723,11 +7748,16 @@ export const CreateWorkflowView: React.FC = () => {
       ) {
         const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
         const connectedProfile = parentConnectedProfile;
-        const profKey = connectedProfile?.browserProfileKey || connectedProfile?.browserProfileName || (targetBox as any).browserProfileKey || 'default';
-        const profName = connectedProfile?.browserProfileName || connectedProfile?.title || profKey;
+        const profKey = (targetBox as any).browserProfileKey || connectedProfile?.browserProfileKey || connectedProfile?.browserProfileName || 'default';
+        const profName = (targetBox as any).browserProfileName || connectedProfile?.browserProfileName || connectedProfile?.title || profKey;
         const groupName = targetBox.browserGroupName || targetBox.title || 'Enhance IMG';
         const imgs = extractedImages.length > 0 ? extractedImages : (workflowContextRef.current?.imageList || []);
-        const isHeroTab = groupName.toLowerCase().includes('hero') || groupName.toLowerCase().includes('stage') || (targetBox as any).tabGroupMode === 'generate';
+        const isHeroTab =
+          groupName.toLowerCase().includes('hero') ||
+          groupName.toLowerCase().includes('stage') ||
+          (targetBox.title || '').toLowerCase().includes('hero') ||
+          (targetBox as any).tabGroupMode === 'generate' ||
+          (targetBox as any).processKind === 'generate_image';
         const isDirect = (targetBox as any).stagingMode === 'direct_tab2' || (targetBox as any).skipTab1 === true || (targetBox as any).workerTabCount === 1;
         const workerCount = Number((targetBox as any).workerTabCount || (isHeroTab ? (isDirect ? 1 : 2) : 4));
         const autoDeleteChat = Boolean((targetBox as any).autoNewChatAndDelete);
@@ -7762,23 +7792,36 @@ export const CreateWorkflowView: React.FC = () => {
 
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
-            detail: { profileKey: profKey, profileName: profName, groupName, tabUrls: targetUrls, workerCount, minimized: false },
+            detail: {
+              profileKey: profKey,
+              profileName: profName,
+              groupName,
+              boxId: nodeId,
+              boxLabel: targetBox.title || groupName,
+              managedByCaller: true,
+              tabUrls: targetUrls,
+              workerCount,
+              minimized: false,
+            },
           }));
         }
 
         setExecutionState((prev) => ({
           ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
           isRunning: true,
-          activeNodeIds: [nodeId],
+          activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), nodeId])),
           currentStepMessage: `Executing Insite Tab Group [${groupName}] inside Insite Browser...`,
         }));
 
         try {
-          const promptToUse = resolvePromptForBrowserNode(targetBox, {
-            title: projectName || propertyData?.title || 'Featured Property Listing',
-            width: (targetBox as any).outputWidth || 1080,
-            height: (targetBox as any).outputHeight || 1350,
-          });
+          const targetPromptAiId = (targetBox as any)?.selectedUpstreamAiId;
+          const promptToUse =
+            (targetPromptAiId && aiGeneratedOutputs[targetPromptAiId]) ||
+            resolvePromptForBrowserNode(targetBox, {
+              title: projectName || propertyData?.title || 'Featured Property Listing',
+              width: (targetBox as any).outputWidth || 1080,
+              height: (targetBox as any).outputHeight || 1350,
+            });
           if (isHeroTab) {
             const heroLookupTexts: Record<string, string> = {
               ...aiGeneratedOutputs,
@@ -7796,26 +7839,51 @@ export const CreateWorkflowView: React.FC = () => {
             const heroAttachImgs = resolvedStepImgs.length > 0
               ? resolvedStepImgs
               : imgs.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean);
+            const useRef = (targetBox as any).useReferenceImage !== false;
+            const resolvedRef = useRef
+              ? ((targetBox as any).referenceImage || getPersistedReferenceImage(nodeId) || (await loadPersistedReferenceImageAsync(nodeId)) || '')
+              : '';
+            const isTk = groupName.toLowerCase().includes('tiktok') || (targetBox.title || '').toLowerCase().includes('tiktok');
+            const isBh = groupName.toLowerCase().includes('bolt') || (targetBox.title || '').toLowerCase().includes('bolt');
+            const isDot = groupName.toLowerCase().includes('dot') || (targetBox.title || '').toLowerCase().includes('dot');
+            const heroPrefix = isTk ? (isBh ? 'bolthaven_tiktok_hero' : (isDot ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
             const heroRes = await insiteBridge.insiteTabsRunHero({
               profileKey: profKey,
               profileName: profName,
               groupName,
+              nodeId,
+              boxId: nodeId,
+              boxLabel: targetBox.title || groupName,
               tabUrls: targetUrls,
               skipTab1: isDirect,
               condoName: (targetBox as any).browserCondoName || projectName || '',
               initialPrompt: promptToUse,
-              referenceImage: (targetBox as any).referenceImage || '',
+              referenceImage: resolvedRef,
               images: heroAttachImgs,
+              prefix: heroPrefix,
               listingCode: workflowContextRef.current?.listingCode || '',
               reuseSessionTabs: reuseTabs,
               autoDeleteChat,
             });
             const heroUrl = heroRes?.downloaded_image_url || heroRes?.downloaded_data_url;
             if (heroUrl && typeof window !== 'undefined') {
-              localStorage.setItem('bolthaven_last_hero_image', JSON.stringify({ url: heroUrl, condoName: projectName, timestamp: Date.now() }));
-              window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName } }));
+              const payloadObj = {
+                url: heroUrl,
+                fileName: heroRes?.filename || '',
+                filePath: heroRes?.localPath || '',
+                condoName: (targetBox as any).browserCondoName || projectName || '',
+                nodeId,
+                groupName,
+                createdAt: new Date().toISOString(),
+              };
+              localStorage.setItem(`bolthaven_hero_image_${nodeId}`, JSON.stringify(payloadObj));
+              if (!groupName.toLowerCase().includes('tiktok')) {
+                localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(payloadObj));
+              }
+              window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: payloadObj }));
+              window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName, nodeId } }));
             }
-            if (autoDeleteChat && heroRes?.ok && typeof window !== 'undefined') {
+            if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
             }
           } else {
@@ -7823,6 +7891,9 @@ export const CreateWorkflowView: React.FC = () => {
               profileKey: profKey,
               profileName: profName,
               groupName,
+              nodeId,
+              boxId: nodeId,
+              boxLabel: targetBox.title || groupName,
               tabUrls: targetUrls,
               workerCount,
               images: imgs.map((im, i) => ({
@@ -7847,26 +7918,32 @@ export const CreateWorkflowView: React.FC = () => {
                 };
               }
             }
-            if (autoDeleteChat && enhanceRes?.ok && typeof window !== 'undefined') {
+            if (autoDeleteChat && enhanceRes?.ok && enhanceRes?.allTabsClosed && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
             }
           }
-          setExecutionState((prev) => ({
-            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
-            isRunning: false,
-            activeNodeIds: [],
-            completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
-            currentStepMessage: `✓ Finished Insite Tab Group [${groupName}]`,
-          }));
+          setExecutionState((prev) => {
+            const rem = (prev?.activeNodeIds || []).filter((x) => x !== nodeId);
+            return {
+              ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+              isRunning: rem.length > 0,
+              activeNodeIds: rem,
+              completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
+              currentStepMessage: `✓ Finished Insite Tab Group [${groupName}]`,
+            };
+          });
         } catch (err: any) {
-          setExecutionState((prev) => ({
-            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
-            isRunning: false,
-            activeNodeIds: [],
-            failedNodeIds: [nodeId],
-            hasError: true,
-            currentStepMessage: `❌ Failed Insite Tab Group [${groupName}]: ${err?.message || ''}`,
-          }));
+          setExecutionState((prev) => {
+            const rem = (prev?.activeNodeIds || []).filter((x) => x !== nodeId);
+            return {
+              ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+              isRunning: rem.length > 0,
+              activeNodeIds: rem,
+              failedNodeIds: [nodeId],
+              hasError: true,
+              currentStepMessage: `❌ Failed Insite Tab Group [${groupName}]: ${err?.message || ''}`,
+            };
+          });
         }
         return;
       }

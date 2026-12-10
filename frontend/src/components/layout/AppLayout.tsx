@@ -13,7 +13,6 @@ import {
   FiGitBranch, 
   FiSidebar, 
   FiLayers,
-  FiShare2,
   FiClock,
   FiKey,
   FiShield,
@@ -162,9 +161,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       ],
     },
     {
-      title: 'Auto Post',
+      title: 'Post & Auth',
       items: [
-        { id: 'auto-post', label: 'Auto Post', icon: <FiShare2 /> },
         { id: 'post-history', label: 'Post History', icon: <FiClock /> },
         { id: 'auth-manager', label: 'Auth Manager', icon: <FiKey /> },
       ],

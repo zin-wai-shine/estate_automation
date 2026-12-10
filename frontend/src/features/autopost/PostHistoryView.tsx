@@ -7,7 +7,6 @@ import {
   FiExternalLink,
   FiEye,
   FiCheckCircle,
-  FiShare2,
   FiCopy,
   FiCheck,
   FiLayers,
@@ -28,9 +27,7 @@ import { Button } from '../../components/ui/Button';
 import { apiUrl } from '../../services/apiClient';
 import { fetchTikTokPosts } from '../../services/tiktokService';
 
-interface PostHistoryViewProps {
-  onNavigateTab?: (tab: string) => void;
-}
+interface PostHistoryViewProps {}
 
 // Helper to extract listing/property code from formatted content/caption (safe against any type)
 export function extractListingCode(caption?: unknown, fallbackId?: unknown): string {
@@ -127,7 +124,7 @@ export function extractCondoName(projectName?: unknown, headline?: unknown, capt
 
 import { ErrorBoundary } from '../../components/ui/ErrorBoundary';
 
-const PostHistoryViewContent: React.FC<PostHistoryViewProps> = ({ onNavigateTab }) => {
+const PostHistoryViewContent: React.FC<PostHistoryViewProps> = () => {
   const { actualTheme } = useTheme();
   const isDark = actualTheme === 'dark';
 
@@ -520,10 +517,6 @@ const PostHistoryViewContent: React.FC<PostHistoryViewProps> = ({ onNavigateTab 
               <span>{isDeletingAll ? 'Cleaning...' : 'Clean All Data'}</span>
             </button>
           )}
-          <Button variant="primary" onClick={() => onNavigateTab ? onNavigateTab('auto-post') : window.location.assign('/auto-post')} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8125rem', fontWeight: 600, padding: '8px 16px' }}>
-            <FiShare2 />
-            <span>Create Auto Post</span>
-          </Button>
         </div>
       </div>
 

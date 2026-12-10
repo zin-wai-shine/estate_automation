@@ -363,7 +363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           flex: 1,
           minWidth: 0,
           height: '100%',
-          overflowY: 'auto',
+          overflowY: activeSection === 'shortcuts' ? 'hidden' : 'auto',
           backgroundColor: 'var(--bg-main)',
           padding: '1.375rem 1.75rem',
           display: 'flex',
@@ -380,6 +380,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             justifyContent: 'space-between',
             paddingBottom: '0.875rem',
             borderBottom: '1px solid var(--border-color)',
+            flexShrink: 0,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
@@ -919,7 +920,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Section 6: Canvas Shortcuts */}
         {activeSection === 'shortcuts' && (
-          <div style={{ width: '100%' }}>
+          <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <CanvasShortcutsManager isDark={isDark} />
           </div>
         )}

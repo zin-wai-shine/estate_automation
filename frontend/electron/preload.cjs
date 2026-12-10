@@ -120,8 +120,8 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-tabs:marketplace-autofill', payload),
   insiteTabsMarketplacePublish: (payload) =>
     ipcRenderer.invoke('insite-tabs:marketplace-publish', payload),
-  insiteTabsStop: () =>
-    ipcRenderer.invoke('insite-tabs:stop'),
+  insiteTabsStop: (payload) =>
+    ipcRenderer.invoke('insite-tabs:stop', payload || {}),
   insiteTabsGetState: () =>
     ipcRenderer.invoke('insite-tabs:get-state'),
   insiteTabsClearOutputs: () =>
