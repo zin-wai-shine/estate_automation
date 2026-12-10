@@ -884,12 +884,8 @@ type InspectedAIModel struct {
 }
 
 func inferModelPurpose(modelID string) string {
-	low := strings.ToLower(strings.TrimSpace(modelID))
-	imageMarkers := []string{"image", "dall-e", "flux", "imagen", "midjourney", "sdxl", "stable-diffusion", "recraft", "kling", "seedream", "nano-banana", "topaz"}
-	for _, m := range imageMarkers {
-		if strings.Contains(low, m) {
-			return "all"
-		}
+	if services.IsImageGenerationModelID(modelID) && !services.IsTextLLMModelID(modelID) {
+		return "all"
 	}
 	return "text"
 }
@@ -1130,6 +1126,64 @@ func InspectAIKey(c *fiber.Ctx) error {
 		"models":           models,
 		"quota":            quotaSummary,
 		"model_fetch_note": modelFetchErr,
+	})
+}
+
+// CheckProviderImageModels queries the active provider for supported models and strictly partitions
+// image generation / editing models from Text LLMs so image enhancement never misroutes Text LLMs.
+func CheckProviderImageModels(c *fiber.Ctx) error {
+	var req InspectAIKeyRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   "Invalid request payload",
+		})
+	}
+
+	engine := strings.ToLower(strings.TrimSpace(req.Engine))
+	if engine == "runware_ai" || engine == "runware" {
+		builtIns := []InspectedAIModel{
+			{ID: "runware:101@1", Name: "FLUX.1 Schnell", Purpose: "all", OwnedBy: "runware"},
+			{ID: "runware:100@1", Name: "SDXL Realism", Purpose: "all", OwnedBy: "runware"},
+			{ID: "runware:102@1", Name: "FLUX.1 Dev", Purpose: "all", OwnedBy: "runware"},
+			{ID: "civitai:133005@782002", Name: "Juggernaut XL", Purpose: "all", OwnedBy: "runware"},
+			{ID: "google:nano-banana@2.1", Name: "Nano Banana 2.1", Purpose: "all", OwnedBy: "runware"},
+			{ID: "google:nano-banana@2-lite", Name: "Nano Banana 2 Lite", Purpose: "all", OwnedBy: "runware"},
+			{ID: "runware:upscale", Name: "Upscale & Restore (2x)", Purpose: "upscale", OwnedBy: "runware"},
+		}
+		return c.JSON(fiber.Map{
+			"success":         true,
+			"normalized_base": "https://api.runware.ai/v1",
+			"image_models":    builtIns,
+			"text_models":     []InspectedAIModel{},
+			"total_models":    len(builtIns),
+		})
+	}
+
+	catalog, err := services.DiscoverProviderModels(c.Context(), engine, req.BaseURL, req.APIKey)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   err.Error(),
+		})
+	}
+
+	imageModels := make([]InspectedAIModel, 0, len(catalog.ImageModels))
+	for _, id := range catalog.ImageModels {
+		imageModels = append(imageModels, InspectedAIModel{ID: id, Name: id, Purpose: "all"})
+	}
+	textModels := make([]InspectedAIModel, 0, len(catalog.TextModels))
+	for _, id := range catalog.TextModels {
+		textModels = append(textModels, InspectedAIModel{ID: id, Name: id, Purpose: "text"})
+	}
+
+	return c.JSON(fiber.Map{
+		"success":         true,
+		"normalized_base": catalog.NormalizedBase,
+		"origin":          catalog.Origin,
+		"image_models":    imageModels,
+		"text_models":     textModels,
+		"total_models":    len(catalog.AllModels),
 	})
 }
 

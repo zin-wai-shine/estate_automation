@@ -359,6 +359,109 @@ export const subscribeCustomRunwareModels = (listener: () => void): (() => void)
   };
 };
 
+// ─── Strict Text LLM vs Image Generation Model Classification ──────────────────
+
+const EXPLICIT_IMAGE_MODEL_MARKERS = [
+  'gpt-image',
+  'gpt-4o-image',
+  'dall-e',
+  'imagen',
+  'flux',
+  'sdxl',
+  'stable-diffusion',
+  'midjourney',
+  'recraft',
+  'ideogram',
+  'seedream',
+  'nano-banana',
+  'nanobanana',
+  'kolors',
+  'cogview',
+  'qwen-image',
+  'sora_image',
+  'sora-image',
+  'grok-2-image',
+  'grok-imagine',
+  'wanx',
+  'hidream',
+  'topazlabs:',
+  'runware:',
+  'civitai:',
+  'bfl:',
+  '-image',
+  'image-generation',
+  'image-edit',
+];
+
+const TEXT_OR_VISION_LLM_PREFIXES = [
+  'claude-',
+  'anthropic',
+  'deepseek-',
+  'llama-',
+  'meta-llama',
+  'mistral',
+  'mixtral',
+  'moonshot',
+  'kimi-',
+  'glm-',
+  'zai-glm',
+  'o1',
+  'o3',
+  'o4',
+  'gpt-3',
+  'gpt-5',
+  'gpt-6',
+  'openai-gpt-',
+  'google-gemini-',
+  'google-gemma-',
+];
+
+/**
+ * Returns true ONLY for explicit image generation / image-to-image editing models.
+ * Vision-capable Text LLMs (like claude-opus-4-8, gpt-4o, gpt-6.2-astra, gemini-2.5-flash)
+ * accept image input but CANNOT generate or edit images, so this returns false for them.
+ */
+export const isExplicitImageGenerationModelId = (modelId?: string): boolean => {
+  const low = String(modelId || '').trim().toLowerCase();
+  if (!low) return false;
+  if (low === 'upscale' || low === 'watermark' || low === 'chatgpt_browser') {
+    return low === 'upscale';
+  }
+  // Never misclassify Claude/Anthropic or standard GPT-5/6/O-series reasoning text models as image generators
+  if (low.startsWith('claude-') || low.includes('claude')) return false;
+  if (/^(o[134](-|$)|gpt-3|gpt-5|gpt-6|deepseek|llama|mistral|mixtral)/.test(low)) return false;
+  if (low.startsWith('gpt-4') && !low.includes('gpt-4o-image') && !low.includes('gpt-image')) return false;
+
+  return EXPLICIT_IMAGE_MODEL_MARKERS.some((marker) => low.includes(marker));
+};
+
+/**
+ * Returns true for Text / Multimodal-Input LLMs that understand text & images as input
+ * but do NOT generate or edit output images on /images/edits.
+ */
+export const isTextOnlyOrVisionLLMId = (modelId?: string): boolean => {
+  const low = String(modelId || '').trim().toLowerCase();
+  if (!low) return false;
+  if (isExplicitImageGenerationModelId(low)) return false;
+  if (TEXT_OR_VISION_LLM_PREFIXES.some((pfx) => low.startsWith(pfx) || low.includes(pfx))) return true;
+  if (low.startsWith('gpt-4')) return true;
+  if (low.startsWith('gemini-') || low.startsWith('gemma-')) return true;
+  if (low.startsWith('qwen') && !low.includes('image')) return true;
+  if (low.startsWith('grok') && !low.includes('image') && !low.includes('imagine')) return true;
+  if (RUNWARE_TEXT_LLM_CATALOG.some((m) => m.id.toLowerCase() === low)) return true;
+  return false;
+};
+
+/**
+ * Returns true when an external custom group child model is a genuine Image Generation model
+ * (never allows Text LLMs like claude-opus-4-8 into image editing dropdowns).
+ */
+export const isExternalChildImageCapable = (child: { id: string; purpose?: RunwareModelPurpose }): boolean => {
+  if (isTextOnlyOrVisionLLMId(child.id)) return false;
+  if (isExplicitImageGenerationModelId(child.id)) return true;
+  return child.purpose === 'all' || child.purpose === 'enhance' || child.purpose === 'upscale' || child.purpose === 'hero';
+};
+
 // ─── Dynamic Custom Non-Runware AI Models (Main Title -> Child Models) ───────
 
 export type ExternalAIEngine = 'google_ai' | 'openai' | 'laozhang_ai' | 'custom_openai';
@@ -615,6 +718,23 @@ export const toggleChildInCustomAIGroup = (
   return persistCustomAIModelGroups(next);
 };
 
+export const updateChildPurposeInCustomAIGroup = (
+  groupId: string,
+  modelId: string,
+  purpose: RunwareModelPurpose
+): CustomAIModelGroup[] => {
+  const next = getCustomAIModelGroups().map((g) => {
+    if (g.id !== groupId) return g;
+    return {
+      ...g,
+      models: (g.models || []).map((m) =>
+        m.id.toLowerCase() === modelId.toLowerCase() ? { ...m, purpose } : m
+      ),
+    };
+  });
+  return persistCustomAIModelGroups(next);
+};
+
 export const removeChildFromCustomAIGroup = (
   groupId: string,
   modelId: string
@@ -641,15 +761,90 @@ export const findCustomAIModelById = (
       (m) => m.id.toLowerCase() === low && (!requireActive || m.active !== false)
     );
     if (found) return { group: g, model: found };
+    const foundDiscovered = (g.discoveredModels || []).find(
+      (dm) => dm.id.toLowerCase() === low
+    );
+    if (foundDiscovered) {
+      return {
+        group: g,
+        model: {
+          id: foundDiscovered.id,
+          name: foundDiscovered.name || foundDiscovered.id,
+          purpose: foundDiscovered.purpose || 'text',
+          active: true,
+          createdAt: g.createdAt,
+        },
+      };
+    }
   }
   return null;
 };
 
+export const findCustomAIGroupById = (
+  groupId?: string,
+  requireActive: boolean = true
+): CustomAIModelGroup | null => {
+  const clean = String(groupId || '').trim();
+  if (!clean) return null;
+  const grp = getCustomAIModelGroups().find((g) => g.id === clean);
+  if (!grp) return null;
+  if (requireActive && grp.active === false) return null;
+  return grp;
+};
+
+export const getCustomExternalImageModelsForGroup = (grp: CustomAIModelGroup): CustomAIModelChild[] => {
+  const result: CustomAIModelChild[] = [];
+  const seen = new Set<string>();
+  const disabledSet = new Set(
+    (grp.models || []).filter((m) => m.active === false).map((m) => m.id.toLowerCase())
+  );
+
+  for (const m of grp.models || []) {
+    if (m.active === false || !isExternalChildImageCapable(m)) continue;
+    const k = m.id.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      result.push(m);
+    }
+  }
+  for (const dm of grp.discoveredModels || []) {
+    const k = dm.id.toLowerCase();
+    if (disabledSet.has(k) || seen.has(k)) continue;
+    if (!isExternalChildImageCapable({ id: dm.id, purpose: dm.purpose })) continue;
+    seen.add(k);
+    result.push({
+      id: dm.id,
+      name: dm.name || dm.id,
+      purpose: dm.purpose || 'all',
+      active: true,
+      createdAt: grp.createdAt,
+    });
+  }
+  return result;
+};
+
 export const resolveExternalModelCredentials = (
   modelId?: string,
-  provider?: string
-): { provider: string; apiKey?: string; baseUrl?: string } => {
-  const extMatch = findCustomAIModelById(modelId, true);
+  provider?: string,
+  providerGroupId?: string
+): { provider: string; apiKey?: string; baseUrl?: string; group?: CustomAIModelGroup } => {
+  const rawModel = String(modelId || '').trim();
+  const explicitGrpId = rawModel.startsWith('extgroup:') ? rawModel.slice('extgroup:'.length) : providerGroupId;
+  if (explicitGrpId) {
+    const explicitGrp = findCustomAIGroupById(explicitGrpId, true);
+    if (explicitGrp) {
+      const engine = explicitGrp.engine;
+      const provConfig = getAIProviders().find((p) => p.provider === engine);
+      return {
+        provider: engine,
+        apiKey: explicitGrp.apiKey?.trim() || provConfig?.apiKey?.trim() || undefined,
+        baseUrl: explicitGrp.baseUrl?.trim() || undefined,
+        group: explicitGrp,
+      };
+    }
+  }
+
+  const extMatch = findCustomAIModelById(rawModel, true);
   if (extMatch) {
     const engine = extMatch.group.engine;
     const provConfig = getAIProviders().find((p) => p.provider === engine);
@@ -657,6 +852,7 @@ export const resolveExternalModelCredentials = (
       provider: engine,
       apiKey: extMatch.group.apiKey?.trim() || provConfig?.apiKey?.trim() || undefined,
       baseUrl: extMatch.group.baseUrl?.trim() || undefined,
+      group: extMatch.group,
     };
   }
   const cleanProv = String(provider || '').trim();
@@ -664,6 +860,167 @@ export const resolveExternalModelCredentials = (
   return {
     provider: cleanProv,
     apiKey: provConfig?.apiKey?.trim() || undefined,
+  };
+};
+
+/**
+ * Collects active configured image-generation fallback targets across Custom External AI groups
+ * and active Runware AI so image enhancement can fall back cleanly when a primary image model fails
+ * or when a user only had a Text LLM selected.
+ */
+export const getFallbackImageModelTargets = (
+  excludeModel?: string,
+  excludeBaseUrl?: string
+): Array<{ provider: string; model: string; api_key?: string; base_url?: string }> => {
+  const targets: Array<{ provider: string; model: string; api_key?: string; base_url?: string }> = [];
+  const seen = new Set<string>();
+  const exModel = String(excludeModel || '').trim().toLowerCase();
+  const exBase = String(excludeBaseUrl || '').trim().toLowerCase();
+
+  for (const grp of getCustomAIModelGroups()) {
+    if (grp.active === false) continue;
+    const creds = getAIProviders().find((p) => p.provider === grp.engine);
+    const apiKey = grp.apiKey?.trim() || creds?.apiKey?.trim() || undefined;
+    const baseUrl = grp.baseUrl?.trim() || undefined;
+    for (const m of grp.models || []) {
+      if (m.active === false || !isExternalChildImageCapable(m)) continue;
+      const key = `${grp.engine}|${m.id.toLowerCase()}|${(baseUrl || '').toLowerCase()}`;
+      if (m.id.toLowerCase() === exModel && (baseUrl || '').toLowerCase() === exBase) continue;
+      if (!seen.has(key)) {
+        seen.add(key);
+        targets.push({ provider: grp.engine, model: m.id, api_key: apiKey, base_url: baseUrl });
+      }
+    }
+  }
+
+  if (isAIProviderActive('runware_ai')) {
+    const rwKey = getAIProviders().find((p) => p.provider === 'runware_ai')?.apiKey?.trim() || undefined;
+    for (const rwModel of ['runware:101@1', 'runware:100@1']) {
+      if (rwModel === exModel) continue;
+      const k = `runware_ai|${rwModel}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        targets.push({ provider: 'runware_ai', model: rwModel, api_key: rwKey });
+      }
+    }
+  }
+
+  return targets;
+};
+
+export interface CheckImageModelsResult {
+  success: boolean;
+  normalized_base?: string;
+  image_models: InspectedAIModel[];
+  text_models: InspectedAIModel[];
+  total_models: number;
+  error?: string;
+}
+
+export const checkProviderImageModels = async (params: {
+  engine: ExternalAIEngine;
+  apiKey: string;
+  baseUrl?: string;
+}): Promise<CheckImageModelsResult> => {
+  const res = await fetch('http://localhost:8085/api/facebook-import/check-image-models', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      engine: params.engine,
+      api_key: params.apiKey.trim(),
+      base_url: params.baseUrl?.trim() || '',
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) {
+    return {
+      success: false,
+      image_models: [],
+      text_models: [],
+      total_models: 0,
+      error: data.error || data.message || `HTTP ${res.status}`,
+    };
+  }
+  return {
+    success: true,
+    normalized_base: data.normalized_base,
+    image_models: Array.isArray(data.image_models) ? data.image_models : [],
+    text_models: Array.isArray(data.text_models) ? data.text_models : [],
+    total_models: Number(data.total_models || 0),
+  };
+};
+
+/**
+ * Builds the /enhance-image payload cleanly:
+ * - Resolves API key / base_url for the selected model's provider
+ * - Resolves optional Prompt/Instruction Text LLM credentials (or promotes a selected Text LLM)
+ * - Supplies active fallback image models across enabled providers
+ */
+export const buildEnhanceImageRequestPayload = (params: {
+  box?: {
+    provider?: string;
+    providerGroupId?: string;
+    model?: string;
+    promptLlmProvider?: string;
+    promptLlmModel?: string;
+    allowImageFallback?: boolean;
+    title?: string;
+    templateId?: string;
+    strength?: number;
+  };
+  provider?: string;
+  model?: string;
+  image_url: string;
+  image_urls?: string[];
+  prompt_id?: string;
+  prompt_name?: string;
+  prompt_instructions: string;
+  strength?: number;
+}) => {
+  const rawProvider = params.provider || params.box?.provider || 'runware_ai';
+  const rawModel = params.model || params.box?.model || 'runware:101@1';
+  const resolvedCreds = resolveExternalModelCredentials(rawModel, rawProvider, params.box?.providerGroupId);
+  const provider = resolvedCreds.provider || rawProvider;
+  const normalizedModel = rawModel.startsWith('extgroup:') ? '__auto_provider__' : rawModel;
+
+  let promptLlmModel = params.box?.promptLlmModel?.trim() || '';
+  let promptLlmProvider = params.box?.promptLlmProvider?.trim() || '';
+  if (!promptLlmModel && isTextOnlyOrVisionLLMId(normalizedModel)) {
+    promptLlmModel = normalizedModel;
+    promptLlmProvider = provider;
+  }
+  const promptCreds = promptLlmModel
+    ? resolveExternalModelCredentials(promptLlmModel, promptLlmProvider)
+    : { provider: '' };
+
+  const shouldIncludeFallbacks =
+    params.box?.allowImageFallback !== undefined
+      ? params.box.allowImageFallback
+      : !params.box?.providerGroupId;
+  const fallbackImageModels = shouldIncludeFallbacks
+    ? getFallbackImageModelTargets(normalizedModel, resolvedCreds.baseUrl)
+    : [];
+
+  return {
+    image_url: params.image_url,
+    ...(params.image_urls && params.image_urls.length > 0 ? { image_urls: params.image_urls } : {}),
+    provider,
+    model: normalizedModel,
+    ...(resolvedCreds.apiKey ? { api_key: resolvedCreds.apiKey } : {}),
+    ...(resolvedCreds.baseUrl ? { base_url: resolvedCreds.baseUrl } : {}),
+    ...(promptLlmModel
+      ? {
+          prompt_llm_provider: promptCreds.provider || promptLlmProvider,
+          prompt_llm_model: promptLlmModel,
+          ...(promptCreds.apiKey ? { prompt_llm_api_key: promptCreds.apiKey } : {}),
+          ...(promptCreds.baseUrl ? { prompt_llm_base_url: promptCreds.baseUrl } : {}),
+        }
+      : {}),
+    ...(fallbackImageModels.length > 0 ? { fallback_image_models: fallbackImageModels } : {}),
+    ...(params.prompt_id ? { prompt_id: params.prompt_id } : {}),
+    prompt_name: params.prompt_name || params.box?.title || 'Image Enhancement',
+    prompt_instructions: params.prompt_instructions,
+    strength: params.strength ?? params.box?.strength ?? 0.25,
   };
 };
 

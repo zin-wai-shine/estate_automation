@@ -1,5 +1,6 @@
 import { apiUrl } from '../../services/apiClient';
 import type { LineLinkMode } from '../../services/lineService';
+import { resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import {
   isChromeProfileAIBox,
   isChromeTabGroupAIBox,
@@ -43,6 +44,8 @@ export interface ResolvedLinePayload {
   includeImages: boolean;
   mode: LineMessageMode;
   resolvedText: string;
+  baseResolvedText: string;
+  isDescriptionEdited: boolean;
   effectivePreviewText: string;
   resolvedLinkUrl: string;
   linkLabel: string;
@@ -316,6 +319,9 @@ export function resolveLinePayloadForBox(params: {
       resolvedText = `${resolvedText}\n\n${manualCustom}`;
     }
   }
+  const baseResolvedText = resolvedText;
+  const lineOverride = resolveEndDescriptionOverride(box, baseResolvedText);
+  resolvedText = lineOverride.effectiveDescription;
 
   // 2. Resolve image assets from connected upstream nodes + extra/Canva images on box
   const rawEntries: Array<{ url: string; sourceLabel: string }> = [];
@@ -508,6 +514,8 @@ export function resolveLinePayloadForBox(params: {
     includeImages,
     mode,
     resolvedText,
+    baseResolvedText,
+    isDescriptionEdited: lineOverride.isEdited,
     effectivePreviewText,
     resolvedLinkUrl,
     linkLabel,

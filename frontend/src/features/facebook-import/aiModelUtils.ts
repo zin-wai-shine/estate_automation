@@ -5,6 +5,8 @@ import {
   getCustomRunwareModels,
   getModelRoutingPrefs,
   isAIProviderActive,
+  isExplicitImageGenerationModelId,
+  isTextOnlyOrVisionLLMId,
   RUNWARE_TEXT_LLM_CATALOG,
 } from '../ai-models/aiModelStorage';
 
@@ -112,7 +114,7 @@ export const getActiveTextAIModelGroups = (): SelectGroup[] => {
   for (const extGroup of getCustomAIModelGroups()) {
     if (extGroup.active === false) continue;
     const childOpts = (extGroup.models || [])
-      .filter((m) => m.active !== false && (m.purpose === 'text' || m.purpose === 'all'))
+      .filter((m) => m.active !== false && (isTextOnlyOrVisionLLMId(m.id) || (m.purpose === 'text' && !isExplicitImageGenerationModelId(m.id))))
       .map((m) => ({
         value: m.id,
         label: m.name === m.id ? m.id : `${m.name} (${m.id})`,

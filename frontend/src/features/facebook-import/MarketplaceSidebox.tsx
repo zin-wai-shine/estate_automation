@@ -15,6 +15,7 @@ import { HiSparkles } from 'react-icons/hi2';
 import { Select } from '../../components/ui/Select';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
 import type { GroupPostSourceOption, OtherConnectedFbAccount } from './GroupPostSidebox';
+import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import {
   fetchBrowserProfiles,
   type BrowserProfile,
@@ -318,7 +319,11 @@ export function resolveMarketplacePayload(
     const t = joinedSources.find((s) => s.id === sid)?.text?.trim();
     if (t) selectedDescParts.push(t);
   });
-  const combinedDescription = selectedDescParts.join('\n\n');
+  const baseDescriptionText = selectedDescParts.join('\n\n');
+  const {
+    effectiveDescription: combinedDescription,
+    isEdited: isDescriptionEdited,
+  } = resolveEndDescriptionOverride(box, baseDescriptionText);
 
   const orderedImageEntries: Array<{ url: string; sourceTitle: string }> = [];
   selectedImgSourceIds.forEach((sid) => {
@@ -358,6 +363,8 @@ export function resolveMarketplacePayload(
     selectedDescSourceIds,
     selectedImgSourceIds,
     combinedDescription,
+    baseDescriptionText,
+    isDescriptionEdited,
     orderedImageEntries,
     orderedImages,
     listingType,
@@ -1177,6 +1184,8 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
 }) => {
   const {
     combinedDescription,
+    baseDescriptionText,
+    isDescriptionEdited,
     orderedImageEntries,
     listingType,
     propertyType,
@@ -1284,29 +1293,19 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
         ))}
       </div>
 
-      {/* Description Preview */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: textMuted, fontWeight: 600 }}>
-          <span>Property Description</span>
-          <span>{combinedDescription.length} chars</span>
-        </div>
-        <div
-          style={{
-            padding: '0.6rem 0.75rem',
-            borderRadius: '8px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: isDark ? '#181B20' : '#F8FAFC',
-            color: textPrimary,
-            fontSize: '0.78125rem',
-            maxHeight: '160px',
-            overflowY: 'auto',
-            whiteSpace: 'pre-wrap',
-            lineHeight: 1.5,
-          }}
-        >
-          {combinedDescription || 'No description yet — run workflow or connect text source.'}
-        </div>
-      </div>
+      {/* Description Preview / Edit */}
+      <EditableDescriptionBox
+        boxId={box.id}
+        baseDescription={baseDescriptionText}
+        effectiveDescription={combinedDescription}
+        isEdited={isDescriptionEdited}
+        isDark={isDark}
+        label="Property Description"
+        emptyPlaceholder="No description yet — run workflow or connect text source."
+        minHeight={120}
+        maxHeight={180}
+        onUpdateBox={onUpdateBox}
+      />
 
       {/* Photos Grid */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>

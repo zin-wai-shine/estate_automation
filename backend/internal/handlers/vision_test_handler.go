@@ -27,16 +27,30 @@ type VisionTestActionRequest struct {
 	ZoomLevel  string `json:"zoom_level"`
 }
 
+type FallbackImageModelTarget struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	APIKey   string `json:"api_key"`
+	BaseURL  string `json:"base_url"`
+}
+
 type VisionTestEnhanceRequest struct {
-	TestRunID          string   `json:"test_run_id"`
-	ImageURL           string   `json:"image_url"`
-	ImageURLs          []string `json:"image_urls"`
-	PromptID           string   `json:"prompt_id"`
-	PromptName         string   `json:"prompt_name"`
-	PromptInstructions string   `json:"prompt_instructions"`
-	Provider           string   `json:"provider"`
-	Model              string   `json:"model"`
-	Strength           float64  `json:"strength"`
+	TestRunID           string                     `json:"test_run_id"`
+	ImageURL            string                     `json:"image_url"`
+	ImageURLs           []string                   `json:"image_urls"`
+	PromptID            string                     `json:"prompt_id"`
+	PromptName          string                     `json:"prompt_name"`
+	PromptInstructions  string                     `json:"prompt_instructions"`
+	Provider            string                     `json:"provider"`
+	Model               string                     `json:"model"`
+	APIKey              string                     `json:"api_key"`
+	BaseURL             string                     `json:"base_url"`
+	PromptLLMProvider   string                     `json:"prompt_llm_provider"`
+	PromptLLMModel      string                     `json:"prompt_llm_model"`
+	PromptLLMAPIKey     string                     `json:"prompt_llm_api_key"`
+	PromptLLMBaseURL    string                     `json:"prompt_llm_base_url"`
+	FallbackImageModels []FallbackImageModelTarget `json:"fallback_image_models"`
+	Strength            float64                    `json:"strength"`
 }
 
 // TestFacebookNavigation handles POST /api/facebook/test/navigation
@@ -356,68 +370,301 @@ func EnhanceVisionImage(c *fiber.Ctx) error {
 	cleanName := fmt.Sprintf("enhanced-%d.png", time.Now().UnixNano())
 	outFilePath := filepath.Join(enhancedDir, cleanName)
 
-	var modelUsed string
-	if req.Provider == "runware" || req.Provider == "runware_ai" || services.IsRunwareModelID(req.Model) {
-		runwareSvc := services.NewRunwareService()
-		if runwareSvc.APIKey == "" {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"status":  "error",
-				"message": "RUNWARE_API_KEY is not configured on the server",
-			})
+	imgs := req.ImageURLs
+	if len(imgs) == 0 && req.ImageURL != "" {
+		imgs = []string{req.ImageURL}
+	}
+
+	provLow := strings.ToLower(strings.TrimSpace(req.Provider))
+	rawModel := strings.TrimSpace(req.Model)
+	if strings.EqualFold(rawModel, "__auto_provider__") || strings.EqualFold(rawModel, "auto") || strings.HasPrefix(rawModel, "extgroup:") {
+		rawModel = ""
+	}
+	isExplicitExternal := provLow == "custom_openai" ||
+		provLow == "laozhang_ai" ||
+		provLow == "laozhang" ||
+		provLow == "openai" ||
+		strings.TrimSpace(req.BaseURL) != "" ||
+		strings.TrimSpace(req.APIKey) != ""
+
+	// 1. Separate Text/Vision LLMs from Image Generation models; never send Text LLMs to /images/edits
+	var demotedTextModel string
+	requestedImageModel := rawModel
+
+	promptLLMProvider := strings.TrimSpace(req.PromptLLMProvider)
+	promptLLMModel := strings.TrimSpace(req.PromptLLMModel)
+	promptLLMAPIKey := strings.TrimSpace(req.PromptLLMAPIKey)
+	promptLLMBaseURL := strings.TrimSpace(req.PromptLLMBaseURL)
+
+	if rawModel != "" && services.IsTextLLMModelID(rawModel) {
+		demotedTextModel = rawModel
+		requestedImageModel = ""
+		if promptLLMModel == "" {
+			promptLLMModel = demotedTextModel
+			promptLLMProvider = req.Provider
+			promptLLMAPIKey = req.APIKey
+			promptLLMBaseURL = req.BaseURL
 		}
-		modelToUse := req.Model
+		fmt.Printf("[ENHANCE_HANDLER] Model %q is a Text/Vision LLM; keeping for prompt generation and routing pixels to a compatible image model\n", demotedTextModel)
+	}
+
+	// 2. Check supported image models from the configured API provider and assemble ordered fallback candidates
+	openAISvc := services.NewOpenAIService()
+	runwareSvc := services.NewRunwareService()
+	candidates := make([]FallbackImageModelTarget, 0, 8)
+	seenCandidates := make(map[string]bool)
+
+	addCandidate := func(prov, model, key, base string) {
+		m := strings.TrimSpace(model)
+		p := strings.ToLower(strings.TrimSpace(prov))
+		b := strings.TrimSpace(base)
+		k := strings.TrimSpace(key)
+		if m == "" || services.IsTextLLMModelID(m) {
+			return
+		}
+		sig := p + "|" + strings.ToLower(m) + "|" + strings.ToLower(b)
+		if seenCandidates[sig] {
+			return
+		}
+		seenCandidates[sig] = true
+		candidates = append(candidates, FallbackImageModelTarget{
+			Provider: p,
+			Model:    m,
+			APIKey:   k,
+			BaseURL:  b,
+		})
+	}
+
+	var discoveredCatalog services.ProviderModelCatalog
+	var discoveryErr error
+	var primaryCheckedBase string
+
+	if isExplicitExternal && provLow != "runware" && provLow != "runware_ai" {
+		baseURL := strings.TrimSpace(req.BaseURL)
+		if baseURL == "" {
+			if provLow == "laozhang_ai" || provLow == "laozhang" {
+				baseURL = "https://api.laozhang.ai/v1"
+			} else {
+				baseURL = "https://api.openai.com/v1"
+			}
+		}
+		primaryCheckedBase = baseURL
+
+		keyToProbe := strings.TrimSpace(req.APIKey)
+		if keyToProbe == "" && (provLow == "openai" || provLow == "") {
+			keyToProbe = strings.TrimSpace(openAISvc.APIKey)
+		}
+
+		if keyToProbe != "" {
+			discoveredCatalog, discoveryErr = services.DiscoverProviderModels(c.Context(), provLow, baseURL, keyToProbe)
+			if discoveredCatalog.NormalizedBase != "" {
+				primaryCheckedBase = discoveredCatalog.NormalizedBase
+			}
+		}
+
+		if requestedImageModel != "" {
+			// Check whether the requested model is known incompatible on this provider
+			isListedText := false
+			isListedAnywhere := false
+			for _, tm := range discoveredCatalog.TextModels {
+				if strings.EqualFold(tm, requestedImageModel) {
+					isListedText = true
+					isListedAnywhere = true
+					break
+				}
+			}
+			for _, im := range discoveredCatalog.ImageModels {
+				if strings.EqualFold(im, requestedImageModel) {
+					isListedAnywhere = true
+					break
+				}
+			}
+
+			if !isListedText && (services.IsImageGenerationModelID(requestedImageModel) || len(discoveredCatalog.AllModels) == 0 || isListedAnywhere) {
+				addCandidate(provLow, requestedImageModel, keyToProbe, baseURL)
+			} else if isListedText || (!services.IsImageGenerationModelID(requestedImageModel) && len(discoveredCatalog.AllModels) > 0) {
+				if promptLLMModel == "" {
+					promptLLMModel = requestedImageModel
+					promptLLMProvider = provLow
+					promptLLMAPIKey = keyToProbe
+					promptLLMBaseURL = baseURL
+				}
+				demotedTextModel = requestedImageModel
+				requestedImageModel = ""
+			}
+		}
+
+		for _, imgMod := range discoveredCatalog.ImageModels {
+			addCandidate(provLow, imgMod, keyToProbe, baseURL)
+		}
+	} else if provLow == "runware" || provLow == "runware_ai" || services.IsRunwareModelID(requestedImageModel) {
+		modelToUse := requestedImageModel
 		if modelToUse == "" {
 			modelToUse = runwareSvc.Model
 		}
-		modelUsed = modelToUse
+		rwKey := strings.TrimSpace(req.APIKey)
+		if rwKey == "" {
+			rwKey = runwareSvc.APIKey
+		}
+		if rwKey != "" {
+			addCandidate("runware_ai", modelToUse, rwKey, "")
+		}
+	} else if requestedImageModel == "" && demotedTextModel == "" && openAISvc.APIKey != "" {
+		addCandidate("openai_responses_default", openAISvc.ResponsesModel, openAISvc.APIKey, "")
+	}
+
+	// Add explicit fallback image targets passed by frontend (other enabled image providers / Runware)
+	for _, fb := range req.FallbackImageModels {
+		fbProv := strings.ToLower(strings.TrimSpace(fb.Provider))
+		if (fbProv == "runware" || fbProv == "runware_ai") && strings.TrimSpace(fb.APIKey) == "" && runwareSvc.APIKey == "" {
+			continue
+		}
+		if (fbProv == "runware" || fbProv == "runware_ai") && strings.TrimSpace(fb.APIKey) == "" {
+			fb.APIKey = runwareSvc.APIKey
+		}
+		addCandidate(fbProv, fb.Model, fb.APIKey, fb.BaseURL)
+	}
+
+	// 3. Fail clearly when no compatible image generation model is available anywhere
+	if len(candidates) == 0 {
+		var reasonParts []string
+		if demotedTextModel != "" {
+			reasonParts = append(reasonParts, fmt.Sprintf("Model %q is a Text/Vision LLM and does not support image editing on /images/edits.", demotedTextModel))
+		}
+		if primaryCheckedBase != "" {
+			if discoveryErr != nil {
+				reasonParts = append(reasonParts, fmt.Sprintf("Checked %s (%v).", primaryCheckedBase, discoveryErr))
+			} else {
+				reasonParts = append(reasonParts, fmt.Sprintf("Provider %s returned %d total models and 0 compatible image generation models.", primaryCheckedBase, len(discoveredCatalog.AllModels)))
+			}
+		}
+		if provLow == "runware" || provLow == "runware_ai" {
+			if runwareSvc.APIKey == "" && strings.TrimSpace(req.APIKey) == "" {
+				reasonParts = append(reasonParts, "RUNWARE_API_KEY is not configured on the server.")
+			}
+		}
+		if len(reasonParts) == 0 {
+			reasonParts = append(reasonParts, "No compatible image generation model is configured or active.")
+		}
+		reasonParts = append(reasonParts, "Select or add a compatible image model (e.g., Runware, gpt-image-1, flux, or nano-banana) in Settings → AI Models or Extra Settings.")
+
+		return c.Status(http.StatusUnprocessableEntity).JSON(fiber.Map{
+			"status":                "error",
+			"code":                  "NO_COMPATIBLE_IMAGE_MODEL",
+			"message":               strings.Join(reasonParts, " "),
+			"prompt_llm_used":       promptLLMModel,
+			"provider_image_models": discoveredCatalog.ImageModels,
+			"provider_text_models":  discoveredCatalog.TextModels,
+		})
+	}
+
+	// 4. Keep selected Text LLM for understanding instructions & generating an optimized editing prompt
+	effectiveInstructions := strings.TrimSpace(req.PromptInstructions)
+	var promptLLMUsed string
+	var refinedPrompt string
+	if promptLLMModel != "" {
+		refined, refineErr := services.RefineImagePromptWithTextLLM(
+			c.Context(),
+			promptLLMProvider,
+			promptLLMBaseURL,
+			promptLLMAPIKey,
+			promptLLMModel,
+			req.ImageURL,
+			effectiveInstructions,
+		)
+		if refineErr != nil {
+			fmt.Printf("[ENHANCE_HANDLER] Prompt refinement with Text LLM %q failed (using original instructions): %v\n", promptLLMModel, refineErr)
+		} else if strings.TrimSpace(refined) != "" {
+			promptLLMUsed = promptLLMModel
+			refinedPrompt = refined
+			effectiveInstructions = refined
+			fmt.Printf("[ENHANCE_HANDLER] Refined image prompt using Text LLM %q\n", promptLLMUsed)
+		}
+	}
+
+	// 5. Execute image-to-image enhancement with ordered fallback handling
+	var modelUsed string
+	var providerUsed string
+	var attemptErrors []string
+	var fallbackUsed bool
+
+	for idx, cand := range candidates {
 		var err error
-		if len(req.ImageURLs) > 1 {
-			_, err = runwareSvc.EnhanceImagesWithRunware(c.Context(), req.ImageURLs, req.PromptInstructions, req.Strength, modelToUse, outFilePath)
+		if cand.Provider == "runware" || cand.Provider == "runware_ai" {
+			rwInstance := services.NewRunwareService()
+			if cand.APIKey != "" {
+				rwInstance.APIKey = cand.APIKey
+			}
+			if rwInstance.APIKey == "" {
+				attemptErrors = append(attemptErrors, fmt.Sprintf("%s: RUNWARE_API_KEY not configured", cand.Model))
+				continue
+			}
+			if len(imgs) > 1 {
+				_, err = rwInstance.EnhanceImagesWithRunware(c.Context(), imgs, effectiveInstructions, req.Strength, cand.Model, outFilePath)
+			} else {
+				_, err = rwInstance.EnhanceImageWithRunware(c.Context(), req.ImageURL, effectiveInstructions, req.Strength, cand.Model, outFilePath)
+			}
+		} else if cand.Provider == "openai_responses_default" {
+			_, err = openAISvc.EnhancePropertyImageWithAI(c.Context(), req.ImageURL, req.PromptID, req.PromptName, effectiveInstructions, outFilePath)
 		} else {
-			_, err = runwareSvc.EnhanceImageWithRunware(c.Context(), req.ImageURL, req.PromptInstructions, req.Strength, modelToUse, outFilePath)
+			_, err = openAISvc.EnhancePropertyImageWithCustomOpenAI(
+				c.Context(),
+				imgs,
+				cand.BaseURL,
+				cand.APIKey,
+				cand.Model,
+				effectiveInstructions,
+				outFilePath,
+			)
 		}
-		if err != nil {
-			fmt.Printf("[ENHANCE_HANDLER] Runware API enhancement failed: %v\n", err)
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"status":     "error",
-				"message":    fmt.Sprintf("Runware image enhancement failed: %v", err),
-				"model_used": modelUsed,
-			})
+
+		if err == nil {
+			modelUsed = cand.Model
+			providerUsed = cand.Provider
+			if idx > 0 || demotedTextModel != "" {
+				fallbackUsed = true
+			}
+			break
 		}
-	} else {
-		openAISvc := services.NewOpenAIService()
-		if openAISvc.APIKey == "" {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"status":  "error",
-				"message": "OPENAI_API_KEY is not configured on the server",
-			})
+
+		fmt.Printf("[ENHANCE_HANDLER] Candidate #%d (%s / %s) failed: %v\n", idx+1, cand.Provider, cand.Model, err)
+		attemptErrors = append(attemptErrors, fmt.Sprintf("%s (%s): %v", cand.Model, cand.Provider, err))
+	}
+
+	if modelUsed == "" {
+		errPrefix := "Image generation failed across all compatible models"
+		if demotedTextModel != "" && len(discoveredCatalog.ImageModels) == 0 {
+			errPrefix = fmt.Sprintf("Model %q is a Text LLM (provider has 0 image models) and fallback image generation also failed", demotedTextModel)
 		}
-		modelUsed = openAISvc.ResponsesModel
-		_, err := openAISvc.EnhancePropertyImageWithAI(c.Context(), req.ImageURL, req.PromptID, req.PromptName, req.PromptInstructions, outFilePath)
-		if err != nil {
-			fmt.Printf("[ENHANCE_HANDLER] Responses API enhancement failed: %v\n", err)
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"status":     "error",
-				"message":    fmt.Sprintf("Image enhancement failed: %v", err),
-				"model_used": modelUsed,
-			})
-		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
+			"status":                "error",
+			"code":                  "IMAGE_GENERATION_FAILED",
+			"message":               fmt.Sprintf("%s: %s", errPrefix, strings.Join(attemptErrors, " | ")),
+			"prompt_llm_used":       promptLLMUsed,
+			"attempts":              attemptErrors,
+			"provider_image_models": discoveredCatalog.ImageModels,
+		})
 	}
 
 	processingMs := time.Since(startTime).Milliseconds()
 	enhancedURL := fmt.Sprintf("http://localhost:8085/storage/uploads/test-runs/%s/enhanced-images/%s?t=%d", testRunID, cleanName, time.Now().Unix())
 
 	return c.JSON(fiber.Map{
-		"status":              "success",
-		"original_url":        req.ImageURL,
-		"enhanced_url":        enhancedURL,
-		"prompt_name":         req.PromptName,
-		"prompt_instructions": req.PromptInstructions,
-		"storage_key":         fmt.Sprintf("test-runs/%s/enhanced-images/%s", testRunID, cleanName),
-		"enhancement_id":      fmt.Sprintf("ENH-%d", time.Now().UnixNano()),
-		"model_used":          modelUsed,
-		"processing_time_ms":  processingMs,
-		"output_format":       "png",
+		"status":                "success",
+		"original_url":          req.ImageURL,
+		"enhanced_url":          enhancedURL,
+		"prompt_name":           req.PromptName,
+		"prompt_instructions":   req.PromptInstructions,
+		"refined_prompt":        refinedPrompt,
+		"prompt_llm_used":       promptLLMUsed,
+		"storage_key":           fmt.Sprintf("test-runs/%s/enhanced-images/%s", testRunID, cleanName),
+		"enhancement_id":        fmt.Sprintf("ENH-%d", time.Now().UnixNano()),
+		"model_used":            modelUsed,
+		"provider_used":         providerUsed,
+		"fallback_used":         fallbackUsed,
+		"provider_image_models": discoveredCatalog.ImageModels,
+		"processing_time_ms":    processingMs,
+		"output_format":         "png",
 	})
 }
 

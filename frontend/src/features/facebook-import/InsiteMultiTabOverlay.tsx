@@ -51,6 +51,10 @@ export interface InsiteSocialAutofillPayload {
   autoPublish?: boolean;
   targetUrl?: string;
   managedByCaller?: boolean;
+  batchIndex?: number;
+  batchTotal?: number;
+  queueMode?: 'enqueue' | 'replace';
+  keepOpenOnPublish?: boolean;
   cookies?: any[];
   marketplacePayload?: {
     listingType: 'Rent' | 'For Sale';
@@ -88,6 +92,8 @@ interface InsiteMultiTabOverlayProps {
   session: InsiteMultiTabSessionState;
   isDark: boolean;
   statusMessage?: string;
+  socialQueueByBox?: Record<string, { items: InsiteSocialAutofillPayload[]; activeIndex: number }>;
+  onAdvanceSocialQueue?: (boxKey: string) => void;
   onClose: () => void;
 }
 
@@ -95,6 +101,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   session,
   isDark,
   statusMessage = '',
+  socialQueueByBox,
+  onAdvanceSocialQueue,
   onClose,
 }) => {
   const getInitialBounds = () => {
@@ -390,9 +398,31 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     session.socialAutofill ||
     null;
   const activeBoxKey = String(activeSocialAutofill?.boxId || activeTab?.boxId || activeTab?.id || '_default');
+  const activeQueueEntry =
+    socialQueueByBox?.[activeBoxKey] ||
+    (activeTab?.boxId ? socialQueueByBox?.[activeTab.boxId] : undefined) ||
+    (activeSocialAutofill?.boxId ? socialQueueByBox?.[activeSocialAutofill.boxId] : undefined) ||
+    null;
+  const queueBoxKey =
+    (socialQueueByBox?.[activeBoxKey] && activeBoxKey) ||
+    (activeTab?.boxId && socialQueueByBox?.[activeTab.boxId] && activeTab.boxId) ||
+    (activeSocialAutofill?.boxId && socialQueueByBox?.[activeSocialAutofill.boxId] && activeSocialAutofill.boxId) ||
+    activeBoxKey;
+  const queueItems = activeQueueEntry?.items || (activeSocialAutofill ? [activeSocialAutofill] : []);
+  const queueActiveIndex = activeQueueEntry ? activeQueueEntry.activeIndex : 0;
+  const hasNextQueueItem = Boolean(activeQueueEntry && queueActiveIndex + 1 < queueItems.length);
+  const totalQueueCount = Math.max(queueItems.length, Number(activeSocialAutofill?.batchTotal || 0) || 0);
   const socialFillBusy = Boolean(socialFillBusyByBox[activeBoxKey]);
   const socialBatchCursor = Number(socialBatchCursorByBox[activeBoxKey] || 0);
   const marketplaceStage = marketplaceStageByBox[activeBoxKey] || 'idle';
+  const activeDispatchKey = String(activeSocialAutofill?.dispatchId || activeSocialAutofill?.batchItemId || '');
+  useEffect(() => {
+    if (!activeDispatchKey) return;
+    setSocialBatchCursorByBox((prev) => (prev[activeBoxKey] ? { ...prev, [activeBoxKey]: 0 } : prev));
+    setMarketplaceStageByBox((prev) =>
+      prev[activeBoxKey] && prev[activeBoxKey] !== 'idle' ? { ...prev, [activeBoxKey]: 'idle' } : prev
+    );
+  }, [activeBoxKey, activeDispatchKey]);
   const isMarketplaceTab = Boolean(
     activeTab?.platform === 'marketplace' ||
       activeSocialAutofill?.platform === 'marketplace' ||
@@ -1332,6 +1362,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                   dispatchId: sa.dispatchId || '',
                   autoFill: true,
                   autoPublish: Boolean(sa.autoPublish),
+                  keepOpenOnPublish: Boolean(hasNextQueueItem || sa.keepOpenOnPublish),
                   reuseCurrentTab: true,
                 });
                 if (res?.ok) {
@@ -1390,6 +1421,59 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 return sa?.boxLabel ? `Fill · ${sa.boxLabel}` : 'Fill Post';
               })()}
             </span>
+          </button>
+        )}
+
+        {activeSocialAutofill && onAdvanceSocialQueue && (!isMarketplaceTab || queueItems.length > 1) && (
+          <button
+            type="button"
+            disabled={!hasNextQueueItem || socialFillBusy}
+            onClick={() => onAdvanceSocialQueue(queueBoxKey)}
+            title={
+              hasNextQueueItem
+                ? `Continue to next post (${queueActiveIndex + 2}/${totalQueueCount})`
+                : totalQueueCount > 1 && queueActiveIndex + 1 < totalQueueCount
+                  ? `Waiting for remaining posts (${queueItems.length}/${totalQueueCount} ready)...`
+                  : totalQueueCount > 1
+                    ? `All ${totalQueueCount} queued posts reached`
+                    : 'No additional posts queued'
+            }
+            style={{
+              height: '28px',
+              padding: '0 0.7rem',
+              borderRadius: '999px',
+              border: hasNextQueueItem
+                ? '1px solid rgba(16, 185, 129, 0.5)'
+                : `1px solid ${borderCol}`,
+              backgroundColor: hasNextQueueItem
+                ? 'rgba(16, 185, 129, 0.18)'
+                : isDark
+                  ? 'rgba(255, 255, 255, 0.04)'
+                  : '#F1F5F9',
+              color: hasNextQueueItem
+                ? (isDark ? '#6EE7B7' : '#047857')
+                : textMuted,
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              cursor: hasNextQueueItem && !socialFillBusy ? 'pointer' : 'default',
+              opacity: hasNextQueueItem ? 1 : 0.6,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+              flexShrink: 0,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span>
+              {hasNextQueueItem
+                ? `Next (${queueActiveIndex + 2}/${totalQueueCount})`
+                : totalQueueCount > 1 && queueActiveIndex + 1 < totalQueueCount
+                  ? `Wait (${queueItems.length}/${totalQueueCount})`
+                  : totalQueueCount > 1
+                    ? `Done (${totalQueueCount}/${totalQueueCount})`
+                    : 'Next'}
+            </span>
+            {hasNextQueueItem && <FiArrowRight size={12} />}
           </button>
         )}
 

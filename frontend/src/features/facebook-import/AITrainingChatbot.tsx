@@ -6,9 +6,15 @@ import { useTheme } from '../../context/ThemeContext';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { getAIModelDisplayName, isImagePrompt } from './aiModelUtils';
 import {
+  findCustomAIGroupById,
   getCustomRunwareModels,
   subscribeCustomRunwareModels,
+  getCustomAIModelGroups,
+  getCustomExternalImageModelsForGroup,
+  findCustomAIModelById,
+  isExternalChildImageCapable,
   type CustomRunwareModel,
+  type CustomAIModelGroup,
 } from '../ai-models/aiModelStorage';
 import {
   FiArrowUp,
@@ -62,24 +68,29 @@ export const RunwareIcon: React.FC<{ size?: number; color?: string }> = ({ size 
 );
 
 export const ModelSelectorMenu: React.FC<{
-  provider: 'google_ai' | 'openai' | 'laozhang_ai' | 'runware_ai';
+  provider: 'google_ai' | 'openai' | 'laozhang_ai' | 'runware_ai' | 'custom_openai' | string;
+  providerGroupId?: string;
   model: string;
   filterType?: 'text' | 'image' | 'all';
   align?: 'left' | 'center' | 'right';
-  onSelectModel: (provider: 'google_ai' | 'openai' | 'laozhang_ai' | 'runware_ai', model: string) => void;
-}> = ({ provider, model, filterType = 'all', align = 'center', onSelectModel }) => {
+  onSelectModel: (provider: 'google_ai' | 'openai' | 'laozhang_ai' | 'runware_ai' | 'custom_openai', model: string, providerGroupId?: string) => void;
+}> = ({ provider, providerGroupId, model, filterType = 'all', align = 'center', onSelectModel }) => {
   const { actualTheme } = useTheme();
   const isDark = actualTheme === 'dark';
   const [isOpen, setIsOpen] = useState(false);
   const [customRunwareModels, setCustomRunwareModels] = useState<CustomRunwareModel[]>(() => getCustomRunwareModels());
+  const [customExternalGroups, setCustomExternalGroups] = useState<CustomAIModelGroup[]>(() => getCustomAIModelGroups());
   const menuRef = useRef<HTMLDivElement>(null);
   const isGoogle = provider === 'google_ai';
   const isLaoZhang = provider === 'laozhang_ai';
   const isRunware = provider === 'runware_ai';
+  const isCustomExternal = provider === 'custom_openai' || Boolean(providerGroupId);
+  const activeExtGroup = (providerGroupId ? findCustomAIGroupById(providerGroupId, false) : null) || findCustomAIModelById(model, false)?.group;
 
   useEffect(() => {
     return subscribeCustomRunwareModels(() => {
       setCustomRunwareModels(getCustomRunwareModels());
+      setCustomExternalGroups(getCustomAIModelGroups());
     });
   }, []);
 
@@ -131,6 +142,8 @@ export const ModelSelectorMenu: React.FC<{
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           {isRunware ? (
             <RunwareIcon size={16} />
+          ) : isCustomExternal ? (
+            <LaoZhangIcon size={16} color="#8B5CF6" />
           ) : isLaoZhang ? (
             <LaoZhangIcon size={16} />
           ) : isGoogle ? (
@@ -140,10 +153,10 @@ export const ModelSelectorMenu: React.FC<{
           )}
         </div>
         <span style={{ fontWeight: 600, color: isDark ? '#FFFFFF' : 'var(--text-primary)' }}>
-          {isRunware ? 'Runware AI' : isLaoZhang ? 'LaoZhang AI' : isGoogle ? 'Gemini' : 'ChatGPT'}
+          {isRunware ? 'Runware AI' : isCustomExternal ? (activeExtGroup?.title || 'Custom API') : isLaoZhang ? 'LaoZhang AI' : isGoogle ? 'Gemini' : 'ChatGPT'}
         </span>
         <span style={{ color: isDark ? '#9CA3AF' : 'var(--text-muted)', fontSize: '0.75rem', fontWeight: 400 }}>
-          · {getAIModelDisplayName(provider, model)}
+          · {model === '__auto_provider__' ? 'Auto Image Model' : getAIModelDisplayName(provider, model)}
         </span>
         <FiChevronDown
           style={{
@@ -170,6 +183,8 @@ export const ModelSelectorMenu: React.FC<{
             borderRadius: '8px',
             boxShadow: isDark ? '0 8px 24px rgba(0,0,0,0.5)' : '0 8px 24px rgba(0,0,0,0.1)',
             padding: '4px',
+            maxHeight: '380px',
+            overflowY: 'auto',
             zIndex: 100005,
           }}
         >
@@ -792,6 +807,98 @@ export const ModelSelectorMenu: React.FC<{
                   <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>Google fast image editing</span>
                 </div>
               </button>
+
+              {/* Dynamic Custom External Parents (supports Parent auto-check & discovered image models) */}
+              {customExternalGroups
+                .filter((g) => g.active !== false)
+                .map((grp) => {
+                  const sortedChildren = getCustomExternalImageModelsForGroup(grp);
+                  const isGroupSelected = (providerGroupId === grp.id || (activeExtGroup?.id === grp.id)) && model === '__auto_provider__';
+                  return (
+                    <React.Fragment key={grp.id}>
+                      <div style={{ borderTop: '1px solid var(--border-color)', margin: '4px 0' }} />
+                      <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', padding: '4px 8px', fontWeight: 500, letterSpacing: '0.3px' }}>
+                        {grp.title}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectModel(grp.engine as any, '__auto_provider__', grp.id);
+                          setIsOpen(false);
+                        }}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          padding: '6px 8px',
+                          borderRadius: '4px',
+                          border: 'none',
+                          backgroundColor: isGroupSelected ? (isDark ? 'rgba(139, 92, 246, 0.18)' : 'rgba(139, 92, 246, 0.12)') : 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 400,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <LaoZhangIcon size={13} color={grp.engine === 'laozhang_ai' ? '#2563EB' : '#8B5CF6'} />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+                          <span style={{ fontWeight: 500 }}>Auto Image Model</span>
+                          <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>Check &amp; route {grp.title}</span>
+                        </div>
+                      </button>
+                      {sortedChildren.map((cm) => {
+                        const isSelectedExt = model === cm.id && (provider === grp.engine || provider === 'custom_openai');
+                        return (
+                          <button
+                            key={cm.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectModel(grp.engine as any, cm.id, grp.id);
+                              setIsOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              padding: '6px 8px',
+                              borderRadius: '4px',
+                              border: 'none',
+                              backgroundColor: isSelectedExt ? (isDark ? 'rgba(139, 92, 246, 0.18)' : 'rgba(139, 92, 246, 0.12)') : 'transparent',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.75rem',
+                              fontWeight: 400,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                            onMouseEnter={(e) => {
+                              if (!isSelectedExt) {
+                                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'var(--bg-surface-hover)';
+                              }
+                            }}
+                            onMouseLeave={(e) => {
+                              if (!isSelectedExt) {
+                                e.currentTarget.style.backgroundColor = 'transparent';
+                              }
+                            }}
+                          >
+                            <LaoZhangIcon size={13} color={grp.engine === 'laozhang_ai' ? '#2563EB' : '#8B5CF6'} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+                              <span style={{ fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {cm.name || cm.id}
+                              </span>
+                              <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontFamily: 'monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {cm.id}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
             </>
           )}
         </div>

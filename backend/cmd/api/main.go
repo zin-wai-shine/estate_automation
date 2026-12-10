@@ -161,6 +161,7 @@ func main() {
 	fbImport.Get("/proxy-image", handlers.ProxyFacebookImage)
 	fbImport.Post("/generate-ai", handlers.GenerateAICopy)
 	fbImport.Post("/inspect-ai-key", handlers.InspectAIKey)
+	fbImport.Post("/check-image-models", handlers.CheckProviderImageModels)
 	fbImport.Post("/enhance-image", handlers.EnhanceVisionImage)
 	fbImport.Post("/save-to-folder", handlers.SavePhotosToLocalFolder)
 

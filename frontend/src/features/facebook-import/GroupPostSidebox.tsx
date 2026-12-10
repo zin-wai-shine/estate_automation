@@ -22,6 +22,7 @@ import {
 } from 'react-icons/fi';
 import { FaFacebook } from 'react-icons/fa';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
+import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import { Select } from '../../components/ui/Select';
 import {
   fetchBrowserProfiles,
@@ -144,8 +145,12 @@ export function resolveGroupPostPayload(box: any, joinedSources: GroupPostSource
     const t = joinedSources.find((s) => s.id === sid)?.text?.trim();
     if (t) selectedDescParts.push(t);
   });
-  const selectedDescText = selectedDescParts.join('\n\n');
-  const combinedDescription = selectedDescText;
+  const baseDescriptionText = selectedDescParts.join('\n\n');
+  const {
+    effectiveDescription: combinedDescription,
+    isEdited: isDescriptionEdited,
+  } = resolveEndDescriptionOverride(box, baseDescriptionText);
+  const selectedDescText = combinedDescription;
 
   const orderedImageEntries: Array<{ url: string; sourceTitle: string }> = [];
   selectedImgSourceIds.forEach((sid) => {
@@ -164,6 +169,8 @@ export function resolveGroupPostPayload(box: any, joinedSources: GroupPostSource
     selectedImgSourceIds,
     selectedDescText,
     combinedDescription,
+    baseDescriptionText,
+    isDescriptionEdited,
     orderedImageEntries,
     orderedImages: orderedImageEntries.map((e) => e.url),
   };
@@ -2310,7 +2317,14 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
   const groupUrls: string[] = Array.isArray(box.groupUrls) ? box.groupUrls : [];
   const autoPublish: boolean = Boolean(box.groupAutoPublish);
 
-  const { selectedDescText, combinedDescription, orderedImageEntries, orderedImages } = resolveGroupPostPayload(box, joinedSources);
+  const {
+    selectedDescText,
+    combinedDescription,
+    baseDescriptionText,
+    isDescriptionEdited,
+    orderedImageEntries,
+    orderedImages,
+  } = resolveGroupPostPayload(box, joinedSources);
   const currentRunKey = computeGroupPostRunKey(combinedDescription, orderedImages);
   const postedUrls = React.useMemo(
     () => getMemorizedPostedGroups(box, currentRunKey),
@@ -2549,30 +2563,16 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
         </span>
       </div>
 
-      {/* Description Box */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: textMuted }}>
-          <span style={{ fontWeight: 600 }}>Description</span>
-          <span>{selectedDescText.length} chars</span>
-        </div>
-        <div
-          style={{
-            padding: '0.65rem',
-            borderRadius: '8px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: isDark ? '#181B20' : '#F8FAFC',
-            color: selectedDescText ? textPrimary : textMuted,
-            fontSize: '0.75rem',
-            minHeight: '140px',
-            maxHeight: '200px',
-            overflowY: 'auto',
-            whiteSpace: 'pre-wrap',
-            lineHeight: 1.5,
-          }}
-        >
-          {selectedDescText || 'No text collected yet — run workflow or connect a Content/Format node.'}
-        </div>
-      </div>
+      {/* Description Box (View / Edit Switch) */}
+      <EditableDescriptionBox
+        boxId={box.id}
+        baseDescription={baseDescriptionText}
+        effectiveDescription={selectedDescText}
+        isEdited={isDescriptionEdited}
+        isDark={isDark}
+        label="Description"
+        onUpdateBox={onUpdateBox}
+      />
 
       {/* Images Grid */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>

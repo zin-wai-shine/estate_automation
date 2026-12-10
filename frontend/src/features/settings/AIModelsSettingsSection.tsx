@@ -39,8 +39,13 @@ import {
   removeCustomAIModelGroup,
   addChildToCustomAIGroup,
   toggleChildInCustomAIGroup,
+  updateChildPurposeInCustomAIGroup,
   removeChildFromCustomAIGroup,
   findCustomAIModelById,
+  getCustomExternalImageModelsForGroup,
+  isExternalChildImageCapable,
+  isTextOnlyOrVisionLLMId,
+  isExplicitImageGenerationModelId,
   inspectAIKeyToken,
   getModelRoutingPrefs,
   saveModelRoutingPrefs,
@@ -1020,12 +1025,16 @@ export const AIModelsSettingsSection: React.FC = () => {
                     ]
                   : []),
                 ...extGroups
-                  .filter((g) => g.active !== false && (g.models || []).some((m) => m.active !== false && (m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all')))
+                  .filter((g) => g.active !== false)
                   .map((g) => ({
-                    label: g.title,
-                    options: (g.models || [])
-                      .filter((m) => m.active !== false && (m.purpose === 'enhance' || m.purpose === 'upscale' || m.purpose === 'all'))
-                      .map((m) => ({ value: m.id, label: m.name === m.id ? m.id : `${m.name} (${m.id})` })),
+                    label: `${g.title} (Parent Provider)`,
+                    options: [
+                      { value: `extgroup:${g.id}`, label: `Auto — Check ${g.title} Image Models` },
+                      ...getCustomExternalImageModelsForGroup(g).map((m) => ({
+                        value: m.id,
+                        label: m.name === m.id ? m.id : `${m.name} (${m.id})`,
+                      })),
+                    ],
                   })),
               ]}
             />
@@ -1078,12 +1087,18 @@ export const AIModelsSettingsSection: React.FC = () => {
                     ]
                   : []),
                 ...extGroups
-                  .filter((g) => g.active !== false && (g.models || []).some((m) => m.active !== false && (m.purpose === 'hero' || m.purpose === 'all')))
+                  .filter((g) => g.active !== false)
                   .map((g) => ({
-                    label: g.title,
-                    options: (g.models || [])
-                      .filter((m) => m.active !== false && (m.purpose === 'hero' || m.purpose === 'all'))
-                      .map((m) => ({ value: m.id, label: m.name === m.id ? m.id : `${m.name} (${m.id})` })),
+                    label: `${g.title} (Parent Provider)`,
+                    options: [
+                      { value: `extgroup:${g.id}`, label: `Auto — Check ${g.title} Image Models` },
+                      ...getCustomExternalImageModelsForGroup(g)
+                        .filter((m) => m.purpose === 'hero' || m.purpose === 'all')
+                        .map((m) => ({
+                          value: m.id,
+                          label: m.name === m.id ? m.id : `${m.name} (${m.id})`,
+                        })),
+                    ],
                   })),
               ]}
             />
@@ -1869,9 +1884,15 @@ export const AIModelsSettingsSection: React.FC = () => {
                             {discovered.length > 0 && (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                                    Loaded from Token: {discovered.length} available models
-                                  </span>
+                                  {(() => {
+                                    const imgCount = discovered.filter((d) => isExternalChildImageCapable({ id: d.id, purpose: d.purpose })).length;
+                                    const txtCount = discovered.length - imgCount;
+                                    return (
+                                      <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                        Loaded from Token: {discovered.length} models ({imgCount} Image Gen · {txtCount} Text LLM)
+                                      </span>
+                                    );
+                                  })()}
                                   <button
                                     type="button"
                                     onClick={() => setGroupPickerOpenMap((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
@@ -1964,8 +1985,8 @@ export const AIModelsSettingsSection: React.FC = () => {
                                               {dm.name && dm.name !== dm.id && (
                                                 <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{dm.name}</span>
                                               )}
-                                              <span style={{ fontSize: '0.6rem', fontWeight: 700, padding: '1px 5px', borderRadius: '999px', backgroundColor: 'var(--accent-primary-alpha)', color: 'var(--accent-primary)', textTransform: 'uppercase' }}>
-                                                {dm.purpose === 'all' ? 'IMAGE' : 'TEXT LLM'}
+                                              <span style={{ fontSize: '0.6rem', fontWeight: 700, padding: '1px 5px', borderRadius: '999px', backgroundColor: isExternalChildImageCapable({ id: dm.id, purpose: dm.purpose }) ? 'rgba(16, 185, 129, 0.14)' : 'var(--accent-primary-alpha)', color: isExternalChildImageCapable({ id: dm.id, purpose: dm.purpose }) ? '#10B981' : 'var(--accent-primary)', textTransform: 'uppercase' }}>
+                                                {isExternalChildImageCapable({ id: dm.id, purpose: dm.purpose }) ? 'IMAGE GEN' : 'TEXT LLM'}
                                               </span>
                                             </div>
                                             <button
@@ -2171,19 +2192,39 @@ export const AIModelsSettingsSection: React.FC = () => {
                                   >
                                     {child.id}
                                   </code>
-                                  <span
+                                  <button
+                                    type="button"
+                                    title={isTextOnlyOrVisionLLMId(child.id) ? 'Text/Vision LLM — used only for copywriting & prompt refinement (cannot generate pixels)' : 'Click to switch model purpose (All Image / Enhance / Hero / Upscale / Text LLM)'}
+                                    onClick={() => {
+                                      if (isTextOnlyOrVisionLLMId(child.id)) {
+                                        if (child.purpose !== 'text') {
+                                          const fixed = updateChildPurposeInCustomAIGroup(group.id, child.id, 'text');
+                                          setExtGroups(fixed);
+                                        }
+                                        showToast(`"${child.id}" is a Text/Vision LLM and cannot edit images directly — keep as Text LLM for prompt generation.`);
+                                        return;
+                                      }
+                                      const cycle: RunwareModelPurpose[] = ['all', 'enhance', 'hero', 'upscale', 'text'];
+                                      const idx = cycle.indexOf(child.purpose);
+                                      const nextPurpose = cycle[(idx + 1) % cycle.length];
+                                      const updated = updateChildPurposeInCustomAIGroup(group.id, child.id, nextPurpose);
+                                      setExtGroups(updated);
+                                      showToast(`${child.name} set to ${nextPurpose === 'all' ? 'All Image' : nextPurpose === 'text' ? 'Text LLM' : nextPurpose}`);
+                                    }}
                                     style={{
                                       fontSize: '0.65rem',
                                       fontWeight: 600,
                                       padding: '0.1rem 0.45rem',
                                       borderRadius: '9999px',
-                                      backgroundColor: 'var(--accent-primary-alpha)',
-                                      color: 'var(--accent-primary)',
+                                      border: 'none',
+                                      cursor: 'pointer',
+                                      backgroundColor: (child.purpose === 'text' || isTextOnlyOrVisionLLMId(child.id)) ? 'var(--accent-primary-alpha)' : 'rgba(16, 185, 129, 0.14)',
+                                      color: (child.purpose === 'text' || isTextOnlyOrVisionLLMId(child.id)) ? 'var(--accent-primary)' : '#10B981',
                                       textTransform: 'uppercase',
                                     }}
                                   >
-                                    {child.purpose === 'all' ? 'All Image' : child.purpose === 'text' ? 'Text LLM' : child.purpose}
-                                  </span>
+                                    {(isTextOnlyOrVisionLLMId(child.id) && !isExplicitImageGenerationModelId(child.id)) ? 'Text LLM' : (child.purpose === 'all' ? 'All Image' : child.purpose === 'text' ? 'Text LLM' : child.purpose)}
+                                  </button>
                                 </div>
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>

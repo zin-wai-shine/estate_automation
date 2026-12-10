@@ -29,7 +29,7 @@ import {
 } from '../facebook-import/FacebookWorkflowCanvas';
 import { saveRemainingPost, checkSocialPlatform } from '../remaining-posts/remainingPostsStorage';
 import { saveAutoPostItem } from '../autopost/autoPostStorage';
-import { addAIHistoryEntry, isAIProviderActive, findCustomAIModelById, resolveExternalModelCredentials } from '../ai-models/aiModelStorage';
+import { addAIHistoryEntry, isAIProviderActive, findCustomAIModelById, resolveExternalModelCredentials, buildEnhanceImageRequestPayload } from '../ai-models/aiModelStorage';
 import {
   getSavedWorkflowFormats,
   saveWorkflowFormatsList,
@@ -45,7 +45,7 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isGroupPostBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
 import type { GroupPostSourceOption } from '../facebook-import/GroupPostSidebox';
 import {
   extractMarketplaceFieldsWithAI,
@@ -53,6 +53,7 @@ import {
   resolveMarketplacePayload,
 } from '../facebook-import/MarketplaceSidebox';
 import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
+import { resolveEndDescriptionOverride } from '../facebook-import/EditableDescriptionBox';
 import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
 import { resolveAttachedPhotosFromSteps, resolveDynamicFolderStepsPhotos } from '../browser-processing/AttachmentGroupsManager';
 import { runN8NWorkflow } from '../../services/n8nService';
@@ -368,6 +369,9 @@ async function dispatchInternalSocialAutofill(
     hashtags?: string[];
     imageUrls: string[];
     batchItemId?: string;
+    batchIndex?: number;
+    batchTotal?: number;
+    queueMode?: 'enqueue' | 'replace';
     dispatchId?: string;
   }
 ): Promise<boolean> {
@@ -389,6 +393,10 @@ async function dispatchInternalSocialAutofill(
   const boxId = String(box?.extensionBoxId || box?.id || '');
   const batchItemId = String(params.batchItemId || '');
   const dispatchId = String(params.dispatchId || (batchItemId ? `ext_${box?.id}_${batchItemId}` : `ext_${box?.id}`));
+  const isQueueEnqueue = params.queueMode === 'enqueue' && Boolean(batchItemId);
+  const keepOpenOnPublish = Boolean(
+    isQueueEnqueue && (params.batchTotal || 0) > 1 && ((params.batchIndex ?? 0) + 1 < (params.batchTotal || 0))
+  );
 
   try {
     window.dispatchEvent(
@@ -400,10 +408,15 @@ async function dispatchInternalSocialAutofill(
           tabUrls: [targetUrl],
           workerCount: 1,
           minimized: false,
+          queueMode: isQueueEnqueue ? 'enqueue' : 'replace',
           socialAutofill: {
             boxId,
             boxLabel: box?.title || 'Internal Autofill',
             batchItemId,
+            batchIndex: typeof params.batchIndex === 'number' ? params.batchIndex : undefined,
+            batchTotal: typeof params.batchTotal === 'number' ? params.batchTotal : undefined,
+            queueMode: isQueueEnqueue ? 'enqueue' : 'replace',
+            keepOpenOnPublish,
             dispatchId,
             platform: plat,
             title: cleanTitle,
@@ -420,6 +433,10 @@ async function dispatchInternalSocialAutofill(
       })
     );
   } catch (_) {}
+
+  if (isQueueEnqueue) {
+    return true;
+  }
 
   const bridge = (window as any).electronInsiteBridge;
   if (!bridge?.insiteTabsSocialAutofill) {
@@ -1706,7 +1723,20 @@ export const CreateWorkflowView: React.FC = () => {
         setBatchItems(nextList);
       }
     });
-    return () => unsub?.();
+    const onInsiteActiveItem = (e: any) => {
+      const nextItemId = String(e?.detail?.batchItemId || '');
+      if (!nextItemId || activeBatchItemIdRef.current === nextItemId) return;
+      const target = batchItemsRef.current.find((it) => it.id === nextItemId);
+      if (!target) return;
+      activeBatchItemIdRef.current = nextItemId;
+      setActiveBatchItemId(nextItemId);
+      loadBatchItemIntoCanvas(target);
+    };
+    window.addEventListener('bave_insite_active_item', onInsiteActiveItem);
+    return () => {
+      unsub?.();
+      window.removeEventListener('bave_insite_active_item', onInsiteActiveItem);
+    };
   }, []);
 
   // Poll Mac Companion for Extension publish completion ('done') while queued batch items exist
@@ -2923,9 +2953,9 @@ export const CreateWorkflowView: React.FC = () => {
       if (isRunStopped(activeRunId)) return;
     }
 
-    // Mark enabled LINE Share quick-share receivers as ready (they compile upstream payload without AI)
+    // Mark enabled LINE Share / Group Post passive receivers as ready (they compile upstream payload without AI)
     const activeLineShareBoxes = (cfg.aiBoxes || []).filter(
-      (b: any) => b && isLineQuickShareBox(b) && b.enabled !== false
+      (b: any) => b && (isLineQuickShareBox(b) || isGroupPostBox(b)) && b.enabled !== false
     );
     if (activeLineShareBoxes.length > 0) {
       const shareIds = activeLineShareBoxes.map((b: any) => b.id);
@@ -4037,6 +4067,7 @@ export const CreateWorkflowView: React.FC = () => {
           !isInsiteTabGroupBox(box) &&
           !isLineSendBox(box) &&
           !isLineQuickShareBox(box) &&
+          !isGroupPostBox(box) &&
           !isFolderImagesBox(box)
       );
 
@@ -4306,6 +4337,7 @@ export const CreateWorkflowView: React.FC = () => {
           if (!extText) {
             extText = primaryCopy || rawCaption || '';
           }
+          extText = resolveEndDescriptionOverride(box, extText).effectiveDescription;
 
           const extImages = imageList
             .map((img: any, idx: number) => localWatermarkedMap[idx] || img.stored_url || img.source_url)
@@ -4336,6 +4368,9 @@ export const CreateWorkflowView: React.FC = () => {
               hashtags: parsedTags,
               imageUrls: resolvedInternalImgs,
               batchItemId: batchItemId || '',
+              batchIndex: typeof options?.batchIndex === 'number' ? options.batchIndex : undefined,
+              batchTotal: batchItemId ? batchItemsRef.current.length || undefined : undefined,
+              queueMode: batchItemId && batchItemsRef.current.length > 1 ? 'enqueue' : 'replace',
               dispatchId: extDispatchId,
             });
             if (batchItemId) emitExtensionQueued(extDispatchId);
@@ -4374,6 +4409,11 @@ export const CreateWorkflowView: React.FC = () => {
           emitExtensionQueued(extDispatchId);
 
           updateBranchNodes([], [], [box.id], `✓ Pushed to Extension [${(box as any).extensionBoxId || box.title}]`);
+          return true;
+        }
+
+        if (isGroupPostBox(box) || isLineQuickShareBox(box) || isFolderImagesBox(box)) {
+          updateBranchNodes([], [], [box.id], `✓ [${box.title || 'Group Post'}] payload ready`);
           return true;
         }
 
@@ -6224,9 +6264,12 @@ export const CreateWorkflowView: React.FC = () => {
       const extBoxIds = [
         ...(editingFormat.config.aiBoxes || [])
           .filter((b: any) => isExtensionAutofillBox(b))
-          .map((b: any) => b.extensionBoxId || b.id),
+          .flatMap((b: any) => [b.extensionBoxId, b.id]),
         ...(editingFormat.config.combineBoxes || []).map((cb: any) => cb.id),
       ].filter(Boolean);
+      try {
+        window.dispatchEvent(new CustomEvent('bave_clear_insite_queue', { detail: { boxIds: extBoxIds } }));
+      } catch {}
       await Promise.all(
         extBoxIds.map((bId) =>
           fetch(`http://127.0.0.1:9224/dispatch-post?box_id=${encodeURIComponent(bId)}`, {
@@ -6641,8 +6684,7 @@ export const CreateWorkflowView: React.FC = () => {
         throw new Error('No input photos found. Connect Get Images or add photos first.');
       }
 
-      const provider = box.provider || 'runware_ai';
-      const model = box.model || 'runware:101@1';
+      const promptId = box.templateId && box.templateId !== 'custom' ? box.templateId : undefined;
       let resolvedPromptText = (box.customPrompt || '').trim() || (box.templateText || '').trim();
       if ((box as any).promptSourceMode === 'workflow') {
         const connectedTextNode = inConns
@@ -6713,16 +6755,17 @@ export const CreateWorkflowView: React.FC = () => {
         const res = await fetch('/api/facebook-import/enhance-image', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            image_url: allRawUrls[0],
-            image_urls: allRawUrls,
-            provider,
-            model,
-            prompt_id: box.templateId && box.templateId !== 'custom' ? box.templateId : undefined,
-            prompt_name: box.title || 'Image Enhancer',
-            prompt_instructions: prompt,
-            strength,
-          }),
+          body: JSON.stringify(
+            buildEnhanceImageRequestPayload({
+              box,
+              image_url: allRawUrls[0],
+              image_urls: allRawUrls,
+              prompt_id: promptId,
+              prompt_name: box.title || 'Image Enhancer',
+              prompt_instructions: prompt,
+              strength,
+            })
+          ),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.status !== 'success' || !data.enhanced_url) {
@@ -6749,15 +6792,16 @@ export const CreateWorkflowView: React.FC = () => {
           const res = await fetch('/api/facebook-import/enhance-image', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              image_url: rawUrl,
-              provider,
-              model,
-              prompt_id: box.templateId && box.templateId !== 'custom' ? box.templateId : undefined,
-              prompt_name: box.title || 'Image Enhancer',
-              prompt_instructions: prompt,
-              strength,
-            }),
+            body: JSON.stringify(
+              buildEnhanceImageRequestPayload({
+                box,
+                image_url: rawUrl,
+                prompt_id: promptId,
+                prompt_name: box.title || 'Image Enhancer',
+                prompt_instructions: prompt,
+                strength,
+              })
+            ),
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || data.status !== 'success' || !data.enhanced_url) {
@@ -6892,7 +6936,7 @@ export const CreateWorkflowView: React.FC = () => {
       }
     }
 
-    if (isLineQuickShareBox(box) || isFolderImagesBox(box)) {
+    if (isLineQuickShareBox(box) || isGroupPostBox(box) || isFolderImagesBox(box)) {
       return '';
     }
 
@@ -7158,6 +7202,17 @@ export const CreateWorkflowView: React.FC = () => {
             : `⚡ Generating AI copy with [${nextBox.title || 'AI Model'}]...`,
         }));
 
+        if (isGroupPostBox(nextBox) || isLineQuickShareBox(nextBox) || isFolderImagesBox(nextBox)) {
+          if (!updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
+          safeSetExecutionState(myRunId, (prev) => ({
+            ...prev!,
+            completedNodeIds: [...updatedCompleted],
+            activeNodeIds: [],
+            currentStepMessage: `✓ [${nextBox.title || 'Group Post'}] payload ready`,
+          }));
+          continue;
+        }
+
         if (isMarketplace) {
           const isMpAutoRun = (nextBox as any).autoRun !== false && (nextBox as any).marketplaceAutoRunOnWorkflow !== false;
           const mpImages = (ctx.imageList || [])
@@ -7223,6 +7278,7 @@ export const CreateWorkflowView: React.FC = () => {
           if (!extText) {
             extText = ctx.primaryCopy || ctx.rawCaption || '';
           }
+          extText = resolveEndDescriptionOverride(nextBox, extText).effectiveDescription;
 
           const extImages = (ctx.imageList || [])
             .map((img: any, idx: number) => ctx.localWatermarkedMap?.[idx] || img.stored_url || img.source_url)
@@ -7255,6 +7311,9 @@ export const CreateWorkflowView: React.FC = () => {
               hashtags: parsedTags,
               imageUrls: resolvedInternalImgs,
               batchItemId: contBatchItem?.id || '',
+              batchIndex: contBatchItem?.index,
+              batchTotal: contBatchItem ? batchItemsRef.current.length || undefined : undefined,
+              queueMode: contBatchItem && batchItemsRef.current.length > 1 ? 'enqueue' : 'replace',
               dispatchId: contBatchItem ? `ext_${nextBox.id}_${contBatchItem.id}` : `ext_${nextBox.id}`,
             });
             if (!updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
@@ -7558,6 +7617,15 @@ export const CreateWorkflowView: React.FC = () => {
       let cursor = 0;
       const isOrderedBox = Boolean(targetBox && (isGoogleSheetBox(targetBox) || isLineSendBox(targetBox) || isExtensionAutofillBox(targetBox) || isMarketplaceBox(targetBox)));
       const concurrency = isOrderedBox ? 1 : Math.min(4, runnableItems.length);
+      if (targetBox && isExtensionAutofillBox(targetBox) && (targetBox as any).extensionBrowserMode === 'internal' && runnableItems.length > 1) {
+        try {
+          window.dispatchEvent(
+            new CustomEvent('bave_clear_insite_queue', {
+              detail: { boxIds: [(targetBox as any).extensionBoxId, targetBox.id].filter(Boolean) },
+            })
+          );
+        } catch {}
+      }
 
       const runForItem = async (item: BatchLinkItem) => {
         if (isRunStopped(batchStepRunId)) return;
@@ -7603,6 +7671,7 @@ export const CreateWorkflowView: React.FC = () => {
             ? descSrcList.map((id) => item.aiGeneratedOutputs?.[id] || '').map((t) => t.trim()).filter(Boolean).join('\n\n')
             : (inIds.map((fid) => item.aiGeneratedOutputs?.[fid]).find(Boolean) || '');
           if (!extText) extText = item.aiGeneratedCopy || item.rawCaption || '';
+          extText = resolveEndDescriptionOverride(targetBox, extText).effectiveDescription;
 
           const extImages = (item.extractedImages || [])
             .map((img: any, idx: number) => item.watermarkedPhotos?.[idx] || img.stored_url || img.source_url)
@@ -7629,6 +7698,9 @@ export const CreateWorkflowView: React.FC = () => {
               hashtags: parsedTags,
               imageUrls: resolvedInternalImgs,
               batchItemId: item.id,
+              batchIndex: item.index,
+              batchTotal: runnableItems.length,
+              queueMode: runnableItems.length > 1 ? 'enqueue' : 'replace',
               dispatchId: extDispatchId,
             });
             updateBatchItemById(item.id, (prev) => ({
@@ -8104,8 +8176,8 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
-      // 2b-quick. LINE Share Quick Share / Folder Images are passive payload collectors (never call AI)
-      if (isLineQuickShareBox(targetBox) || isFolderImagesBox(targetBox)) {
+      // 2b-quick. LINE Share Quick Share / Group Post / Folder Images are passive payload collectors (never call AI)
+      if (isLineQuickShareBox(targetBox) || isGroupPostBox(targetBox) || isFolderImagesBox(targetBox)) {
         setExecutionState((prev) => {
           const nextErrors = { ...(prev?.nodeErrors || {}) };
           delete nextErrors[nodeId];
@@ -8116,7 +8188,7 @@ export const CreateWorkflowView: React.FC = () => {
             completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
             failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== nodeId),
             nodeErrors: nextErrors,
-            currentStepMessage: `✓ [${targetBox.title || 'LINE Share'}] payload ready`,
+            currentStepMessage: `✓ [${targetBox.title || (isGroupPostBox(targetBox) ? 'Group Post' : 'LINE Share')}] payload ready`,
           };
         });
         return;

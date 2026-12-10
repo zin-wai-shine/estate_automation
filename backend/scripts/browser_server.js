@@ -4139,7 +4139,7 @@ const server = http.createServer(async (req, res) => {
     } catch (_) {}
 
     try {
-      const buffer = await page.screenshot({ type: 'jpeg', quality: 70 });
+      const buffer = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 4000, animations: 'disabled' });
       const base64Img = buffer.toString('base64');
       res.writeHead(200);
       res.end(
@@ -4151,9 +4151,32 @@ const server = http.createServer(async (req, res) => {
         })
       );
     } catch (e) {
-      res.writeHead(500);
-      res.end(JSON.stringify({ success: false, error: e.message }));
+      res.writeHead(200);
+      res.end(JSON.stringify({ success: false, current_url: page.url ? page.url() : '', error: e.message || 'Live preview timed out' }));
     }
+    return;
+  }
+
+  if (url === '/restart-browser' && req.method === 'POST') {
+    (async () => {
+      try {
+        activePagesByJobId.clear();
+        if (currentBrowserContext) {
+          await Promise.race([
+            currentBrowserContext.close().catch(() => {}),
+            new Promise((r) => setTimeout(r, 2500)),
+          ]);
+        }
+        currentBrowserContext = null;
+        currentBrowserPage = null;
+        const launched = await launchPersistentBrowser('1');
+        res.writeHead(200);
+        res.end(JSON.stringify({ success: Boolean(launched?.success), state: sessionState }));
+      } catch (e) {
+        res.writeHead(500);
+        res.end(JSON.stringify({ success: false, error: e.message }));
+      }
+    })();
     return;
   }
 

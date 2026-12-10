@@ -5736,6 +5736,8 @@ app.whenReady().then(async () => {
       batchSize = 5,
       openOnly = false,
       reuseCurrentTab = true,
+      forceReloadUrl = false,
+      keepOpenOnPublish = false,
       uploadMode = 'serial',
       boxId = '',
       boxLabel = '',
@@ -5804,7 +5806,9 @@ app.whenReady().then(async () => {
         }
       }
 
+      let wasTabJustOpened = false;
       if (!existingTab) {
+        wasTabJustOpened = true;
         const tabs = await ensureInsiteTabsPool({
           profileKey: normalizedProfileKey,
           profileName: normalizedProfileName,
@@ -5850,6 +5854,18 @@ app.whenReady().then(async () => {
       }
 
       targetWc = existingTab.view.webContents;
+      if (targetWc.__bolthavenReturnTimer) {
+        clearTimeout(targetWc.__bolthavenReturnTimer);
+        targetWc.__bolthavenReturnTimer = null;
+      }
+      if (forceReloadUrl && resolvedUrl && !wasTabJustOpened) {
+        try {
+          existingTab.status = 'running';
+          existingTab.statusMessage = 'Loading next composer...';
+          emitInsiteTabsState();
+          await targetWc.loadURL(resolvedUrl).catch(() => {});
+        } catch (_) {}
+      }
       try {
         if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
           mainWindow.show();
@@ -5860,7 +5876,14 @@ app.whenReady().then(async () => {
       } catch (_) {}
 
       if (openOnly || !autoFill) {
+        const openWaitStart = Date.now();
+        while (targetWc.isLoading() && Date.now() - openWaitStart < 12000) {
+          if (isAborted() || targetWc.isDestroyed()) return { ok: false, error: 'Aborted' };
+          await delayMs(150);
+        }
         existingTab.status = 'idle';
+        existingTab.statusMessage = `Ready (${normalizedProfileName}) — click Fill when ready`;
+        emitInsiteTabsState();
         emitInsiteProgress({
           kind: 'social_autofill',
           step: 'ready',
@@ -6039,8 +6062,12 @@ app.whenReady().then(async () => {
                     }),
                   }).catch(() => {});
                 }
-                if (info.returnUrl && info.platform === 'meta') {
-                  setTimeout(() => {
+                if (info.returnUrl && info.platform === 'meta' && !info.keepOpenOnPublish) {
+                  if (targetWc.__bolthavenReturnTimer) {
+                    clearTimeout(targetWc.__bolthavenReturnTimer);
+                  }
+                  targetWc.__bolthavenReturnTimer = setTimeout(() => {
+                    targetWc.__bolthavenReturnTimer = null;
                     try {
                       if (!targetWc.isDestroyed()) {
                         const curU = targetWc.getURL() || '';
@@ -6063,6 +6090,7 @@ app.whenReady().then(async () => {
                 dispatchId: String(dispatchId || ''),
                 platform: String(effPlat || ''),
                 returnUrl: String(composerReturnUrl || ''),
+                keepOpenOnPublish: Boolean(keepOpenOnPublish),
               })};
               if (window.__bolthavenInsiteWatcherInstalled) return;
               window.__bolthavenInsiteWatcherInstalled = true;
@@ -6245,22 +6273,26 @@ app.whenReady().then(async () => {
           }
 
           const closedTabId = existingTab?.id;
-          if (closedTabId) {
-            closeSingleInsiteTab(closedTabId);
-          } else {
-            closeAllInsiteTabs();
+          if (!keepOpenOnPublish) {
+            if (closedTabId) {
+              closeSingleInsiteTab(closedTabId);
+            } else {
+              closeAllInsiteTabs();
+            }
           }
           emitInsiteProgress({
             kind: 'social_autofill',
             step: 'published',
-            autoClosed: insiteSession.tabs.length === 0,
+            autoClosed: !keepOpenOnPublish && insiteSession.tabs.length === 0,
             platform: effPlat,
             tabId: closedTabId || '',
             boxId,
             batchItemId,
             dispatchId,
             via: `auto_publish:${pubBtn.label}`,
-            message: confirmed ? 'Published ✓ — tab closed' : 'Publish triggered — tab closed',
+            message: keepOpenOnPublish
+              ? (confirmed ? 'Published ✓ — loading next post...' : 'Publish triggered — loading next post...')
+              : (confirmed ? 'Published ✓ — tab closed' : 'Publish triggered — tab closed'),
           });
           return true;
         } catch (pubErr) {

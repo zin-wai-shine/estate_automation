@@ -7,6 +7,7 @@ import {
   FiImage,
 } from 'react-icons/fi';
 import { SiLine } from 'react-icons/si';
+import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 
 export interface LineQuickShareSourceOption {
   id: string;
@@ -54,7 +55,11 @@ export function resolveLineQuickSharePayload(box: any, joinedSources: LineQuickS
     const t = joinedSources.find((s) => s.id === sid)?.text?.trim();
     if (t) textParts.push(t);
   });
-  const combinedText = textParts.join('\n\n');
+  const baseDescriptionText = textParts.join('\n\n');
+  const {
+    effectiveDescription: combinedText,
+    isEdited: isDescriptionEdited,
+  } = resolveEndDescriptionOverride(box, baseDescriptionText);
 
   const orderedImageEntries: Array<{ url: string; sourceTitle: string }> = [];
   selectedImgSourceIds.forEach((sid) => {
@@ -74,6 +79,8 @@ export function resolveLineQuickSharePayload(box: any, joinedSources: LineQuickS
     selectedDescSourceIds,
     selectedImgSourceIds,
     combinedText,
+    baseDescriptionText,
+    isDescriptionEdited,
     orderedImageEntries,
     orderedImages: orderedImageEntries.map((e) => e.url),
   };
@@ -605,6 +612,7 @@ export const LineQuickSharePayloadPanel: React.FC<LineQuickShareProps> = ({
   box,
   isDark,
   joinedSources,
+  onUpdateBox,
 }) => {
   const [copiedText, setCopiedText] = useState(false);
   const [copyingImgs, setCopyingImgs] = useState(false);
@@ -613,7 +621,13 @@ export const LineQuickSharePayloadPanel: React.FC<LineQuickShareProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const autoSend = Boolean(box.lineShareAutoSend);
-  const { combinedText, orderedImageEntries, orderedImages } = resolveLineQuickSharePayload(box, joinedSources);
+  const {
+    combinedText,
+    baseDescriptionText,
+    isDescriptionEdited,
+    orderedImageEntries,
+    orderedImages,
+  } = resolveLineQuickSharePayload(box, joinedSources);
 
   const borderCol = isDark ? 'rgba(255,255,255,0.1)' : '#CBD5E1';
   const cardBg = isDark ? '#25282B' : '#F1F5F9';
@@ -741,30 +755,18 @@ export const LineQuickSharePayloadPanel: React.FC<LineQuickShareProps> = ({
         </span>
       </div>
 
-      {/* Description Box + Copy Content */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', color: textMuted }}>
-          <span style={{ fontWeight: 600 }}>Description</span>
-          <span>{combinedText.length} chars</span>
-        </div>
-        <div
-          style={{
-            padding: '0.65rem',
-            borderRadius: '8px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: isDark ? '#181B20' : '#F8FAFC',
-            color: combinedText ? textPrimary : textMuted,
-            fontSize: '0.75rem',
-            minHeight: '130px',
-            maxHeight: '190px',
-            overflowY: 'auto',
-            whiteSpace: 'pre-wrap',
-            lineHeight: 1.5,
-          }}
-        >
-          {combinedText || 'No text collected yet — run workflow or connect a Content/Format node.'}
-        </div>
-      </div>
+      {/* Description Box + Edit Mode */}
+      <EditableDescriptionBox
+        boxId={box.id}
+        baseDescription={baseDescriptionText}
+        effectiveDescription={combinedText}
+        isEdited={isDescriptionEdited}
+        isDark={isDark}
+        label="Description"
+        minHeight={130}
+        maxHeight={190}
+        onUpdateBox={onUpdateBox}
+      />
 
       {/* Images Grid */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>

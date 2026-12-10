@@ -7,6 +7,7 @@ import { GlobalTooltip } from '../../components/ui/Tooltip';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import { useTheme } from '../../context/ThemeContext';
 import { getAIModelDisplayName, isImagePrompt } from './aiModelUtils';
+import { resolveExternalModelCredentials, buildEnhanceImageRequestPayload } from '../ai-models/aiModelStorage';
 import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import { HiSparkles } from 'react-icons/hi2';
 import { BsPinAngle, BsPinAngleFill } from 'react-icons/bs';
@@ -908,14 +909,17 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abortControllerRef.current?.signal,
-        body: JSON.stringify({
-          image_url: imgUrl,
-          provider,
-          model,
-          prompt_name: box.title || 'Image Enhancement',
-          prompt_instructions: promptInstructions,
-          strength,
-        }),
+        body: JSON.stringify(
+          buildEnhanceImageRequestPayload({
+            box,
+            provider,
+            model,
+            image_url: imgUrl,
+            prompt_name: box.title || 'Image Enhancement',
+            prompt_instructions: promptInstructions,
+            strength,
+          })
+        ),
       });
 
       const data = await resp.json();
@@ -1140,14 +1144,17 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: abortControllerRef.current?.signal,
-          body: JSON.stringify({
-            image_url: currentItem.url,
-            provider,
-            model,
-            prompt_name: box.title || 'Image Enhancement',
-            prompt_instructions: promptInstructions,
-            strength,
-          }),
+          body: JSON.stringify(
+            buildEnhanceImageRequestPayload({
+              box,
+              provider,
+              model,
+              image_url: currentItem.url,
+              prompt_name: box.title || 'Image Enhancement',
+              prompt_instructions: promptInstructions,
+              strength,
+            })
+          ),
         });
 
         const data = await resp.json();
@@ -2309,11 +2316,12 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
           <div style={{ position: 'absolute', top: '12px', left: '16px', zIndex: 30 }}>
             <ModelSelectorMenu
               provider={(box.provider as any) || 'runware_ai'}
+              providerGroupId={box.providerGroupId}
               model={box.model || 'runware:101@1'}
               filterType="image"
               align="left"
-              onSelectModel={(provider, model) => {
-                onUpdateBox(box.id, { provider, model });
+              onSelectModel={(provider, model, providerGroupId) => {
+                onUpdateBox(box.id, { provider, model, providerGroupId });
               }}
             />
           </div>

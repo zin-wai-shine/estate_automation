@@ -13,9 +13,15 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
+	"net/url"
 	"os"
+	"regexp"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -1819,5 +1825,994 @@ User Instructions:
 	fmt.Printf("[IMAGE_ENHANCE] ✓ Enhancement complete in %.1fs\n", elapsed.Seconds())
 
 	return outFilePath, nil
+}
+
+type loadedImageInput struct {
+	Data     []byte
+	MIMEType string
+	Ext      string
+}
+
+func detectImageMIMEAndExt(raw []byte) (string, string) {
+	if len(raw) >= 8 && raw[0] == 0x89 && raw[1] == 'P' && raw[2] == 'N' && raw[3] == 'G' {
+		return "image/png", "png"
+	}
+	if len(raw) >= 12 && string(raw[8:12]) == "WEBP" {
+		return "image/webp", "webp"
+	}
+	return "image/jpeg", "jpg"
+}
+
+func loadImageBytesForAI(imgSrc string) (loadedImageInput, error) {
+	src := strings.TrimSpace(imgSrc)
+	var raw []byte
+	var err error
+
+	if strings.HasPrefix(src, "data:image/") {
+		parts := strings.SplitN(src, ",", 2)
+		if len(parts) == 2 {
+			raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(parts[1]))
+		}
+	} else if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+		// Fast local-disk lookup if pointing to this API server's own /storage/ path
+		if parsed, pErr := url.Parse(src); pErr == nil && strings.HasPrefix(parsed.Path, "/storage/") {
+			localPath := "." + parsed.Path
+			if diskBytes, dErr := os.ReadFile(localPath); dErr == nil && len(diskBytes) > 0 {
+				raw = diskBytes
+			}
+		}
+		if len(raw) == 0 {
+			client := &http.Client{Timeout: 45 * time.Second}
+			req, rErr := http.NewRequest("GET", src, nil)
+			if rErr == nil {
+				req.Header.Set("User-Agent", "EstateAutomate/1.0")
+				resp, gErr := client.Do(req)
+				if gErr != nil {
+					err = gErr
+				} else {
+					if resp.StatusCode == http.StatusOK {
+						raw, err = io.ReadAll(resp.Body)
+					} else {
+						err = fmt.Errorf("HTTP %d fetching input image", resp.StatusCode)
+					}
+					resp.Body.Close()
+				}
+			} else {
+				err = rErr
+			}
+		}
+	} else if strings.HasPrefix(src, "/storage/") {
+		raw, err = os.ReadFile("." + src)
+	} else if strings.HasPrefix(src, "/") || strings.HasPrefix(src, "./") {
+		raw, err = os.ReadFile(src)
+	}
+
+	if err != nil {
+		return loadedImageInput{}, fmt.Errorf("failed to load input image: %w", err)
+	}
+	if len(raw) == 0 {
+		return loadedImageInput{}, fmt.Errorf("loaded empty input image bytes")
+	}
+	mimeType, ext := detectImageMIMEAndExt(raw)
+	return loadedImageInput{Data: raw, MIMEType: mimeType, Ext: ext}, nil
+}
+
+func normalizeCustomOpenAIV1Base(rawBaseURL string) string {
+	trimmed := strings.TrimSpace(rawBaseURL)
+	if trimmed == "" {
+		return "https://api.openai.com/v1"
+	}
+	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
+		trimmed = "https://" + trimmed
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		cleaned := strings.TrimRight(trimmed, "/")
+		if strings.HasSuffix(cleaned, "/v1") {
+			return cleaned
+		}
+		return cleaned + "/v1"
+	}
+	origin := u.Scheme + "://" + u.Host
+	p := strings.TrimRight(u.Path, "/")
+	if p == "" || p == "/key" || strings.HasPrefix(p, "/key/") || strings.HasPrefix(p, "/personal") {
+		return origin + "/v1"
+	}
+	p = strings.TrimSuffix(p, "/chat/completions")
+	p = strings.TrimSuffix(p, "/images/edits")
+	p = strings.TrimSuffix(p, "/images/generations")
+	p = strings.TrimSuffix(p, "/responses")
+	p = strings.TrimSuffix(p, "/models")
+	if p == "" {
+		return origin + "/v1"
+	}
+	return origin + p
+}
+
+func downloadRemoteImageBytes(ctx context.Context, imageURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", imageURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "EstateAutomate/1.0")
+	client := &http.Client{Timeout: 90 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, fmt.Errorf("download status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || len(data) == 0 {
+		return nil, fmt.Errorf("empty downloaded image")
+	}
+	return data, nil
+}
+
+func resolveImagePayloadRef(ctx context.Context, ref string) ([]byte, error) {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return nil, fmt.Errorf("empty image reference")
+	}
+	if strings.HasPrefix(trimmed, "data:image/") {
+		parts := strings.SplitN(trimmed, ",", 2)
+		if len(parts) == 2 {
+			return base64.StdEncoding.DecodeString(strings.TrimSpace(parts[1]))
+		}
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		return downloadRemoteImageBytes(ctx, trimmed)
+	}
+	return base64.StdEncoding.DecodeString(trimmed)
+}
+
+func tryCustomOpenAIImagesEdits(ctx context.Context, v1Base, apiKey, modelName, prompt string, inputs []loadedImageInput) ([]byte, error) {
+	var bodyBuf bytes.Buffer
+	writer := multipart.NewWriter(&bodyBuf)
+	_ = writer.WriteField("model", modelName)
+	_ = writer.WriteField("prompt", prompt)
+
+	fieldName := "image"
+	if len(inputs) > 1 {
+		fieldName = "image[]"
+	}
+	for i, img := range inputs {
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="input_%d.%s"`, fieldName, i+1, img.Ext))
+		h.Set("Content-Type", img.MIMEType)
+		part, err := writer.CreatePart(h)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := part.Write(img.Data); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+
+	endpoint := strings.TrimRight(v1Base, "/") + "/images/edits"
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, &bodyBuf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: 180 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBytes, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("/images/edits HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+	}
+
+	var parsed struct {
+		Data []struct {
+			B64JSON string `json:"b64_json"`
+			URL     string `json:"url"`
+		} `json:"data"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return nil, fmt.Errorf("invalid /images/edits JSON: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return nil, fmt.Errorf("/images/edits error: %s", parsed.Error.Message)
+	}
+	for _, item := range parsed.Data {
+		if item.B64JSON != "" {
+			if b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(item.B64JSON)); err == nil && len(b) > 0 {
+				return b, nil
+			}
+		}
+		if item.URL != "" {
+			if b, err := downloadRemoteImageBytes(ctx, item.URL); err == nil && len(b) > 0 {
+				return b, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("/images/edits returned no image data")
+}
+
+func tryCustomOpenAIResponsesImage(ctx context.Context, v1Base, apiKey, modelName, prompt string, inputs []loadedImageInput) ([]byte, error) {
+	contentParts := make([]interface{}, 0, len(inputs)+1)
+	for _, img := range inputs {
+		contentParts = append(contentParts, map[string]interface{}{
+			"type":      "input_image",
+			"image_url": fmt.Sprintf("data:%s;base64,%s", img.MIMEType, base64.StdEncoding.EncodeToString(img.Data)),
+		})
+	}
+	contentParts = append(contentParts, map[string]interface{}{
+		"type": "input_text",
+		"text": prompt,
+	})
+
+	payload := map[string]interface{}{
+		"model": modelName,
+		"input": []interface{}{
+			map[string]interface{}{
+				"role":    "user",
+				"content": contentParts,
+			},
+		},
+		"tools": []interface{}{
+			map[string]interface{}{
+				"type":          "image_generation",
+				"action":        "edit",
+				"quality":       "high",
+				"output_format": "png",
+			},
+		},
+		"tool_choice": map[string]interface{}{
+			"type": "image_generation",
+		},
+	}
+
+	jsonBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+
+	endpoint := strings.TrimRight(v1Base, "/") + "/responses"
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewBuffer(jsonBytes))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: 180 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBytes, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("/responses HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+	}
+
+	var parsed struct {
+		Output []struct {
+			Type   string `json:"type"`
+			Result string `json:"result"`
+		} `json:"output"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return nil, fmt.Errorf("invalid /responses JSON: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return nil, fmt.Errorf("/responses error: %s", parsed.Error.Message)
+	}
+	for _, out := range parsed.Output {
+		if out.Type == "image_generation_call" && out.Result != "" {
+			if b, err := resolveImagePayloadRef(ctx, out.Result); err == nil && len(b) > 0 {
+				return b, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("/responses returned no image_generation_call output")
+}
+
+var (
+	dataURIImageRegex  = regexp.MustCompile(`data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+`)
+	markdownImgRegex   = regexp.MustCompile(`!\[[^\]]*\]\(([^)\s]+)\)`)
+	httpImageURLRegex  = regexp.MustCompile(`https?://[^\s"'<>()]+`)
+)
+
+func tryCustomOpenAIChatImage(ctx context.Context, v1Base, apiKey, modelName, prompt string, inputs []loadedImageInput) ([]byte, error) {
+	contentParts := make([]interface{}, 0, len(inputs)+1)
+	contentParts = append(contentParts, map[string]interface{}{
+		"type": "text",
+		"text": prompt,
+	})
+	for _, img := range inputs {
+		contentParts = append(contentParts, map[string]interface{}{
+			"type": "image_url",
+			"image_url": map[string]string{
+				"url": fmt.Sprintf("data:%s;base64,%s", img.MIMEType, base64.StdEncoding.EncodeToString(img.Data)),
+			},
+		})
+	}
+
+	payload := map[string]interface{}{
+		"model": modelName,
+		"messages": []interface{}{
+			map[string]interface{}{
+				"role":    "user",
+				"content": contentParts,
+			},
+		},
+	}
+
+	jsonBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+
+	endpoint := strings.TrimRight(v1Base, "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewBuffer(jsonBytes))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: 180 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBytes, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("/chat/completions HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+	}
+
+	var rawMap map[string]interface{}
+	if err := json.Unmarshal(respBytes, &rawMap); err != nil {
+		return nil, fmt.Errorf("invalid /chat/completions JSON: %w", err)
+	}
+	choices, _ := rawMap["choices"].([]interface{})
+	if len(choices) == 0 {
+		return nil, fmt.Errorf("/chat/completions returned no choices")
+	}
+	firstChoice, _ := choices[0].(map[string]interface{})
+	msg, _ := firstChoice["message"].(map[string]interface{})
+	if msg == nil {
+		return nil, fmt.Errorf("/chat/completions returned empty message")
+	}
+
+	// Collect any structured or embedded image references
+	var candidateRefs []string
+	var textChunks []string
+
+	if imgs, ok := msg["images"].([]interface{}); ok {
+		for _, item := range imgs {
+			if m, ok := item.(map[string]interface{}); ok {
+				if iu, ok := m["image_url"].(map[string]interface{}); ok {
+					if u, _ := iu["url"].(string); u != "" {
+						candidateRefs = append(candidateRefs, u)
+					}
+				}
+				if u, _ := m["url"].(string); u != "" {
+					candidateRefs = append(candidateRefs, u)
+				}
+				if b, _ := m["b64_json"].(string); b != "" {
+					candidateRefs = append(candidateRefs, b)
+				}
+			}
+		}
+	}
+
+	switch content := msg["content"].(type) {
+	case string:
+		textChunks = append(textChunks, content)
+	case []interface{}:
+		for _, part := range content {
+			pm, ok := part.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if iu, ok := pm["image_url"].(map[string]interface{}); ok {
+				if u, _ := iu["url"].(string); u != "" {
+					candidateRefs = append(candidateRefs, u)
+				}
+			}
+			if u, _ := pm["url"].(string); u != "" {
+				candidateRefs = append(candidateRefs, u)
+			}
+			if txt, _ := pm["text"].(string); txt != "" {
+				textChunks = append(textChunks, txt)
+			}
+		}
+	}
+
+	joinedText := strings.Join(textChunks, "\n")
+	if m := dataURIImageRegex.FindString(joinedText); m != "" {
+		candidateRefs = append(candidateRefs, m)
+	}
+	for _, match := range markdownImgRegex.FindAllStringSubmatch(joinedText, 4) {
+		if len(match) >= 2 && match[1] != "" {
+			candidateRefs = append(candidateRefs, match[1])
+		}
+	}
+	for _, u := range httpImageURLRegex.FindAllString(joinedText, 4) {
+		candidateRefs = append(candidateRefs, u)
+	}
+
+	for _, ref := range candidateRefs {
+		cleanRef := strings.TrimRight(ref, ".,;:")
+		if b, rErr := resolveImagePayloadRef(ctx, cleanRef); rErr == nil && len(b) > 0 {
+			isWebP := len(b) >= 12 && string(b[0:4]) == "RIFF" && string(b[8:12]) == "WEBP"
+			isPNG := len(b) >= 8 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G'
+			isJPEG := len(b) >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF
+			if isWebP || isPNG || isJPEG {
+				return b, nil
+			}
+			if _, _, dErr := getOriginalImageDimensions(b); dErr == nil {
+				return b, nil
+			}
+		}
+	}
+
+	preview := strings.TrimSpace(joinedText)
+	if len(preview) > 160 {
+		preview = preview[:160] + "..."
+	}
+	if preview != "" {
+		return nil, fmt.Errorf("model %q returned text without an output image (%s)", modelName, preview)
+	}
+	return nil, fmt.Errorf("/chat/completions returned no usable image")
+}
+
+// EnhancePropertyImageWithCustomOpenAI enhances or generates a property image through any
+// OpenAI-compatible gateway (e.g., Custom External API groups like api.xpiki.com, LaoZhang, or OpenAI).
+func (s *OpenAIService) EnhancePropertyImageWithCustomOpenAI(
+	ctx context.Context,
+	imageURLs []string,
+	baseURLOverride string,
+	apiKeyOverride string,
+	modelOverride string,
+	customInstructions string,
+	outFilePath string,
+) (string, error) {
+	startTime := time.Now()
+
+	apiKey := strings.TrimSpace(apiKeyOverride)
+	if apiKey == "" {
+		apiKey = strings.TrimSpace(s.APIKey)
+	}
+	if apiKey == "" {
+		return "", fmt.Errorf("API key is not configured for custom image model")
+	}
+
+	modelName := strings.TrimSpace(modelOverride)
+	if modelName == "" {
+		modelName = strings.TrimSpace(s.ImageModel)
+	}
+	if modelName == "" {
+		modelName = "gpt-image-1"
+	}
+
+	// Never send Text/Vision LLMs (e.g. claude-opus-4-8, gpt-4o, gpt-6.2-astra) to /images/edits
+	if IsTextLLMModelID(modelName) {
+		return "", fmt.Errorf("model %q is a Text/Vision LLM and cannot be sent directly to /images/edits or image generation", modelName)
+	}
+
+	v1Base := normalizeCustomOpenAIV1Base(baseURLOverride)
+
+	inputs := make([]loadedImageInput, 0, len(imageURLs))
+	for _, rawSrc := range imageURLs {
+		if len(inputs) >= 6 {
+			break
+		}
+		if strings.TrimSpace(rawSrc) == "" {
+			continue
+		}
+		loaded, err := loadImageBytesForAI(rawSrc)
+		if err == nil {
+			inputs = append(inputs, loaded)
+		} else {
+			fmt.Printf("[CUSTOM_IMAGE_AI] Warning: skipped input image %q: %v\n", rawSrc, err)
+		}
+	}
+	if len(inputs) == 0 {
+		return "", fmt.Errorf("could not load input image bytes for enhancement")
+	}
+
+	editingPrompt := strings.TrimSpace(customInstructions)
+	if editingPrompt == "" {
+		editingPrompt = "Professionally enhance and retouch this property photograph with balanced lighting, high clarity, and authentic real-estate details."
+	}
+
+	type attemptFn struct {
+		name string
+		fn   func() ([]byte, error)
+	}
+	editsAttempt := attemptFn{"images/edits", func() ([]byte, error) {
+		return tryCustomOpenAIImagesEdits(ctx, v1Base, apiKey, modelName, editingPrompt, inputs)
+	}}
+	chatImageAttempt := attemptFn{"chat/completions", func() ([]byte, error) {
+		return tryCustomOpenAIChatImage(ctx, v1Base, apiKey, modelName, editingPrompt, inputs)
+	}}
+	responsesAttempt := attemptFn{"responses", func() ([]byte, error) {
+		return tryCustomOpenAIResponsesImage(ctx, v1Base, apiKey, modelName, editingPrompt, inputs)
+	}}
+
+	var attempts []attemptFn
+	if isChatMultimodalImageOutputModelID(modelName) {
+		attempts = []attemptFn{chatImageAttempt, editsAttempt}
+	} else {
+		attempts = []attemptFn{editsAttempt}
+		if strings.Contains(strings.ToLower(modelName), "gpt-image") {
+			attempts = append(attempts, responsesAttempt)
+		}
+	}
+
+	var generatedBytes []byte
+	var attemptErrs []string
+	var usedStrategy string
+
+	for _, att := range attempts {
+		b, err := att.fn()
+		if err == nil && len(b) > 0 {
+			generatedBytes = b
+			usedStrategy = att.name
+			break
+		}
+		if err != nil {
+			fmt.Printf("[CUSTOM_IMAGE_AI] %s (%s via %s) failed: %v\n", modelName, att.name, v1Base, err)
+			attemptErrs = append(attemptErrs, err.Error())
+		}
+	}
+
+	if len(generatedBytes) == 0 {
+		return "", fmt.Errorf("custom AI image generation failed for %s: %s", modelName, strings.Join(attemptErrs, " | "))
+	}
+
+	// Preserve original image dimensions when enhancing a single input photo
+	if len(inputs) == 1 {
+		origW, origH, origErr := getOriginalImageDimensions(inputs[0].Data)
+		genW, genH, genErr := getOriginalImageDimensions(generatedBytes)
+		if origErr == nil && genErr == nil && origW > 0 && origH > 0 && (genW != origW || genH != origH) {
+			if resized, rErr := resizeImageToOriginal(generatedBytes, origW, origH); rErr == nil {
+				generatedBytes = resized
+			}
+		}
+	}
+
+	if err := os.WriteFile(outFilePath, generatedBytes, 0644); err != nil {
+		return "", fmt.Errorf("failed to write enhanced image to disk: %w", err)
+	}
+
+	fmt.Printf("[CUSTOM_IMAGE_AI] ✓ Complete via %s (%s @ %s) in %.1fs\n", usedStrategy, modelName, v1Base, time.Since(startTime).Seconds())
+	return outFilePath, nil
+}
+
+// ─── Model Classification & Provider Image Model Discovery ────────────────────
+
+var explicitImageModelMarkers = []string{
+	"gpt-image",
+	"gpt-4o-image",
+	"dall-e",
+	"imagen",
+	"flux",
+	"sdxl",
+	"stable-diffusion",
+	"midjourney",
+	"recraft",
+	"ideogram",
+	"seedream",
+	"nano-banana",
+	"nanobanana",
+	"kolors",
+	"cogview",
+	"qwen-image",
+	"sora_image",
+	"sora-image",
+	"grok-2-image",
+	"grok-imagine",
+	"wanx",
+	"hidream",
+	"topazlabs:",
+	"runware:",
+	"civitai:",
+	"bfl:",
+	"-image",
+	"image-generation",
+	"image-edit",
+}
+
+// IsImageGenerationModelID returns true ONLY for explicit image generation / image editing models.
+// Vision-capable Text LLMs (e.g. claude-opus-4-8, gpt-4o, gpt-5.6, gpt-6.2-astra, gemini-2.5-flash)
+// accept image input but CANNOT generate or edit images, so this strictly returns false for them.
+func IsImageGenerationModelID(modelID string) bool {
+	low := strings.ToLower(strings.TrimSpace(modelID))
+	if low == "" || low == "watermark" || low == "chatgpt_browser" {
+		return false
+	}
+	if low == "upscale" {
+		return true
+	}
+	if strings.Contains(low, "claude") || strings.Contains(low, "anthropic") {
+		return false
+	}
+	if strings.HasPrefix(low, "gpt-3") ||
+		strings.HasPrefix(low, "gpt-5") ||
+		strings.HasPrefix(low, "gpt-6") ||
+		strings.HasPrefix(low, "o1") ||
+		strings.HasPrefix(low, "o3") ||
+		strings.HasPrefix(low, "o4") ||
+		strings.HasPrefix(low, "deepseek") ||
+		strings.HasPrefix(low, "llama") ||
+		strings.HasPrefix(low, "mistral") ||
+		strings.HasPrefix(low, "mixtral") {
+		return false
+	}
+	if strings.HasPrefix(low, "gpt-4") && !strings.Contains(low, "gpt-4o-image") && !strings.Contains(low, "gpt-image") {
+		return false
+	}
+	for _, marker := range explicitImageModelMarkers {
+		if strings.Contains(low, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTextLLMModelID returns true for Text or Vision-Input LLMs that must NOT be sent directly to /images/edits.
+func IsTextLLMModelID(modelID string) bool {
+	low := strings.ToLower(strings.TrimSpace(modelID))
+	if low == "" || IsImageGenerationModelID(low) {
+		return false
+	}
+	textPrefixes := []string{
+		"claude", "anthropic", "gpt-3", "gpt-4", "gpt-5", "gpt-6",
+		"o1", "o3", "o4", "deepseek", "llama", "meta-llama",
+		"mistral", "mixtral", "moonshot", "kimi", "glm-", "zai-glm",
+		"gemini-", "gemma-", "openai-gpt-", "google-gemini-", "google-gemma-",
+		"xai-grok-", "minimax-",
+	}
+	for _, pfx := range textPrefixes {
+		if strings.HasPrefix(low, pfx) || strings.Contains(low, pfx) {
+			return true
+		}
+	}
+	if strings.HasPrefix(low, "qwen") && !strings.Contains(low, "image") {
+		return true
+	}
+	if strings.HasPrefix(low, "grok") && !strings.Contains(low, "image") && !strings.Contains(low, "imagine") {
+		return true
+	}
+	return false
+}
+
+func isChatMultimodalImageOutputModelID(modelID string) bool {
+	low := strings.ToLower(strings.TrimSpace(modelID))
+	if IsTextLLMModelID(low) {
+		return false
+	}
+	markers := []string{"nano-banana", "nanobanana", "gpt-4o-image", "sora_image", "sora-image", "grok-2-image", "grok-imagine", "-image"}
+	for _, m := range markers {
+		if strings.Contains(low, m) && !strings.HasPrefix(low, "gpt-image") {
+			return true
+		}
+	}
+	return false
+}
+
+func imageEditPriorityScore(modelID string) int {
+	low := strings.ToLower(strings.TrimSpace(modelID))
+	switch {
+	case strings.Contains(low, "gpt-image-1.5"):
+		return 100
+	case strings.Contains(low, "gpt-image"):
+		return 95
+	case strings.Contains(low, "nano-banana"):
+		return 90
+	case strings.Contains(low, "flux") && (strings.Contains(low, "kontext") || strings.Contains(low, "edit")):
+		return 88
+	case strings.Contains(low, "flux"):
+		return 82
+	case strings.Contains(low, "gemini") && strings.Contains(low, "image"):
+		return 80
+	case strings.Contains(low, "seedream") || strings.Contains(low, "sdxl"):
+		return 75
+	case strings.Contains(low, "gpt-4o-image"):
+		return 70
+	case strings.Contains(low, "dall-e-2"):
+		return 65
+	case strings.Contains(low, "dall-e-3"):
+		return 55
+	default:
+		return 50
+	}
+}
+
+type ProviderModelCatalog struct {
+	NormalizedBase string   `json:"normalized_base"`
+	Origin         string   `json:"origin"`
+	ImageModels    []string `json:"image_models"`
+	TextModels     []string `json:"text_models"`
+	AllModels      []string `json:"all_models"`
+	CachedAt       time.Time `json:"-"`
+}
+
+var (
+	providerCatalogMu    sync.Mutex
+	providerCatalogCache = make(map[string]ProviderModelCatalog)
+)
+
+// DiscoverProviderModels queries the provider's /models endpoint (and gateway metadata if applicable)
+// and partitions models cleanly into compatible image generation models vs Text LLMs.
+func DiscoverProviderModels(ctx context.Context, engine, rawBaseURL, apiKey string) (ProviderModelCatalog, error) {
+	v1Base := normalizeCustomOpenAIV1Base(rawBaseURL)
+	if strings.TrimSpace(rawBaseURL) == "" {
+		switch strings.ToLower(strings.TrimSpace(engine)) {
+		case "laozhang_ai", "laozhang":
+			v1Base = "https://api.laozhang.ai/v1"
+		case "openai":
+			v1Base = "https://api.openai.com/v1"
+		}
+	}
+	origin := v1Base
+	if parsed, err := url.Parse(v1Base); err == nil && parsed.Host != "" {
+		origin = parsed.Scheme + "://" + parsed.Host
+	}
+
+	keyPrefix := apiKey
+	if len(keyPrefix) > 12 {
+		keyPrefix = keyPrefix[:12]
+	}
+	cacheKey := strings.ToLower(engine) + "|" + v1Base + "|" + keyPrefix
+
+	providerCatalogMu.Lock()
+	if cached, ok := providerCatalogCache[cacheKey]; ok && time.Since(cached.CachedAt) < 90*time.Second {
+		providerCatalogMu.Unlock()
+		return cached, nil
+	}
+	providerCatalogMu.Unlock()
+
+	catalog := ProviderModelCatalog{
+		NormalizedBase: v1Base,
+		Origin:         origin,
+		CachedAt:       time.Now(),
+	}
+
+	seen := make(map[string]bool)
+	addID := func(id string) {
+		clean := strings.TrimSpace(id)
+		if clean == "" {
+			return
+		}
+		k := strings.ToLower(clean)
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		catalog.AllModels = append(catalog.AllModels, clean)
+		if IsImageGenerationModelID(clean) && !IsTextLLMModelID(clean) {
+			catalog.ImageModels = append(catalog.ImageModels, clean)
+		} else {
+			catalog.TextModels = append(catalog.TextModels, clean)
+		}
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	modelsEndpoint := strings.TrimRight(v1Base, "/") + "/models"
+	req, err := http.NewRequestWithContext(ctx, "GET", modelsEndpoint, nil)
+	if err != nil {
+		return catalog, err
+	}
+	if strings.TrimSpace(apiKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return catalog, fmt.Errorf("failed querying %s: %w", modelsEndpoint, err)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		var oaiRes struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(bodyBytes, &oaiRes); err == nil {
+			for _, m := range oaiRes.Data {
+				addID(m.ID)
+			}
+		}
+	} else {
+		return catalog, fmt.Errorf("provider %s returned HTTP %d: %s", modelsEndpoint, resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+	}
+
+	// Probe gateway conversion list (e.g. api.xpiki.com) cleanly if available
+	if origin != "" && strings.TrimSpace(apiKey) != "" {
+		uReq, uErr := http.NewRequestWithContext(ctx, "GET", origin+"/api/public/key-status/usage?days=14&top_n=25", nil)
+		if uErr == nil {
+			uReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+			if uResp, uDoErr := client.Do(uReq); uDoErr == nil {
+				uBytes, _ := io.ReadAll(uResp.Body)
+				uResp.Body.Close()
+				if uResp.StatusCode >= 200 && uResp.StatusCode < 300 {
+					var kuRes struct {
+						Code int `json:"code"`
+						Data struct {
+							Conversion struct {
+								Models []struct {
+									Slug string `json:"slug"`
+								} `json:"models"`
+							} `json:"conversion"`
+						} `json:"data"`
+					}
+					if json.Unmarshal(uBytes, &kuRes) == nil && kuRes.Code == 0 {
+						for _, cm := range kuRes.Data.Conversion.Models {
+							addID(cm.Slug)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	sort.SliceStable(catalog.ImageModels, func(i, j int) bool {
+		return imageEditPriorityScore(catalog.ImageModels[i]) > imageEditPriorityScore(catalog.ImageModels[j])
+	})
+
+	providerCatalogMu.Lock()
+	providerCatalogCache[cacheKey] = catalog
+	providerCatalogMu.Unlock()
+
+	return catalog, nil
+}
+
+// RefineImagePromptWithTextLLM uses a selected Text/Vision LLM solely for understanding user instructions
+// (and optionally inspecting the reference photo) to craft an accurate editing prompt for the image model.
+func RefineImagePromptWithTextLLM(
+	ctx context.Context,
+	provider string,
+	baseURL string,
+	apiKey string,
+	model string,
+	sampleImageSrc string,
+	rawInstructions string,
+) (string, error) {
+	cleanModel := strings.TrimSpace(model)
+	cleanInstructions := strings.TrimSpace(rawInstructions)
+	if cleanModel == "" || cleanInstructions == "" {
+		return cleanInstructions, nil
+	}
+
+	systemPrompt := `You are an expert real estate photo-editing prompt engineer.
+Given the user's enhancement or editing instructions (and optional reference room photograph), write a single concise, vivid architectural image-to-image editing prompt.
+RULES:
+- Preserve exact room architecture, camera angle, window positions, and core furniture placement unless the user explicitly asks to alter them.
+- Describe lighting, clarity, texture realism, and natural DSLR photography quality clearly.
+- Output ONLY the final image editing prompt text (max 300 words). No preamble or explanations.`
+
+	provLow := strings.ToLower(strings.TrimSpace(provider))
+	if (provLow == "runware_ai" || provLow == "runware") && strings.TrimSpace(baseURL) == "" {
+		rw := NewRunwareService()
+		out, err := rw.GenerateTextWithRunware(systemPrompt, cleanInstructions, apiKey, cleanModel)
+		if err != nil || strings.TrimSpace(out) == "" {
+			return cleanInstructions, err
+		}
+		return strings.TrimSpace(out), nil
+	}
+
+	if provLow == "google_ai" && strings.TrimSpace(baseURL) == "" {
+		gs := NewGoogleAIService()
+		out, err := gs.GenerateContent(systemPrompt, cleanInstructions, apiKey, cleanModel)
+		if err != nil || strings.TrimSpace(out) == "" {
+			return cleanInstructions, err
+		}
+		return strings.TrimSpace(out), nil
+	}
+
+	v1Base := normalizeCustomOpenAIV1Base(baseURL)
+	if strings.TrimSpace(baseURL) == "" {
+		switch provLow {
+		case "laozhang_ai", "laozhang":
+			v1Base = "https://api.laozhang.ai/v1"
+		case "openai":
+			v1Base = "https://api.openai.com/v1"
+		}
+	}
+	key := strings.TrimSpace(apiKey)
+	if key == "" {
+		key = strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+	}
+	if key == "" {
+		return cleanInstructions, fmt.Errorf("API key not configured for prompt LLM %s", cleanModel)
+	}
+
+	sendChat := func(withImage bool) (string, error) {
+		var userContent interface{} = "Editing instructions:\n" + cleanInstructions
+		if withImage && strings.TrimSpace(sampleImageSrc) != "" {
+			if loaded, lErr := loadImageBytesForAI(sampleImageSrc); lErr == nil && len(loaded.Data) > 0 {
+				userContent = []interface{}{
+					map[string]interface{}{
+						"type": "text",
+						"text": "Reference property photo attached. User editing instructions:\n" + cleanInstructions,
+					},
+					map[string]interface{}{
+						"type": "image_url",
+						"image_url": map[string]string{
+							"url": fmt.Sprintf("data:%s;base64,%s", loaded.MIMEType, base64.StdEncoding.EncodeToString(loaded.Data)),
+						},
+					},
+				}
+			}
+		}
+
+		payload := map[string]interface{}{
+			"model": cleanModel,
+			"messages": []interface{}{
+				map[string]interface{}{"role": "system", "content": systemPrompt},
+				map[string]interface{}{"role": "user", "content": userContent},
+			},
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return "", err
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(v1Base, "/")+"/chat/completions", bytes.NewBuffer(b))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+
+		client := &http.Client{Timeout: 45 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		respBytes, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		}
+		var chatResp OpenAIChatCompletionResponse
+		if err := json.Unmarshal(respBytes, &chatResp); err != nil {
+			return "", err
+		}
+		if chatResp.Error != nil && chatResp.Error.Message != "" {
+			return "", fmt.Errorf("%s", chatResp.Error.Message)
+		}
+		if len(chatResp.Choices) > 0 && strings.TrimSpace(chatResp.Choices[0].Message.Content) != "" {
+			return strings.TrimSpace(chatResp.Choices[0].Message.Content), nil
+		}
+		return "", fmt.Errorf("prompt LLM returned empty completion")
+	}
+
+	if out, err := sendChat(true); err == nil {
+		return out, nil
+	} else if out2, err2 := sendChat(false); err2 == nil {
+		return out2, nil
+	} else {
+		return cleanInstructions, err2
+	}
 }
 

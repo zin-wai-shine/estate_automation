@@ -99,6 +99,7 @@ import { InsiteMultiTabOverlay, type InsiteMultiTabSessionState } from './Insite
 import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload, computeGroupPostRunKey, getMemorizedPostedGroups, saveMemorizedPostedGroups } from './GroupPostSidebox';
 import { MarketplaceSettingsSidebox, MarketplacePayloadPanel, resolveMarketplacePayload } from './MarketplaceSidebox';
 import { LineQuickShareSettingsPanel, LineQuickSharePayloadPanel } from './LineQuickShareSidebox';
+import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import { GroupFloatingBrowserOverlay, type GroupFloatingBrowserState } from './GroupFloatingBrowserOverlay';
 import {
   listLineProfiles,
@@ -119,11 +120,18 @@ import { AIImageStudio } from './AIImageStudio';
 import { CollectImagesSidebox } from './CollectImagesSidebox';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
 import {
+  checkProviderImageModels,
+  findCustomAIGroupById,
   findCustomAIModelById,
+  getAIProviders,
   getCustomAIModelGroups,
+  getCustomExternalImageModelsForGroup,
   getCustomRunwareModels,
   isAIProviderActive,
+  isExternalChildImageCapable,
+  isTextOnlyOrVisionLLMId,
   subscribeCustomRunwareModels,
+  updateCustomAIModelGroup,
   type CustomAIModelGroup,
   type CustomRunwareModel,
 } from '../ai-models/aiModelStorage';
@@ -347,7 +355,11 @@ export interface DynamicAIBoxConfig {
   title: string;
   processType?: 'rental' | 'sale' | 'tiktok' | 'line_oa' | 'seo_tags' | 'custom' | 'image_enhance' | 'watermark' | 'text_ai' | 'text_format' | 'n8n_automation' | 'external_browser' | string;
   provider: 'google_ai' | 'openai' | 'laozhang_ai' | 'runware_ai' | 'watermark' | 'n8n' | 'external_browser' | string;
+  providerGroupId?: string;
   model: string;
+  promptLlmProvider?: string;
+  promptLlmModel?: string;
+  allowImageFallback?: boolean;
   templateId: string;
   templateText: string;
   customPrompt: string;
@@ -5786,6 +5798,8 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [customRunwareModels, setCustomRunwareModels] = useState<CustomRunwareModel[]>(() => getCustomRunwareModels());
   const [customExternalGroups, setCustomExternalGroups] = useState<CustomAIModelGroup[]>(() => getCustomAIModelGroups());
   const [activeTextModelGroups, setActiveTextModelGroups] = useState(() => getActiveTextAIModelGroups());
+  const [checkingProviderImageModelsId, setCheckingProviderImageModelsId] = useState<string | null>(null);
+  const [providerImageCheckMap, setProviderImageCheckMap] = useState<Record<string, { imageCount: number; textCount: number; total: number; error?: string; normalizedBase?: string }>>({});
 
   useEffect(() => {
     return subscribeCustomRunwareModels(() => {
@@ -6920,9 +6934,10 @@ export const FacebookWorkflowCanvas = forwardRef<
         const titleSrcIds = getExtSourceIds(box, 'extensionTitleSourceIds', 'extensionTitleSourceId', joinedIds);
         const hashtagsSrcIds = getExtSourceIds(box, 'extensionHashtagsSourceIds', 'extensionHashtagsSourceId', joinedIds);
 
-        const resolvedDesc = joinedConns.length > 0
+        const rawResolvedDesc = joinedConns.length > 0
           ? resolveExtTextFromIds(descSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
           : '';
+        const resolvedDesc = resolveEndDescriptionOverride(box, rawResolvedDesc).effectiveDescription;
         const resolvedHashtags = extPlatform !== 'meta' && extPlatform !== 'facebook_group' && hashtagsSrcIds.length > 0
           ? parseHashtagsFromText(resolveExtTextFromIds(hashtagsSrcIds, joinedConns, aiGeneratedOutputs, rawContent))
           : [];
@@ -7732,6 +7747,175 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [groupFloatingBrowser, setGroupFloatingBrowser] = useState<GroupFloatingBrowserState | null>(null);
   const [insiteMultiTabSession, setInsiteMultiTabSession] = useState<InsiteMultiTabSessionState | null>(null);
   const [insiteLiveStatusMsg, setInsiteLiveStatusMsg] = useState<string>('');
+  const [socialQueueByBox, setSocialQueueByBox] = useState<
+    Record<string, { items: any[]; activeIndex: number }>
+  >({});
+  const socialQueueRef = useRef<Record<string, { items: any[]; activeIndex: number }>>({});
+  const advancedDispatchIdsRef = useRef<Set<string>>(new Set());
+  const publishWaitKeyRef = useRef<Record<string, string>>({});
+  const publishAdvanceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  const syncSocialQueueState = () => {
+    const snap: Record<string, { items: any[]; activeIndex: number }> = {};
+    for (const [k, v] of Object.entries(socialQueueRef.current)) {
+      snap[k] = { items: [...v.items], activeIndex: v.activeIndex };
+    }
+    setSocialQueueByBox(snap);
+  };
+
+  const runInsiteSocialAutofillItem = async (
+    item: any,
+    opts?: { forceReloadUrl?: boolean; hasNextAfter?: boolean }
+  ) => {
+    if (!item) return;
+    const bridge = (window as any).electronInsiteBridge;
+    const targetNodeId =
+      configAiBoxesRef.current.find(
+        (b) => (b as any).extensionBoxId === item.boxId || b.id === item.boxId
+      )?.id || String(item.boxId || '');
+
+    if (item.batchItemId) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('bave_insite_active_item', {
+            detail: {
+              boxId: item.boxId || '',
+              batchItemId: item.batchItemId || '',
+              dispatchId: item.dispatchId || '',
+            },
+          })
+        );
+      } catch {}
+    }
+
+    if (!bridge?.insiteTabsSocialAutofill) {
+      if (targetNodeId) {
+        setExtInternalFillStatus((prev) => ({
+          ...prev,
+          [targetNodeId]: {
+            ok: false,
+            msg: bridge?.isElectron
+              ? 'Please restart Electron Desktop app to load Internal Fill bridge'
+              : 'Electron Desktop required for Internal Fill',
+          },
+        }));
+      }
+      return;
+    }
+
+    const isAutoFill = item.fillMode === 'auto';
+    if (targetNodeId) {
+      setExtInternalFillStatus((prev) => ({
+        ...prev,
+        [targetNodeId]: {
+          ok: true,
+          msg: isAutoFill ? 'Opening & filling in Internal Browser...' : 'Opened in Internal Browser — click Fill when ready',
+        },
+      }));
+    }
+
+    try {
+      const res = await bridge.insiteTabsSocialAutofill({
+        profileKey: item.profileKey || 'Profile 14',
+        profileName: item.profileName || item.profileKey || 'Default',
+        targetUrl: item.targetUrl || 'https://business.facebook.com/latest/composer',
+        platform: item.platform || 'auto',
+        title: item.title || '',
+        description: item.description || '',
+        hashtags: Array.isArray(item.hashtags) ? item.hashtags : [],
+        imageUrls: Array.isArray(item.imageUrls) ? item.imageUrls : [],
+        batchSize: Math.max(1, Number(item.batchSize) || 5),
+        uploadMode: 'serial',
+        boxId: item.boxId || '',
+        boxLabel: item.boxLabel || 'Internal Autofill',
+        batchItemId: item.batchItemId || '',
+        dispatchId: item.dispatchId || '',
+        autoFill: isAutoFill,
+        autoPublish: Boolean(item.autoPublish),
+        openOnly: !isAutoFill,
+        reuseCurrentTab: true,
+        forceReloadUrl: Boolean(opts?.forceReloadUrl),
+        keepOpenOnPublish: Boolean(opts?.hasNextAfter || item.keepOpenOnPublish),
+      });
+      if (targetNodeId) {
+        setExtInternalFillStatus((prev) => ({
+          ...prev,
+          [targetNodeId]: res?.ok
+            ? {
+                ok: true,
+                msg: res?.published
+                  ? 'Published in Internal Browser ✓'
+                  : isAutoFill
+                    ? `Filled in Internal Browser (${res?.attachedCount ?? (item.imageUrls?.length || 0)} photos) ✓`
+                    : 'Opened in Internal Browser — click Fill when ready',
+              }
+            : { ok: false, msg: res?.error || 'Could not fill page' },
+        }));
+      }
+    } catch (err: any) {
+      if (targetNodeId) {
+        setExtInternalFillStatus((prev) => ({
+          ...prev,
+          [targetNodeId]: { ok: false, msg: err?.message || 'Fill error' },
+        }));
+      }
+    }
+  };
+
+  const advanceSocialQueueForBox = async (boxKey: string): Promise<boolean> => {
+    if (publishAdvanceTimersRef.current[boxKey]) {
+      clearTimeout(publishAdvanceTimersRef.current[boxKey]);
+      delete publishAdvanceTimersRef.current[boxKey];
+    }
+    delete publishWaitKeyRef.current[boxKey];
+
+    const entry = socialQueueRef.current[boxKey];
+    if (!entry || entry.activeIndex + 1 >= entry.items.length) {
+      return false;
+    }
+
+    const curItem = entry.items[entry.activeIndex];
+    const curKey = String(curItem?.dispatchId || curItem?.batchItemId || '');
+    if (curKey) advancedDispatchIdsRef.current.add(curKey);
+
+    const nextIndex = entry.activeIndex + 1;
+    const nextItem = entry.items[nextIndex];
+    if (!nextItem) return false;
+
+    socialQueueRef.current[boxKey] = {
+      items: entry.items,
+      activeIndex: nextIndex,
+    };
+    syncSocialQueueState();
+
+    setInsiteLiveStatusMsg(`Loading post ${nextIndex + 1}/${entry.items.length}...`);
+    setInsiteMultiTabSession((prev) => {
+      const nextMap = {
+        ...(prev?.socialAutofillByBox || {}),
+        [boxKey]: nextItem,
+      };
+      return {
+        profileKey: String(nextItem.profileKey || prev?.profileKey || 'Profile 14'),
+        profileName: String(nextItem.profileName || prev?.profileName || 'Default'),
+        groupName: prev?.groupName || 'social-autofill',
+        boxId: String(nextItem.boxId || boxKey),
+        boxLabel: nextItem.boxLabel || prev?.boxLabel,
+        managedByCaller: true,
+        tabUrls: [nextItem.targetUrl || prev?.tabUrls?.[0] || 'https://business.facebook.com/latest/composer'],
+        workerCount: 1,
+        minimized: false,
+        socialAutofill: nextItem,
+        socialAutofillByBox: nextMap,
+        updateNonce: Date.now(),
+      };
+    });
+
+    await runInsiteSocialAutofillItem(nextItem, {
+      forceReloadUrl: true,
+      hasNextAfter: nextIndex + 1 < entry.items.length,
+    });
+    return true;
+  };
 
   const mergeInsiteMultiTabSession = (detail: InsiteMultiTabSessionState) => {
     if (!detail || !detail.profileKey) return;
@@ -7767,29 +7951,150 @@ export const FacebookWorkflowCanvas = forwardRef<
   };
 
   useEffect(() => {
+    const onClearInsiteQueueEvent = (e: any) => {
+      const boxIds: string[] = Array.isArray(e?.detail?.boxIds)
+        ? e.detail.boxIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+        : [];
+      if (boxIds.length === 0) {
+        Object.values(publishAdvanceTimersRef.current).forEach((t) => clearTimeout(t));
+        publishAdvanceTimersRef.current = {};
+        publishWaitKeyRef.current = {};
+        advancedDispatchIdsRef.current.clear();
+        socialQueueRef.current = {};
+      } else {
+        for (const bId of boxIds) {
+          if (publishAdvanceTimersRef.current[bId]) {
+            clearTimeout(publishAdvanceTimersRef.current[bId]);
+            delete publishAdvanceTimersRef.current[bId];
+          }
+          delete publishWaitKeyRef.current[bId];
+          const oldItems = socialQueueRef.current[bId]?.items || [];
+          oldItems.forEach((it) => {
+            if (it?.dispatchId) advancedDispatchIdsRef.current.delete(String(it.dispatchId));
+            if (it?.batchItemId) advancedDispatchIdsRef.current.delete(String(it.batchItemId));
+          });
+          delete socialQueueRef.current[bId];
+        }
+      }
+      syncSocialQueueState();
+    };
+
     const onOpenInsiteTabsEvent = (e: any) => {
       const detail = e?.detail;
-      if (detail && detail.profileKey) {
-        mergeInsiteMultiTabSession({
-          profileKey: String(detail.profileKey),
-          profileName: String(detail.profileName || detail.profileKey),
-          groupName: detail.groupName ? String(detail.groupName) : undefined,
-          boxId: detail.boxId ? String(detail.boxId) : undefined,
-          boxLabel: detail.boxLabel ? String(detail.boxLabel) : undefined,
-          managedByCaller: detail.managedByCaller !== undefined ? Boolean(detail.managedByCaller) : undefined,
-          tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
-          workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
-          minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : undefined,
-          socialAutofill: detail.socialAutofill || null,
-        });
+      if (!detail || !detail.profileKey) return;
+
+      const isEnqueue = detail.queueMode === 'enqueue' && Boolean(detail.socialAutofill);
+      const sa = detail.socialAutofill
+        ? {
+            ...detail.socialAutofill,
+            profileKey: String(detail.profileKey),
+            profileName: String(detail.profileName || detail.profileKey),
+          }
+        : null;
+      const boxKey = String(sa?.boxId || detail.boxId || '_default');
+
+      if (isEnqueue && sa) {
+        const curEntry = socialQueueRef.current[boxKey];
+        if (!curEntry || curEntry.items.length === 0) {
+          socialQueueRef.current[boxKey] = { items: [sa], activeIndex: 0 };
+          syncSocialQueueState();
+          mergeInsiteMultiTabSession({
+            profileKey: String(detail.profileKey),
+            profileName: String(detail.profileName || detail.profileKey),
+            groupName: detail.groupName ? String(detail.groupName) : undefined,
+            boxId: detail.boxId ? String(detail.boxId) : undefined,
+            boxLabel: detail.boxLabel ? String(detail.boxLabel) : undefined,
+            managedByCaller: detail.managedByCaller !== undefined ? Boolean(detail.managedByCaller) : true,
+            tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://business.facebook.com/latest/composer'],
+            workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
+            minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : undefined,
+            socialAutofill: sa,
+          });
+          void runInsiteSocialAutofillItem(sa, {
+            forceReloadUrl: false,
+            hasNextAfter: Boolean(sa.keepOpenOnPublish),
+          });
+          return;
+        }
+
+        const existingItems = [...curEntry.items];
+        const matchIdx = existingItems.findIndex(
+          (x) =>
+            (sa.dispatchId && x.dispatchId === sa.dispatchId) ||
+            (sa.batchItemId && x.batchItemId === sa.batchItemId)
+        );
+        if (matchIdx === curEntry.activeIndex) {
+          existingItems[matchIdx] = sa;
+          socialQueueRef.current[boxKey] = { items: existingItems, activeIndex: curEntry.activeIndex };
+          syncSocialQueueState();
+          mergeInsiteMultiTabSession({
+            profileKey: String(detail.profileKey),
+            profileName: String(detail.profileName || detail.profileKey),
+            groupName: detail.groupName ? String(detail.groupName) : undefined,
+            boxId: detail.boxId ? String(detail.boxId) : undefined,
+            boxLabel: detail.boxLabel ? String(detail.boxLabel) : undefined,
+            managedByCaller: true,
+            tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://business.facebook.com/latest/composer'],
+            workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
+            minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : undefined,
+            socialAutofill: sa,
+          });
+          return;
+        }
+
+        if (matchIdx !== -1) {
+          existingItems[matchIdx] = sa;
+        } else {
+          existingItems.push(sa);
+        }
+        const head = existingItems.slice(0, curEntry.activeIndex + 1);
+        const tail = existingItems
+          .slice(curEntry.activeIndex + 1)
+          .sort((a, b) => (a.batchIndex ?? 999999) - (b.batchIndex ?? 999999));
+        const nextItems = [...head, ...tail];
+        socialQueueRef.current[boxKey] = { items: nextItems, activeIndex: curEntry.activeIndex };
+        syncSocialQueueState();
+
+        const activeItem = nextItems[curEntry.activeIndex];
+        const activeKey = String(activeItem?.dispatchId || activeItem?.batchItemId || '');
+        if (activeKey && advancedDispatchIdsRef.current.has(activeKey) && curEntry.activeIndex + 1 < nextItems.length) {
+          void advanceSocialQueueForBox(boxKey);
+        }
+        return;
       }
+
+      if (sa) {
+        if (publishAdvanceTimersRef.current[boxKey]) {
+          clearTimeout(publishAdvanceTimersRef.current[boxKey]);
+          delete publishAdvanceTimersRef.current[boxKey];
+        }
+        delete publishWaitKeyRef.current[boxKey];
+        socialQueueRef.current[boxKey] = { items: [sa], activeIndex: 0 };
+        syncSocialQueueState();
+      }
+      mergeInsiteMultiTabSession({
+        profileKey: String(detail.profileKey),
+        profileName: String(detail.profileName || detail.profileKey),
+        groupName: detail.groupName ? String(detail.groupName) : undefined,
+        boxId: detail.boxId ? String(detail.boxId) : undefined,
+        boxLabel: detail.boxLabel ? String(detail.boxLabel) : undefined,
+        managedByCaller: detail.managedByCaller !== undefined ? Boolean(detail.managedByCaller) : undefined,
+        tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
+        workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
+        minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : undefined,
+        socialAutofill: sa,
+      });
     };
     const bridge = (window as any).electronInsiteBridge;
     const onCloseInsiteTabsEvent = () => {
       bridge?.insiteTabsCloseAll?.().catch?.(() => {});
+      Object.values(publishAdvanceTimersRef.current).forEach((t) => clearTimeout(t));
+      publishAdvanceTimersRef.current = {};
+      publishWaitKeyRef.current = {};
       setInsiteMultiTabSession(null);
       setInsiteLiveStatusMsg('');
     };
+    window.addEventListener('bave_clear_insite_queue', onClearInsiteQueueEvent);
     window.addEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
     window.addEventListener('bave_close_insite_tabs', onCloseInsiteTabsEvent);
     const unsubProg = bridge?.onInsiteTabsProgress?.((p: any) => {
@@ -7822,6 +8127,51 @@ export const FacebookWorkflowCanvas = forwardRef<
             ...prev,
             [targetNodeId]: { ok: true, msg: `${String(p.message || 'Published')} ✓` },
           }));
+
+          // Auto-advance Internal Browser queue to the next queued post after publish
+          let matchBoxKey = p?.boxId && socialQueueRef.current[String(p.boxId)] ? String(p.boxId) : '';
+          if (!matchBoxKey) {
+            const found = Object.entries(socialQueueRef.current).find(([, entry]) => {
+              const cur = entry?.items?.[entry.activeIndex];
+              if (!cur) return false;
+              return (p?.dispatchId && cur.dispatchId === p.dispatchId) || (p?.batchItemId && cur.batchItemId === p.batchItemId);
+            });
+            if (found) matchBoxKey = found[0];
+          }
+          if (matchBoxKey) {
+            const entry = socialQueueRef.current[matchBoxKey];
+            const cur = entry?.items?.[entry.activeIndex];
+            const curKey = String(cur?.dispatchId || cur?.batchItemId || p?.dispatchId || p?.batchItemId || '');
+            const eventMatchesCur =
+              !cur ||
+              (!p?.dispatchId && !p?.batchItemId) ||
+              (p?.dispatchId && cur.dispatchId === p.dispatchId) ||
+              (p?.batchItemId && cur.batchItemId === p.batchItemId);
+
+            if (eventMatchesCur) {
+              if (curKey && entry && entry.activeIndex + 1 >= entry.items.length) {
+                advancedDispatchIdsRef.current.add(curKey);
+              }
+              if (entry && entry.activeIndex + 1 < entry.items.length && !advancedDispatchIdsRef.current.has(curKey)) {
+                if (p?.via === 'meta_confirmed') {
+                  if (publishAdvanceTimersRef.current[matchBoxKey]) {
+                    clearTimeout(publishAdvanceTimersRef.current[matchBoxKey]);
+                  }
+                  setInsiteLiveStatusMsg(`Published ✓ — loading next post (${entry.activeIndex + 2}/${entry.items.length})...`);
+                  publishAdvanceTimersRef.current[matchBoxKey] = setTimeout(() => {
+                    void advanceSocialQueueForBox(matchBoxKey);
+                  }, 900);
+                } else if (publishWaitKeyRef.current[matchBoxKey] !== curKey) {
+                  publishWaitKeyRef.current[matchBoxKey] = curKey;
+                  const delay = p?.autoClosed || String(p?.via || '').startsWith('auto_publish:') ? 700 : 2800;
+                  setInsiteLiveStatusMsg(`Published ✓ — continuing to post ${entry.activeIndex + 2}/${entry.items.length}...`);
+                  publishAdvanceTimersRef.current[matchBoxKey] = setTimeout(() => {
+                    void advanceSocialQueueForBox(matchBoxKey);
+                  }, delay);
+                }
+              }
+            }
+          }
         }
       }
       if (p?.kind === 'hero' && p?.step === 'completed' && (p?.downloaded_image_url || p?.downloaded_data_url)) {
@@ -7855,13 +8205,20 @@ export const FacebookWorkflowCanvas = forwardRef<
         });
       }
       if (p?.autoClosed) {
-        setInsiteMultiTabSession(null);
-        setInsiteLiveStatusMsg('');
+        const hasMoreQueued = Object.values(socialQueueRef.current).some(
+          (entry) => entry && entry.activeIndex + 1 < entry.items.length
+        );
+        if (!hasMoreQueued) {
+          setInsiteMultiTabSession(null);
+          setInsiteLiveStatusMsg('');
+        }
       }
     });
     return () => {
+      window.removeEventListener('bave_clear_insite_queue', onClearInsiteQueueEvent);
       window.removeEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
       window.removeEventListener('bave_close_insite_tabs', onCloseInsiteTabsEvent);
+      Object.values(publishAdvanceTimersRef.current).forEach((t) => clearTimeout(t));
       unsubProg?.();
     };
   }, []);
@@ -8066,9 +8423,10 @@ export const FacebookWorkflowCanvas = forwardRef<
     const titleSrcIds = getExtSourceIds(box, 'extensionTitleSourceIds', 'extensionTitleSourceId', joinedIds);
     const hashtagsSrcIds = getExtSourceIds(box, 'extensionHashtagsSourceIds', 'extensionHashtagsSourceId', joinedIds);
 
-    const resolvedDesc = joinedConns.length > 0
+    const rawResolvedDesc = joinedConns.length > 0
       ? resolveExtTextFromIds(descSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
       : '';
+    const resolvedDesc = resolveEndDescriptionOverride(box, rawResolvedDesc).effectiveDescription;
     const resolvedHashtags = extPlatform !== 'meta' && extPlatform !== 'facebook_group' && hashtagsSrcIds.length > 0
       ? parseHashtagsFromText(resolveExtTextFromIds(hashtagsSrcIds, joinedConns, aiGeneratedOutputs, rawContent))
       : [];
@@ -8621,9 +8979,13 @@ export const FacebookWorkflowCanvas = forwardRef<
 
   const fetchLiveBrowserSnapshot = async (signal?: AbortSignal) => {
     try {
+      const fetchSig =
+        signal && typeof (AbortSignal as any).any === 'function'
+          ? (AbortSignal as any).any([signal, AbortSignal.timeout(4500)])
+          : AbortSignal.timeout(4500);
       const [shotRes, progRes] = await Promise.allSettled([
-        fetch('http://127.0.0.1:9223/live-screenshot', { signal }),
-        fetch('http://127.0.0.1:9223/facebook-extract-progress', { signal }),
+        fetch('http://127.0.0.1:9223/live-screenshot', { signal: fetchSig }),
+        fetch('http://127.0.0.1:9223/facebook-extract-progress', { signal: fetchSig }),
       ]);
 
       let screenshot = '';
@@ -8641,7 +9003,10 @@ export const FacebookWorkflowCanvas = forwardRef<
           error = d.error;
         }
       } else if (shotRes.status === 'rejected' && shotRes.reason?.name !== 'AbortError') {
-        error = 'Browser worker (:9223) offline';
+        error =
+          shotRes.reason?.name === 'TimeoutError'
+            ? 'Live browser (:9223) timed out — Chromium may be busy or hung'
+            : 'Browser worker (:9223) offline';
       }
 
       let phase = 'idle';
@@ -21233,7 +21598,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             Extra Settings
                           </div>
                           <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                            Configure Runware model &amp; enhancement parameters
+                            Configure AI model &amp; enhancement parameters
                           </div>
                         </div>
                       </div>
@@ -21364,61 +21729,392 @@ export const FacebookWorkflowCanvas = forwardRef<
                           );
                         })()}
 
-                        {/* Runware AI Model Selector */}
+                        {/* Text LLM Warning Banner if a Text LLM is currently stored as node model */}
+                        {isTextOnlyOrVisionLLMId(currentModalAIBox.model) && (
+                          <div
+                            style={{
+                              padding: '0.6rem 0.75rem',
+                              borderRadius: '6px',
+                              border: '1px solid rgba(245, 158, 11, 0.35)',
+                              backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.35rem',
+                              fontSize: '0.6875rem',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, color: '#F59E0B' }}>
+                              Text LLM Detected: {currentModalAIBox.model}
+                            </div>
+                            <span style={{ color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                              Text/Vision LLMs cannot call <code>/images/edits</code> directly. Keep it in <strong>Instruction / Prompt LLM</strong> below and choose a compatible Image Model under your Parent Provider.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const matchedGrp = findCustomAIModelById(currentModalAIBox.model, false)?.group;
+                                const grpImgModels = matchedGrp ? getCustomExternalImageModelsForGroup(matchedGrp) : [];
+                                handleUpdateAIBox(currentModalAIBox.id, {
+                                  promptLlmProvider: currentModalAIBox.provider || matchedGrp?.engine || 'custom_openai',
+                                  promptLlmModel: currentModalAIBox.model,
+                                  ...(matchedGrp
+                                    ? {
+                                        provider: matchedGrp.engine,
+                                        providerGroupId: matchedGrp.id,
+                                        model: grpImgModels[0]?.id || '__auto_provider__',
+                                      }
+                                    : {
+                                        provider: 'runware_ai',
+                                        providerGroupId: undefined,
+                                        model: 'runware:101@1',
+                                      }),
+                                });
+                              }}
+                              style={{
+                                alignSelf: 'flex-start',
+                                padding: '0.25rem 0.55rem',
+                                borderRadius: '4px',
+                                border: '1px solid rgba(245, 158, 11, 0.45)',
+                                backgroundColor: 'var(--bg-surface)',
+                                color: '#F59E0B',
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Move to Prompt LLM &amp; Auto-Select Parent Image Model
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Parent Provider + Model ID Selector */}
+                        {(() => {
+                          const activeExtGroups = customExternalGroups.filter((g) => g.active !== false);
+                          const explicitExtGroup =
+                            (currentModalAIBox.providerGroupId
+                              ? activeExtGroups.find((g) => g.id === currentModalAIBox.providerGroupId)
+                              : undefined) ||
+                            (currentModalAIBox.provider !== 'runware_ai'
+                              ? findCustomAIModelById(currentModalAIBox.model, true)?.group ||
+                                (currentModalAIBox.provider === 'custom_openai' ? activeExtGroups[0] : undefined)
+                              : undefined);
+
+                          const selectedParentKey = explicitExtGroup
+                            ? `ext:${explicitExtGroup.id}`
+                            : currentModalAIBox.provider === 'openai' || currentModalAIBox.provider === 'laozhang_ai'
+                            ? currentModalAIBox.provider
+                            : 'runware_ai';
+
+                          const parentOptions: Array<{ value: string; label: string }> = [
+                            { value: 'runware_ai', label: 'Runware AI (Built-in & Custom Image)' },
+                            ...activeExtGroups.map((g) => {
+                              const imgCnt = getCustomExternalImageModelsForGroup(g).length;
+                              return {
+                                value: `ext:${g.id}`,
+                                label: `${g.title}${imgCnt > 0 ? ` (${imgCnt} image)` : ''}`,
+                              };
+                            }),
+                          ];
+                          if (isAIProviderActive('openai')) {
+                            parentOptions.push({ value: 'openai', label: 'OpenAI (Images API)' });
+                          }
+                          if (isAIProviderActive('laozhang_ai')) {
+                            parentOptions.push({ value: 'laozhang_ai', label: 'LaoZhang AI Relay' });
+                          }
+
+                          const extImgModels = explicitExtGroup ? getCustomExternalImageModelsForGroup(explicitExtGroup) : [];
+                          const probeInfo = explicitExtGroup ? providerImageCheckMap[explicitExtGroup.id] : undefined;
+                          const discoveredImgCount = explicitExtGroup
+                            ? (explicitExtGroup.discoveredModels || []).filter((d) => !isTextOnlyOrVisionLLMId(d.id) && d.purpose !== 'text').length
+                            : 0;
+                          const discoveredTxtCount = explicitExtGroup ? (explicitExtGroup.discoveredModels || []).length - discoveredImgCount : 0;
+
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                              {/* 1. Parent Provider */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                  Parent AI Provider
+                                </label>
+                                <Select
+                                  width="100%"
+                                  height="36px"
+                                  value={selectedParentKey}
+                                  onChange={(val) => {
+                                    if (val.startsWith('ext:')) {
+                                      const grpId = val.slice(4);
+                                      const grp = activeExtGroups.find((g) => g.id === grpId);
+                                      if (!grp) return;
+                                      const imgs = getCustomExternalImageModelsForGroup(grp);
+                                      handleUpdateAIBox(currentModalAIBox.id, {
+                                        provider: grp.engine,
+                                        providerGroupId: grp.id,
+                                        model: imgs[0]?.id || '__auto_provider__',
+                                      });
+                                      return;
+                                    }
+                                    if (val === 'openai' || val === 'laozhang_ai') {
+                                      handleUpdateAIBox(currentModalAIBox.id, {
+                                        provider: val,
+                                        providerGroupId: undefined,
+                                        model: 'gpt-image-1',
+                                      });
+                                      return;
+                                    }
+                                    handleUpdateAIBox(currentModalAIBox.id, {
+                                      provider: 'runware_ai',
+                                      providerGroupId: undefined,
+                                      model: 'runware:101@1',
+                                    });
+                                  }}
+                                  options={parentOptions}
+                                />
+                              </div>
+
+                              {/* 2. Child / Supported Model ID under Parent */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                  <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                    Model ID
+                                  </label>
+                                  {explicitExtGroup && (
+                                    <button
+                                      type="button"
+                                      disabled={checkingProviderImageModelsId === explicitExtGroup.id}
+                                      onClick={async () => {
+                                        const provKey = getAIProviders().find((p) => p.provider === explicitExtGroup.engine)?.apiKey;
+                                        const keyToCheck = explicitExtGroup.apiKey?.trim() || provKey?.trim() || '';
+                                        if (!keyToCheck) {
+                                          setProviderImageCheckMap((prev) => ({
+                                            ...prev,
+                                            [explicitExtGroup.id]: { imageCount: 0, textCount: 0, total: 0, error: 'Missing API key on this Parent group.' },
+                                          }));
+                                          return;
+                                        }
+                                        setCheckingProviderImageModelsId(explicitExtGroup.id);
+                                        const res = await checkProviderImageModels({
+                                          engine: explicitExtGroup.engine,
+                                          apiKey: keyToCheck,
+                                          baseUrl: explicitExtGroup.baseUrl,
+                                        });
+                                        setCheckingProviderImageModelsId(null);
+                                        if (res.success) {
+                                          const mergedDiscovered = [...res.image_models, ...res.text_models];
+                                          const updatedGroups = updateCustomAIModelGroup(explicitExtGroup.id, {
+                                            discoveredModels: mergedDiscovered,
+                                          });
+                                          setCustomExternalGroups(updatedGroups);
+                                          if (res.image_models.length > 0 && (currentModalAIBox.model === '__auto_provider__' || isTextOnlyOrVisionLLMId(currentModalAIBox.model))) {
+                                            handleUpdateAIBox(currentModalAIBox.id, {
+                                              provider: explicitExtGroup.engine,
+                                              providerGroupId: explicitExtGroup.id,
+                                              model: res.image_models[0].id,
+                                            });
+                                          }
+                                        }
+                                        setProviderImageCheckMap((prev) => ({
+                                          ...prev,
+                                          [explicitExtGroup.id]: {
+                                            imageCount: res.image_models.length,
+                                            textCount: res.text_models.length,
+                                            total: res.total_models,
+                                            normalizedBase: res.normalized_base,
+                                            error: res.success ? undefined : res.error,
+                                          },
+                                        }));
+                                      }}
+                                      style={{
+                                        fontSize: '0.6875rem',
+                                        fontWeight: 600,
+                                        color: 'var(--accent-primary)',
+                                        background: 'transparent',
+                                        border: '1px solid var(--border-color)',
+                                        borderRadius: '4px',
+                                        padding: '2px 7px',
+                                        cursor: checkingProviderImageModelsId === explicitExtGroup.id ? 'wait' : 'pointer',
+                                      }}
+                                    >
+                                      {checkingProviderImageModelsId === explicitExtGroup.id ? 'Checking...' : 'Check Provider Image Models'}
+                                    </button>
+                                  )}
+                                </div>
+
+                                {selectedParentKey === 'runware_ai' ? (
+                                  <Select
+                                    width="100%"
+                                    height="36px"
+                                    value={isTextOnlyOrVisionLLMId(currentModalAIBox.model) ? 'runware:101@1' : (currentModalAIBox.model || 'runware:101@1')}
+                                    onChange={(val) => {
+                                      handleUpdateAIBox(currentModalAIBox.id, {
+                                        provider: 'runware_ai',
+                                        providerGroupId: undefined,
+                                        model: val,
+                                      });
+                                    }}
+                                    options={[
+                                      {
+                                        label: 'Built-in Runware Image Models',
+                                        options: [
+                                          { value: 'runware:101@1', label: 'FLUX.1 Schnell (Fastest)' },
+                                          { value: 'runware:100@1', label: 'SDXL Realism' },
+                                          { value: 'runware:102@1', label: 'FLUX.1 Dev (High Detail)' },
+                                          { value: 'civitai:133005@782002', label: 'Juggernaut XL' },
+                                          { value: 'google:nano-banana@2.1', label: 'Nano Banana 2.1 (Google)' },
+                                          { value: 'google:nano-banana@2-lite', label: 'Nano Banana 2 Lite' },
+                                          { value: 'runware:upscale', label: 'Upscale & Restore (2x)' },
+                                        ],
+                                      },
+                                      ...(customRunwareModels.some((cm) => cm.active !== false && cm.purpose !== 'text')
+                                        ? [
+                                            {
+                                              label: 'Custom Runware Image Models',
+                                              options: customRunwareModels
+                                                .filter((cm) => cm.active !== false && cm.purpose !== 'text')
+                                                .map((cm) => ({
+                                                  value: cm.id,
+                                                  label: `${cm.name} (${cm.id})`,
+                                                })),
+                                            },
+                                          ]
+                                        : []),
+                                    ]}
+                                  />
+                                ) : explicitExtGroup ? (
+                                  <>
+                                    <Select
+                                      width="100%"
+                                      height="36px"
+                                      value={isTextOnlyOrVisionLLMId(currentModalAIBox.model) ? '__auto_provider__' : (currentModalAIBox.model || '__auto_provider__')}
+                                      onChange={(val) => {
+                                        handleUpdateAIBox(currentModalAIBox.id, {
+                                          provider: explicitExtGroup.engine,
+                                          providerGroupId: explicitExtGroup.id,
+                                          model: val,
+                                        });
+                                      }}
+                                      options={[
+                                        {
+                                          label: `${explicitExtGroup.title} — Image Routing`,
+                                          options: [
+                                            { value: '__auto_provider__', label: `Auto — Check & Use Supported Image Model` },
+                                            ...extImgModels.map((m) => ({
+                                              value: m.id,
+                                              label: m.name === m.id ? m.id : `${m.name} (${m.id})`,
+                                            })),
+                                          ],
+                                        },
+                                      ]}
+                                    />
+                                    {(probeInfo || (explicitExtGroup.discoveredModels || []).length > 0) && (
+                                      <div
+                                        style={{
+                                          fontSize: '0.6875rem',
+                                          lineHeight: 1.35,
+                                          padding: '0.45rem 0.6rem',
+                                          borderRadius: '5px',
+                                          border: probeInfo?.error || (probeInfo ? probeInfo.imageCount === 0 : discoveredImgCount === 0)
+                                            ? '1px solid rgba(245, 158, 11, 0.35)'
+                                            : '1px solid rgba(16, 185, 129, 0.3)',
+                                          backgroundColor: probeInfo?.error || (probeInfo ? probeInfo.imageCount === 0 : discoveredImgCount === 0)
+                                            ? 'rgba(245, 158, 11, 0.08)'
+                                            : 'rgba(16, 185, 129, 0.08)',
+                                          color: 'var(--text-secondary)',
+                                        }}
+                                      >
+                                        {probeInfo?.error
+                                          ? `Check failed: ${probeInfo.error}`
+                                          : (probeInfo ? probeInfo.imageCount : discoveredImgCount) > 0
+                                          ? `✓ ${probeInfo ? probeInfo.imageCount : discoveredImgCount} compatible image model(s) supported by ${explicitExtGroup.title}.`
+                                          : `${explicitExtGroup.title} (${probeInfo?.normalizedBase || explicitExtGroup.baseUrl || 'custom endpoint'}) returned ${probeInfo?.total ?? explicitExtGroup.discoveredModels?.length ?? 0} models and 0 compatible image generation models (${probeInfo?.textCount ?? discoveredTxtCount} Text LLMs only).`}
+                                      </div>
+                                    )}
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '2px' }}>
+                                      <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                                        Fallback to active Runware if unavailable
+                                      </span>
+                                      <ToggleSwitch
+                                        size="sm"
+                                        checked={Boolean(currentModalAIBox.allowImageFallback)}
+                                        onChange={(val) =>
+                                          handleUpdateAIBox(currentModalAIBox.id, { allowImageFallback: val })
+                                        }
+                                        activeColor="#3B82F6"
+                                      />
+                                    </div>
+                                  </>
+                                ) : (
+                                  <Select
+                                    width="100%"
+                                    height="36px"
+                                    value={isTextOnlyOrVisionLLMId(currentModalAIBox.model) ? '__auto_provider__' : (currentModalAIBox.model || 'gpt-image-1')}
+                                    onChange={(val) => {
+                                      handleUpdateAIBox(currentModalAIBox.id, {
+                                        provider: selectedParentKey,
+                                        providerGroupId: undefined,
+                                        model: val,
+                                      });
+                                    }}
+                                    options={[
+                                      {
+                                        label: `${selectedParentKey === 'laozhang_ai' ? 'LaoZhang AI' : 'OpenAI'} Image Models`,
+                                        options: [
+                                          { value: '__auto_provider__', label: 'Auto — Check Supported Image Model' },
+                                          { value: 'gpt-image-1.5', label: 'GPT Image 1.5' },
+                                          { value: 'gpt-image-1', label: 'GPT Image 1' },
+                                          { value: 'dall-e-3', label: 'DALL·E 3' },
+                                          { value: 'dall-e-2', label: 'DALL·E 2' },
+                                        ],
+                                      },
+                                    ]}
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Optional Prompt / Instruction LLM (Text LLM) */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                           <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            AI Model (Runware)
+                            Instruction / Prompt LLM <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Optional)</span>
                           </label>
                           <Select
                             width="100%"
                             height="36px"
-                            value={currentModalAIBox.model || 'runware:101@1'}
+                            value={currentModalAIBox.promptLlmModel || (isTextOnlyOrVisionLLMId(currentModalAIBox.model) ? currentModalAIBox.model : '')}
                             onChange={(val) => {
+                              if (!val) {
+                                handleUpdateAIBox(currentModalAIBox.id, {
+                                  promptLlmProvider: undefined,
+                                  promptLlmModel: undefined,
+                                });
+                                return;
+                              }
                               const extMatch = findCustomAIModelById(val, true);
+                              const nextProv = extMatch
+                                ? extMatch.group.engine
+                                : isRunwareTextModelId(val)
+                                ? 'runware_ai'
+                                : val.startsWith('gpt-')
+                                ? 'openai'
+                                : 'google_ai';
                               handleUpdateAIBox(currentModalAIBox.id, {
-                                provider: extMatch ? extMatch.group.engine : 'runware_ai',
-                                model: val,
+                                promptLlmProvider: nextProv,
+                                promptLlmModel: val,
                               });
                             }}
                             options={[
                               {
-                                label: 'Built-in Runware Models',
-                                options: [
-                                  { value: 'runware:101@1', label: 'FLUX.1 Schnell (Fastest)' },
-                                  { value: 'runware:100@1', label: 'SDXL Realism' },
-                                  { value: 'runware:102@1', label: 'FLUX.1 Dev (High Detail)' },
-                                  { value: 'civitai:133005@782002', label: 'Juggernaut XL' },
-                                  { value: 'google:nano-banana@2.1', label: 'Nano Banana 2.1 (Google)' },
-                                  { value: 'google:nano-banana@2-lite', label: 'Nano Banana 2 Lite' },
-                                  { value: 'runware:upscale', label: 'Upscale & Restore (2x)' },
-                                ],
+                                label: 'Direct Prompt',
+                                options: [{ value: '', label: 'None (Use prompt template directly)' }],
                               },
-                              ...(customRunwareModels.some((cm) => cm.active !== false && cm.purpose !== 'text')
-                                ? [
-                                    {
-                                      label: 'Custom Runware Models',
-                                      options: customRunwareModels
-                                        .filter((cm) => cm.active !== false && cm.purpose !== 'text')
-                                        .map((cm) => ({
-                                          value: cm.id,
-                                          label: `${cm.name} (${cm.id})`,
-                                        })),
-                                    },
-                                  ]
-                                : []),
-                              ...customExternalGroups
-                                .filter((g) => g.active !== false && (g.models || []).some((m) => m.active !== false && m.purpose !== 'text'))
-                                .map((g) => ({
-                                  label: g.title,
-                                  options: (g.models || [])
-                                    .filter((m) => m.active !== false && m.purpose !== 'text')
-                                    .map((m) => ({
-                                      value: m.id,
-                                      label: m.name === m.id ? m.id : `${m.name} (${m.id})`,
-                                    })),
-                                })),
+                              ...getActiveTextAIModelGroups(),
                             ]}
                           />
+                          <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                            Understands editing instructions &amp; crafts detailed prompts before sending pixels to the Image Model above.
+                          </span>
                         </div>
 
                         {/* Enhancement Strength */}
@@ -25814,33 +26510,22 @@ export const FacebookWorkflowCanvas = forwardRef<
                             )}
                           </div>
 
-                          {/* Resolved Text Preview */}
+                          {/* Resolved Text Preview / Edit */}
                           {linePayload.includeText && (
                             <div style={{ paddingBottom: '12px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                                  Text Message Payload
-                                </span>
-                                <span style={{ fontSize: '0.7rem', color: linePayload.resolvedText.length > 5000 ? '#F59E0B' : 'var(--text-muted)' }}>
-                                  {linePayload.resolvedText.length} / 5000 chars
-                                </span>
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: '0.8125rem',
-                                  color: linePayload.resolvedText ? 'var(--text-primary)' : 'var(--text-muted)',
-                                  maxHeight: '130px',
-                                  overflowY: 'auto',
-                                  whiteSpace: 'pre-wrap',
-                                  lineHeight: 1.5,
-                                  padding: '0.65rem 0.75rem',
-                                  borderRadius: '8px',
-                                  backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                                  border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid var(--border-color)',
-                                }}
-                              >
-                                {linePayload.resolvedText || 'No upstream text resolved yet — run upstream AI/Content nodes or type an optional custom message in Settings.'}
-                              </div>
+                              <EditableDescriptionBox
+                                boxId={currentModalAIBox.id}
+                                baseDescription={linePayload.baseResolvedText}
+                                effectiveDescription={linePayload.resolvedText}
+                                isEdited={linePayload.isDescriptionEdited}
+                                isDark={isDark}
+                                label="Text Message Payload"
+                                emptyPlaceholder="No upstream text resolved yet — run upstream AI/Content nodes or type an optional custom message in Settings."
+                                minHeight={110}
+                                maxHeight={160}
+                                maxLengthLimit={5000}
+                                onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                              />
                             </div>
                           )}
 
@@ -26242,9 +26927,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                           const titleSrcIds = getExtSourceIds(currentModalAIBox, 'extensionTitleSourceIds', 'extensionTitleSourceId', joinedIds);
                           const hashtagsSrcIds = getExtSourceIds(currentModalAIBox, 'extensionHashtagsSourceIds', 'extensionHashtagsSourceId', joinedIds);
 
-                          const resolvedDesc = joinedConns.length > 0
+                          const rawResolvedDesc = joinedConns.length > 0
                             ? resolveExtTextFromIds(descSrcIds, joinedConns, aiGeneratedOutputs, rawContent)
                             : '';
+                          const {
+                            effectiveDescription: resolvedDesc,
+                            isEdited: isExtDescEdited,
+                          } = resolveEndDescriptionOverride(currentModalAIBox, rawResolvedDesc);
                           const resolvedHashtags = extPlatform !== 'meta' && extPlatform !== 'facebook_group' && hashtagsSrcIds.length > 0
                             ? parseHashtagsFromText(resolveExtTextFromIds(hashtagsSrcIds, joinedConns, aiGeneratedOutputs, rawContent))
                             : [];
@@ -26533,26 +27222,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 )}
 
                                 <div style={{ paddingBottom: '14px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '7px' }}>
-                                    <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>Description</span>
-                                    <span style={{ fontSize: '0.72rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>{resolvedDesc.length} chars</span>
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontSize: '0.84375rem',
-                                      color: resolvedDesc ? (isDark ? '#ECEEF0' : 'var(--text-primary)') : (isDark ? '#7D828A' : 'var(--text-muted)'),
-                                      maxHeight: '140px',
-                                      overflowY: 'auto',
-                                      whiteSpace: 'pre-wrap',
-                                      lineHeight: 1.5,
-                                      padding: '0.7rem 0.85rem',
-                                      borderRadius: '8px',
-                                      backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
-                                    }}
-                                  >
-                                    {resolvedDesc || 'No text collected yet — run workflow or connect a Content/Format node.'}
-                                  </div>
+                                  <EditableDescriptionBox
+                                    boxId={currentModalAIBox.id}
+                                    baseDescription={rawResolvedDesc}
+                                    effectiveDescription={resolvedDesc}
+                                    isEdited={isExtDescEdited}
+                                    isDark={isDark}
+                                    label="Description"
+                                    minHeight={110}
+                                    maxHeight={160}
+                                    onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                                  />
                                 </div>
 
                                 {extPlatform !== 'meta' && extPlatform !== 'facebook_group' && resolvedHashtags.length > 0 && (
@@ -28847,7 +29527,24 @@ export const FacebookWorkflowCanvas = forwardRef<
                       /* IMAGE ENHANCER RESULT SIDEBAR (Strictly isolated per-node results) */
                       (() => {
                         const selectedModelId = currentModalAIBox.model || 'runware:101@1';
-                        const modelLabel = getAIModelDisplayName('runware_ai', selectedModelId);
+                        const isStaleTextModel = isTextOnlyOrVisionLLMId(selectedModelId);
+                        const promptLlmId = currentModalAIBox.promptLlmModel || (isStaleTextModel ? selectedModelId : '');
+                        const summaryExtGroup =
+                          (currentModalAIBox.providerGroupId ? findCustomAIGroupById(currentModalAIBox.providerGroupId, false) : null) ||
+                          (currentModalAIBox.provider !== 'runware_ai' ? findCustomAIModelById(selectedModelId, false)?.group || null : null);
+                        const parentProviderLabel = summaryExtGroup
+                          ? summaryExtGroup.title
+                          : currentModalAIBox.provider === 'openai'
+                          ? 'OpenAI'
+                          : currentModalAIBox.provider === 'laozhang_ai'
+                          ? 'LaoZhang AI'
+                          : 'Runware AI';
+                        const isAutoProviderModel = selectedModelId === '__auto_provider__' || selectedModelId.startsWith('extgroup:');
+                        const modelLabel = isStaleTextModel
+                          ? 'Needs compatible image model'
+                          : isAutoProviderModel
+                          ? `Auto-detect (${parentProviderLabel})`
+                          : getAIModelDisplayName(currentModalAIBox.provider || 'runware_ai', selectedModelId);
                         const isNodeFailed = Boolean(executionState?.failedNodeIds?.includes(currentModalAIBox.id));
 
                         // Parse strictly this node's own enhanced images from aiGeneratedOutputs[box.id]
@@ -28930,13 +29627,23 @@ export const FacebookWorkflowCanvas = forwardRef<
                               }}
                             >
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>AI Model</span>
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600 }}>{modelLabel}</span>
+                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Parent Provider</span>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600 }}>{parentProviderLabel}</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Image Model</span>
+                                <span style={{ fontSize: '0.75rem', color: isStaleTextModel ? '#F59E0B' : 'var(--text-primary)', fontWeight: 600 }}>{modelLabel}</span>
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
                                 <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Model ID</span>
-                                <code style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{selectedModelId}</code>
+                                <code style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{isStaleTextModel ? 'Needs compatible image model' : isAutoProviderModel ? 'Auto-check from Parent' : selectedModelId}</code>
                               </div>
+                              {promptLlmId && (
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Prompt LLM</span>
+                                  <code style={{ fontSize: '0.6875rem', color: 'var(--accent-primary)', fontFamily: 'monospace' }}>{promptLlmId}</code>
+                                </div>
+                              )}
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
                                 <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontWeight: 600 }}>Input Photos</span>
                                 <span style={{ fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600 }}>{nodeInputImages.length} attached</span>
@@ -38378,9 +39085,35 @@ export const FacebookWorkflowCanvas = forwardRef<
                   textAlign: 'center',
                   fontSize: '0.75rem',
                   color: '#9BA1A8',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '0.625rem',
                 }}
               >
-                {liveBrowserSnap?.error || 'Connecting to live browser (:9223)...'}
+                <span>{liveBrowserSnap?.error || 'Connecting to live browser (:9223)...'}</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await fetch('http://127.0.0.1:9223/restart-browser', { method: 'POST' });
+                      fetchLiveBrowserSnapshot();
+                    } catch (_) {}
+                  }}
+                  style={{
+                    height: '28px',
+                    padding: '0 10px',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                    backgroundColor: 'rgba(59, 130, 246, 0.14)',
+                    color: '#60A5FA',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Restart Browser (:9223)
+                </button>
               </div>
             )}
 
@@ -38980,7 +39713,14 @@ export const FacebookWorkflowCanvas = forwardRef<
           session={insiteMultiTabSession}
           isDark={isDark}
           statusMessage={insiteLiveStatusMsg}
+          socialQueueByBox={socialQueueByBox}
+          onAdvanceSocialQueue={(boxKey) => {
+            void advanceSocialQueueForBox(boxKey);
+          }}
           onClose={() => {
+            Object.values(publishAdvanceTimersRef.current).forEach((t) => clearTimeout(t));
+            publishAdvanceTimersRef.current = {};
+            publishWaitKeyRef.current = {};
             setInsiteMultiTabSession(null);
             setInsiteLiveStatusMsg('');
           }}

@@ -88,6 +88,7 @@ import { focusBrowserTabGroup, openBrowserProfile, fetchTabGroups, waitForBrowse
 import { resolvePromptForBrowserNode, getPersistedPromptKey } from '../browser-processing/browserPromptUtils';
 import { renderWatermarkedImage } from '../autopost/watermarkCanvas';
 import { DEFAULT_WATERMARK_CONFIG } from '../autopost/watermarkStorage';
+import { resolveExternalModelCredentials, buildEnhanceImageRequestPayload } from '../ai-models/aiModelStorage';
 import { AIImageStudio, type AttachedPhotoItem } from './AIImageStudio';
 import {
   getSavedWorkflowFormats,
@@ -909,14 +910,17 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
       const res = await fetch('http://localhost:8085/api/facebook-import/enhance-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          image_url: rawUrl,
-          provider,
-          model,
-          prompt_name: chosenBox?.title || 'AI Image Enhancement',
-          prompt_instructions: prompt,
-          strength,
-        }),
+        body: JSON.stringify(
+          buildEnhanceImageRequestPayload({
+            box: chosenBox,
+            provider,
+            model,
+            image_url: rawUrl,
+            prompt_name: chosenBox?.title || 'AI Image Enhancement',
+            prompt_instructions: prompt,
+            strength,
+          })
+        ),
       });
       const data = await res.json();
       if (!res.ok || data.status !== 'success' || !data.enhanced_url) {
@@ -1485,20 +1489,23 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
             setWorkflowExecutionState((prev) => ({
               ...prev,
               activeNodeIds: [imgBoxId],
-              currentStepMessage: `🎨 Enhancing photo #${img.index + 1} of ${photoList.length}...`,
+              currentStepMessage: `⚡ Enhancing photo #${img.index + 1} of ${photoList.length}...`,
             }));
             try {
               const res = await fetch('http://localhost:8085/api/facebook-import/enhance-image', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  image_url: rawUrl,
-                  provider,
-                  model,
-                  prompt_name: chosenBox?.title || 'AI Image Enhancement',
-                  prompt_instructions: prompt,
-                  strength,
-                }),
+                body: JSON.stringify(
+                  buildEnhanceImageRequestPayload({
+                    box: chosenBox,
+                    provider,
+                    model,
+                    image_url: rawUrl,
+                    prompt_name: chosenBox?.title || 'AI Image Enhancement',
+                    prompt_instructions: prompt,
+                    strength,
+                  })
+                ),
               });
               const data = await res.json();
               if (res.ok && data.status === 'success' && data.enhanced_url) {
