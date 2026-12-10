@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -622,13 +623,14 @@ func ProxyFacebookImage(c *fiber.Ctx) error {
 }
 
 type GenerateAICopyRequest struct {
-	Provider     string `json:"provider"` // "google_ai", "openai", or "laozhang_ai"
+	Provider     string `json:"provider"` // "google_ai", "openai", "laozhang_ai", "runware_ai", or "custom_openai"
 	TemplateID   string `json:"template_id"`
 	TemplateName string `json:"template_name"`
 	TemplateText string `json:"template_text"`
 	RawContent   string `json:"raw_content"`
 	CustomPrompt string `json:"custom_prompt"`
 	APIKey       string `json:"api_key"`
+	BaseURL      string `json:"base_url,omitempty"`
 	Model        string `json:"model"`
 	ListingCode  string `json:"listing_code,omitempty"`
 }
@@ -684,7 +686,12 @@ func GenerateAICopy(c *fiber.Ctx) error {
 	var generatedText string
 	var err error
 	provider := strings.ToLower(strings.TrimSpace(req.Provider))
-	if provider == "laozhang_ai" || provider == "laozhang" {
+	if provider == "custom_openai" || strings.TrimSpace(req.BaseURL) != "" {
+		if provider == "" {
+			provider = "custom_openai"
+		}
+		generatedText, err = googleAIService.GenerateContentWithCustomOpenAI(prompt, req.RawContent, req.APIKey, req.BaseURL, req.Model)
+	} else if provider == "laozhang_ai" || provider == "laozhang" {
 		provider = "laozhang_ai"
 		generatedText, err = googleAIService.GenerateContentWithLaoZhangAI(prompt, req.RawContent, req.APIKey, req.Model)
 	} else if provider == "openai" {
@@ -860,6 +867,269 @@ func SavePhotosToLocalFolder(c *fiber.Ctx) error {
 		"success":     true,
 		"folder_path": targetFolder,
 		"saved_count": savedCount,
+	})
+}
+
+type InspectAIKeyRequest struct {
+	Engine  string `json:"engine"`
+	BaseURL string `json:"base_url"`
+	APIKey  string `json:"api_key"`
+}
+
+type InspectedAIModel struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Purpose string `json:"purpose"` // "text" or "all"
+	OwnedBy string `json:"owned_by,omitempty"`
+}
+
+func inferModelPurpose(modelID string) string {
+	low := strings.ToLower(strings.TrimSpace(modelID))
+	imageMarkers := []string{"image", "dall-e", "flux", "imagen", "midjourney", "sdxl", "stable-diffusion", "recraft", "kling", "seedream", "nano-banana", "topaz"}
+	for _, m := range imageMarkers {
+		if strings.Contains(low, m) {
+			return "all"
+		}
+	}
+	return "text"
+}
+
+func normalizeAIGatewayURLs(engine string, rawBaseURL string) (origin string, v1Base string) {
+	trimmed := strings.TrimSpace(rawBaseURL)
+	if trimmed == "" {
+		switch strings.ToLower(strings.TrimSpace(engine)) {
+		case "openai":
+			return "https://api.openai.com", "https://api.openai.com/v1"
+		case "laozhang_ai":
+			return "https://api.laozhang.ai", "https://api.laozhang.ai/v1"
+		default:
+			return "", ""
+		}
+	}
+	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
+		trimmed = "https://" + trimmed
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		cleaned := strings.TrimRight(trimmed, "/")
+		return cleaned, cleaned
+	}
+	origin = u.Scheme + "://" + u.Host
+	p := strings.TrimRight(u.Path, "/")
+	// If user pasted dashboard/key-check URL like https://api.xpiki.com/key?fbclid=...
+	if p == "" || p == "/key" || strings.HasPrefix(p, "/key/") || strings.HasPrefix(p, "/personal") {
+		return origin, origin + "/v1"
+	}
+	p = strings.TrimSuffix(p, "/chat/completions")
+	p = strings.TrimSuffix(p, "/models")
+	if p == "" {
+		return origin, origin + "/v1"
+	}
+	return origin, origin + p
+}
+
+// InspectAIKey validates an API key/token against its provider or gateway, fetches available models,
+// and retrieves quota/usage telemetry (supporting both standard /v1/models and gateway /api/public/key-status).
+func InspectAIKey(c *fiber.Ctx) error {
+	var req InspectAIKeyRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   "Invalid request payload",
+		})
+	}
+
+	apiKey := strings.TrimSpace(req.APIKey)
+	if apiKey == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   "API key/token is required",
+		})
+	}
+
+	engine := strings.ToLower(strings.TrimSpace(req.Engine))
+	origin, v1Base := normalizeAIGatewayURLs(engine, req.BaseURL)
+	client := &http.Client{Timeout: 20 * time.Second}
+
+	models := make([]InspectedAIModel, 0)
+	seenModels := make(map[string]bool)
+	appendModel := func(id, name, ownedBy string) {
+		cleanID := strings.TrimSpace(id)
+		if cleanID == "" {
+			return
+		}
+		key := strings.ToLower(cleanID)
+		if seenModels[key] {
+			return
+		}
+		seenModels[key] = true
+		cleanName := strings.TrimSpace(name)
+		if cleanName == "" {
+			cleanName = cleanID
+		}
+		models = append(models, InspectedAIModel{
+			ID:      cleanID,
+			Name:    cleanName,
+			Purpose: inferModelPurpose(cleanID),
+			OwnedBy: ownedBy,
+		})
+	}
+
+	var modelFetchErr string
+	if engine == "google_ai" && strings.TrimSpace(req.BaseURL) == "" {
+		gURL := "https://generativelanguage.googleapis.com/v1beta/models?key=" + url.QueryEscape(apiKey)
+		resp, err := client.Get(gURL)
+		if err != nil {
+			modelFetchErr = err.Error()
+		} else {
+			defer resp.Body.Close()
+			bodyBytes, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				var gRes struct {
+					Models []struct {
+						Name                       string   `json:"name"`
+						DisplayName                string   `json:"displayName"`
+						SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+					} `json:"models"`
+				}
+				if json.Unmarshal(bodyBytes, &gRes) == nil {
+					for _, m := range gRes.Models {
+						shortID := strings.TrimPrefix(m.Name, "models/")
+						appendModel(shortID, m.DisplayName, "google")
+					}
+				}
+			} else {
+				modelFetchErr = fmt.Sprintf("Google API returned HTTP %d", resp.StatusCode)
+			}
+		}
+	} else if v1Base != "" {
+		httpReq, err := http.NewRequest("GET", strings.TrimRight(v1Base, "/")+"/models", nil)
+		if err != nil {
+			modelFetchErr = err.Error()
+		} else {
+			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+			resp, err := client.Do(httpReq)
+			if err != nil {
+				modelFetchErr = err.Error()
+			} else {
+				defer resp.Body.Close()
+				bodyBytes, _ := io.ReadAll(resp.Body)
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					var oaiRes struct {
+						Data []struct {
+							ID      string `json:"id"`
+							OwnedBy string `json:"owned_by"`
+						} `json:"data"`
+					}
+					if json.Unmarshal(bodyBytes, &oaiRes) == nil {
+						for _, m := range oaiRes.Data {
+							appendModel(m.ID, m.ID, m.OwnedBy)
+						}
+					}
+				} else {
+					var errObj struct {
+						Error *struct {
+							Message string `json:"message"`
+						} `json:"error"`
+						Message string `json:"message"`
+					}
+					_ = json.Unmarshal(bodyBytes, &errObj)
+					if errObj.Error != nil && errObj.Error.Message != "" {
+						modelFetchErr = errObj.Error.Message
+					} else if errObj.Message != "" {
+						modelFetchErr = errObj.Message
+					} else {
+						modelFetchErr = fmt.Sprintf("Provider returned HTTP %d", resp.StatusCode)
+					}
+				}
+			}
+		}
+	}
+
+	// Probe public gateway key-status & usage telemetry if origin is available (e.g. https://api.xpiki.com)
+	var quotaSummary map[string]interface{}
+	if origin != "" && engine != "google_ai" {
+		statusReq, err := http.NewRequest("POST", origin+"/api/public/key-status", nil)
+		if err == nil {
+			statusReq.Header.Set("Authorization", "Bearer "+apiKey)
+			statusResp, err := client.Do(statusReq)
+			if err == nil {
+				statusBody, _ := io.ReadAll(statusResp.Body)
+				statusResp.Body.Close()
+				if statusResp.StatusCode >= 200 && statusResp.StatusCode < 300 {
+					var ksRes struct {
+						Code    int                    `json:"code"`
+						Message string                 `json:"message"`
+						Data    map[string]interface{} `json:"data"`
+					}
+					if json.Unmarshal(statusBody, &ksRes) == nil && ksRes.Code == 0 && ksRes.Data != nil {
+						quotaSummary = ksRes.Data
+					}
+				}
+			}
+		}
+
+		// Fetch usage + conversion models breakdown
+		usageReq, err := http.NewRequest("GET", origin+"/api/public/key-status/usage?days=14&top_n=25", nil)
+		if err == nil {
+			usageReq.Header.Set("Authorization", "Bearer "+apiKey)
+			usageResp, err := client.Do(usageReq)
+			if err == nil {
+				usageBody, _ := io.ReadAll(usageResp.Body)
+				usageResp.Body.Close()
+				if usageResp.StatusCode >= 200 && usageResp.StatusCode < 300 {
+					var kuRes struct {
+						Code int                    `json:"code"`
+						Data map[string]interface{} `json:"data"`
+					}
+					if json.Unmarshal(usageBody, &kuRes) == nil && kuRes.Code == 0 && kuRes.Data != nil {
+						if quotaSummary == nil {
+							quotaSummary = make(map[string]interface{})
+						}
+						if totalReqs, ok := kuRes.Data["total_requests"]; ok {
+							quotaSummary["total_requests"] = totalReqs
+						}
+						if convRaw, ok := kuRes.Data["conversion"].(map[string]interface{}); ok {
+							quotaSummary["conversion"] = convRaw
+							if convModels, ok := convRaw["models"].([]interface{}); ok {
+								for _, cm := range convModels {
+									if item, ok := cm.(map[string]interface{}); ok {
+										slug, _ := item["slug"].(string)
+										name, _ := item["name"].(string)
+										if slug != "" {
+											appendModel(slug, name, "gateway")
+										}
+									}
+								}
+							}
+						}
+						if usedModels, ok := kuRes.Data["models"].([]interface{}); ok {
+							quotaSummary["used_models"] = usedModels
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(models) == 0 && quotaSummary == nil {
+		msg := modelFetchErr
+		if msg == "" {
+			msg = "No models or key quota information returned for this token."
+		}
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   msg,
+		})
+	}
+
+	return c.JSON(fiber.Map{
+		"success":          true,
+		"normalized_base":  v1Base,
+		"origin":           origin,
+		"models":           models,
+		"quota":            quotaSummary,
+		"model_fetch_note": modelFetchErr,
 	})
 }
 

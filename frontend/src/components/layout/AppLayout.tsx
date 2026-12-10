@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { GoWorkflow } from 'react-icons/go';
 import { useTheme } from '../../context/ThemeContext';
 import { 
   FiPlusSquare, 
@@ -10,7 +11,6 @@ import {
   FiMenu, 
   FiX, 
   FiZap, 
-  FiGitBranch, 
   FiSidebar, 
   FiLayers,
   FiClock,
@@ -155,7 +155,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     {
       title: 'Automation & AI',
       items: [
-        { id: 'create-workflow', label: 'Create Workflow', icon: <FiGitBranch /> },
+        { id: 'create-workflow', label: 'Create Workflow', icon: <GoWorkflow /> },
         { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
       ],

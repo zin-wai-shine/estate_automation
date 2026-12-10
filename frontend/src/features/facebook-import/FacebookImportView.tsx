@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { GoWorkflow } from 'react-icons/go';
 import { createPortal } from 'react-dom';
 import JSZip from 'jszip';
 import type { Property } from '../../types';
@@ -35,7 +36,6 @@ import {
   FiX,
   FiZap,
   FiEdit3,
-  FiGitBranch,
   FiDownloadCloud,
   FiLayers,
   FiCpu,
@@ -5407,7 +5407,7 @@ style={{
                 fontSize: '14px',
               }}
             >
-              <FiGitBranch />
+              <GoWorkflow />
             </div>
             <span style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
               Workflow Format: {activeFormat.name}

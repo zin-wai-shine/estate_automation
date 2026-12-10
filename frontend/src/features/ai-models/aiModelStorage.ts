@@ -346,14 +346,324 @@ export const removeCustomRunwareModel = (id: string): CustomRunwareModel[] => {
 export const subscribeCustomRunwareModels = (listener: () => void): (() => void) => {
   const handler = () => listener();
   window.addEventListener(CUSTOM_RUNWARE_MODELS_EVENT, handler);
+  window.addEventListener(CUSTOM_AI_GROUPS_EVENT, handler);
   window.addEventListener('estate_ai_providers_updated', handler);
   window.addEventListener(MODEL_ROUTING_UPDATED_EVENT, handler);
   window.addEventListener('storage', handler);
   return () => {
     window.removeEventListener(CUSTOM_RUNWARE_MODELS_EVENT, handler);
+    window.removeEventListener(CUSTOM_AI_GROUPS_EVENT, handler);
     window.removeEventListener('estate_ai_providers_updated', handler);
     window.removeEventListener(MODEL_ROUTING_UPDATED_EVENT, handler);
     window.removeEventListener('storage', handler);
+  };
+};
+
+// ─── Dynamic Custom Non-Runware AI Models (Main Title -> Child Models) ───────
+
+export type ExternalAIEngine = 'google_ai' | 'openai' | 'laozhang_ai' | 'custom_openai';
+
+export interface InspectedAIModel {
+  id: string;
+  name: string;
+  purpose: RunwareModelPurpose;
+  owned_by?: string;
+}
+
+export interface AIKeyQuotaInfo {
+  name?: string;
+  key_prefix?: string;
+  enabled?: boolean;
+  created_at?: string;
+  expires_at?: string;
+  quota_limit?: number;
+  quota_used?: number;
+  used_today?: number;
+  effective_rpm?: number;
+  effective_tpm?: number;
+  total_requests?: number;
+  status_flags?: {
+    expired?: boolean;
+    quota_exhausted?: boolean;
+  };
+  conversion?: {
+    models?: Array<{
+      slug: string;
+      name?: string;
+      input_price_per_1m?: number;
+    }>;
+  };
+  checkedAt: number;
+}
+
+export interface CustomAIModelChild {
+  id: string;
+  name: string;
+  purpose: RunwareModelPurpose;
+  active?: boolean;
+  createdAt: number;
+}
+
+export interface CustomAIModelGroup {
+  id: string;
+  title: string;
+  engine: ExternalAIEngine;
+  baseUrl?: string;
+  apiKey?: string;
+  active?: boolean;
+  models: CustomAIModelChild[];
+  discoveredModels?: InspectedAIModel[];
+  quotaInfo?: AIKeyQuotaInfo;
+  createdAt: number;
+}
+
+const STORAGE_KEY_CUSTOM_AI_GROUPS = 'bave_custom_external_ai_groups_v1';
+const CUSTOM_AI_GROUPS_EVENT = 'bave_custom_external_ai_groups_updated';
+
+export const getCustomAIModelGroups = (): CustomAIModelGroup[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CUSTOM_AI_GROUPS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const persistCustomAIModelGroups = (next: CustomAIModelGroup[]): CustomAIModelGroup[] => {
+  try {
+    localStorage.setItem(STORAGE_KEY_CUSTOM_AI_GROUPS, JSON.stringify(next));
+    window.dispatchEvent(new Event(CUSTOM_AI_GROUPS_EVENT));
+  } catch (err) {
+    console.warn('Failed to save custom non-Runware AI groups:', err);
+  }
+  return next;
+};
+
+export const addCustomAIModelGroup = (input: {
+  title: string;
+  engine: ExternalAIEngine;
+  baseUrl?: string;
+  apiKey?: string;
+  models?: Omit<CustomAIModelChild, 'createdAt'>[];
+  discoveredModels?: InspectedAIModel[];
+  quotaInfo?: AIKeyQuotaInfo;
+}): CustomAIModelGroup[] => {
+  const cleanTitle = input.title.trim();
+  if (!cleanTitle) return getCustomAIModelGroups();
+  const current = getCustomAIModelGroups();
+  const nextGroup: CustomAIModelGroup = {
+    id: `extgrp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: cleanTitle,
+    engine: input.engine || 'openai',
+    baseUrl: input.baseUrl?.trim() || undefined,
+    apiKey: input.apiKey?.trim() || undefined,
+    active: true,
+    models: (input.models || []).map((m) => ({
+      ...m,
+      active: m.active !== false,
+      createdAt: Date.now(),
+    })),
+    ...(input.discoveredModels ? { discoveredModels: input.discoveredModels } : {}),
+    ...(input.quotaInfo ? { quotaInfo: input.quotaInfo } : {}),
+    createdAt: Date.now(),
+  };
+  return persistCustomAIModelGroups([...current, nextGroup]);
+};
+
+export const addMultipleChildrenToCustomAIGroup = (
+  groupId: string,
+  children: Array<{ id: string; name?: string; purpose?: RunwareModelPurpose }>
+): CustomAIModelGroup[] => {
+  const cleanItems = children
+    .map((c) => ({
+      id: c.id.trim(),
+      name: (c.name || '').trim() || c.id.trim(),
+      purpose: c.purpose || 'text',
+    }))
+    .filter((c) => Boolean(c.id));
+  if (cleanItems.length === 0) return getCustomAIModelGroups();
+
+  const next = getCustomAIModelGroups().map((g) => {
+    if (g.id !== groupId) return g;
+    const existingMap = new Map<string, CustomAIModelChild>();
+    for (const m of g.models || []) {
+      existingMap.set(m.id.toLowerCase(), m);
+    }
+    for (const c of cleanItems) {
+      const prev = existingMap.get(c.id.toLowerCase());
+      existingMap.set(c.id.toLowerCase(), {
+        id: c.id,
+        name: c.name,
+        purpose: c.purpose,
+        active: prev ? prev.active !== false : true,
+        createdAt: prev ? prev.createdAt : Date.now(),
+      });
+    }
+    return { ...g, models: Array.from(existingMap.values()) };
+  });
+  return persistCustomAIModelGroups(next);
+};
+
+export interface InspectAIKeyResponse {
+  success: boolean;
+  normalized_base?: string;
+  origin?: string;
+  models?: InspectedAIModel[];
+  quota?: Omit<AIKeyQuotaInfo, 'checkedAt'> | null;
+  model_fetch_note?: string;
+  error?: string;
+}
+
+export const inspectAIKeyToken = async (params: {
+  engine: ExternalAIEngine;
+  baseUrl?: string;
+  apiKey: string;
+}): Promise<InspectAIKeyResponse> => {
+  const endpoints = ['/api/facebook-import/inspect-ai-key', 'http://localhost:8085/api/facebook-import/inspect-ai-key'];
+  let lastErr = 'Unable to reach backend inspect-ai-key endpoint';
+  for (const ep of endpoints) {
+    try {
+      const resp = await fetch(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          engine: params.engine,
+          base_url: params.baseUrl || '',
+          api_key: params.apiKey,
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data?.success) {
+        return data as InspectAIKeyResponse;
+      }
+      if (data?.error) {
+        lastErr = data.error;
+      } else if (data?.message) {
+        lastErr = data.message;
+      } else {
+        lastErr = `HTTP ${resp.status}`;
+      }
+      // If backend replied with an explicit API validation error (400/401), stop retrying fallback endpoint
+      if (resp.status >= 400 && resp.status < 500) {
+        return { success: false, error: lastErr };
+      }
+    } catch (err: any) {
+      lastErr = err?.message || lastErr;
+    }
+  }
+  return { success: false, error: lastErr };
+};
+
+export const updateCustomAIModelGroup = (
+  groupId: string,
+  patch: Partial<Omit<CustomAIModelGroup, 'id' | 'createdAt'>>
+): CustomAIModelGroup[] => {
+  const next = getCustomAIModelGroups().map((g) => (g.id === groupId ? { ...g, ...patch } : g));
+  return persistCustomAIModelGroups(next);
+};
+
+export const removeCustomAIModelGroup = (groupId: string): CustomAIModelGroup[] => {
+  const next = getCustomAIModelGroups().filter((g) => g.id !== groupId);
+  return persistCustomAIModelGroups(next);
+};
+
+export const addChildToCustomAIGroup = (
+  groupId: string,
+  child: { id: string; name?: string; purpose?: RunwareModelPurpose }
+): CustomAIModelGroup[] => {
+  const cleanId = child.id.trim();
+  if (!cleanId) return getCustomAIModelGroups();
+  const cleanName = (child.name || '').trim() || cleanId;
+  const next = getCustomAIModelGroups().map((g) => {
+    if (g.id !== groupId) return g;
+    const filtered = (g.models || []).filter((m) => m.id.toLowerCase() !== cleanId.toLowerCase());
+    return {
+      ...g,
+      models: [
+        ...filtered,
+        {
+          id: cleanId,
+          name: cleanName,
+          purpose: child.purpose || 'text',
+          active: true,
+          createdAt: Date.now(),
+        },
+      ],
+    };
+  });
+  return persistCustomAIModelGroups(next);
+};
+
+export const toggleChildInCustomAIGroup = (
+  groupId: string,
+  modelId: string,
+  active?: boolean
+): CustomAIModelGroup[] => {
+  const next = getCustomAIModelGroups().map((g) => {
+    if (g.id !== groupId) return g;
+    return {
+      ...g,
+      models: (g.models || []).map((m) => {
+        if (m.id.toLowerCase() !== modelId.toLowerCase()) return m;
+        const nextActive = typeof active === 'boolean' ? active : m.active === false;
+        return { ...m, active: nextActive };
+      }),
+    };
+  });
+  return persistCustomAIModelGroups(next);
+};
+
+export const removeChildFromCustomAIGroup = (
+  groupId: string,
+  modelId: string
+): CustomAIModelGroup[] => {
+  const next = getCustomAIModelGroups().map((g) => {
+    if (g.id !== groupId) return g;
+    return {
+      ...g,
+      models: (g.models || []).filter((m) => m.id.toLowerCase() !== modelId.toLowerCase()),
+    };
+  });
+  return persistCustomAIModelGroups(next);
+};
+
+export const findCustomAIModelById = (
+  modelId?: string,
+  requireActive: boolean = true
+): { group: CustomAIModelGroup; model: CustomAIModelChild } | null => {
+  const low = String(modelId || '').trim().toLowerCase();
+  if (!low) return null;
+  for (const g of getCustomAIModelGroups()) {
+    if (requireActive && g.active === false) continue;
+    const found = (g.models || []).find(
+      (m) => m.id.toLowerCase() === low && (!requireActive || m.active !== false)
+    );
+    if (found) return { group: g, model: found };
+  }
+  return null;
+};
+
+export const resolveExternalModelCredentials = (
+  modelId?: string,
+  provider?: string
+): { provider: string; apiKey?: string; baseUrl?: string } => {
+  const extMatch = findCustomAIModelById(modelId, true);
+  if (extMatch) {
+    const engine = extMatch.group.engine;
+    const provConfig = getAIProviders().find((p) => p.provider === engine);
+    return {
+      provider: engine,
+      apiKey: extMatch.group.apiKey?.trim() || provConfig?.apiKey?.trim() || undefined,
+      baseUrl: extMatch.group.baseUrl?.trim() || undefined,
+    };
+  }
+  const cleanProv = String(provider || '').trim();
+  const provConfig = getAIProviders().find((p) => p.provider === cleanProv);
+  return {
+    provider: cleanProv,
+    apiKey: provConfig?.apiKey?.trim() || undefined,
   };
 };
 

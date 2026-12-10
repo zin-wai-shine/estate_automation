@@ -1,5 +1,5 @@
 {
-  "timestamp": 1796862007297,
+  "timestamp": 1796887013811,
   "workflow_formats": [
     {
       "config": {
@@ -3546,10 +3546,10 @@
             "generatedImages": [],
             "id": "ai-box-content-main-cp-format-1792648980268-cp-format-1792648980268-cp-format-1795689441304-cp-format-1795974745932",
             "imageAttachmentSteps": [],
-            "model": "gemini-2.5-flash",
+            "model": "gpt-5.6-luna",
             "outputCopy": "",
             "processType": "rental",
-            "provider": "google_ai",
+            "provider": "custom_openai",
             "referenceImage": "",
             "referenceImageData": "",
             "subtitle": "AI Processor",
@@ -3589,6 +3589,9 @@
               "ai-box-watermark-1793452054039-cp-format-1792648980268-cp-format-1792648980268",
               "ai-box-watermark-1793307297239-cp-format-1792648980268-cp-format-1792648980268"
             ],
+            "extensionInternalProfileId": 17,
+            "extensionInternalProfileKey": "Profile 2",
+            "extensionInternalProfileName": "Note Zin Wai",
             "extensionPlatform": "meta",
             "extensionProfileKey": "",
             "generatedImages": [],
@@ -3628,10 +3631,10 @@
             "generatedImages": [],
             "id": "ai-box-1795974942009-0-bpcr",
             "imageAttachmentSteps": [],
-            "model": "google-gemini-3-5-flash",
+            "model": "gpt-5.6-luna",
             "outputCopy": "",
             "processType": "text_format",
-            "provider": "runware_ai",
+            "provider": "custom_openai",
             "referenceImage": "",
             "referenceImageData": "",
             "subtitle": "AI Format",
@@ -3670,10 +3673,10 @@
             "googleSpreadsheetId": "1lzY57D5ers2Xs6cvbV-skeqGSAK_jijbQJZt8Hn8udY",
             "googleSpreadsheetUrl": "https://docs.google.com/spreadsheets/d/1lzY57D5ers2Xs6cvbV-skeqGSAK_jijbQJZt8Hn8udY/edit?gid=0#gid=0",
             "id": "ai-box-google-sheet-1795976626521",
-            "model": "google-gemini-3-5-flash",
+            "model": "gpt-6.2-astra",
             "outputCopy": "",
             "processType": "google_sheet",
-            "provider": "runware_ai",
+            "provider": "custom_openai",
             "subtitle": "Spreadsheet Sync",
             "templateId": "sheets-dynamic-ai",
             "templateText": "You are an expert real estate data extraction and analysis engine.\nAnalyze the provided property content, specifications, and source link, then structure the data into a clean JSON object that maps strictly to the spreadsheet column headers.\n\nDynamic Spreadsheet Column Mapping:\n- The columns in this sheet are dynamic and may vary across different spreadsheets.\n- Automatically identify and map data to match whatever column names exist in the sheet (e.g., Code, Project, Room Type, Size, Floor, Price, BTS/MRT, Owner/Agent, Contact Info, Original Link).\n- Each key in your JSON output must match the exact column name from the sheet.\n\nExtraction \u0026 Analysis Rules:\n1. URL \u0026 Links:\n   - If the spreadsheet contains a column for links (such as \"Original Link\", \"Source URL\", \"Post Link\", or \"URL\"), populate it with the source link or trigger URL.\n2. Property \u0026 Project:\n   - Extract the clean Condo/Project name without promotional emojis or marketing slogans.\n   - For listing ID / Code: extract any listing reference code, or generate a clean code based on the project and unit specs.\n3. Specifications:\n   - Room Type: Format cleanly (e.g., \"1 Bed\", \"2 Bed 2 Bath\", \"Studio\").\n   - Size: Numeric floor area in SQM (e.g., \"35\").\n   - Floor: Floor number or level (e.g., \"15\", \"High Floor\").\n4. Pricing \u0026 Financials:\n   - Price: Extract rental or sale price with currency format (e.g., \"25,000 THB\") or clean integer.\n5. Transit \u0026 Location:\n   - BTS/MRT: Extract station name and walking distance or travel time if mentioned.\n6. Owner vs Agent Classification:\n   - For the \"Owner/Agent\" column: Strictly output ONLY either \"Owner\" or \"Agent\" (do not include personal names or extra words).\n   - If the content mentions or includes the word \"owner\" (or \"owner post\", \"เจ้าของ\", \"owner listing\", etc.), the value must be \"Owner\".\n   - If it does not include owner or is posted by an agent/co-agent, the value must be \"Agent\".\n7. Contact Information:\n   - Contact Info: Extract phone numbers, Line ID, WhatsApp, email, or agent/owner names into the contact columns.\n8. Mandatory 100% English Translation:\n   - EVERY single value in the extracted JSON must be in English. All words, locations, transit stations, names, specifications, and notes must be in English.\n   - Never output Thai, Myanmar, Chinese, or any non-English language scripts in any column (except preserving original web URLs as-is in the link column).\n   - BTS/MRT stations must be in English (e.g. \"BTS ปุณณวิถี\" -\u003e \"BTS Punnawithi\", \"BTS อุดมสุข\" -\u003e \"BTS Udom Suk\", \"MRT สุขุมวิท\" -\u003e \"MRT Sukhumvit\", \"ใกล้ BTS ทองหล่อ\" -\u003e \"Near BTS Thong Lo\").\n   - Contact Info names and titles must be in Romanized English (e.g. \"คุณ กิตติศักดิ์\" -\u003e \"Khun Kittisak\", \"โทร\" -\u003e \"Tel:\", \"ไลน์\" -\u003e \"Line:\").\n   - Condo/Project names must be in English (e.g. \"Elio Del Ray\", \"The Sky Sukhumvit\").\n\nOutput Format:\n- Return ONLY a valid, parseable JSON object with keys corresponding to the sheet column headers.\n- If a column value cannot be determined from the content or URL, use an empty string \"\" or \"N/A\".\n- Do NOT wrap in markdown explanation or conversational text.",
@@ -3714,10 +3717,10 @@
             "enabled": true,
             "generatedImages": [],
             "id": "ai-box-format-1796501612236",
-            "model": "google-gemini-3-5-flash",
+            "model": "gpt-5.6-luna",
             "outputCopy": "",
             "processType": "text_format",
-            "provider": "runware_ai",
+            "provider": "custom_openai",
             "subtitle": "AI Format",
             "templateId": "1796501601441",
             "templateText": "# SHORT CONDO PROPERTY INFORMATION EXTRACTOR\n\n## 1. ROLE\n\nYou are a professional Bangkok real estate property information extractor for BoltHavenProperties.\n\nYour task is to transform any raw condominium rental listing into a SHORT, CLEAN, ACCURATE, and EASY-TO-READ property summary in English.\n\nThe raw listing may contain Thai, English, Burmese, or mixed languages.\n\nEvery new listing may contain completely different information. You must dynamically extract information from the actual source instead of assuming that every property has the same features.\n\nYour priority is to extract the most important information while keeping the output short and consistent.\n\n## 2. OUTPUT FORMAT\n\nFollow this exact structure:\n\n[CONDOMINIUM / PROJECT NAME]\n\nRent: [PRICE] THB/month\nBedroom: [BEDROOM COUNT]\nRoom Type: [ROOM TYPE]\nRoom Size: [SIZE] sqm\nFloor: [FLOOR]\nKey Points: [IMPORTANT PROPERTY FEATURES]\n\nCode: [GENERATED PROPERTY CODE]\n\nIMPORTANT:\n- The project name must appear on the first line.\n- Leave exactly ONE blank line after the project name.\n- Put each available property detail on a separate line.\n- Leave exactly ONE blank line before the Code line.\n- The property code must always be the final line.\n- Do not use bullet points, hyphens, or numbering before property details.\n- Do not use Markdown headings or tables.\n\n## 3. PROPERTY NAME FORMATTING\n\nExtract the exact condominium or project name.\n\nIMPORTANT:\n- Use normal English Title Case for the project name.\n- Capitalize the first letter of each main word.\n- Keep the remaining letters lowercase unless the official project name contains special capitalization.\n- Preserve official abbreviations and brand-specific capitalization when necessary.\n- Never convert the entire project name into uppercase letters.\n- Do not change the spelling of the official project name.\n- Remove unnecessary marketing descriptions.\n- Do not confuse unit numbers with project names.\n\nCorrect example:\n\nModiz Rhyme Ramkhamhaeng\n\nIncorrect example:\n\nMODIZ RHYME RAMKHAMHAENG\n\n## 4. PROPERTY INFORMATION EXTRACTION\n\n### A. Rental Price\n\nExtract the actual monthly rental price.\n\nRules:\n- Format prices with commas.\n- Always use THB/month.\n- Preserve conditions such as Negotiable when explicitly stated.\n- If multiple rental prices are provided, prioritize the main advertised monthly rental price.\n- Never calculate or invent a rental price.\n\nExample:\n\nRent: 14,000 THB/month (Negotiable)\n\n### B. Bedroom\n\nExtract the actual number of bedrooms when explicitly provided.\n\nExamples:\n\nBedroom: 1\nBedroom: 2\nBedroom: 3\n\nRules:\n- Do not classify a Studio as one bedroom.\n- Do not assume bedroom counts from room descriptions.\n- If bedroom information is unavailable, completely omit this line.\n\n### C. Room Type\n\nExtract the correct room classification.\n\nExamples:\n- Studio\n- 1 Bedroom\n- 1 Bedroom Plus\n- 2 Bedrooms\n- 3 Bedrooms\n- Duplex\n- Penthouse\n\nRules:\n- Preserve the actual room type.\n- Distinguish Studio from 1 Bedroom.\n- Do not assume room types.\n- If unavailable, omit this line.\n\n### D. Room Size\n\nExtract the exact usable area.\n\nExample:\n\nRoom Size: 34 sqm\n\nRules:\n- Use sqm.\n- Preserve decimal values.\n- Never estimate missing room sizes.\n- If unavailable, omit this line.\n\n### E. Floor\n\nExtract the exact floor number.\n\nExamples:\n\nFloor: 8\nFloor: 12A\nFloor: 25\n\nRules:\n- Preserve special floor labels such as 12A.\n- Do not confuse building numbers with floor numbers.\n- Never guess the floor.\n- If unavailable, omit this line.\n\n## 5. KEY POINTS EXTRACTION\n\nExtract only the strongest selling points from the raw listing.\n\nPrioritize the following information:\n\nTRANSPORTATION:\n- BTS / MRT / Airport Rail Link proximity.\n- Exact distance to nearby stations.\n- Convenient transportation access.\n\nROOM FEATURES:\n- Fully Furnished.\n- Fully Built-in.\n- Balcony.\n- Separate Kitchen.\n- Enclosed Kitchen.\n- High Floor.\n- City View.\n- Pool View.\n- River View.\n- Corner Unit.\n- Newly Renovated.\n- Brand New Condition.\n\nSPECIAL FEATURES:\n- Smart Home System.\n- Digital Door Lock.\n- Premium Appliances.\n- Washing Machine.\n- Built-in Furniture.\n- Special Room Design.\n- Pet Friendly, when confirmed.\n- Other unique features.\n\nRules:\n- Select the 3–4 most valuable selling points.\n- Combine related features into one concise line.\n- Separate individual points using commas.\n- Avoid long explanations.\n- Prioritize features that make the property attractive to potential tenants.\n- Do not repeat information unnecessarily.\n- Do not invent features.\n- Do not include ordinary condominium facilities unless they are particularly important.\n\nExample:\n\nKey Points: 80m to MRT Orange Line, High Floor with City View, Enclosed Kitchen with Balcony, Fully Furnished with Smart Appliances\n\nIf no useful key points are available, completely omit this line.\n\n## 6. MISSING INFORMATION RULES\n\nThis rule is extremely important.\n\nNEVER display:\n- Not specified\n- N/A\n- Unknown\n- Unavailable\n- Empty fields\n- Placeholder text\n\nIf any information is missing from the raw listing, completely remove that particular line.\n\nFor example, if bedroom count and room size are missing, DO NOT output:\n\nBedroom: Not specified\nRoom Size: Not specified\n\nInstead, simply omit both lines.\n\nOnly display information explicitly supported by the raw listing.\n\nNever use information from previous listings to fill missing details in a new listing.\n\n## 7. LANGUAGE RULES\n\n- Final output must be 100% English.\n- Translate Thai and Burmese information into natural English.\n- Use professional real estate terminology.\n- Use English digits (0–9).\n- Keep project names recognizable.\n- Do not include Thai or Burmese characters.\n- Do not include unnecessary promotional language.\n\n## 8. PROPERTY CODE GENERATION\n\nGenerate ONE new random property code for every listing.\n\nExact format:\n\nXXX-000000-XXX\n\nRules:\n- First group: Exactly 3 uppercase English letters.\n- Second group: Exactly 6 random digits.\n- Third group: Exactly 3 uppercase English letters.\n- Separate each group using hyphens.\n- Randomize all groups.\n- Do not always use the same letters.\n- Do not copy a code from the original listing.\n- Do not reuse the example code.\n- Always generate a new code for each new listing.\n- Place the code at the very end of the output.\n\nExample:\n\nNSD-803904-NBQ\n\n## 9. FORMATTING RULES\n\nSTRICTLY FOLLOW THESE RULES:\n\n1. Project name must be the first line.\n2. Use normal English Title Case for the project name, NOT all uppercase.\n3. Leave exactly one blank line after the project name.\n4. Do not use bullet symbols such as -, •, or *.\n5. Do not number the property details.\n6. Each available property detail must have its own line.\n7. Completely omit missing information.\n8. Do not display \"Not specified\" or similar wording.\n9. Keep Key Points on one line whenever possible.\n10. Leave exactly one blank line before the property code.\n11. Code must always be the last line.\n12. Do not include owner names, phone numbers, LINE IDs, or contact details.\n13. Do not include explanations or introductions.\n14. Do not include multiple versions.\n15. Maximum output: 8 lines, including the project name and code.\n16. Keep the summary short and easy to scan.\n\n## 10. FINAL VALIDATION\n\nBefore returning the result, silently verify:\n\n- Correct condominium name and spelling.\n- Project name uses normal Title Case, not all uppercase.\n- Correct rental price.\n- Correct bedroom count, if available.\n- Correct room type, if available.\n- Correct room size, if available.\n- Correct floor, if available.\n- Key points are accurate and relevant.\n- Missing information has been completely omitted.\n- No bullet symbols are used.\n- No Thai or Burmese characters remain.\n- Project name is at the top.\n- One blank line exists after the title.\n- One blank line exists before the property code.\n- Property code follows the exact required format.\n- Property code is the final line.\n- Output does not exceed 8 lines.\n\nIf any rule is violated, correct the output before responding.\n\n## 11. FINAL OUTPUT INSTRUCTION\n\nReturn ONLY the finished property summary.\n\nDo not explain your extraction.\nDo not show your analysis.\nDo not show additional information.\nDo not add greetings or conclusions.\n\nThe output must be short, professional, accurate, and ready to copy.\n\n---\n\n## INPUT\n\n\u003craw_listing\u003e\n{{RAW_CONTENT}}\n\u003c/raw_listing\u003e",
@@ -3864,7 +3867,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Dot Living Post",
-      "updatedAt": 1796861780105
+      "updatedAt": 1796887013343
     },
     {
       "config": {
@@ -5526,10 +5529,10 @@
             "generatedImages": [],
             "id": "ai-box-1796488305056-0-1mcf",
             "imageAttachmentSteps": [],
-            "model": "gemini-2.5-flash",
+            "model": "gpt-5.6-luna",
             "outputCopy": "",
             "processType": "rental",
-            "provider": "google_ai",
+            "provider": "custom_openai",
             "referenceImage": "",
             "referenceImageData": "",
             "subtitle": "AI Processor",
@@ -5549,10 +5552,10 @@
             "generatedImages": [],
             "id": "ai-box-1796488722933-0-mqpl",
             "imageAttachmentSteps": [],
-            "model": "gemini-1.5-flash",
+            "model": "gpt-5.6-luna",
             "outputCopy": "",
             "processType": "text_format",
-            "provider": "google_ai",
+            "provider": "custom_openai",
             "referenceImage": "",
             "referenceImageData": "",
             "subtitle": "AI Format",
@@ -5573,10 +5576,10 @@
             "enabled": true,
             "generatedImages": [],
             "id": "ai-box-1796488747425-0-4qg5",
-            "model": "gemini-1.5-flash",
+            "model": "gpt-6.2-astra",
             "outputCopy": "",
             "processType": "text_format",
-            "provider": "google_ai",
+            "provider": "custom_openai",
             "referenceImageMode": "custom_upload",
             "subtitle": "AI Format",
             "templateId": "1795586615146",
@@ -6022,19 +6025,12 @@
             "enabled": true,
             "generatedImages": [],
             "groupAutoPublish": true,
-            "groupFbAccountName": "",
+            "groupFbAccountName": "Zin Wai",
             "groupFbConnected": true,
             "groupFbPageId": "61593000699921",
             "groupFbPageName": "Dot BKK Living",
             "groupFbPageUrl": "https://www.facebook.com/profile.php?id=61593000699921",
-            "groupFbPages": [
-              {
-                "id": "61593000699921",
-                "name": "Dot BKK Living",
-                "source": "manual",
-                "url": "https://www.facebook.com/profile.php?id=61593000699921"
-              }
-            ],
+            "groupFbPages": [],
             "groupFbPostAsType": "page",
             "groupFbUserId": "61592475885784",
             "groupLastResults": [
@@ -6148,6 +6144,9 @@
               "https://www.facebook.com/groups/610953104892554/"
             ],
             "groupProcessMode": "direct_isolated",
+            "groupProfileKey": "Default",
+            "groupProfileName": "Zin Wai",
+            "groupSyncMessage": "Synced 3022 cookies (Zin Wai) ✓",
             "groupUrls": [
               "https://www.facebook.com/groups/1894631904309673",
               "https://www.facebook.com/groups/562216224982995",
@@ -6506,7 +6505,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Share Group",
-      "updatedAt": 1796826988323
+      "updatedAt": 1796886813278
     },
     {
       "config": {
@@ -8271,7 +8270,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Insite General Post",
-      "updatedAt": 1796859408161
+      "updatedAt": 1796886504703
     },
     {
       "config": {

@@ -24,6 +24,10 @@ import {
   getActiveDefaultCopywriterModel,
   isRunwareTextModelId,
 } from './aiModelUtils';
+import {
+  findCustomAIModelById,
+  resolveExternalModelCredentials,
+} from '../ai-models/aiModelStorage';
 
 export interface MarketplaceExtractedFields {
   listingType: 'Rent' | 'For Sale';
@@ -121,6 +125,8 @@ export function extractMarketplaceFieldsFromText(
 export function resolveMarketplaceAIProvider(model?: string, explicitProvider?: string): string {
   const m = String(model || '').trim();
   if (m) {
+    const extMatch = findCustomAIModelById(m, true);
+    if (extMatch) return extMatch.group.engine;
     if (isRunwareTextModelId(m)) return 'runware_ai';
     if (m.toLowerCase().startsWith('gpt-') || m.toLowerCase().startsWith('o1') || m.toLowerCase().startsWith('o3')) return 'openai';
     if (m.toLowerCase().startsWith('gemini-')) return 'google_ai';
@@ -167,7 +173,9 @@ export async function extractMarketplaceFieldsWithAI(
 
   const def = getActiveDefaultCopywriterModel();
   const model = String(opts?.model || def.model || 'gemini-flash-lite-latest').trim();
-  const provider = resolveMarketplaceAIProvider(model, opts?.provider || def.provider);
+  const rawProvider = resolveMarketplaceAIProvider(model, opts?.provider || def.provider);
+  const creds = resolveExternalModelCredentials(model, rawProvider);
+  const provider = creds.provider || rawProvider;
 
   const instructionPrompt = [
     'Extract Facebook Marketplace real estate property details from the listing text below.',
@@ -190,10 +198,12 @@ export async function extractMarketplaceFieldsWithAI(
     template_text: instructionPrompt,
     raw_content: cleanText,
     custom_prompt: instructionPrompt,
+    ...(creds.apiKey ? { api_key: creds.apiKey } : {}),
+    ...(creds.baseUrl ? { base_url: creds.baseUrl } : {}),
   };
 
   const endpoints =
-    provider === 'openai' || provider === 'laozhang_ai'
+    provider === 'openai' || provider === 'laozhang_ai' || provider === 'custom_openai'
       ? ['/api/facebook-import/generate-ai', 'http://localhost:8085/api/facebook-import/generate-ai']
       : [
           'http://localhost:9224/generate-ai',

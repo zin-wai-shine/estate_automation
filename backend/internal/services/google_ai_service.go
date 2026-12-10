@@ -426,6 +426,96 @@ func (s *GoogleAIService) GenerateContentWithLaoZhangAI(templateText string, raw
 	return "", fmt.Errorf("LaoZhang API returned no completion choices")
 }
 
+// GenerateContentWithCustomOpenAI calls any custom OpenAI-compatible Chat Completions endpoint (e.g. OpenRouter, DeepSeek, local gateway).
+func (s *GoogleAIService) GenerateContentWithCustomOpenAI(templateText string, rawContent string, apiKeyOverride string, baseURLOverride string, modelOverride string) (string, error) {
+	baseURL := strings.TrimSpace(baseURLOverride)
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	if idx := strings.Index(baseURL, "/key"); idx > 0 {
+		baseURL = strings.TrimRight(baseURL[:idx], "/") + "/v1"
+	} else if strings.Count(strings.TrimPrefix(strings.TrimPrefix(baseURL, "https://"), "http://"), "/") == 0 {
+		baseURL += "/v1"
+	}
+	endpoint := baseURL + "/chat/completions"
+	if strings.HasSuffix(baseURL, "/chat/completions") {
+		endpoint = baseURL
+	}
+
+	key := strings.TrimSpace(apiKeyOverride)
+	if key == "" {
+		key = os.Getenv("OPENAI_API_KEY")
+	}
+
+	model := strings.TrimSpace(modelOverride)
+	if model == "" {
+		model = "gpt-4o"
+	}
+
+	var fullPrompt strings.Builder
+	if strings.TrimSpace(templateText) != "" {
+		fullPrompt.WriteString("=== TEMPLATE & INSTRUCTIONS ===\n")
+		fullPrompt.WriteString(templateText)
+		fullPrompt.WriteString("\n\n")
+	}
+	fullPrompt.WriteString("=== RAW EXTRACTED FACEBOOK CONTENT ===\n")
+	fullPrompt.WriteString(rawContent)
+	fullPrompt.WriteString("\n\n")
+	fullPrompt.WriteString("=== TASK ===\n")
+	fullPrompt.WriteString("Transform and format the raw Facebook content according to the template instructions above.\n")
+	fullPrompt.WriteString("Ensure all core property details (price, condo/project name, size, floor, bedrooms, contact details) remain accurate.\n")
+	fullPrompt.WriteString("Generate the polished, ready-to-publish listing copy directly without unnecessary conversational preamble.")
+
+	reqBody := OpenAIChatCompletionRequest{
+		Model: model,
+		Messages: []OpenAIChatMessage{
+			{Role: "system", Content: "You are a professional real estate marketing copywriter."},
+			{Role: "user", Content: fullPrompt.String()},
+		},
+	}
+
+	bodyBytes, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", endpoint, bytes.NewBuffer(bodyBytes))
+	if err != nil {
+		return "", err
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+
+	var chatResp OpenAIChatCompletionResponse
+	if err := json.Unmarshal(respBody, &chatResp); err != nil {
+		return "", fmt.Errorf("failed to decode custom AI response: %w", err)
+	}
+
+	if chatResp.Error != nil {
+		return "", fmt.Errorf("Custom AI API error: %s", chatResp.Error.Message)
+	}
+
+	if len(chatResp.Choices) > 0 {
+		return strings.TrimSpace(chatResp.Choices[0].Message.Content), nil
+	}
+
+	return "", fmt.Errorf("Custom AI API returned no completion choices")
+}
+
 func callCompanionGenerateAI(templateText, rawContent, apiKey, model string) (string, error) {
 	companionHosts := []string{"http://host.docker.internal:9224", "http://127.0.0.1:9224", "http://localhost:9224"}
 	client := &http.Client{Timeout: 60 * time.Second}

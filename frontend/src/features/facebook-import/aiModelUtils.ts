@@ -1,5 +1,7 @@
 import type { SelectGroup } from '../../components/ui/Select';
 import {
+  findCustomAIModelById,
+  getCustomAIModelGroups,
   getCustomRunwareModels,
   getModelRoutingPrefs,
   isAIProviderActive,
@@ -22,6 +24,7 @@ const RUNWARE_LLM_PREFIXES = [
 export const isRunwareTextModelId = (model?: string): boolean => {
   const low = String(model || '').trim().toLowerCase();
   if (!low) return false;
+  if (findCustomAIModelById(low)) return false;
   if (RUNWARE_TEXT_LLM_CATALOG.some((m) => m.id.toLowerCase() === low)) return true;
   if (getCustomRunwareModels().some((m) => m.id.toLowerCase() === low && m.purpose === 'text')) return true;
   return RUNWARE_LLM_PREFIXES.some((pfx) => low.startsWith(pfx));
@@ -106,6 +109,22 @@ export const getActiveTextAIModelGroups = (): SelectGroup[] => {
     });
   }
 
+  for (const extGroup of getCustomAIModelGroups()) {
+    if (extGroup.active === false) continue;
+    const childOpts = (extGroup.models || [])
+      .filter((m) => m.active !== false && (m.purpose === 'text' || m.purpose === 'all'))
+      .map((m) => ({
+        value: m.id,
+        label: m.name === m.id ? m.id : `${m.name} (${m.id})`,
+      }));
+    if (childOpts.length > 0) {
+      groups.push({
+        label: extGroup.title,
+        options: childOpts,
+      });
+    }
+  }
+
   if (groups.length === 0) {
     groups.push({
       label: 'Runware AI',
@@ -118,6 +137,10 @@ export const getActiveTextAIModelGroups = (): SelectGroup[] => {
 
 export const getActiveDefaultCopywriterModel = (): { provider: string; model: string } => {
   const routing = getModelRoutingPrefs();
+  const extRoutingMatch = findCustomAIModelById(routing.copywriterModel, true);
+  if (extRoutingMatch) {
+    return { provider: extRoutingMatch.group.engine, model: extRoutingMatch.model.id };
+  }
   if (isAIProviderActive('runware_ai') && (routing.copywriterProvider === 'runware_ai' || !isAIProviderActive('google_ai'))) {
     const activeCustomText = getCustomRunwareModels().find(
       (m) => m.active !== false && (m.purpose === 'text' || (m.purpose === 'all' && isRunwareTextModelId(m.id)))
@@ -176,6 +199,8 @@ export const getAIModelDisplayName = (provider?: string, model?: string): string
     return 'Watermark Stamp';
   }
   if (model) {
+    const extMatch = findCustomAIModelById(model, false);
+    if (extMatch) return extMatch.model.name;
     const rwLlmMatch = RUNWARE_TEXT_LLM_CATALOG.find((m) => m.id.toLowerCase() === model.toLowerCase());
     if (rwLlmMatch) return rwLlmMatch.name;
     const customMatch = getCustomRunwareModels().find((m) => m.id.toLowerCase() === model.toLowerCase());

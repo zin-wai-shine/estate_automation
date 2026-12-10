@@ -29,7 +29,7 @@ import {
 } from '../facebook-import/FacebookWorkflowCanvas';
 import { saveRemainingPost, checkSocialPlatform } from '../remaining-posts/remainingPostsStorage';
 import { saveAutoPostItem } from '../autopost/autoPostStorage';
-import { addAIHistoryEntry, isAIProviderActive } from '../ai-models/aiModelStorage';
+import { addAIHistoryEntry, isAIProviderActive, findCustomAIModelById, resolveExternalModelCredentials } from '../ai-models/aiModelStorage';
 import {
   getSavedWorkflowFormats,
   saveWorkflowFormatsList,
@@ -45,7 +45,7 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
 import type { GroupPostSourceOption } from '../facebook-import/GroupPostSidebox';
 import {
   extractMarketplaceFieldsWithAI,
@@ -75,7 +75,6 @@ import {
   type BatchLinkItem,
 } from './batchTypes';
 import {
-  FiGitBranch,
   FiPlus,
   FiSave,
   FiDownload,
@@ -108,6 +107,7 @@ import {
 import { FaFacebook, FaTiktok } from 'react-icons/fa';
 import { HiSparkles } from 'react-icons/hi2';
 import { BsPinAngle, BsPinAngleFill } from 'react-icons/bs';
+import { GoWorkflow } from 'react-icons/go';
 import { useTheme } from '../../context/ThemeContext';
 
 function injectListingCodeIntoPrompt(
@@ -579,13 +579,18 @@ function resolveBoxPromptAndModel(
     parentAiBox?.model ||
     (aiProvider === 'openai' ? 'gpt-4o' : aiProvider === 'runware_ai' ? 'google-gemini-3-5-flash' : 'gemini-flash-lite-latest');
 
-  if (isRunwareTextModelId(aiModel)) {
-    aiProvider = 'runware_ai';
-  }
-  if (!isAIProviderActive(aiProvider)) {
-    const activeFallback = getActiveDefaultCopywriterModel();
-    aiProvider = activeFallback.provider;
-    aiModel = activeFallback.model;
+  const extMatch = findCustomAIModelById(aiModel, true);
+  if (extMatch) {
+    aiProvider = extMatch.group.engine;
+  } else {
+    if (isRunwareTextModelId(aiModel)) {
+      aiProvider = 'runware_ai';
+    }
+    if (!isAIProviderActive(aiProvider)) {
+      const activeFallback = getActiveDefaultCopywriterModel();
+      aiProvider = activeFallback.provider;
+      aiModel = activeFallback.model;
+    }
   }
 
   let promptToUse = '';
@@ -669,13 +674,21 @@ const sleepWithAbort = (ms: number, signal?: AbortSignal) =>
 let lastAIGenerationError = '';
 
 async function requestAIGeneration(payload: Record<string, any>, signal?: AbortSignal): Promise<string> {
-  const provider = String(payload.provider || 'google_ai').toLowerCase().trim();
-  const resolvedModel = payload.model || (provider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
-  const cleanPayload = { ...payload, model: resolvedModel };
+  const initialProvider = String(payload.provider || 'google_ai').toLowerCase().trim();
+  const resolvedModel = payload.model || (initialProvider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
+  const creds = resolveExternalModelCredentials(resolvedModel, initialProvider);
+  const provider = String(creds.provider || initialProvider).toLowerCase().trim();
+  const cleanPayload: Record<string, any> = {
+    ...payload,
+    provider,
+    model: resolvedModel,
+    ...(creds.apiKey && !payload.api_key ? { api_key: creds.apiKey } : {}),
+    ...(creds.baseUrl && !payload.base_url ? { base_url: creds.baseUrl } : {}),
+  };
   lastAIGenerationError = '';
 
   const endpoints =
-    provider === 'openai' || provider === 'laozhang_ai'
+    provider === 'openai' || provider === 'laozhang_ai' || provider === 'custom_openai'
       ? ['/api/facebook-import/generate-ai', 'http://localhost:8085/api/facebook-import/generate-ai']
       : [
           'http://localhost:9224/generate-ai',
@@ -2910,6 +2923,20 @@ export const CreateWorkflowView: React.FC = () => {
       if (isRunStopped(activeRunId)) return;
     }
 
+    // Mark enabled LINE Share quick-share receivers as ready (they compile upstream payload without AI)
+    const activeLineShareBoxes = (cfg.aiBoxes || []).filter(
+      (b: any) => b && isLineQuickShareBox(b) && b.enabled !== false
+    );
+    if (activeLineShareBoxes.length > 0) {
+      const shareIds = activeLineShareBoxes.map((b: any) => b.id);
+      emitDownstreamState((prev) => ({
+        ...prev!,
+        activeNodeIds: (prev?.activeNodeIds || []).filter((id) => !shareIds.includes(id)),
+        completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), ...shareIds])),
+        failedNodeIds: (prev?.failedNodeIds || []).filter((id) => !shareIds.includes(id)),
+      }));
+    }
+
     // Phase 5: Post Output (Compile Assets)
     if (cfg.outputNode?.enabled !== false) {
       if (isRunStopped(activeRunId)) return;
@@ -4001,9 +4028,16 @@ export const CreateWorkflowView: React.FC = () => {
       };
 
       // Partition AI boxes into Content Branch vs Images Branch so they execute in parallel
-      // Terminal delivery nodes (LINE Send) execute in executeDownstreamWorkflow after both branches & Combine boxes finish
+      // Terminal delivery nodes (LINE Send / LINE Share) and passive Folder loaders never trigger AI generation
       const topLevelAiBoxes = (cfg.aiBoxes || []).filter(
-        (box) => !isChromeProfileAIBox(box) && !isChromeTabGroupAIBox(box) && !isInsiteProfileBox(box) && !isInsiteTabGroupBox(box) && !isLineSendBox(box)
+        (box) =>
+          !isChromeProfileAIBox(box) &&
+          !isChromeTabGroupAIBox(box) &&
+          !isInsiteProfileBox(box) &&
+          !isInsiteTabGroupBox(box) &&
+          !isLineSendBox(box) &&
+          !isLineQuickShareBox(box) &&
+          !isFolderImagesBox(box)
       );
 
       const isImageBranchBox = (box: any): boolean => {
@@ -6858,6 +6892,10 @@ export const CreateWorkflowView: React.FC = () => {
       }
     }
 
+    if (isLineQuickShareBox(box) || isFolderImagesBox(box)) {
+      return '';
+    }
+
     if (isLineSendBox(box)) {
       const targetBatchId = itemOverride?.id || activeBatchItemIdRef.current;
       const res = await executeSingleLineSendBox(box, {
@@ -8066,6 +8104,24 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
+      // 2b-quick. LINE Share Quick Share / Folder Images are passive payload collectors (never call AI)
+      if (isLineQuickShareBox(targetBox) || isFolderImagesBox(targetBox)) {
+        setExecutionState((prev) => {
+          const nextErrors = { ...(prev?.nodeErrors || {}) };
+          delete nextErrors[nodeId];
+          return {
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: false,
+            activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== nodeId),
+            completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
+            failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== nodeId),
+            nodeErrors: nextErrors,
+            currentStepMessage: `✓ [${targetBox.title || 'LINE Share'}] payload ready`,
+          };
+        });
+        return;
+      }
+
       // 2b. Standalone LINE Send execution (do not trigger unrelated downstream destinations)
       if (isLineSendBox(targetBox)) {
         try {
@@ -8928,7 +8984,7 @@ export const CreateWorkflowView: React.FC = () => {
                 flexShrink: 0,
               }}
             >
-              <FiGitBranch />
+              <GoWorkflow />
             </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -9073,7 +9129,6 @@ export const CreateWorkflowView: React.FC = () => {
         const unpinnedFormats = formats.filter((f) => !f.isPinned);
 
         const renderFormatCard = (format: WorkflowFormat) => {
-          const isActive = format.id === activeFormatId;
           const isPinned = Boolean(format.isPinned);
 
           return (
@@ -9083,11 +9138,11 @@ export const CreateWorkflowView: React.FC = () => {
               style={{
                 backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
                 border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                borderRadius: '10px',
-                padding: '1rem 1.125rem',
+                borderRadius: '9px',
+                padding: '0.7rem 0.85rem',
+                minHeight: '96px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.85rem',
                 cursor: 'pointer',
                 transition: 'border-color 0.15s ease, background-color 0.15s ease',
                 position: 'relative',
@@ -9102,20 +9157,8 @@ export const CreateWorkflowView: React.FC = () => {
               }}
             >
               {/* Card Top: Title & Actions */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', position: 'relative', zIndex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 0 }}>
-                  <span
-                    style={{
-                      color: isActive ? '#34D399' : 'var(--text-secondary)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '0.95rem',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <FiGitBranch />
-                  </span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     {inlineRenamingId === format.id ? (
                       <div
@@ -9133,8 +9176,8 @@ export const CreateWorkflowView: React.FC = () => {
                           }}
                           onBlur={() => handleSaveInlineRename(format.id)}
                           style={{
-                            fontSize: '0.9375rem',
-                            fontWeight: 600,
+                            fontSize: '0.84375rem',
+                            fontWeight: 500,
                             color: 'var(--text-primary)',
                             backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
                             border: '1px solid #3B82F6',
@@ -9157,8 +9200,8 @@ export const CreateWorkflowView: React.FC = () => {
                         <h3
                           title={format.name}
                           style={{
-                            fontSize: '0.9375rem',
-                            fontWeight: 600,
+                            fontSize: '0.84375rem',
+                            fontWeight: 500,
                             color: 'var(--text-primary)',
                             margin: 0,
                             overflow: 'hidden',
@@ -9638,22 +9681,26 @@ export const CreateWorkflowView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Description */}
-              <p
+              {/* Centered Large Icon Watermark */}
+              <div
+                aria-hidden="true"
                 style={{
-                  fontSize: '0.8125rem',
-                  color: 'var(--text-secondary)',
-                  margin: 0,
-                  lineHeight: '1.4',
-                  height: '38px',
-                  overflow: 'hidden',
-                  display: '-webkit-box',
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: 'vertical',
+                  flex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0.2rem 0 0.05rem',
+                  pointerEvents: 'none',
                 }}
               >
-                {format.description || 'Configured Facebook import extraction and multi-box dynamic AI prompts.'}
-              </p>
+                <GoWorkflow
+                  size={38}
+                  style={{
+                    color: isDark ? '#E6EDF3' : '#334155',
+                    opacity: isDark ? 0.12 : 0.1,
+                  }}
+                />
+              </div>
             </div>
           );
         };
@@ -9719,8 +9766,8 @@ export const CreateWorkflowView: React.FC = () => {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
-                    gap: '1rem',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                    gap: '0.75rem',
                   }}
                 >
                   {pinnedFormats.map(renderFormatCard)}
@@ -9848,8 +9895,8 @@ export const CreateWorkflowView: React.FC = () => {
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
-                        gap: '1rem',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                        gap: '0.75rem',
                       }}
                     >
                       {groupFormats.map(renderFormatCard)}
@@ -9883,8 +9930,8 @@ export const CreateWorkflowView: React.FC = () => {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
-                    gap: '1rem',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                    gap: '0.75rem',
                   }}
                 >
                   {unpinnedUngroupedFormats.map(renderFormatCard)}

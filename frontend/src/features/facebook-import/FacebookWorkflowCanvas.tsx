@@ -119,9 +119,12 @@ import { AIImageStudio } from './AIImageStudio';
 import { CollectImagesSidebox } from './CollectImagesSidebox';
 import { resolveAttachedPhotosFromSteps } from '../browser-processing/AttachmentGroupsManager';
 import {
+  findCustomAIModelById,
+  getCustomAIModelGroups,
   getCustomRunwareModels,
   isAIProviderActive,
   subscribeCustomRunwareModels,
+  type CustomAIModelGroup,
   type CustomRunwareModel,
 } from '../ai-models/aiModelStorage';
 import { ExternalBrowserSidebar } from '../browser-processing/ExternalBrowserSidebar';
@@ -5781,11 +5784,13 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [regeneratingBoxId, setRegeneratingBoxId] = useState<string | null>(null);
   const [showFBHeroSettingsSidebox, setShowFBHeroSettingsSidebox] = useState<boolean>(false);
   const [customRunwareModels, setCustomRunwareModels] = useState<CustomRunwareModel[]>(() => getCustomRunwareModels());
+  const [customExternalGroups, setCustomExternalGroups] = useState<CustomAIModelGroup[]>(() => getCustomAIModelGroups());
   const [activeTextModelGroups, setActiveTextModelGroups] = useState(() => getActiveTextAIModelGroups());
 
   useEffect(() => {
     return subscribeCustomRunwareModels(() => {
       setCustomRunwareModels(getCustomRunwareModels());
+      setCustomExternalGroups(getCustomAIModelGroups());
       setActiveTextModelGroups(getActiveTextAIModelGroups());
     });
   }, []);
@@ -21128,14 +21133,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                               return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
                             })()}
                             onChange={(val) => {
+                              const extMatch = findCustomAIModelById(val, true);
                               const isRw =
-                                isRunwareTextModelId(val) ||
-                                customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all'));
-                              const nextProvider = isRw
-                                ? 'runware_ai'
-                                : val.startsWith('gpt-')
-                                  ? 'openai'
-                                  : 'google_ai';
+                                !extMatch &&
+                                (isRunwareTextModelId(val) ||
+                                  customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all')));
+                              const nextProvider = extMatch
+                                ? extMatch.group.engine
+                                : isRw
+                                  ? 'runware_ai'
+                                  : val.startsWith('gpt-')
+                                    ? 'openai'
+                                    : 'google_ai';
                               handleUpdateAIBox(currentModalAIBox.id, {
                                 model: val,
                                 provider: nextProvider,
@@ -21365,8 +21374,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                             height="36px"
                             value={currentModalAIBox.model || 'runware:101@1'}
                             onChange={(val) => {
+                              const extMatch = findCustomAIModelById(val, true);
                               handleUpdateAIBox(currentModalAIBox.id, {
-                                provider: 'runware_ai',
+                                provider: extMatch ? extMatch.group.engine : 'runware_ai',
                                 model: val,
                               });
                             }}
@@ -21396,6 +21406,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     },
                                   ]
                                 : []),
+                              ...customExternalGroups
+                                .filter((g) => g.active !== false && (g.models || []).some((m) => m.active !== false && m.purpose !== 'text'))
+                                .map((g) => ({
+                                  label: g.title,
+                                  options: (g.models || [])
+                                    .filter((m) => m.active !== false && m.purpose !== 'text')
+                                    .map((m) => ({
+                                      value: m.id,
+                                      label: m.name === m.id ? m.id : `${m.name} (${m.id})`,
+                                    })),
+                                })),
                             ]}
                           />
                         </div>
@@ -23878,7 +23899,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                           >
                             {rawExtractedImages.map((img, i) => (
                               <div
-                                key={img.index ?? i}
+                                key={`${img.facebook_photo_id || img.finalUrl || i}-${i}`}
                                 draggable={Boolean(onReorderImages)}
                                 onDragStart={(e) => {
                                   if (!onReorderImages) return;
@@ -23961,6 +23982,50 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   >
                                     #{i + 1}
                                   </div>
+                                  {onReorderImages && (
+                                    <button
+                                      type="button"
+                                      draggable={false}
+                                      title={`Remove photo #${i + 1}`}
+                                      aria-label={`Remove photo #${i + 1}`}
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        const next = rawExtractedImages.filter((_, idx) => idx !== i);
+                                        onReorderImages(next);
+                                      }}
+                                      style={{
+                                        position: 'absolute',
+                                        top: '4px',
+                                        right: '4px',
+                                        width: '20px',
+                                        height: '20px',
+                                        borderRadius: '999px',
+                                        border: '1px solid rgba(255, 255, 255, 0.25)',
+                                        backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                                        backdropFilter: 'blur(4px)',
+                                        color: '#FFFFFF',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        padding: 0,
+                                        cursor: 'pointer',
+                                        transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                                        zIndex: 2,
+                                      }}
+                                      onMouseEnter={(e) => {
+                                        e.currentTarget.style.backgroundColor = '#EF4444';
+                                        e.currentTarget.style.borderColor = '#FCA5A5';
+                                      }}
+                                      onMouseLeave={(e) => {
+                                        e.currentTarget.style.backgroundColor = 'rgba(15, 23, 42, 0.75)';
+                                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.25)';
+                                      }}
+                                    >
+                                      <FiX size={11} />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             ))}
@@ -27210,14 +27275,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                               return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
                             })()}
                             onChange={(val) => {
+                              const extMatch = findCustomAIModelById(val, true);
                               const isRw =
-                                isRunwareTextModelId(val) ||
-                                customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all'));
-                              const nextProvider = isRw
-                                ? 'runware_ai'
-                                : val.startsWith('gpt-')
-                                  ? 'openai'
-                                  : 'google_ai';
+                                !extMatch &&
+                                (isRunwareTextModelId(val) ||
+                                  customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all')));
+                              const nextProvider = extMatch
+                                ? extMatch.group.engine
+                                : isRw
+                                  ? 'runware_ai'
+                                  : val.startsWith('gpt-')
+                                    ? 'openai'
+                                    : 'google_ai';
                               handleUpdateAIBox(currentModalAIBox.id, {
                                 model: val,
                                 provider: nextProvider,
@@ -29140,6 +29209,53 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                         return (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+                            {/* AI Engine & Model Selector for AI Processor */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.45rem',
+                                padding: '0.65rem 0.75rem',
+                                borderRadius: '8px',
+                                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+                              }}
+                            >
+                              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                AI Engine &amp; Model
+                              </label>
+                              <Select
+                                options={activeTextModelGroups}
+                                value={(() => {
+                                  const flatActive = activeTextModelGroups.flatMap((g) => g.options);
+                                  if (currentModalAIBox.model && flatActive.some((o) => o.value === currentModalAIBox.model)) {
+                                    return currentModalAIBox.model;
+                                  }
+                                  return getActiveDefaultCopywriterModel().model || flatActive[0]?.value || '';
+                                })()}
+                                onChange={(val) => {
+                                  const extMatch = findCustomAIModelById(val, true);
+                                  const isRw =
+                                    !extMatch &&
+                                    (isRunwareTextModelId(val) ||
+                                      customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all')));
+                                  const nextProvider = extMatch
+                                    ? extMatch.group.engine
+                                    : isRw
+                                      ? 'runware_ai'
+                                      : val.startsWith('gpt-')
+                                        ? 'openai'
+                                        : 'google_ai';
+                                  handleUpdateAIBox(currentModalAIBox.id, {
+                                    model: val,
+                                    provider: nextProvider,
+                                  });
+                                }}
+                                height="34px"
+                                placeholder="Select Active AI Model..."
+                              />
+                            </div>
+
                             {/* Dynamic Listing Code Toggle Card */}
                             <div
                               style={{

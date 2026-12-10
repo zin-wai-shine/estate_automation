@@ -6,7 +6,6 @@ import {
   FiArrowDown,
   FiPlay,
   FiRefreshCw,
-  FiEye,
   FiLogOut,
   FiExternalLink,
   FiCheckCircle,
@@ -24,6 +23,10 @@ import {
 import { FaFacebook } from 'react-icons/fa';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import { Select } from '../../components/ui/Select';
+import {
+  fetchBrowserProfiles,
+  type BrowserProfile,
+} from '../browser-processing/browserAutomationService';
 import { fetchGroupLinks, parseMultipleGroupUrls, resolveGroupLinkNames, type GroupLinkItem } from '../../services/urlGroupService';
 
 export interface FbManagedPage {
@@ -180,7 +183,12 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
     connected: Boolean(box.groupFbConnected),
     cUser: String(box.groupFbUserId || ''),
   });
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [profilesList, setProfilesList] = useState<BrowserProfile[]>([]);
+  const [isRefreshingProfiles, setIsRefreshingProfiles] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<{ ok: boolean; msg: string } | null>(() =>
+    box.groupSyncMessage ? { ok: true, msg: String(box.groupSyncMessage) } : null
+  );
   const [loginMsg, setLoginMsg] = useState('');
   const [isLoadingPages, setIsLoadingPages] = useState(false);
   const [isManualPageOpen, setIsManualPageOpen] = useState(false);
@@ -257,6 +265,30 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   const selectedPageName = String(box.groupFbPageName || '');
   const managedPages: FbManagedPage[] = Array.isArray(box.groupFbPages) ? box.groupFbPages : [];
   const accountName = String(box.groupFbAccountName || '');
+  const activeProfileKey = String(box.groupProfileKey || profilesList[0]?.profile_key || 'Profile 14');
+  const matchedProfile = profilesList.find((p) => p.profile_key === activeProfileKey);
+  const activeProfileName = String(
+    box.groupProfileName || matchedProfile?.display_name || activeProfileKey
+  );
+
+  const loadProfiles = async () => {
+    setIsRefreshingProfiles(true);
+    try {
+      const list = await fetchBrowserProfiles();
+      if (Array.isArray(list) && list.length > 0) {
+        setProfilesList(list);
+        if (!box.groupProfileKey) {
+          onUpdateBox({
+            groupProfileKey: list[0].profile_key,
+            groupProfileName: list[0].display_name || list[0].profile_key,
+          });
+        }
+      }
+    } catch (_) {
+    } finally {
+      setIsRefreshingProfiles(false);
+    }
+  };
 
   const textSources = joinedSources.filter(
     (s) => s.id !== 'get-images' && (!Array.isArray(s.images) || s.images.length === 0 || Boolean((s.text || '').trim()))
@@ -300,6 +332,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   };
 
   useEffect(() => {
+    loadProfiles();
     refreshLoginStatus();
   }, [box.id]);
 
@@ -437,7 +470,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   const handleReuseConnectedAccount = async (sourceBoxId: string) => {
     const source = otherConnectedFbAccounts.find((a) => a.boxId === sourceBoxId);
     if (!source) return;
-    setIsLoggingIn(true);
+    setIsSyncing(true);
     setLoginMsg(`Linking Facebook session from "${source.boxTitle}"...`);
     try {
       let ok = false;
@@ -510,7 +543,80 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
     } catch (e: any) {
       setLoginMsg(e?.message || 'Failed to reuse session');
     } finally {
-      setIsLoggingIn(false);
+      setIsSyncing(false);
+    }
+  };
+
+  const handleSyncBrowserSession = async () => {
+    if (!bridge?.insiteTabsSyncCookies) {
+      setSyncStatus({
+        ok: false,
+        msg: bridge?.isElectron
+          ? 'Please restart Electron Desktop app to load Sync bridge'
+          : 'Electron Desktop required',
+      });
+      return;
+    }
+    setIsSyncing(true);
+    setSyncStatus({ ok: true, msg: 'Syncing cookies from Chrome...' });
+    setLoginMsg('');
+    try {
+      const res = await bridge.insiteTabsSyncCookies({
+        profileKey: activeProfileKey,
+        profileName: activeProfileName,
+        targetUrl: 'https://www.facebook.com',
+      });
+      if (res?.ok) {
+        let fbUserId = '';
+        let connectedNow = false;
+        try {
+          const pcRes = await fetch(
+            `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(activeProfileKey)}&profileName=${encodeURIComponent(activeProfileName)}`
+          );
+          const pcData = await pcRes.json().catch(() => null);
+          const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
+          if (syncedCookies.length > 0) {
+            const cUserCookie = syncedCookies.find(
+              (c: any) => c?.name === 'c_user' && String(c?.domain || '').includes('facebook') && c?.value
+            );
+            if (cUserCookie?.value) fbUserId = String(cUserCookie.value);
+            if (bridge.groupPostSetCookies) {
+              const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
+              if (setRes?.connected) {
+                connectedNow = true;
+                if (setRes.cUser) fbUserId = String(setRes.cUser);
+              }
+            } else {
+              await bridge.setPartitionCookies?.(`persist:fb-box-${box.id}`, syncedCookies).catch?.(() => {});
+              connectedNow = Boolean(fbUserId);
+            }
+          }
+        } catch (_) {}
+
+        const msg = `Synced ${res.count || 0} cookies (${activeProfileName}) ✓`;
+        setSyncStatus({ ok: true, msg });
+        if (connectedNow || fbUserId) {
+          setFbStatus({ connected: true, cUser: fbUserId });
+        }
+        onUpdateBox({
+          groupProfileKey: activeProfileKey,
+          groupProfileName: activeProfileName,
+          groupSyncMessage: msg,
+          groupFbAccountName: activeProfileName,
+          groupFbConnected: Boolean(connectedNow || fbUserId),
+          ...(fbUserId ? { groupFbUserId: fbUserId } : {}),
+        });
+        await refreshLoginStatus();
+        if (connectedNow || fbUserId) {
+          setTimeout(() => handleFetchManagedPages(true), 250);
+        }
+      } else {
+        setSyncStatus({ ok: false, msg: res?.error || 'Could not sync cookies from Chrome' });
+      }
+    } catch (err: any) {
+      setSyncStatus({ ok: false, msg: err?.message || 'Sync error' });
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -518,7 +624,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
     if (onOpenGroupInCanvas) {
       onOpenGroupInCanvas(
         'https://www.facebook.com/me',
-        accountName || fbStatus.cUser || 'Facebook Account'
+        activeProfileName || accountName || fbStatus.cUser || 'Facebook Account'
       );
       return;
     }
@@ -541,38 +647,6 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       });
   };
 
-  const handleOpenIsolatedLogin = async () => {
-    setIsLoggingIn(true);
-    setLoginMsg('Opening isolated Facebook login window...');
-    try {
-      const res = bridge?.groupPostOpenLogin
-        ? await bridge.groupPostOpenLogin(box.id)
-        : await fetch('http://127.0.0.1:9224/group-post/open-login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ boxId: box.id }),
-          }).then((r) => r.json());
-      if (res?.connected) {
-        setFbStatus({ connected: true, cUser: String(res.cUser || '') });
-        onUpdateBox({
-          groupFbConnected: true,
-          groupFbUserId: String(res.cUser || ''),
-          groupFbPostAsType: 'account',
-          groupFbPageId: '',
-          groupFbPageName: '',
-          groupFbPageUrl: '',
-        });
-        setLoginMsg(`Connected (${res.cUser}) — loading permitted Pages...`);
-        setTimeout(() => handleFetchManagedPages(false), 300);
-      } else {
-        setLoginMsg(res?.error || 'Login window closed.');
-      }
-    } catch (e: any) {
-      setLoginMsg(e?.message || 'Login failed');
-    }
-    setIsLoggingIn(false);
-  };
-
   const handleLogoutIsolated = async () => {
     try {
       if (bridge?.groupPostLogout) {
@@ -586,10 +660,12 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       }
     } catch (_) {}
     setFbStatus({ connected: false, cUser: '' });
+    setSyncStatus(null);
     onUpdateBox({
       groupFbConnected: false,
       groupFbUserId: '',
       groupFbAccountName: '',
+      groupSyncMessage: '',
       groupFbPages: [],
       groupFbPostAsType: 'account',
       groupFbPageId: '',
@@ -846,7 +922,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
           ]}
         />
 
-        {/* Facebook Account Login (Isolated per Node) */}
+        {/* Browser Profile (Session Sync) — uses synced Chrome profile session safely */}
         {processMode === 'direct_isolated' && (
           <div
             style={{
@@ -860,121 +936,149 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: textPrimary }}>
-                Facebook Account Login
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
+                Browser Profile (Session Sync)
               </span>
-              <span
-                style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 600,
-                  padding: '0.16rem 0.5rem',
-                  borderRadius: '999px',
-                  backgroundColor: fbStatus.connected ? 'rgba(50, 110, 230, 0.14)' : 'rgba(245, 158, 11, 0.14)',
-                  color: fbStatus.connected ? '#60A5FA' : '#F59E0B',
-                  maxWidth: '185px',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {fbStatus.connected ? `Connected (${accountName || fbStatus.cUser || 'Active'})` : 'Not Logged In'}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                {fbStatus.connected && (
+                  <span
+                    style={{
+                      fontSize: '0.625rem',
+                      fontWeight: 600,
+                      padding: '0.16rem 0.5rem',
+                      borderRadius: '999px',
+                      backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                      color: '#10B981',
+                      maxWidth: '155px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Connected ({accountName || fbStatus.cUser || 'Active'})
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={isRefreshingProfiles}
+                  onClick={loadProfiles}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: isDark ? '#93C5FD' : '#2563EB',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    cursor: isRefreshingProfiles ? 'wait' : 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  {isRefreshingProfiles ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={handleOpenIsolatedLogin}
-                disabled={isLoggingIn}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                  height: '32px',
-                  padding: '0 0.75rem',
-                  borderRadius: '7px',
-                  border: 'none',
-                  backgroundColor: 'var(--accent-primary)',
-                  color: '#FFFFFF',
-                  fontSize: '0.72rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'background-color 0.15s ease',
+            <div style={{ width: '100%', minWidth: 0 }}>
+              <Select
+                width="100%"
+                options={
+                  profilesList.length > 0
+                    ? profilesList.map((p) => ({
+                        value: p.profile_key,
+                        label: `${p.display_name || p.profile_key} (${p.profile_key})${p.email ? ` · ${p.email}` : ''}`,
+                      }))
+                    : [
+                        {
+                          value: activeProfileKey,
+                          label:
+                            activeProfileName !== activeProfileKey
+                              ? `${activeProfileName} (${activeProfileKey})`
+                              : `Chrome Profile (${activeProfileKey})`,
+                        },
+                      ]
+                }
+                value={activeProfileKey}
+                onChange={(val) => {
+                  const matched = profilesList.find((p) => p.profile_key === val);
+                  const nextName = matched?.display_name || val;
+                  onUpdateBox({
+                    groupProfileKey: val,
+                    groupProfileName: nextName,
+                  });
                 }}
-              >
-                <FiExternalLink size={12} />
-                {isLoggingIn ? 'Opening...' : fbStatus.connected ? 'Switch FB Account' : 'Login Facebook'}
-              </button>
+                height="38px"
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <button
                 type="button"
-                onClick={refreshLoginStatus}
-                title="Refresh login status"
+                disabled={isSyncing}
+                onClick={handleSyncBrowserSession}
                 style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '7px',
-                  border: `1px solid ${borderCol}`,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
-                  color: textMuted,
-                  cursor: 'pointer',
+                  flex: 1,
+                  height: '36px',
+                  padding: '0 0.75rem',
+                  borderRadius: '8px',
+                  border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+                  backgroundColor: isDark ? '#25282D' : '#FFFFFF',
+                  color: isDark ? '#E2E8F0' : '#0F172A',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: isSyncing ? 'wait' : 'pointer',
+                  whiteSpace: 'nowrap',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  gap: '6px',
                 }}
               >
-                <FiRefreshCw size={12} />
+                <FiRefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
+                <span>{isSyncing ? 'Syncing...' : 'Sync Session'}</span>
               </button>
+
+              <button
+                type="button"
+                title="Open selected profile in Internal Browser"
+                onClick={handleOpenAccountBrowser}
+                style={{
+                  flex: 1,
+                  height: '36px',
+                  padding: '0 0.75rem',
+                  borderRadius: '8px',
+                  border: isDark ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid #93C5FD',
+                  backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#EFF6FF',
+                  color: isDark ? '#7DD3FC' : '#1D4ED8',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                }}
+              >
+                <FiExternalLink size={12} />
+                <span>Open Browser</span>
+              </button>
+
               {fbStatus.connected && (
                 <button
                   type="button"
-                  onClick={handleOpenAccountBrowser}
-                  title="Open in site (floating canvas browser)"
+                  onClick={handleLogoutIsolated}
+                  title="Clear synced session for this node"
                   style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '7px',
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '8px',
                     border: `1px solid ${borderCol}`,
-                    backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
+                    backgroundColor: 'transparent',
                     color: textMuted,
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     flexShrink: 0,
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = 'rgba(50, 110, 230, 0.45)';
-                    e.currentTarget.style.color = '#60A5FA';
-                    e.currentTarget.style.backgroundColor = 'rgba(50, 110, 230, 0.12)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = borderCol;
-                    e.currentTarget.style.color = textMuted;
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF';
-                  }}
-                >
-                  <FiEye size={13} />
-                </button>
-              )}
-              {fbStatus.connected && (
-                <button
-                  type="button"
-                  onClick={handleLogoutIsolated}
-                  style={{
-                    marginLeft: 'auto',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.3rem',
-                    height: '32px',
-                    padding: '0 0.65rem',
-                    borderRadius: '7px',
-                    border: `1px solid ${borderCol}`,
-                    backgroundColor: 'transparent',
-                    color: textMuted,
-                    fontSize: '0.6875rem',
-                    fontWeight: 500,
-                    cursor: 'pointer',
                     transition: 'all 0.15s ease',
                   }}
                   onMouseEnter={(e) => {
@@ -988,11 +1092,23 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     e.currentTarget.style.backgroundColor = 'transparent';
                   }}
                 >
-                  <FiLogOut size={11} />
-                  Disconnect
+                  <FiLogOut size={13} />
                 </button>
               )}
             </div>
+
+            {syncStatus && (
+              <div
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
+                  color: syncStatus.ok ? '#10B981' : '#F87171',
+                  paddingTop: '2px',
+                }}
+              >
+                {syncStatus.msg}
+              </div>
+            )}
 
             {/* Reuse Connected FB Account from another Group Post node (for multi-node Page assignments) */}
             {!fbStatus.connected && otherConnectedFbAccounts.length > 0 && (
