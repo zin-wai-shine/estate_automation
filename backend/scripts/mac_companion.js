@@ -685,20 +685,17 @@ end tell' 2>/dev/null`);
     return;
   }
 
-  // 2. Debounce guard: do not re-launch the same profile within 4 seconds
+  // 2. Debounce guard: do not re-launch the same profile within 8 seconds
   const lastLaunch = launchingProfileLock[resolvedKey] || 0;
-  if (now - lastLaunch < 4000) {
+  if (now - lastLaunch < 8000) {
     return;
   }
   launchingProfileLock[resolvedKey] = now;
   openedProfiles.add(resolvedKey);
 
-  console.log(`[COMPANION] 🚀 Launching Chrome profile "${resolvedKey}" (window not active)...`);
-
-  // When opening a profile window on macOS, pass exactly ONE initial URL ("https://chatgpt.com/")
-  // so Chrome opens the window. (Passing no URLs causes macOS Chrome to ignore --profile-directory
-  // when an existing session is running; passing multiple URLs forces macOS to open duplicate tabs).
-  const initialUrl = 'https://chatgpt.com/';
+  const rawFirstUrl = Array.isArray(targetUrl) ? (targetUrl[0] || '') : String(targetUrl || '');
+  const initialUrl = rawFirstUrl && /^https?:\/\//i.test(rawFirstUrl.trim()) ? rawFirstUrl.trim() : 'https://chatgpt.com/';
+  console.log(`[COMPANION] 🚀 Launching Chrome profile "${resolvedKey}" (window not active) -> ${initialUrl}...`);
 
   try {
     if (fs.existsSync(chromeBinary)) {
@@ -931,7 +928,11 @@ function focusChromeTabGroup(profileKey, groupName, tabId, defaultUrl, explicitT
   const isNewTabsMode = tabMode === 'new_tabs' || tabMode === 'open_fresh';
   const now = Date.now();
   const cacheKey = `${resolvedKey}-${groupName}-${tabMode}-${count}`;
-  const shouldSkipWindowLaunch = (!force && cacheKey === lastFocusTabGroupKey && (now - lastFocusTabGroupTime < 2500));
+  const shouldSkipWindowLaunch = (!force && cacheKey === lastFocusTabGroupKey && (now - lastFocusTabGroupTime < 4000));
+  if (shouldSkipWindowLaunch) {
+    console.log(`[COMPANION] Debounced duplicate focusChromeTabGroup for "${resolvedKey}" / "${groupName}"`);
+    return Promise.resolve(true);
+  }
   lastFocusTabGroupTime = now;
   lastFocusTabGroupKey = cacheKey;
 
@@ -1055,16 +1056,12 @@ function verifyChromeTabsOpen(profileKey, groupName, expectedUrls = [], tabMode 
       });
     }
 
-    // Check if Chrome has windows open
+    // Check if Chrome has windows open (read-only verification: never auto-spawn Chrome during status polling)
     let winCount = 0;
     try {
       const cnt = execSync(`osascript -e 'tell application "Google Chrome" to count windows' 2>/dev/null`, { encoding: 'utf8' }).trim();
       winCount = parseInt(cnt, 10) || 0;
     } catch (e) {}
-
-    if (winCount === 0) {
-      activateChromeProfile(profileKey);
-    }
 
     // 1. First priority: Check live tab groups reported directly by Chrome Extension
     const normKey = normalizeProfileKey(profileKey);
@@ -1624,11 +1621,16 @@ function copyPath() {
   navigator.clipboard?.writeText(extPath).catch(() => {});
 }
 copyPath();
-setInterval(async () => {
+let syncDone = false;
+let resyncTriggered = false;
+const syncPollTimer = setInterval(async () => {
+  if (syncDone) return;
   try {
     const r = await fetch('/sync-bridge-status?requestId=' + encodeURIComponent(reqId) + '&profileKey=' + encodeURIComponent(profKey) + '&profileName=' + encodeURIComponent(profName) + '&startedAt=' + startedAt);
     const d = await r.json();
     if (d.ok) {
+      syncDone = true;
+      clearInterval(syncPollTimer);
       const b = document.getElementById('statusBadge');
       b.className = 'badge ok';
       b.textContent = 'Synced ' + d.count + ' cookies ✓';
@@ -1636,7 +1638,8 @@ setInterval(async () => {
       if (targetUrl && targetUrl.startsWith('http') && !targetUrl.includes('127.0.0.1:9224')) {
         setTimeout(() => { window.close(); }, 1200);
       }
-    } else if (d.installed && !${JSON.stringify(installed)}) {
+    } else if (d.installed && !${JSON.stringify(installed)} && !resyncTriggered) {
+      resyncTriggered = true;
       fetch('/sync-profile-cookies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3756,8 +3759,12 @@ setInterval(async () => {
     req.on('end', async () => {
       try {
         const payload = JSON.parse(body || '{}');
-        const profileKey = payload.profile_key || 'Default';
-        await focusChromeProfile(profileKey, payload.url || 'https://chatgpt.com/');
+        const profileKey = String(payload.profile_key || payload.profileKey || '').trim();
+        if (!profileKey) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ status: 'error', message: 'Missing profile_key' }));
+        }
+        await focusChromeProfile(profileKey, payload.url || '');
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'success', message: `Profile ${profileKey} focused` }));
       } catch (e) {
@@ -3775,8 +3782,12 @@ setInterval(async () => {
     req.on('end', async () => {
       try {
         const payload = JSON.parse(body || '{}');
-        const profileKey = payload.profile_key || 'Default';
+        const profileKey = String(payload.profile_key || payload.profileKey || '').trim();
         const targetURL = payload.url || '';
+        if (!profileKey) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ status: 'error', message: 'Missing profile_key' }));
+        }
         if (!targetURL) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ status: 'error', message: 'Missing url' }));
@@ -4464,6 +4475,62 @@ function mergeTabGroups(scannedGroups, liveGroups) {
         console.warn('[COMPANION] Error saving generated image directly:', err.message);
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // ── Save Single Image Directly to ~/Downloads ─────────────────────────────
+  if (url.pathname === '/save-to-downloads' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', async () => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const rawPath = String(payload.filePath || payload.file_path || '').trim();
+        const rawName = String(payload.fileName || payload.file_name || payload.filename || '').trim();
+        const rawUrl = String(payload.url || '').trim();
+
+        const downloadsDir = path.join(os.homedir(), 'Downloads');
+        if (!fs.existsSync(downloadsDir)) {
+          fs.mkdirSync(downloadsDir, { recursive: true });
+        }
+
+        const safeName = path.basename((rawName || (rawPath ? path.basename(rawPath) : '') || `image_${Date.now()}.png`).replace(/[\/\\?%*:|"<>]/g, '_'));
+        const destPath = path.join(downloadsDir, safeName);
+
+        let buffer = null;
+        if (rawPath && fs.existsSync(rawPath)) {
+          buffer = fs.readFileSync(rawPath);
+        }
+        if (!buffer && safeName) {
+          const found = findImageFileOnDisk(safeName);
+          if (found && fs.existsSync(found.path)) {
+            buffer = fs.readFileSync(found.path);
+          }
+        }
+        if (!buffer && rawUrl.startsWith('data:')) {
+          const base64Data = rawUrl.includes(',') ? rawUrl.split(',')[1] : rawUrl;
+          buffer = Buffer.from(base64Data, 'base64');
+        }
+        if (!buffer && /^https?:\/\//i.test(rawUrl)) {
+          const resp = await fetch(rawUrl);
+          if (resp.ok) {
+            buffer = Buffer.from(await resp.arrayBuffer());
+          }
+        }
+        if (!buffer || buffer.length === 0) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: 'Source image not found' }));
+        }
+
+        fs.writeFileSync(destPath, buffer);
+        console.log(`[COMPANION] ⬇️ Saved image to Downloads: ${destPath} (${buffer.length} bytes)`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, path: destPath, fileName: safeName }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
       }
     });
     return;
@@ -6119,11 +6186,20 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       // STRICT PROFILE ISOLATION:
       // If a command specifies a profileKey (START_AUTOMATION, START_TWO_STAGE_STAGING, FOCUS_GROUP, etc.),
       // it MUST ONLY be dispatched to the matching profile! Never dispatch Profile 2's commands to Profile 14 or vice versa!
+      const STRICT_PROFILE_ACTIONS = new Set([
+        'FOCUS_GROUP',
+        'OPEN_URL',
+        'START_AUTOMATION',
+        'START_TWO_STAGE_STAGING',
+        'SYNC_PROFILE_COOKIES',
+      ]);
       let cmdIndex = pendingAutomationCommands.findIndex((c) => {
         if (!c || !c.payload) return true;
         const targetRaw = c.payload.profileKey || c.payload.profile_key || '';
-        // Untargeted commands (no profile specified) can go to any extension
-        if (!targetRaw) return true;
+        // Never allow untargeted tab-opening / automation commands to accidentally hit Default
+        if (!targetRaw) {
+          return !STRICT_PROFILE_ACTIONS.has(c.action);
+        }
         const targetKey = normalizeProfileKey(targetRaw);
         // If targetKey is specified, it MUST match this polling extension's clientKey
         return Boolean(clientKey && targetKey === clientKey);

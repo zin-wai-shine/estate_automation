@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -59,7 +60,7 @@ func NewGoogleAIService() *GoogleAIService {
 	}
 
 	return &GoogleAIService{
-		client: &http.Client{Timeout: 60 * time.Second},
+		client: &http.Client{Timeout: 180 * time.Second},
 		apiKey: apiKey,
 		model:  model,
 	}
@@ -454,28 +455,37 @@ func (s *GoogleAIService) GenerateContentWithCustomOpenAI(templateText string, r
 	}
 
 	var fullPrompt strings.Builder
-	if strings.TrimSpace(templateText) != "" {
+	hasTemplate := strings.TrimSpace(templateText) != ""
+	if hasTemplate {
 		fullPrompt.WriteString("=== TEMPLATE & INSTRUCTIONS ===\n")
 		fullPrompt.WriteString(templateText)
-		fullPrompt.WriteString("\n\n")
+		fullPrompt.WriteString("\n\n=== SOURCE PROPERTY CONTENT ===\n")
+		fullPrompt.WriteString(rawContent)
+		fullPrompt.WriteString("\n\n=== EXECUTION RULE ===\n")
+		fullPrompt.WriteString("Follow the template instructions above strictly and output ONLY the exact requested result without extra conversational preamble.")
+	} else {
+		fullPrompt.WriteString("=== RAW EXTRACTED FACEBOOK CONTENT ===\n")
+		fullPrompt.WriteString(rawContent)
+		fullPrompt.WriteString("\n\n=== TASK ===\n")
+		fullPrompt.WriteString("Create a polished, ready-to-publish real estate listing copy directly without unnecessary conversational preamble.")
 	}
-	fullPrompt.WriteString("=== RAW EXTRACTED FACEBOOK CONTENT ===\n")
-	fullPrompt.WriteString(rawContent)
-	fullPrompt.WriteString("\n\n")
-	fullPrompt.WriteString("=== TASK ===\n")
-	fullPrompt.WriteString("Transform and format the raw Facebook content according to the template instructions above.\n")
-	fullPrompt.WriteString("Ensure all core property details (price, condo/project name, size, floor, bedrooms, contact details) remain accurate.\n")
-	fullPrompt.WriteString("Generate the polished, ready-to-publish listing copy directly without unnecessary conversational preamble.")
 
-	reqBody := OpenAIChatCompletionRequest{
-		Model: model,
-		Messages: []OpenAIChatMessage{
-			{Role: "system", Content: "You are a professional real estate marketing copywriter."},
+	systemMsg := "You are a precise AI assistant. Follow all template instructions and output format rules strictly."
+	if !hasTemplate {
+		systemMsg = "You are a professional real estate marketing copywriter."
+	}
+
+	// Use streaming so upstream gateways send response headers immediately instead of timing out while generating.
+	reqPayload := map[string]interface{}{
+		"model":  model,
+		"stream": true,
+		"messages": []OpenAIChatMessage{
+			{Role: "system", Content: systemMsg},
 			{Role: "user", Content: fullPrompt.String()},
 		},
 	}
 
-	bodyBytes, err := json.Marshal(reqBody)
+	bodyBytes, err := json.Marshal(reqPayload)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal request: %w", err)
 	}
@@ -488,6 +498,7 @@ func (s *GoogleAIService) GenerateContentWithCustomOpenAI(templateText string, r
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream, application/json")
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -495,9 +506,62 @@ func (s *GoogleAIService) GenerateContentWithCustomOpenAI(templateText string, r
 	}
 	defer resp.Body.Close()
 
+	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(contentType, "text/event-stream") {
+		var streamed strings.Builder
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" || !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			dataStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if dataStr == "[DONE]" {
+				break
+			}
+			var chunk struct {
+				Choices []struct {
+					Delta struct {
+						Content string `json:"content"`
+					} `json:"delta"`
+					Message struct {
+						Content string `json:"content"`
+					} `json:"message"`
+				} `json:"choices"`
+				Error *struct {
+					Message string `json:"message"`
+				} `json:"error,omitempty"`
+			}
+			if err := json.Unmarshal([]byte(dataStr), &chunk); err == nil {
+				if chunk.Error != nil && chunk.Error.Message != "" {
+					return "", fmt.Errorf("Custom AI API error: %s", chunk.Error.Message)
+				}
+				if len(chunk.Choices) > 0 {
+					if chunk.Choices[0].Delta.Content != "" {
+						streamed.WriteString(chunk.Choices[0].Delta.Content)
+					} else if chunk.Choices[0].Message.Content != "" {
+						streamed.WriteString(chunk.Choices[0].Message.Content)
+					}
+				}
+			}
+		}
+		if err := scanner.Err(); err != nil && streamed.Len() == 0 {
+			return "", fmt.Errorf("failed to read streamed AI response: %w", err)
+		}
+		if result := strings.TrimSpace(streamed.String()); result != "" {
+			return result, nil
+		}
+		return "", fmt.Errorf("Custom AI API returned empty streamed completion")
+	}
+
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("Custom AI API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 
 	var chatResp OpenAIChatCompletionResponse

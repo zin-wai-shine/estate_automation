@@ -166,6 +166,7 @@ async function createWindow() {
 
   // Open external links (e.g. Facebook URLs, external sites) in system browser,
   // except the built-in Facebook Login window which opens as an in-app BrowserWindow
+  const lastExternalOpenByUrl = new Map();
   mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (url.startsWith('http://localhost') || url.startsWith('http://127.0.0.1')) {
       return { action: 'allow' };
@@ -187,7 +188,18 @@ async function createWindow() {
         },
       };
     }
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(String(url || ''))) {
+      const now = Date.now();
+      const key = String(url).split('#')[0];
+      const prevTs = Number(lastExternalOpenByUrl.get(key) || 0);
+      if (now - prevTs > 4000) {
+        lastExternalOpenByUrl.set(key, now);
+        console.log('[ELECTRON] Opening external URL via shell.openExternal:', key);
+        shell.openExternal(url);
+      } else {
+        console.warn('[ELECTRON] Suppressed rapid repeat shell.openExternal:', key);
+      }
+    }
     return { action: 'deny' };
   });
 
@@ -315,6 +327,33 @@ app.whenReady().then(async () => {
     }
   });
 
+  // ── Shared Safe WebContentsView Teardown (prevents Electron 45 CrBrowserMain EXC_BREAKPOINT on mid-microtask close) ──
+  const safeCloseWebContentsView = (view) => {
+    if (!view) return;
+    try {
+      view.__eaAttached = false;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const children = mainWindow.contentView.children || [];
+        if (children.includes(view)) {
+          mainWindow.contentView.removeChildView(view);
+        }
+      }
+      const wc = view.webContents;
+      if (wc && !wc.isDestroyed()) {
+        if (wc.debugger && wc.debugger.isAttached()) {
+          try { wc.debugger.detach(); } catch (_) {}
+        }
+        try { wc.stop(); } catch (_) {}
+        try { wc.removeAllListeners(); } catch (_) {}
+        setTimeout(() => {
+          try {
+            if (!wc.isDestroyed()) wc.close();
+          } catch (_) {}
+        }, 250);
+      }
+    } catch (_) {}
+  };
+
   // ── Native GPU-Accelerated Embedded WebContentsView for In-Site Group Browser ──
   let activeGroupEmbeddedView = null; // { view, boxId, partition }
   let activeGroupFillToken = 0;
@@ -346,12 +385,7 @@ app.whenReady().then(async () => {
         const ses = session.fromPartition(closingView.partition);
         syncGroupAuthToCompanion(closingView.boxId, ses).catch(() => {});
       }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.contentView.removeChildView(closingView.view);
-      }
-      if (!closingView.view.webContents.isDestroyed()) {
-        closingView.view.webContents.close();
-      }
+      safeCloseWebContentsView(closingView.view);
     } catch (_) {}
   };
 
@@ -1796,15 +1830,7 @@ app.whenReady().then(async () => {
       if (entry.partition) {
         session.fromPartition(entry.partition).cookies.flushStore().catch(() => {});
       }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.contentView.removeChildView(entry.view);
-      }
-      if (entry.view && !entry.view.webContents.isDestroyed()) {
-        if (entry.view.webContents.debugger.isAttached()) {
-          try { entry.view.webContents.debugger.detach(); } catch (_) {}
-        }
-        entry.view.webContents.close();
-      }
+      safeCloseWebContentsView(entry.view);
     } catch (_) {}
     if (activeMarketplaceBoxId === boxId) {
       const remaining = Array.from(marketplaceViews.keys());
@@ -3072,9 +3098,9 @@ app.whenReady().then(async () => {
       );
       if (targetTab) {
         if (payload.message) targetTab.statusMessage = String(payload.message);
-        if (payload.step === 'filled' || payload.step === 'published') targetTab.status = 'done';
+        if (payload.step === 'filled' || payload.step === 'published' || payload.step === 'completed' || payload.step === 'done') targetTab.status = 'done';
         else if (payload.step === 'error') targetTab.status = 'error';
-        else if (['filling', 'uploading_media', 'publishing'].includes(payload.step)) targetTab.status = 'running';
+        else if (['filling', 'uploading_media', 'publishing', 'stage1_running', 'generating_image', 'running'].includes(payload.step)) targetTab.status = 'running';
         emitInsiteTabsState();
       }
     }
@@ -3084,18 +3110,18 @@ app.whenReady().then(async () => {
 
   const layoutInsiteActiveTab = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    const rawX = Number(insiteSession.bounds.x);
+    const rawY = Number(insiteSession.bounds.y);
+    const rawW = Number(insiteSession.bounds.width);
+    const rawH = Number(insiteSession.bounds.height);
     const viewBounds = {
-      x: Math.round(insiteSession.bounds.x || 80),
-      y: Math.round(insiteSession.bounds.y || 120),
-      width: Math.max(240, Math.round(insiteSession.bounds.width || 1000)),
-      height: Math.max(200, Math.round(insiteSession.bounds.height || 640)),
+      x: Math.round(Number.isFinite(rawX) ? rawX : 80),
+      y: Math.round(Number.isFinite(rawY) ? rawY : 120),
+      width: Math.max(240, Math.round(Number.isFinite(rawW) && rawW > 0 ? rawW : 1000)),
+      height: Math.max(200, Math.round(Number.isFinite(rawH) && rawH > 0 ? rawH : 640)),
     };
     const currentChildren = mainWindow.contentView.children || [];
-    const hasChild = (view) => {
-      if (!view) return false;
-      if (currentChildren.includes(view)) return true;
-      return Boolean(view.__eaAttached);
-    };
+    const hasChild = (view) => Boolean(view && currentChildren.includes(view));
     if (!insiteSession.visible) {
       insiteSession._lastTopTabId = null;
       for (const tab of insiteSession.tabs) {
@@ -3168,21 +3194,10 @@ app.whenReady().then(async () => {
     const [removed] = insiteSession.tabs.splice(idx, 1);
     removed.closed = true;
     try {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.contentView.removeChildView(removed.view);
-      }
-      if (removed.view) {
-        removed.view.__eaAttached = false;
-      }
       if (insiteSession._lastTopTabId === tabId) {
         insiteSession._lastTopTabId = null;
       }
-      if (removed.view && !removed.view.webContents.isDestroyed()) {
-        if (removed.view.webContents.debugger.isAttached()) {
-          try { removed.view.webContents.debugger.detach(); } catch (_) {}
-        }
-        removed.view.webContents.close();
-      }
+      safeCloseWebContentsView(removed.view);
     } catch (_) {}
     if (insiteSession.activeTabId === tabId) {
       const nextTab = insiteSession.tabs[Math.min(idx, insiteSession.tabs.length - 1)] || null;
@@ -3209,17 +3224,7 @@ app.whenReady().then(async () => {
     insiteSession.hasRendererBounds = false;
     for (const tab of insiteSession.tabs) {
       tab.closed = true;
-      try {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.contentView.removeChildView(tab.view);
-        }
-        if (tab.view && !tab.view.webContents.isDestroyed()) {
-          if (tab.view.webContents.debugger.isAttached()) {
-            try { tab.view.webContents.debugger.detach(); } catch (_) {}
-          }
-          tab.view.webContents.close();
-        }
-      } catch (_) {}
+      safeCloseWebContentsView(tab.view);
     }
     insiteSession.tabs = [];
     emitInsiteTabsState();
@@ -3541,10 +3546,8 @@ app.whenReady().then(async () => {
         const removed = matchingPoolTabs.pop();
         const globalIdx = insiteSession.tabs.indexOf(removed);
         if (globalIdx !== -1) insiteSession.tabs.splice(globalIdx, 1);
-        try {
-          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(removed.view);
-          if (!removed.view.webContents.isDestroyed()) removed.view.webContents.close();
-        } catch (_) {}
+        if (removed) removed.closed = true;
+        safeCloseWebContentsView(removed?.view);
       }
 
       for (let i = 0; i < targetCount; i++) {
@@ -3593,7 +3596,11 @@ app.whenReady().then(async () => {
         }
       }
 
-      if (!insiteSession.activeTabId || !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
+      if (
+        !insiteSession.activeTabId ||
+        !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId) ||
+        (activeInsiteRuns.size <= 1 && matchingPoolTabs.length > 0 && !preserveExistingTabs)
+      ) {
         insiteSession.activeTabId = matchingPoolTabs[0]?.id || insiteSession.tabs[0]?.id || null;
       }
     }
@@ -4127,21 +4134,59 @@ app.whenReady().then(async () => {
           }
           resolve(val);
         };
-        const timer = setTimeout(() => finish(null), 3500);
+        const timer = setTimeout(() => finish(null), 5000);
         pendingInsiteDownloads.set(wc.id, { targetName: hintName, resolve: finish });
 
         wc.executeJavaScript(`
           (() => {
             const targetSrc = ${JSON.stringify(targetSrc || '')};
-            const matchedImg = Array.from(document.querySelectorAll('img')).find((i) => (i.currentSrc || i.src) === targetSrc);
-            const scope = (matchedImg && (matchedImg.closest('article, div[class*="relative"], section') || matchedImg.parentElement)) || document;
-            const btns = Array.from(scope.querySelectorAll('button[aria-label*="Download" i], a[download], button[data-testid*="download" i], a[aria-label*="Download" i]'))
-              .filter((el) => {
+            const targetBase = targetSrc ? targetSrc.split('?')[0] : '';
+            const matchedImg = Array.from(document.querySelectorAll('img')).find((i) => {
+              const s = i.currentSrc || i.src || '';
+              return s === targetSrc || (targetBase && s.split('?')[0] === targetBase);
+            });
+            const hoverTargets = [];
+            if (matchedImg) {
+              hoverTargets.push(matchedImg);
+              let p = matchedImg.parentElement;
+              for (let d = 0; d < 6 && p && p !== document.body; d++) {
+                hoverTargets.push(p);
+                p = p.parentElement;
+              }
+            }
+            hoverTargets.forEach((el) => {
+              try {
+                el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+              } catch (_) {}
+            });
+            const dlSelector = 'button[aria-label*="Download" i], a[download], button[data-testid*="download" i], a[aria-label*="Download" i], button[title*="Download" i], a[title*="Download" i], button[aria-label*="Save" i]';
+            const pickVisibleBtn = (root) => {
+              if (!root) return null;
+              const btns = Array.from(root.querySelectorAll(dlSelector)).filter((el) => {
+                if (el.closest('header, nav, aside')) return false;
+                const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+                if (aria.includes('share') && !aria.includes('download')) return false;
                 const r = el.getBoundingClientRect();
                 return r.width > 0 && r.height > 0;
               });
-            if (btns.length > 0) {
-              btns[btns.length - 1].click();
+              return btns.length > 0 ? btns[btns.length - 1] : null;
+            };
+            let btn = null;
+            if (matchedImg) {
+              let container = matchedImg.parentElement;
+              for (let d = 0; d < 6 && container && container !== document.body; d++) {
+                btn = pickVisibleBtn(container);
+                if (btn) break;
+                container = container.parentElement;
+              }
+            }
+            if (!btn) {
+              btn = pickVisibleBtn(document);
+            }
+            if (btn) {
+              btn.scrollIntoView({ block: 'nearest' });
+              btn.click();
               return true;
             }
             return false;
@@ -4149,6 +4194,31 @@ app.whenReady().then(async () => {
         `).then((clicked) => {
           if (!clicked) finish(null);
         }).catch(() => finish(null));
+      });
+    };
+
+    const triggerUrlDownloadFallback = async (hintName, targetUrl) => {
+      if (!wc || wc.isDestroyed() || !targetUrl || targetUrl.startsWith('blob:') || targetUrl.startsWith('data:')) return null;
+      const absUrl = targetUrl.startsWith('/') ? `https://chatgpt.com${targetUrl}` : targetUrl;
+      if (!absUrl.startsWith('http://') && !absUrl.startsWith('https://')) return null;
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (pendingInsiteDownloads.get(wc.id)?.resolve === finish) {
+            pendingInsiteDownloads.delete(wc.id);
+          }
+          resolve(val);
+        };
+        const timer = setTimeout(() => finish(null), 6500);
+        pendingInsiteDownloads.set(wc.id, { targetName: hintName, resolve: finish });
+        try {
+          wc.downloadURL(absUrl);
+        } catch (_) {
+          finish(null);
+        }
       });
     };
 
@@ -4211,6 +4281,21 @@ app.whenReady().then(async () => {
             }
           }
         } catch (_) {}
+      }
+
+      // 3.5 Fallback: Electron WebContents.downloadURL using live authenticated session + will-download handler
+      if (!dataUrl && imgSrc && !imgSrc.startsWith('blob:')) {
+        const directDl = await triggerUrlDownloadFallback(cleanName, imgSrc).catch(() => null);
+        if (directDl?.ok && directDl.localPath && fs.existsSync(directDl.localPath)) {
+          try {
+            const buf = fs.readFileSync(directDl.localPath);
+            if (buf.length > 500) {
+              localPath = directDl.localPath;
+              const ext = cleanName.toLowerCase().endsWith('.jpg') || cleanName.toLowerCase().endsWith('.jpeg') ? 'image/jpeg' : cleanName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/png';
+              dataUrl = `data:${ext};base64,${buf.toString('base64')}`;
+            }
+          } catch (_) {}
+        }
       }
 
       // 4. Fallback: render from live <img> element onto canvas
@@ -4372,6 +4457,11 @@ app.whenReady().then(async () => {
         return { ok: false, retryable: true, error: 'ChatGPT composer not ready (check login or Sync Cookies inside Insite tab)' };
       }
 
+      if (!wc || wc.isDestroyed()) {
+        tabObj.status = 'error';
+        emitInsiteTabsState();
+        return { ok: false, retryable: false, error: 'Insite tab was closed' };
+      }
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach('1.3');
         attached = true;
@@ -4749,7 +4839,7 @@ app.whenReady().then(async () => {
                 return false;
               });
               const ed = document.querySelector('#prompt-textarea, form div[contenteditable="true"], div[contenteditable="true"], textarea');
-              const remainingTxt = (ed?.innerText || ed?.value || '').trim();
+              const remainingTxt = (ed?.innerText || ed?.value || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
               return userTurns > ${baseline.userTurns} || allTurns > ${baseline.assistantTurns} || Boolean(stopBtn) || remainingTxt.length === 0;
             })()
           `).catch(() => false);
@@ -4759,6 +4849,10 @@ app.whenReady().then(async () => {
         let sendAttempts = 0;
         while (Date.now() - sendWait < 25000 && !sent) {
           if (isCancelled()) return { ok: false, cancelled: true };
+          if (sendAttempts > 0 && await checkTurnSubmitted()) {
+            sent = true;
+            break;
+          }
           sendAttempts += 1;
           const btnInfo = await wc.executeJavaScript(`
             (() => {
@@ -4868,7 +4962,7 @@ app.whenReady().then(async () => {
                     }
                   }
                   const ed = document.querySelector('#prompt-textarea, form div[contenteditable="true"], div[contenteditable="true"], textarea');
-                  const remainingTxt = (ed?.innerText || ed?.value || '').trim();
+                  const remainingTxt = (ed?.innerText || ed?.value || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
                   return { safe: remainingTxt.length > 0, reason: remainingTxt.length > 0 ? 'unsent' : 'composer_empty' };
                 })()
               `).catch(() => ({ safe: false, reason: 'err' }));
@@ -4894,6 +4988,9 @@ app.whenReady().then(async () => {
               sent = true;
               break;
             }
+          } else if (await checkTurnSubmitted()) {
+            sent = true;
+            break;
           }
           await new Promise((r) => setTimeout(r, 350));
         }
@@ -5263,6 +5360,9 @@ app.whenReady().then(async () => {
           emitInsiteTabsState();
           return { ok: false, retryable: true, error: 'Generated image could not be downloaded from Insite tab' };
         }
+        if (wc.isDestroyed()) {
+          return { ok: true, imageUrl: saved.savedUrl, dataUrl: saved.dataUrl, localPath: saved.localPath, filename: saved.filename, text: resultText };
+        }
         tabObj.status = 'done';
         const liveUrl = wc.getURL() || '';
         if (autoDeleteChat) {
@@ -5426,9 +5526,11 @@ app.whenReady().then(async () => {
               groupName,
               nodeId: resolvedNodeId,
               boxId: resolvedBoxId,
+              tabId: tabObj.id,
               tabIndex: tIdx + 1,
               completed,
               total,
+              step: 'running',
               message: formatParallelProgress(),
             });
             const hintName = cleanListingCode
@@ -5469,6 +5571,7 @@ app.whenReady().then(async () => {
                 groupName,
                 nodeId: resolvedNodeId,
                 boxId: resolvedBoxId,
+                tabId: tabObj.id,
                 completed,
                 total,
                 photosMap: { ...photosMap },
@@ -5494,7 +5597,7 @@ app.whenReady().then(async () => {
         for (const t of tabs) {
           closeSingleInsiteTab(t.id);
         }
-        allTabsClosed = insiteSession.tabs.length === 0;
+        allTabsClosed = insiteSession.tabs.length === 0 && activeInsiteRuns.size <= 1;
         emitInsiteProgress({
           kind: 'enhance',
           groupName,
@@ -5508,8 +5611,30 @@ app.whenReady().then(async () => {
             : `✓ Enhanced & downloaded ${completed}/${total} photos — chats deleted!`,
         });
       }
+      if (!enhanceOk) {
+        emitInsiteProgress({
+          kind: 'enhance',
+          groupName,
+          nodeId: resolvedNodeId,
+          boxId: resolvedBoxId,
+          completed,
+          total,
+          step: 'error',
+          message: isRunAborted()
+            ? `Stopped [${groupName}]`
+            : `❌ Enhance failed in Insite Browser (${completed}/${total}) [${groupName}]`,
+        });
+      }
       return { ok: enhanceOk, photosMap, enhancedList, completed, total, listingCode, allTabsClosed };
     } catch (err) {
+      emitInsiteProgress({
+        kind: 'enhance',
+        groupName,
+        nodeId: resolvedNodeId,
+        boxId: resolvedBoxId,
+        step: 'error',
+        message: `❌ ${err.message}`,
+      });
       return { ok: false, error: err.message, photosMap: {}, enhancedList: [] };
     } finally {
       activeInsiteRuns.delete(runId);
@@ -5588,6 +5713,7 @@ app.whenReady().then(async () => {
           groupName,
           nodeId: resolvedNodeId,
           boxId: resolvedBoxId,
+          tabId: tabs[0].id,
           step: 'stage1_running',
           message: `Insite Tab #1: generating prompt for ${condoName || 'Hero'}...`,
         });
@@ -5614,7 +5740,9 @@ app.whenReady().then(async () => {
       }
 
       const targetTab = (!skipTab1 && tabs.length >= 2) ? tabs[1] : tabs[0];
-      insiteSession.activeTabId = targetTab.id;
+      if (activeInsiteRuns.size <= 1 || !insiteSession.activeTabId || !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
+        insiteSession.activeTabId = targetTab.id;
+      }
       layoutInsiteActiveTab();
       emitInsiteTabsState();
 
@@ -5629,6 +5757,7 @@ app.whenReady().then(async () => {
         groupName,
         nodeId: resolvedNodeId,
         boxId: resolvedBoxId,
+        tabId: targetTab.id,
         step: 'generating_image',
         message: `Insite Tab: attaching ${attachPaths.length} photo(s) & generating Hero image...`,
       });
@@ -5672,7 +5801,18 @@ app.whenReady().then(async () => {
       }
 
       if (!genRes?.ok) {
-        return { ok: false, error: genRes?.error || (genRes?.cancelled ? 'Stopped by user' : 'Hero generation failed in Insite Browser') };
+        const errMsg = genRes?.error || (genRes?.cancelled ? 'Stopped by user' : 'Hero generation failed in Insite Browser');
+        emitInsiteProgress({
+          kind: 'hero',
+          groupName,
+          nodeId: resolvedNodeId,
+          boxId: resolvedBoxId,
+          tabId: targetTab?.id,
+          condoName,
+          step: 'error',
+          message: `❌ ${errMsg}`,
+        });
+        return { ok: false, error: errMsg };
       }
 
       const finalUrl = genRes.imageUrl || genRes.dataUrl;
@@ -5682,13 +5822,14 @@ app.whenReady().then(async () => {
         for (const t of tabs) {
           closeSingleInsiteTab(t.id);
         }
-        allTabsClosed = insiteSession.tabs.length === 0;
+        allTabsClosed = insiteSession.tabs.length === 0 && activeInsiteRuns.size <= 1;
       }
       emitInsiteProgress({
         kind: 'hero',
         groupName,
         nodeId: resolvedNodeId,
         boxId: resolvedBoxId,
+        tabId: targetTab.id,
         condoName,
         filename: resolvedFilename,
         localPath: genRes.localPath || '',
@@ -5712,6 +5853,15 @@ app.whenReady().then(async () => {
         allTabsClosed,
       };
     } catch (err) {
+      emitInsiteProgress({
+        kind: 'hero',
+        groupName,
+        nodeId: resolvedNodeId,
+        boxId: resolvedBoxId,
+        condoName,
+        step: 'error',
+        message: `❌ ${err.message}`,
+      });
       return { ok: false, error: err.message };
     } finally {
       activeInsiteRuns.delete(runId);

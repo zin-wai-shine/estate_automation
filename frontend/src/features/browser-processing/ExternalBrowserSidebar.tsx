@@ -279,7 +279,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       return () => clearTimeout(timer);
     }
   }, [footerContainer]);
-  const isInsiteEngine = executionEngine === 'insite';
+  const isInsiteEngine =
+    executionEngine === 'insite' ||
+    Boolean(boxConfig.processType?.startsWith('insite_') || boxConfig.id?.includes('insite'));
   const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
 
   const isExplicitTabGroup = Boolean(
@@ -1008,6 +1010,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   }, [boxConfig.id, effectiveListingCode, condoName]);
 
   const [copiedHeroPath, setCopiedHeroPath] = useState(false);
+  const [downloadedModalToast, setDownloadedModalToast] = useState<string | null>(null);
   const [previewModalImage, setPreviewModalImage] = useState<{
     url: string;
     title?: string;
@@ -1015,6 +1018,44 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     filePath?: string;
     condoName?: string;
   } | null>(null);
+
+  const handleDownloadPreviewImage = async (img: { url: string; fileName?: string; filePath?: string } | null) => {
+    if (!img) return;
+    const fileName = img.fileName || 'download.png';
+    try {
+      const resp = await fetch('http://127.0.0.1:9224/save-to-downloads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filePath: img.filePath || '',
+          fileName,
+          url: img.url || '',
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data?.ok) {
+        setDownloadedModalToast('Saved to Downloads ✓');
+        setTimeout(() => setDownloadedModalToast(null), 2500);
+        return;
+      }
+    } catch (_) {}
+
+    // Fallback: fetch as same-origin Blob so <a download> works even if Companion is unreachable
+    try {
+      const r = await fetch(img.url);
+      const blob = await r.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+      setDownloadedModalToast('Downloaded ✓');
+      setTimeout(() => setDownloadedModalToast(null), 2500);
+    } catch (_) {}
+  };
 
   useEffect(() => {
     if (!previewModalImage) return;
@@ -3312,7 +3353,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         } else if (targetUrls.length > effectiveWorkerCount) {
           targetUrls = targetUrls.slice(0, effectiveWorkerCount);
         }
-        if (isInsiteEngine && onOpenInsiteTabs) {
+        if (isInsiteEngine) {
+          if (!onOpenInsiteTabs) {
+            setSyncMessage('⚠️ Insite Browser requires the BoltHaven Electron Desktop App.');
+            return;
+          }
           const resolvedUrls = await resolveInsiteTabUrls(effectiveGroupName, effectiveWorkerCount, effectiveProfKey, targetUrls);
           onOpenInsiteTabs({
             profileKey: effectiveProfKey,
@@ -3354,14 +3399,19 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   // Launch URL inside selected Chrome Profile on Mac (or Insite Browser tab)
   const handleOpenTab = async () => {
     const profId = activeProfile?.id || selectedProfileId;
-    const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || 'default';
+    const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || '';
     const active = groupTabs.find((t) => t.id === selectedTabId) || groupTabs[0];
     const targetUrl = active?.url || 'https://chatgpt.com/';
-    if (isInsiteEngine && onOpenInsiteTabs) {
+    if (isInsiteEngine) {
+      if (!onOpenInsiteTabs) {
+        setSyncMessage('⚠️ Insite Browser requires the BoltHaven Electron Desktop App.');
+        setTimeout(() => setSyncMessage(null), 3500);
+        return;
+      }
       const grp = currentGroup?.name || targetGroupName;
       onOpenInsiteTabs({
-        profileKey: profKey,
-        profileName: activeProfile?.display_name || boxConfig.browserProfileName || profKey,
+        profileKey: profKey || 'default',
+        profileName: activeProfile?.display_name || boxConfig.browserProfileName || profKey || 'Default',
         groupName: grp,
         boxId: boxConfig.id,
         boxLabel: boxConfig.title || grp,
@@ -3372,7 +3422,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       setTimeout(() => setSyncMessage(null), 3500);
       return;
     }
-    if (profId) {
+    if (profId && profKey) {
       try {
         const res = await openBrowserTab(profId, targetUrl, profKey);
         if (res.success) {
@@ -3633,15 +3683,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   </button>
                 )}
 
-                <a
-                  href={previewModalImage.url}
-                  download={previewModalImage.fileName || 'download.png'}
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPreviewImage(previewModalImage)}
                   style={{
                     height: '28px',
                     padding: '0 10px',
                     borderRadius: '6px',
-                    backgroundColor: '#2563EB',
-                    border: '1px solid #1D4ED8',
+                    backgroundColor: downloadedModalToast ? '#10B981' : '#2563EB',
+                    border: downloadedModalToast ? '1px solid #059669' : '1px solid #1D4ED8',
                     color: '#FFFFFF',
                     fontSize: '0.6875rem',
                     fontWeight: 600,
@@ -3652,11 +3702,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     textDecoration: 'none',
                     boxShadow: '0 1px 3px rgba(37, 99, 235, 0.3)',
                   }}
-                  title="Download image file"
+                  title="Download image to ~/Downloads"
                 >
                   <FiDownload size={12} />
-                  <span>Download</span>
-                </a>
+                  <span>{downloadedModalToast || 'Download'}</span>
+                </button>
 
                 <button
                   type="button"
@@ -4142,15 +4192,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   </button>
                 )}
 
-                <a
-                  href={previewModalImage.url}
-                  download={previewModalImage.fileName || 'download.png'}
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPreviewImage(previewModalImage)}
                   style={{
                     height: '28px',
                     padding: '0 10px',
                     borderRadius: '6px',
-                    backgroundColor: '#2563EB',
-                    border: '1px solid #1D4ED8',
+                    backgroundColor: downloadedModalToast ? '#10B981' : '#2563EB',
+                    border: downloadedModalToast ? '1px solid #059669' : '1px solid #1D4ED8',
                     color: '#FFFFFF',
                     fontSize: '0.6875rem',
                     fontWeight: 600,
@@ -4161,11 +4211,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     textDecoration: 'none',
                     boxShadow: '0 1px 3px rgba(37, 99, 235, 0.3)',
                   }}
-                  title="Download image file"
+                  title="Download image to ~/Downloads"
                 >
                   <FiDownload size={12} />
-                  <span>Download</span>
-                </a>
+                  <span>{downloadedModalToast || 'Download'}</span>
+                </button>
 
                 <button
                   type="button"
@@ -8354,15 +8404,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   </button>
                 )}
 
-                <a
-                  href={previewModalImage.url}
-                  download={previewModalImage.fileName || 'download.png'}
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPreviewImage(previewModalImage)}
                   style={{
                     height: '28px',
                     padding: '0 10px',
                     borderRadius: '6px',
-                    backgroundColor: '#2563EB',
-                    border: '1px solid #1D4ED8',
+                    backgroundColor: downloadedModalToast ? '#10B981' : '#2563EB',
+                    border: downloadedModalToast ? '1px solid #059669' : '1px solid #1D4ED8',
                     color: '#FFFFFF',
                     fontSize: '0.6875rem',
                     fontWeight: 600,
@@ -8373,11 +8423,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     textDecoration: 'none',
                     boxShadow: '0 1px 3px rgba(37, 99, 235, 0.3)',
                   }}
-                  title="Download image file"
+                  title="Download image to ~/Downloads"
                 >
                   <FiDownload size={12} />
-                  <span>Download</span>
-                </a>
+                  <span>{downloadedModalToast || 'Download'}</span>
+                </button>
 
                 <button
                   type="button"

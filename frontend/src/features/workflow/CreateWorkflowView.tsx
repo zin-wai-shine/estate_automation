@@ -45,7 +45,7 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isGroupPostBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, findConnectedParentModelOverrideBox, resolveBoxModelSelection, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isGroupPostBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
 import type { GroupPostSourceOption } from '../facebook-import/GroupPostSidebox';
 import {
   extractMarketplaceFieldsWithAI,
@@ -574,25 +574,29 @@ function resolveBoxPromptAndModel(
   isTextFormat: boolean
 ): { aiProvider: string; aiModel: string; promptToUse: string; effectiveCustomPrompt: string } {
   const conns = cfg.connections || [];
-  const parentAiBox = isTextFormat
-    ? (cfg.aiBoxes || []).find(
-        (p: any) =>
-          p &&
-          p.id !== box.id &&
-          !isTextFormatAIBox(p) &&
-          (isTextAIBox(p, conns) || p.processType === 'text_ai') &&
-          conns.some((c: any) => (c.fromNodeId === p.id && c.toNodeId === box.id) || (c.toNodeId === p.id && c.fromNodeId === box.id))
-      )
-    : undefined;
+  const overrideParentBox = findConnectedParentModelOverrideBox(box, cfg.aiBoxes, conns);
+  const parentAiBox =
+    overrideParentBox ||
+    (isTextFormat
+      ? (cfg.aiBoxes || []).find(
+          (p: any) =>
+            p &&
+            p.id !== box.id &&
+            !isTextFormatAIBox(p) &&
+            (isTextAIBox(p, conns) || p.processType === 'text_ai') &&
+            conns.some((c: any) => (c.fromNodeId === p.id && c.toNodeId === box.id) || (c.toNodeId === p.id && c.fromNodeId === box.id))
+        )
+      : undefined);
 
+  const modelSourceBox = overrideParentBox || box;
   let aiProvider =
-    box.provider ||
-    (isRunwareTextModelId(box.model) ? 'runware_ai' : '') ||
-    (box.model?.startsWith('gpt-') ? 'openai' : '') ||
+    modelSourceBox.provider ||
+    (isRunwareTextModelId(modelSourceBox.model) ? 'runware_ai' : '') ||
+    (modelSourceBox.model?.startsWith('gpt-') ? 'openai' : '') ||
     parentAiBox?.provider ||
     'google_ai';
   let aiModel =
-    box.model ||
+    modelSourceBox.model ||
     parentAiBox?.model ||
     (aiProvider === 'openai' ? 'gpt-4o' : aiProvider === 'runware_ai' ? 'google-gemini-3-5-flash' : 'gemini-flash-lite-latest');
 
@@ -640,7 +644,7 @@ function resolveBoxPromptAndModel(
 }
 
 // Smooth parallel AI request limiter + retry with backoff (prevents 429/rate-limit spikes when many AI boxes run in parallel)
-const AI_MAX_CONCURRENT = 4;
+const AI_MAX_CONCURRENT = 3;
 let aiActiveCount = 0;
 const aiWaitQueue: Array<() => void> = [];
 
@@ -739,10 +743,12 @@ async function requestAIGeneration(payload: Record<string, any>, signal?: AbortS
           const errDetail = data?.error || data?.message;
           if (errDetail && typeof errDetail === 'string') {
             lastAIGenerationError = errDetail;
-            if (/no credits|quota exceeded|billing|invalid api key/i.test(errDetail)) {
+            if (/no credits|quota exceeded|billing|invalid api key|context deadline exceeded|client\.timeout/i.test(errDetail)) {
               return '';
             }
           }
+          // Backend responded (not unreachable) — avoid hitting duplicate localhost:8085 alias in the same attempt.
+          break;
         } catch (err: any) {
           if (err?.name === 'AbortError' || signal?.aborted) return '';
         }
@@ -1989,21 +1995,50 @@ export const CreateWorkflowView: React.FC = () => {
     setPendingLeaveAction(null);
   };
 
+  const isStoppingWorkflowRef = useRef(false);
+
   // Stop workflow execution immediately on demand
-  const handleStopWorkflow = () => {
-    runIdRef.current += 1;
-    isCancelledRef.current = true;
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+  const handleStopWorkflow = (options?: { skipAutomationStop?: boolean }) => {
+    if (isStoppingWorkflowRef.current) return;
+    isStoppingWorkflowRef.current = true;
+    try {
+      runIdRef.current += 1;
+      isCancelledRef.current = true;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      setIsRunningWorkflow(false);
+      (window as any).__isWorkflowProcessing = false;
+      (window as any).__workflowConfirmLeave = null;
+      setExecutionState((prev) =>
+        prev
+          ? { ...prev, isRunning: false, activeNodeIds: [], currentStepMessage: '⏹ Workflow stopped' }
+          : undefined
+      );
+      // Halt Electron Insite Browser tabs immediately if any are running
+      try {
+        (window as any).electronInsiteBridge?.insiteTabsStop?.().catch?.(() => {});
+      } catch {}
+      // Halt external browser processing, companion, OpenClaw extractor, and queue dispatch immediately
+      if (!options?.skipAutomationStop) {
+        stopAutomation().catch((e) => console.warn('Failed to stop automation:', e));
+      }
+    } finally {
+      setTimeout(() => {
+        isStoppingWorkflowRef.current = false;
+      }, 50);
     }
-    setIsRunningWorkflow(false);
-    (window as any).__isWorkflowProcessing = false;
-    (window as any).__workflowConfirmLeave = null;
-    setExecutionState((prev) => (prev ? { ...prev, isRunning: false, activeNodeIds: [] } : undefined));
-    // Halt external browser processing, companion, OpenClaw extractor, and queue dispatch immediately
-    stopAutomation().catch((e) => console.warn('Failed to stop automation:', e));
   };
+
+  // Stop active workflow / step runs whenever node-level Stop dispatches ea_workflow_stop_all
+  useEffect(() => {
+    const onStopAllEvent = () => {
+      handleStopWorkflow({ skipAutomationStop: true });
+    };
+    window.addEventListener('ea_workflow_stop_all', onStopAllEvent);
+    return () => window.removeEventListener('ea_workflow_stop_all', onStopAllEvent);
+  }, []);
 
   // Sync format name and description when editingFormat changes
   useEffect(() => {
@@ -4693,6 +4728,8 @@ export const CreateWorkflowView: React.FC = () => {
             (box as any).googleSheetAiPrompt ||
             DEFAULT_GOOGLE_SHEET_PROMPT;
 
+          const overrideParentGs = findConnectedParentModelOverrideBox(box, cfg.aiBoxes, cfg.connections);
+          const resolvedGsModel = overrideParentGs ? resolveBoxModelSelection(overrideParentGs) : null;
           try {
             const syncRes = await fetch('/api/google-sheets/sync', {
               method: 'POST',
@@ -4708,8 +4745,8 @@ export const CreateWorkflowView: React.FC = () => {
                 source_url: postLink,
                 link: postLink,
                 custom_instructions: customPrompt,
-                model: box.model || 'gemini-1.5-flash',
-                provider: box.provider || 'google_ai',
+                model: resolvedGsModel?.model || box.model || 'gemini-1.5-flash',
+                provider: resolvedGsModel?.provider || box.provider || 'google_ai',
                 prompt_template: promptTemplate,
                 credentials_json: (box as any).googleServiceAccountJson || '',
                 code_format: (box as any).codeFormat || (cfg as any)?.codeFormat || 'AAA-######-AA',
@@ -5637,9 +5674,9 @@ export const CreateWorkflowView: React.FC = () => {
                 }));
               }
               updateBranchNodes(
-                [box.id, connectedProfileBox.id],
-                [tabGroupNodeId],
-                [box.id, connectedProfileBox.id],
+                [],
+                [box.id, connectedProfileBox.id, tabGroupNodeId],
+                [],
                 `🌐 Running [${groupName}] inside Insite Browser (${workerCount} tabs)...`
               );
               const res = await insiteBridge.insiteTabsRunEnhance({
@@ -5665,6 +5702,16 @@ export const CreateWorkflowView: React.FC = () => {
               }
               if (autoDeleteChat && res?.ok && res?.allTabsClosed && typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+              }
+              if (!res?.ok && !res?.photosMap) {
+                setExecutionState((prev) => ({
+                  ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+                  activeNodeIds: (prev?.activeNodeIds || []).filter((x) => x !== tabGroupNodeId),
+                  failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), tabGroupNodeId])),
+                  hasError: true,
+                  currentStepMessage: `❌ Insite Enhance failed [${groupName}]: ${res?.error || 'Download failed'}`,
+                }));
+                return false;
               }
               updateBranchNodes(
                 [tabGroupNodeId],
@@ -5728,9 +5775,9 @@ export const CreateWorkflowView: React.FC = () => {
                 }));
               }
               updateBranchNodes(
-                [box.id, connectedProfileBox.id],
-                [tabGroupNodeId],
-                [box.id, connectedProfileBox.id],
+                [],
+                [box.id, connectedProfileBox.id, tabGroupNodeId],
+                [],
                 `🌐 Running [${groupName}] inside Insite Browser (${workerCount} tabs)...`
               );
               const targetPromptAiId = (connectedTabGroupBox as any)?.selectedUpstreamAiId;
@@ -5812,11 +5859,21 @@ export const CreateWorkflowView: React.FC = () => {
               if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
               }
+              if (!heroRes?.ok || !heroResultUrl) {
+                setExecutionState((prev) => ({
+                  ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+                  activeNodeIds: (prev?.activeNodeIds || []).filter((x) => x !== tabGroupNodeId),
+                  failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), tabGroupNodeId])),
+                  hasError: true,
+                  currentStepMessage: `❌ Insite Hero failed [${groupName}]: ${heroRes?.error || 'Image was not downloaded'}`,
+                }));
+                return false;
+              }
               updateBranchNodes(
                 [tabGroupNodeId],
                 [],
                 [tabGroupNodeId, connectedProfileBox.id, box.id],
-                heroRes?.ok ? `✓ Complete: Hero Image generated inside Insite [${groupName}]!` : `⚠️ Insite Hero finished with notice`
+                `✓ Complete: Hero Image generated inside Insite [${groupName}]!`
               );
             }
             return true;
@@ -5830,14 +5887,22 @@ export const CreateWorkflowView: React.FC = () => {
                   (isInsiteTabGroupBox(b) || isChromeTabGroupAIBox(b) || (b as any).processType === 'insite_tab_group' || (b as any).processType === 'chrome_tab_group') &&
                   b.enabled !== false
               );
-              for (const tg of targets) {
-                if (isRunStopped(myRunId) || branchFatalError) return false;
-                const ok = await runInsiteTarget(profileBox, tg);
-                if (!ok) return false;
+              const targetResults = await Promise.all(
+                targets.map((tg) => {
+                  if (isRunStopped(myRunId) || branchFatalError) return Promise.resolve(false);
+                  return runInsiteTarget(profileBox, tg);
+                })
+              );
+              const allTargetsOk = targetResults.every(Boolean);
+              if (allTargetsOk) {
+                updateBranchNodes([profileBox.id], [], [profileBox.id]);
               }
-              return true;
+              return allTargetsOk;
             })
           );
+          if (insiteResults.every(Boolean)) {
+            updateBranchNodes([box.id], [], [box.id]);
+          }
           if (insiteResults.some((r) => !r)) return false;
         } else {
           // Resolve upstream text for this text AI or format node
@@ -6399,7 +6464,7 @@ export const CreateWorkflowView: React.FC = () => {
   };
 
   // Re-generate copy with AI for a specific box
-  const handleRegenerateBoxOutput = async (boxId: string, itemOverride?: BatchLinkItem): Promise<string | void> => {
+  const handleRegenerateBoxOutput = async (boxId: string, itemOverride?: BatchLinkItem, signalOverride?: AbortSignal): Promise<string | void> => {
     if (!editingFormat?.config) return;
     const cfg = editingFormat.config;
     const box = cfg.aiBoxes?.find((b) => b.id === boxId);
@@ -6852,10 +6917,13 @@ export const CreateWorkflowView: React.FC = () => {
       const customPrompt = (box as any).googleSheetAiPrompt || box.customPrompt || '';
       const condoProjectName = srcProjName || (srcPropData as any)?.project_name || 'Featured Property Listing';
 
+      const overrideParentGsRegen = findConnectedParentModelOverrideBox(box, cfg.aiBoxes, cfg.connections);
+      const resolvedGsModelRegen = overrideParentGsRegen ? resolveBoxModelSelection(overrideParentGsRegen) : null;
       try {
         const syncRes = await fetch('/api/google-sheets/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: signalOverride || abortControllerRef.current?.signal,
           body: JSON.stringify({
             spreadsheet_url: rawSheetUrl,
             sheet_name: sheetName,
@@ -6867,8 +6935,8 @@ export const CreateWorkflowView: React.FC = () => {
             source_url: postLink,
             link: postLink,
             custom_instructions: customPrompt,
-            model: box.model || 'gemini-1.5-flash',
-            provider: box.provider || 'google_ai',
+            model: resolvedGsModelRegen?.model || box.model || 'gemini-1.5-flash',
+            provider: resolvedGsModelRegen?.provider || box.provider || 'google_ai',
             prompt_template: box.templateText || box.customPrompt || (box as any).googleSheetAiPrompt || DEFAULT_GOOGLE_SHEET_PROMPT,
             credentials_json: (box as any).googleServiceAccountJson || '',
             code_format: (box as any).codeFormat || (cfg as any)?.codeFormat || 'AAA-######-AA',
@@ -6990,6 +7058,7 @@ export const CreateWorkflowView: React.FC = () => {
       }
     }
 
+    const activeSignal = signalOverride || abortControllerRef.current?.signal;
     try {
       let generated = await requestAIGeneration({
         provider: aiProvider,
@@ -7000,7 +7069,7 @@ export const CreateWorkflowView: React.FC = () => {
         raw_content: upstreamText,
         custom_prompt: effectiveCustomPrompt,
         listing_code: shouldUseCode ? activeListingCode : '',
-      });
+      }, activeSignal);
 
       if (!generated || generated.trim().length === 0) {
         throw new Error(
@@ -7044,6 +7113,10 @@ export const CreateWorkflowView: React.FC = () => {
         return generated;
       }
     } catch (err: any) {
+      const isAborted = err?.name === 'AbortError' || activeSignal?.aborted || isCancelledRef.current;
+      if (isAborted) {
+        throw err;
+      }
       const errMsg = err?.message || `AI generation failed for [${box.title || 'Node'}]`;
       console.warn('Re-generate AI API call threw:', err);
       if (isTargetActive) {
@@ -7852,26 +7925,24 @@ export const CreateWorkflowView: React.FC = () => {
             : (isInsiteProfileBox(parentConnectedProfile) || (parentConnectedProfile as any).processType === 'insite_profile'))
         : (isInsiteTabGroupBox(targetBox) || (targetBox as any).processType === 'insite_tab_group');
 
-      if (
-        (isInsiteTabGroupBox(targetBox) || isChromeTabGroupAIBox(targetBox) || (targetBox as any).processType === 'insite_tab_group' || (targetBox as any).processType === 'chrome_tab_group') &&
-        shouldRunInsiteForTabGroup
-      ) {
-        const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
-        const connectedProfile = parentConnectedProfile;
-        const profKey = (targetBox as any).browserProfileKey || connectedProfile?.browserProfileKey || connectedProfile?.browserProfileName || 'default';
-        const profName = (targetBox as any).browserProfileName || connectedProfile?.browserProfileName || connectedProfile?.title || profKey;
-        const groupName = targetBox.browserGroupName || targetBox.title || 'Enhance IMG';
+      const insiteBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+
+      const executeSingleInsiteTabGroup = async (tgBox: any, parentProfBox: any) => {
+        const tgId = tgBox.id;
+        const profKey = (tgBox as any).browserProfileKey || parentProfBox?.browserProfileKey || parentProfBox?.browserProfileName || 'default';
+        const profName = (tgBox as any).browserProfileName || parentProfBox?.browserProfileName || parentProfBox?.title || profKey;
+        const groupName = tgBox.browserGroupName || tgBox.title || 'Enhance IMG';
         const imgs = extractedImages.length > 0 ? extractedImages : (workflowContextRef.current?.imageList || []);
         const isHeroTab =
           groupName.toLowerCase().includes('hero') ||
           groupName.toLowerCase().includes('stage') ||
-          (targetBox.title || '').toLowerCase().includes('hero') ||
-          (targetBox as any).tabGroupMode === 'generate' ||
-          (targetBox as any).processKind === 'generate_image';
-        const isDirect = (targetBox as any).stagingMode === 'direct_tab2' || (targetBox as any).skipTab1 === true || (targetBox as any).workerTabCount === 1;
-        const workerCount = Number((targetBox as any).workerTabCount || (isHeroTab ? (isDirect ? 1 : 2) : 4));
-        const autoDeleteChat = Boolean((targetBox as any).autoNewChatAndDelete);
-        const reuseTabs = !autoDeleteChat && (targetBox as any).reuseSessionTabs !== false && (targetBox as any).workerTabMode !== 'new_tabs';
+          (tgBox.title || '').toLowerCase().includes('hero') ||
+          (tgBox as any).tabGroupMode === 'generate' ||
+          (tgBox as any).processKind === 'generate_image';
+        const isDirect = (tgBox as any).stagingMode === 'direct_tab2' || (tgBox as any).skipTab1 === true || (tgBox as any).workerTabCount === 1;
+        const workerCount = Number((tgBox as any).workerTabCount || (isHeroTab ? (isDirect ? 1 : 2) : 4));
+        const autoDeleteChat = Boolean((tgBox as any).autoNewChatAndDelete);
+        const reuseTabs = !autoDeleteChat && (tgBox as any).reuseSessionTabs !== false && (tgBox as any).workerTabMode !== 'new_tabs';
         let targetUrls: string[] = [];
         if (reuseTabs) {
           try {
@@ -7882,7 +7953,7 @@ export const CreateWorkflowView: React.FC = () => {
           } catch {}
         }
         if (targetUrls.length === 0) {
-          targetUrls = (targetBox.browserGroupTabUrls || []).filter(Boolean);
+          targetUrls = (tgBox.browserGroupTabUrls || []).filter(Boolean);
         }
         if (targetUrls.length === 0 || !reuseTabs) targetUrls = Array(workerCount).fill('https://chatgpt.com/');
         else targetUrls = targetUrls.slice(0, workerCount);
@@ -7892,8 +7963,8 @@ export const CreateWorkflowView: React.FC = () => {
           setExecutionState((prev) => ({
             ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
             isRunning: false,
-            activeNodeIds: [],
-            failedNodeIds: [nodeId],
+            activeNodeIds: (prev?.activeNodeIds || []).filter((x) => x !== tgId),
+            failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), tgId])),
             hasError: true,
             currentStepMessage: `⚠️ Insite Tab Automation requires BoltHaven Electron Desktop App.`,
           }));
@@ -7906,8 +7977,8 @@ export const CreateWorkflowView: React.FC = () => {
               profileKey: profKey,
               profileName: profName,
               groupName,
-              boxId: nodeId,
-              boxLabel: targetBox.title || groupName,
+              boxId: tgId,
+              boxLabel: tgBox.title || groupName,
               managedByCaller: true,
               tabUrls: targetUrls,
               workerCount,
@@ -7919,54 +7990,55 @@ export const CreateWorkflowView: React.FC = () => {
         setExecutionState((prev) => ({
           ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
           isRunning: true,
-          activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), nodeId])),
+          activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), tgId])),
+          failedNodeIds: (prev?.failedNodeIds || []).filter((x) => x !== tgId),
           currentStepMessage: `Executing Insite Tab Group [${groupName}] inside Insite Browser...`,
         }));
 
         try {
-          const targetPromptAiId = (targetBox as any)?.selectedUpstreamAiId;
+          const targetPromptAiId = (tgBox as any)?.selectedUpstreamAiId;
           const promptToUse =
             (targetPromptAiId && aiGeneratedOutputs[targetPromptAiId]) ||
-            resolvePromptForBrowserNode(targetBox, {
+            resolvePromptForBrowserNode(tgBox, {
               title: projectName || propertyData?.title || 'Featured Property Listing',
-              width: (targetBox as any).outputWidth || 1080,
-              height: (targetBox as any).outputHeight || 1350,
+              width: (tgBox as any).outputWidth || 1080,
+              height: (tgBox as any).outputHeight || 1350,
             });
           if (isHeroTab) {
             const heroLookupTexts: Record<string, string> = {
               ...aiGeneratedOutputs,
               'get-content': extractedContent || '',
             };
-            const heroSteps = Array.isArray((targetBox as any)?.imageAttachmentSteps)
-              ? (targetBox as any).imageAttachmentSteps
+            const heroSteps = Array.isArray((tgBox as any)?.imageAttachmentSteps)
+              ? (tgBox as any).imageAttachmentSteps
               : [];
             const hasLookup = heroSteps.some(
               (st: any) => st?.enabled !== false && st?.sourceType === 'folder' && st?.folderLookupSourceId && st.folderLookupSourceId !== 'manual'
             );
-            const resolvedStepImgs = (targetBox as any)?.useCondoImages !== false && hasLookup
-              ? await resolveDynamicFolderStepsPhotos(heroSteps, heroLookupTexts, (targetBox as any).browserCondoName || projectName || '')
+            const resolvedStepImgs = (tgBox as any)?.useCondoImages !== false && hasLookup
+              ? await resolveDynamicFolderStepsPhotos(heroSteps, heroLookupTexts, (tgBox as any).browserCondoName || projectName || '')
               : [];
             const heroAttachImgs = resolvedStepImgs.length > 0
               ? resolvedStepImgs
               : imgs.slice(0, 4).map((im) => im.stored_url || im.source_url).filter(Boolean);
-            const useRef = (targetBox as any).useReferenceImage !== false;
+            const useRef = (tgBox as any).useReferenceImage !== false;
             const resolvedRef = useRef
-              ? ((targetBox as any).referenceImage || getPersistedReferenceImage(nodeId) || (await loadPersistedReferenceImageAsync(nodeId)) || '')
+              ? ((tgBox as any).referenceImage || getPersistedReferenceImage(tgId) || (await loadPersistedReferenceImageAsync(tgId)) || '')
               : '';
-            const isTk = groupName.toLowerCase().includes('tiktok') || (targetBox.title || '').toLowerCase().includes('tiktok');
-            const isBh = groupName.toLowerCase().includes('bolt') || (targetBox.title || '').toLowerCase().includes('bolt');
-            const isDot = groupName.toLowerCase().includes('dot') || (targetBox.title || '').toLowerCase().includes('dot');
+            const isTk = groupName.toLowerCase().includes('tiktok') || (tgBox.title || '').toLowerCase().includes('tiktok');
+            const isBh = groupName.toLowerCase().includes('bolt') || (tgBox.title || '').toLowerCase().includes('bolt');
+            const isDot = groupName.toLowerCase().includes('dot') || (tgBox.title || '').toLowerCase().includes('dot');
             const heroPrefix = isTk ? (isBh ? 'bolthaven_tiktok_hero' : (isDot ? 'dot_tiktok_hero' : 'tiktok_hero')) : 'fb_hero';
             const heroRes = await insiteBridge.insiteTabsRunHero({
               profileKey: profKey,
               profileName: profName,
               groupName,
-              nodeId,
-              boxId: nodeId,
-              boxLabel: targetBox.title || groupName,
+              nodeId: tgId,
+              boxId: tgId,
+              boxLabel: tgBox.title || groupName,
               tabUrls: targetUrls,
               skipTab1: isDirect,
-              condoName: (targetBox as any).browserCondoName || projectName || '',
+              condoName: (tgBox as any).browserCondoName || projectName || '',
               initialPrompt: promptToUse,
               referenceImage: resolvedRef,
               images: heroAttachImgs,
@@ -7981,29 +8053,32 @@ export const CreateWorkflowView: React.FC = () => {
                 url: heroUrl,
                 fileName: heroRes?.filename || '',
                 filePath: heroRes?.localPath || '',
-                condoName: (targetBox as any).browserCondoName || projectName || '',
-                nodeId,
+                condoName: (tgBox as any).browserCondoName || projectName || '',
+                nodeId: tgId,
                 groupName,
                 createdAt: new Date().toISOString(),
               };
-              localStorage.setItem(`bolthaven_hero_image_${nodeId}`, JSON.stringify(payloadObj));
+              localStorage.setItem(`bolthaven_hero_image_${tgId}`, JSON.stringify(payloadObj));
               if (!groupName.toLowerCase().includes('tiktok')) {
                 localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(payloadObj));
               }
               window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: payloadObj }));
-              window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName, nodeId } }));
+              window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName, nodeId: tgId } }));
             }
             if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+            }
+            if (!heroRes?.ok || !heroUrl) {
+              throw new Error(heroRes?.error || 'Hero image was not downloaded inside Insite Browser');
             }
           } else {
             const enhanceRes = await insiteBridge.insiteTabsRunEnhance({
               profileKey: profKey,
               profileName: profName,
               groupName,
-              nodeId,
-              boxId: nodeId,
-              boxLabel: targetBox.title || groupName,
+              nodeId: tgId,
+              boxId: tgId,
+              boxLabel: tgBox.title || groupName,
               tabUrls: targetUrls,
               workerCount,
               images: imgs.map((im, i) => ({
@@ -8031,30 +8106,84 @@ export const CreateWorkflowView: React.FC = () => {
             if (autoDeleteChat && enhanceRes?.ok && enhanceRes?.allTabsClosed && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
             }
+            if (!enhanceRes?.ok) {
+              throw new Error(enhanceRes?.error || 'Enhance images could not be downloaded inside Insite Browser');
+            }
           }
           setExecutionState((prev) => {
-            const rem = (prev?.activeNodeIds || []).filter((x) => x !== nodeId);
+            const rem = (prev?.activeNodeIds || []).filter((x) => x !== tgId);
             return {
               ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
               isRunning: rem.length > 0,
               activeNodeIds: rem,
-              completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), nodeId])),
+              completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), tgId])),
               currentStepMessage: `✓ Finished Insite Tab Group [${groupName}]`,
             };
           });
         } catch (err: any) {
           setExecutionState((prev) => {
-            const rem = (prev?.activeNodeIds || []).filter((x) => x !== nodeId);
+            const rem = (prev?.activeNodeIds || []).filter((x) => x !== tgId);
             return {
               ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
               isRunning: rem.length > 0,
               activeNodeIds: rem,
-              failedNodeIds: [nodeId],
+              failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), tgId])),
               hasError: true,
               currentStepMessage: `❌ Failed Insite Tab Group [${groupName}]: ${err?.message || ''}`,
             };
           });
         }
+      };
+
+      const isAreConnected = (idA: string, idB: string) =>
+        (cfg.connections || []).some(
+          (c: any) => (c.fromNodeId === idA && c.toNodeId === idB) || (c.fromNodeId === idB && c.toNodeId === idA)
+        );
+
+      // 2a-insite-parent. Running an Insite Profile or Insite External Browser runs ALL enabled child Tab Groups in parallel
+      if (isInsiteProfileBox(targetBox) || isInsiteExternalBrowserMainBox(targetBox)) {
+        const profilesToRun = isInsiteProfileBox(targetBox)
+          ? [targetBox]
+          : (cfg.aiBoxes || []).filter(
+              (b: any) => isAreConnected(targetBox.id, b.id) && (isInsiteProfileBox(b) || (b as any).processType === 'insite_profile') && b.enabled !== false
+            );
+        const childPairs: Array<{ tg: any; prof: any }> = [];
+        profilesToRun.forEach((pBox: any) => {
+          const children = (cfg.aiBoxes || []).filter(
+            (b: any) =>
+              isAreConnected(pBox.id, b.id) &&
+              (isInsiteTabGroupBox(b) || isChromeTabGroupAIBox(b) || (b as any).processType === 'insite_tab_group' || (b as any).processType === 'chrome_tab_group') &&
+              b.enabled !== false
+          );
+          children.forEach((tg: any) => childPairs.push({ tg, prof: pBox }));
+        });
+        if (childPairs.length > 0) {
+          setExecutionState((prev) => ({
+            ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+            isRunning: true,
+            activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), targetBox.id])),
+            currentStepMessage: `🚀 Running ${childPairs.length} Insite Tab Group(s) in parallel...`,
+          }));
+          await Promise.all(childPairs.map(({ tg, prof }) => executeSingleInsiteTabGroup(tg, prof)));
+          setExecutionState((prev) => {
+            const rem = (prev?.activeNodeIds || []).filter((x) => x !== targetBox.id);
+            return {
+              ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
+              isRunning: rem.length > 0,
+              activeNodeIds: rem,
+              completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), targetBox.id])),
+              currentStepMessage: `✓ Finished ${childPairs.length} parallel Insite Tab Group(s)`,
+            };
+          });
+          return;
+        }
+      }
+
+      if (
+        (isInsiteTabGroupBox(targetBox) || isChromeTabGroupAIBox(targetBox) || (targetBox as any).processType === 'insite_tab_group' || (targetBox as any).processType === 'chrome_tab_group') &&
+        shouldRunInsiteForTabGroup
+      ) {
+        await executeSingleInsiteTabGroup(targetBox, parentConnectedProfile);
         return;
       }
 
@@ -8217,6 +8346,14 @@ export const CreateWorkflowView: React.FC = () => {
         return;
       }
 
+      if (!abortControllerRef.current || abortControllerRef.current.signal.aborted) {
+        abortControllerRef.current = new AbortController();
+      }
+      const stepAbortSignal = abortControllerRef.current.signal;
+      const stepRunId = runIdRef.current;
+      isCancelledRef.current = false;
+      (window as any).__isWorkflowProcessing = true;
+
       const isMainTextAi = isTextAIBox(targetBox, cfg.connections) && !isTextFormatAIBox(targetBox);
       const childFormatBoxes = isMainTextAi ? getConnectedChildFormatBoxes(cfg, nodeId) : [];
       const runningStepIds = [nodeId, ...childFormatBoxes.map((ch) => ch.id)];
@@ -8243,13 +8380,14 @@ export const CreateWorkflowView: React.FC = () => {
         if (!isWatermarkAIBox(targetBox) && !isCropStudioBox(targetBox) && !isExternalBrowserAIBox(targetBox)) {
           if (childFormatBoxes.length > 0) {
             await Promise.all([
-              ...childFormatBoxes.map((ch) => handleRegenerateBoxOutput(ch.id)),
-              handleRegenerateBoxOutput(nodeId),
+              ...childFormatBoxes.map((ch) => handleRegenerateBoxOutput(ch.id, undefined, stepAbortSignal)),
+              handleRegenerateBoxOutput(nodeId, undefined, stepAbortSignal),
             ]);
           } else {
-            await handleRegenerateBoxOutput(nodeId);
+            await handleRegenerateBoxOutput(nodeId, undefined, stepAbortSignal);
           }
         }
+        if (isRunStopped(stepRunId) || stepAbortSignal.aborted) return;
         const curBatchItem = activeBatchItemIdRef.current
           ? batchItemsRef.current.find((it) => it.id === activeBatchItemIdRef.current)
           : undefined;
@@ -8263,6 +8401,8 @@ export const CreateWorkflowView: React.FC = () => {
           generatedOutputsMap: { ...aiGeneratedOutputs, ...(workflowContextRef.current?.generatedOutputsMap || {}) },
           primaryCopy: workflowContextRef.current?.primaryCopy || aiGeneratedCopy,
           targetUrl: workflowContextRef.current?.targetUrl || runFacebookUrl,
+          myRunId: stepRunId,
+          signal: stepAbortSignal,
           batchItemId: curBatchItem?.id,
           batchIndex: curBatchItem?.index,
           listingCode: workflowContextRef.current?.listingCode || curBatchItem?.listingCode,
@@ -8279,6 +8419,7 @@ export const CreateWorkflowView: React.FC = () => {
               }
             : undefined,
         });
+        if (isRunStopped(stepRunId) || stepAbortSignal.aborted) return;
         setExecutionState((prev) => {
           const remaining = (prev?.activeNodeIds || []).filter((id) => !runningSet.has(id));
           const nextErrors = { ...(prev?.nodeErrors || {}) };
@@ -8298,6 +8439,15 @@ export const CreateWorkflowView: React.FC = () => {
           };
         });
       } catch (err: any) {
+        if (isRunStopped(stepRunId) || stepAbortSignal.aborted || err?.name === 'AbortError') {
+          setExecutionState((prev) => {
+            const remaining = (prev?.activeNodeIds || []).filter((id) => !runningSet.has(id));
+            return prev
+              ? { ...prev, isRunning: remaining.length > 0, activeNodeIds: remaining, currentStepMessage: '⏹ Workflow stopped' }
+              : prev;
+          });
+          return;
+        }
         console.warn('Error running single step:', err);
         const errMsg = err?.message || `Failed running step [${targetBox.title || 'Node'}]`;
         setExecutionState((prev) => {
@@ -8313,6 +8463,10 @@ export const CreateWorkflowView: React.FC = () => {
             currentStepMessage: `❌ ${errMsg}`,
           };
         });
+      } finally {
+        if (runIdRef.current === stepRunId && isCancelledRef.current) {
+          (window as any).__isWorkflowProcessing = false;
+        }
       }
       return;
     }
@@ -8705,7 +8859,7 @@ export const CreateWorkflowView: React.FC = () => {
             {isRunningWorkflow ? (
               <button
                 type="button"
-                onClick={handleStopWorkflow}
+                onClick={() => handleStopWorkflow()}
                 data-tooltip="Stop"
                 data-tooltip-position="left"
                 style={{

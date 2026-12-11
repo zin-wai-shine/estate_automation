@@ -93,7 +93,7 @@ import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isMarketplaceBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS, getActiveTextAIModelGroups, getActiveDefaultCopywriterModel, isRunwareTextModelId } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, findConnectedParentModelOverrideBox, resolveBoxModelSelection, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isMarketplaceBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS, getActiveTextAIModelGroups, getActiveDefaultCopywriterModel, isRunwareTextModelId } from './aiModelUtils';
 import { InsiteBrowserCanvasBox } from './InsiteBrowserCanvasBox';
 import { InsiteMultiTabOverlay, type InsiteMultiTabSessionState } from './InsiteMultiTabOverlay';
 import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload, computeGroupPostRunKey, getMemorizedPostedGroups, saveMemorizedPostedGroups } from './GroupPostSidebox';
@@ -399,6 +399,8 @@ export interface DynamicAIBoxConfig {
   codeFormat?: string;
   autoGenerateCode?: boolean;
   useGeneratedCode?: boolean;
+  /** When true on a main AI Model box, all connected child presets use this box's model and disable their own model selectors. */
+  applyModelToChildren?: boolean;
   // External Browser Automation
   browserProfileId?: number;
   browserProfileKey?: string;
@@ -4959,6 +4961,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (lower.includes('not found') || lower.includes('removed') || lower.includes('deleted')) {
       return '💡 Tip: The Facebook post was removed, deleted, or has expired.';
     }
+    if (lower.includes('chat/completions') || lower.includes('generate ai') || lower.includes('client.timeout') || lower.includes('context deadline exceeded')) {
+      return '💡 Tip: The AI model request timed out waiting for the API provider. Try a faster model (e.g. claude-haiku-5-5 or gpt-5.6-luna) or retry.';
+    }
     if (lower.includes('timeout') || lower.includes('time out')) {
       return '💡 Tip: Headless browser timed out loading the Facebook page. Check your internet connection or retry.';
     }
@@ -6176,11 +6181,15 @@ export const FacebookWorkflowCanvas = forwardRef<
           post_url: sampleLink,
           custom_instructions: box.googleSheetAiPrompt || box.customPrompt || '',
           model: (() => {
+            const overrideParent = findConnectedParentModelOverrideBox(box, config.aiBoxes, config.connections);
+            if (overrideParent) return resolveBoxModelSelection(overrideParent).model;
             const prov = box.provider || (isRunwareTextModelId(box.model) ? 'runware_ai' : 'google_ai');
             if (!isAIProviderActive(prov)) return getActiveDefaultCopywriterModel().model;
             return box.model || getActiveDefaultCopywriterModel().model;
           })(),
           provider: (() => {
+            const overrideParent = findConnectedParentModelOverrideBox(box, config.aiBoxes, config.connections);
+            if (overrideParent) return resolveBoxModelSelection(overrideParent).provider;
             const prov = box.provider || (isRunwareTextModelId(box.model) ? 'runware_ai' : 'google_ai');
             return isAIProviderActive(prov) ? prov : getActiveDefaultCopywriterModel().provider;
           })(),
@@ -21484,41 +21493,79 @@ export const FacebookWorkflowCanvas = forwardRef<
                         <div style={{ borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9' }} />
 
                         {/* AI Engine & Model */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                          <label style={{ display: 'block', fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
-                            AI Engine & Model
-                          </label>
-                          <Select
-                            options={activeTextModelGroups}
-                            value={(() => {
-                              const flatActive = activeTextModelGroups.flatMap((g) => g.options);
-                              if (currentModalAIBox.model && flatActive.some((o) => o.value === currentModalAIBox.model)) {
-                                return currentModalAIBox.model;
-                              }
-                              return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
-                            })()}
-                            onChange={(val) => {
-                              const extMatch = findCustomAIModelById(val, true);
-                              const isRw =
-                                !extMatch &&
-                                (isRunwareTextModelId(val) ||
-                                  customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all')));
-                              const nextProvider = extMatch
-                                ? extMatch.group.engine
-                                : isRw
-                                  ? 'runware_ai'
-                                  : val.startsWith('gpt-')
-                                    ? 'openai'
-                                    : 'google_ai';
-                              handleUpdateAIBox(currentModalAIBox.id, {
-                                model: val,
-                                provider: nextProvider,
-                              });
-                            }}
-                            height="36px"
-                            placeholder="Select Active AI Model..."
-                          />
-                        </div>
+                        {(() => {
+                          const overrideParent = findConnectedParentModelOverrideBox(
+                            currentModalAIBox,
+                            config.aiBoxes,
+                            config.connections
+                          );
+                          const flatActive = activeTextModelGroups.flatMap((g) => g.options);
+                          const resolveDropdownModel = (sourceBox: DynamicAIBoxConfig) => {
+                            if (sourceBox.model && flatActive.some((o) => o.value === sourceBox.model)) {
+                              return sourceBox.model;
+                            }
+                            return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
+                          };
+                          const effectiveModelVal = overrideParent
+                            ? resolveDropdownModel(overrideParent)
+                            : resolveDropdownModel(currentModalAIBox);
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                <label style={{ display: 'block', fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
+                                  AI Engine &amp; Model
+                                </label>
+                                {overrideParent && (
+                                  <span
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      fontSize: '0.625rem',
+                                      fontWeight: 600,
+                                      color: '#3B82F6',
+                                    }}
+                                  >
+                                    <FiLock size={10} />
+                                    <span>Using {overrideParent.title || 'AI Model'}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <Select
+                                options={activeTextModelGroups}
+                                value={effectiveModelVal}
+                                isDisabled={Boolean(overrideParent)}
+                                onChange={(val) => {
+                                  if (overrideParent) return;
+                                  const extMatch = findCustomAIModelById(val, true);
+                                  const isRw =
+                                    !extMatch &&
+                                    (isRunwareTextModelId(val) ||
+                                      customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all')));
+                                  const nextProvider = extMatch
+                                    ? extMatch.group.engine
+                                    : isRw
+                                      ? 'runware_ai'
+                                      : val.startsWith('gpt-')
+                                        ? 'openai'
+                                        : 'google_ai';
+                                  handleUpdateAIBox(currentModalAIBox.id, {
+                                    model: val,
+                                    provider: nextProvider,
+                                  });
+                                }}
+                                height="36px"
+                                placeholder="Select Active AI Model..."
+                              />
+                              {overrideParent && (
+                                <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                                  Locked to main <strong>{overrideParent.title || 'AI Model'}</strong> selection. Turn off{' '}
+                                  <em>Use Main Model for All Children</em> on {overrideParent.title || 'AI Model'} to choose a model per child.
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         <div style={{ borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9' }} />
 
@@ -27942,41 +27989,61 @@ export const FacebookWorkflowCanvas = forwardRef<
                         </div>
 
                         {/* AI Engine & Model */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                          <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                            AI Engine & Model
-                          </label>
-                          <Select
-                            value={(() => {
-                              const flatActive = activeTextModelGroups.flatMap((g) => g.options);
-                              if (currentModalAIBox.model && flatActive.some((o) => o.value === currentModalAIBox.model)) {
-                                return currentModalAIBox.model;
-                              }
-                              return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
-                            })()}
-                            onChange={(val) => {
-                              const extMatch = findCustomAIModelById(val, true);
-                              const isRw =
-                                !extMatch &&
-                                (isRunwareTextModelId(val) ||
-                                  customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all')));
-                              const nextProvider = extMatch
-                                ? extMatch.group.engine
-                                : isRw
-                                  ? 'runware_ai'
-                                  : val.startsWith('gpt-')
-                                    ? 'openai'
-                                    : 'google_ai';
-                              handleUpdateAIBox(currentModalAIBox.id, {
-                                model: val,
-                                provider: nextProvider,
-                              });
-                            }}
-                            options={activeTextModelGroups}
-                            height="36px"
-                            placeholder="Select Active AI Model..."
-                          />
-                        </div>
+                        {(() => {
+                          const overrideParent = findConnectedParentModelOverrideBox(
+                            currentModalAIBox,
+                            config.aiBoxes,
+                            config.connections
+                          );
+                          const flatActive = activeTextModelGroups.flatMap((g) => g.options);
+                          const resolveDropdownModel = (sourceBox: DynamicAIBoxConfig) => {
+                            if (sourceBox.model && flatActive.some((o) => o.value === sourceBox.model)) {
+                              return sourceBox.model;
+                            }
+                            return flatActive[0]?.value || getActiveDefaultCopywriterModel().model;
+                          };
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                                  AI Engine &amp; Model
+                                </label>
+                                {overrideParent && (
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.625rem', fontWeight: 600, color: '#3B82F6' }}>
+                                    <FiLock size={10} />
+                                    <span>Using {overrideParent.title || 'AI Model'}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <Select
+                                value={overrideParent ? resolveDropdownModel(overrideParent) : resolveDropdownModel(currentModalAIBox)}
+                                isDisabled={Boolean(overrideParent)}
+                                onChange={(val) => {
+                                  if (overrideParent) return;
+                                  const extMatch = findCustomAIModelById(val, true);
+                                  const isRw =
+                                    !extMatch &&
+                                    (isRunwareTextModelId(val) ||
+                                      customRunwareModels.some((m) => m.id === val && (m.purpose === 'text' || m.purpose === 'all')));
+                                  const nextProvider = extMatch
+                                    ? extMatch.group.engine
+                                    : isRw
+                                      ? 'runware_ai'
+                                      : val.startsWith('gpt-')
+                                        ? 'openai'
+                                        : 'google_ai';
+                                  handleUpdateAIBox(currentModalAIBox.id, {
+                                    model: val,
+                                    provider: nextProvider,
+                                  });
+                                }}
+                                options={activeTextModelGroups}
+                                height="36px"
+                                placeholder="Select Active AI Model..."
+                              />
+                            </div>
+                          );
+                        })()}
 
                         {/* Select Prompt Template */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
@@ -29203,15 +29270,21 @@ export const FacebookWorkflowCanvas = forwardRef<
                           currentModalAIBox.templateId === 'custom'
                             ? 'Manual Input (Custom Prompt)'
                             : selectedPrompt?.name || currentModalAIBox.title || 'Default Template';
+                        const overrideParentBox = findConnectedParentModelOverrideBox(
+                          currentModalAIBox,
+                          config.aiBoxes,
+                          config.connections
+                        );
+                        const modelSourceBox = overrideParentBox || currentModalAIBox;
                         const rawProvider =
-                          currentModalAIBox.provider ||
-                          (isRunwareTextModelId(currentModalAIBox.model)
+                          modelSourceBox.provider ||
+                          (isRunwareTextModelId(modelSourceBox.model)
                             ? 'runware_ai'
-                            : currentModalAIBox.model?.startsWith('gpt-')
+                            : modelSourceBox.model?.startsWith('gpt-')
                               ? 'openai'
                               : 'google_ai');
                         const flatActive = activeTextModelGroups.flatMap((g) => g.options);
-                        const isModelActive = Boolean(currentModalAIBox.model && flatActive.some((o) => o.value === currentModalAIBox.model));
+                        const isModelActive = Boolean(modelSourceBox.model && flatActive.some((o) => o.value === modelSourceBox.model));
                         const fallbackActive = getActiveDefaultCopywriterModel();
                         const effectiveAiProvider =
                           isModelActive || isAIProviderActive(rawProvider)
@@ -29219,9 +29292,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                             : fallbackActive.provider;
                         const effectiveAiModel =
                           isModelActive || isAIProviderActive(rawProvider)
-                            ? (currentModalAIBox.model || fallbackActive.model)
+                            ? (modelSourceBox.model || fallbackActive.model)
                             : fallbackActive.model;
-                        const modelLabel = getAIModelDisplayName(effectiveAiProvider, effectiveAiModel);
+                        const modelLabel = overrideParentBox
+                          ? `${getAIModelDisplayName(effectiveAiProvider, effectiveAiModel)} (Main Box)`
+                          : getAIModelDisplayName(effectiveAiProvider, effectiveAiModel);
                         const boxOutput = aiGeneratedOutputs?.[currentModalAIBox.id] ?? '';
                         const hasOutput = Boolean(boxOutput && boxOutput.trim().length > 0);
 
@@ -29961,6 +30036,36 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 height="34px"
                                 placeholder="Select Active AI Model..."
                               />
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '0.625rem',
+                                  marginTop: '0.35rem',
+                                  paddingTop: '0.55rem',
+                                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                                }}
+                              >
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                    Use This Model for All Children
+                                  </div>
+                                  <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.35 }}>
+                                    {currentModalAIBox.applyModelToChildren
+                                      ? 'All connected child nodes are locked to this model.'
+                                      : 'Off — each connected child uses its own selected model.'}
+                                  </div>
+                                </div>
+                                <ToggleSwitch
+                                  checked={Boolean(currentModalAIBox.applyModelToChildren)}
+                                  onChange={(val) => {
+                                    handleUpdateAIBox(currentModalAIBox.id, { applyModelToChildren: val });
+                                  }}
+                                  activeColor="#3B82F6"
+                                  size="sm"
+                                />
+                              </div>
                             </div>
 
                             {/* Dynamic Listing Code Toggle Card */}
@@ -37375,18 +37480,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ boxId: id }),
                       }).catch(() => {});
+                      window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
                       setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== id));
                     } else {
                       handleStartGroupPostRun(ctxBox);
                     }
-                  } else if (ctxBox && isMarketplaceBox(ctxBox)) {
-                    handleStartMarketplaceRun(ctxBox, true);
-                  } else if (ctxBox && isExtensionAutofillBox(ctxBox)) {
-                    void handleStartExtensionRun(ctxBox, true);
                   } else if (isRunningCtx) {
                     window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
                     stopAutomation().catch(() => {});
                     setLocallyRunningNodeIds([]);
+                  } else if (ctxBox && isMarketplaceBox(ctxBox)) {
+                    handleStartMarketplaceRun(ctxBox, true);
+                  } else if (ctxBox && isExtensionAutofillBox(ctxBox)) {
+                    void handleStartExtensionRun(ctxBox, true);
                   } else {
                     onRunFromStep?.(id, { scope: 'current' });
                   }

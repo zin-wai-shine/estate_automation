@@ -104,7 +104,9 @@ export const Select: React.FC<SelectProps> = ({
       ...provided,
       minHeight: height,
       height,
-      backgroundColor: isLightMode ? '#FFFFFF' : '#1D1F22',
+      backgroundColor: state.isDisabled
+        ? (isLightMode ? '#F1F5F9' : 'rgba(29, 31, 34, 0.55)')
+        : (isLightMode ? '#FFFFFF' : '#1D1F22'),
       borderColor: state.isFocused
         ? (isLightMode ? '#2563EB' : 'rgba(255, 255, 255, 0.24)')
         : (isLightMode ? '#CBD5E1' : 'rgba(255, 255, 255, 0.1)'),
@@ -112,7 +114,8 @@ export const Select: React.FC<SelectProps> = ({
       boxShadow: 'none',
       fontSize: '0.84375rem',
       color: isLightMode ? '#0F172A' : '#ECEEF0',
-      cursor: 'pointer',
+      opacity: state.isDisabled ? 0.62 : 1,
+      cursor: state.isDisabled ? 'not-allowed' : 'pointer',
       boxSizing: 'border-box',
       display: 'flex',
       alignItems: 'center',

@@ -571,6 +571,71 @@ export const isTextAIBox = (
 };
 
 /**
+ * Finds a connected parent Text AI Processor ("AI Model") box whose `applyModelToChildren` switch is ON.
+ * When found, child boxes lock their own model dropdown and inherit the parent's model.
+ */
+export const findConnectedParentModelOverrideBox = <
+  T extends {
+    id?: string;
+    provider?: string;
+    model?: string;
+    processType?: string;
+    title?: string;
+    subtitle?: string;
+    templateId?: string;
+    templateText?: string;
+    cropFormatId?: string;
+    watermarkPresetId?: string;
+    applyModelToChildren?: boolean;
+  },
+>(
+  childBox: T | undefined,
+  aiBoxes: T[] = [],
+  connections: { fromNodeId: string; toNodeId: string }[] = []
+): T | undefined => {
+  if (!childBox?.id || !connections.length) return undefined;
+  if (isTextAIBox(childBox, connections)) return undefined;
+  return aiBoxes.find(
+    (p) =>
+      Boolean(p?.id) &&
+      p.id !== childBox.id &&
+      Boolean(p.applyModelToChildren) &&
+      (isTextAIBox(p, connections) || p.processType === 'text_ai') &&
+      connections.some(
+        (c) => (c.fromNodeId === p.id && c.toNodeId === childBox.id) || (c.toNodeId === p.id && c.fromNodeId === childBox.id)
+      )
+  );
+};
+
+/**
+ * Resolves the effective text AI provider and model string from a box (respecting active defaults).
+ */
+export const resolveBoxModelSelection = (box?: { provider?: string; model?: string }): { provider: string; model: string } => {
+  const fallback = getActiveDefaultCopywriterModel();
+  const rawModel = String(box?.model || '').trim();
+  if (!rawModel) {
+    return {
+      provider: box?.provider && isAIProviderActive(box.provider) ? box.provider : fallback.provider,
+      model: fallback.model,
+    };
+  }
+  const extMatch = findCustomAIModelById(rawModel, true);
+  if (extMatch) {
+    return { provider: extMatch.group.engine, model: rawModel };
+  }
+  let provider =
+    box?.provider ||
+    (isRunwareTextModelId(rawModel) ? 'runware_ai' : rawModel.startsWith('gpt-') ? 'openai' : 'google_ai');
+  if (isRunwareTextModelId(rawModel)) {
+    provider = 'runware_ai';
+  }
+  if (!isAIProviderActive(provider)) {
+    return fallback;
+  }
+  return { provider, model: rawModel };
+};
+
+/**
  * Determines whether a workflow AI Box is designated for Image Enhancement & Editing
  * rather than Text/Copy generation (includes both enhance & watermark in the image branch).
  */
