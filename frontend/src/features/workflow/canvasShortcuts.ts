@@ -14,7 +14,8 @@ export type CanvasShortcutActionId =
   | 'import_workflow'
   | 'toggle_lock_canvas'
   | 'toggle_lock_boxes'
-  | 'toggle_double_click_open';
+  | 'toggle_double_click_open'
+  | 'toggle_canvas_list';
 
 export interface CanvasShortcutItem {
   id: CanvasShortcutActionId;
@@ -156,6 +157,14 @@ export const DEFAULT_CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
     description: 'Toggle requiring double-click to open node inspector',
     key: 'alt+o',
     defaultKey: 'alt+o',
+    category: 'Canvas',
+  },
+  {
+    id: 'toggle_canvas_list',
+    label: 'Canvas List',
+    description: 'Open or close the left Canvases drawer',
+    key: 'l',
+    defaultKey: 'l',
     category: 'Canvas',
   },
 ];

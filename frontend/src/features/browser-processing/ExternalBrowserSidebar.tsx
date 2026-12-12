@@ -203,6 +203,7 @@ interface ExternalBrowserSidebarProps {
   };
   isProfileNode?: boolean;
   isTabGroupNode?: boolean;
+  formatId?: string;
   executionEngine?: 'external' | 'insite';
   onOpenInsiteTabs?: (opts: {
     profileKey: string;
@@ -240,6 +241,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   propertyContext,
   isProfileNode: propIsProfileNode,
   isTabGroupNode: propIsTabGroupNode,
+  formatId = '',
   executionEngine = 'external',
   onOpenInsiteTabs,
   connectedProfileNodeId,
@@ -2013,6 +2015,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             : `🚀 Insite Browser (2 Tabs): Tab 1 generating prompt for "${resolvedCondo || 'Hero'}"...`
         );
         const unsubProg = insiteBridge.onInsiteTabsProgress?.((p: any) => {
+          if (p?.canvasId && formatId && String(p.canvasId) !== String(formatId)) return;
           const matchesNode = p?.nodeId ? p.nodeId === boxConfig.id : p?.groupName === effectiveHeroGroupName;
           if (p?.kind === 'hero' && matchesNode && p?.message) {
             setTwoStageMessage(p.message);
@@ -2029,6 +2032,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             nodeId: boxConfig.id,
             boxId: boxConfig.id,
             boxLabel: boxConfig.title || effectiveHeroGroupName,
+            ...(formatId ? { canvasId: formatId } : {}),
             tabUrls: heroTabUrls,
             skipTab1: isDirectStaging,
             condoName: resolvedCondo,
@@ -2055,7 +2059,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               });
             }
             if (Boolean((boxConfig as any).autoNewChatAndDelete) && heroRes?.allTabsClosed && typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs', { detail: formatId ? { formatId } : undefined }));
             }
             setTwoStageMessage(
               (boxConfig as any).autoNewChatAndDelete
@@ -2458,13 +2462,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     if (Array.isArray(st.activeRuns)) {
       return st.activeRuns.some(
         (r: any) =>
-          (myNodeId && (r.nodeId === myNodeId || r.boxId === myNodeId)) ||
-          (!r.nodeId && !r.boxId && myGroupName && r.groupName === myGroupName)
+          (!formatId || !r.canvasId || r.canvasId === formatId) &&
+          ((myNodeId && (r.nodeId === myNodeId || r.boxId === myNodeId)) ||
+            (!r.nodeId && !r.boxId && myGroupName && r.groupName === myGroupName))
       );
     }
     if (Array.isArray(st.tabs)) {
       return st.tabs.some(
         (t: any) =>
+          (!formatId || !t.canvasId || t.canvasId === formatId) &&
           ((myNodeId && t.boxId === myNodeId) || (myGroupName && t.groupName === myGroupName)) &&
           t.status === 'running'
       );
@@ -2738,6 +2744,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       };
 
       const unsubProg = insiteBridge.onInsiteTabsProgress?.((p: any) => {
+        if (p?.canvasId && formatId && String(p.canvasId) !== String(formatId)) return;
         const matchesNode = p?.nodeId ? p.nodeId === boxConfig.id : p?.groupName === effectiveGroupName;
         if (p?.kind === 'enhance' && matchesNode) {
           if (p.message) setAutomationMessage(p.message);
@@ -2752,6 +2759,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           nodeId: boxConfig.id,
           boxId: boxConfig.id,
           boxLabel: boxConfig.title || effectiveGroupName,
+          ...(formatId ? { canvasId: formatId } : {}),
           tabUrls: insiteUrls,
           workerCount: effectiveWorkerCount,
           images: imgs,
@@ -2766,7 +2774,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           applyInsiteEnhancedResults(res.photosMap, res.enhancedList);
           const doneCount = res?.completed || Object.keys(res?.photosMap || {}).length;
           if (Boolean((boxConfig as any).autoNewChatAndDelete) && res?.allTabsClosed && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+            window.dispatchEvent(new CustomEvent('bave_close_insite_tabs', { detail: formatId ? { formatId } : undefined }));
           }
           setAutomationMessage(
             (boxConfig as any).autoNewChatAndDelete
@@ -2918,13 +2926,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         nodeId: boxConfig.id,
         boxId: boxConfig.id,
         groupName: currentGroup?.name || boxConfig.browserGroupName || boxConfig.title || targetGroupName,
+        ...(formatId ? { canvasId: formatId } : {}),
       }).catch?.(() => {});
       setAutomationMessage('Automation stopped.');
       setTimeout(() => setAutomationMessage(null), 3000);
       return;
     }
     try {
-      window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
+      window.dispatchEvent(new CustomEvent('ea_workflow_stop_all', { detail: formatId ? { formatId } : undefined }));
     } catch {}
     await stopAutomation();
     setAutomationMessage('Automation stopped.');
@@ -2933,7 +2942,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   };
 
   useEffect(() => {
-    const onStopAll = () => {
+    const onStopAll = (e: Event) => {
+      const detail = (e as CustomEvent<{ formatId?: string }>)?.detail;
+      if (detail?.formatId && formatId && String(detail.formatId) !== String(formatId)) return;
       isSidebarStoppedRef.current = true;
       if (autoRunTimerRef.current) {
         clearTimeout(autoRunTimerRef.current);

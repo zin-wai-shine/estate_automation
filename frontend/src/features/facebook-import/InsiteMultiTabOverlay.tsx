@@ -16,6 +16,10 @@ import {
   FiGlobe,
 } from 'react-icons/fi';
 import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
+import {
+  useCanvasesDrawerOpen,
+  clipNativeBoundsAroundCanvasesDrawer,
+} from '../workflow/WorkflowCanvasListDrawer';
 
 export interface InsiteTabInfo {
   id: string;
@@ -88,9 +92,13 @@ export interface InsiteMultiTabSessionState {
   updateNonce?: number;
 }
 
+const visibleInsiteOverlayIds = new Set<symbol>();
+
 interface InsiteMultiTabOverlayProps {
   session: InsiteMultiTabSessionState;
   isDark: boolean;
+  formatId?: string;
+  isCanvasVisible?: boolean;
   statusMessage?: string;
   socialQueueByBox?: Record<string, { items: InsiteSocialAutofillPayload[]; activeIndex: number }>;
   onAdvanceSocialQueue?: (boxKey: string) => void;
@@ -100,6 +108,8 @@ interface InsiteMultiTabOverlayProps {
 export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   session,
   isDark,
+  formatId = '',
+  isCanvasVisible = true,
   statusMessage = '',
   socialQueueByBox,
   onAdvanceSocialQueue,
@@ -139,12 +149,16 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const urlFocusedRef = useRef(false);
   const mountedRef = useRef(true);
+  const overlayInstanceIdRef = useRef<symbol>(Symbol('insite-overlay'));
+  const isCanvasVisibleRef = useRef<boolean>(isCanvasVisible);
+  isCanvasVisibleRef.current = isCanvasVisible;
   const lastSentVisRef = useRef<boolean | null>(null);
   const lastSentBoundsKeyRef = useRef<string>('');
 
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const hasNative = Boolean(bridge?.insiteTabsOpen);
   const topChromeHeight = syncBanner ? 118 : 82;
+  const canvasesDrawerOpen = useCanvasesDrawerOpen();
 
   const getNativeBounds = (p: { x: number; y: number }, s: { width: number; height: number }) => ({
     x: Math.round(p.x + 1),
@@ -153,27 +167,43 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     height: Math.max(180, Math.round(s.height - topChromeHeight - 17)),
   });
 
+  const getClippedNativeLayout = (p: { x: number; y: number }, s: { width: number; height: number }, drawerOpen = canvasesDrawerOpen) =>
+    clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(p, s), drawerOpen, 240);
+
+  const applyScopedState = (state: any) => {
+    if (!state) return;
+    const rawTabs: InsiteTabInfo[] = Array.isArray(state?.tabs) ? state.tabs : [];
+    const hasTaggedTabs = rawTabs.some((t: any) => Boolean(t?.canvasId));
+    const scopedTabs =
+      formatId && hasTaggedTabs
+        ? rawTabs.filter((t: any) => String(t?.canvasId || '') === String(formatId))
+        : rawTabs;
+    if (Array.isArray(state?.tabs)) setTabs(scopedTabs);
+    const preferredTabId =
+      (formatId && state?.activeTabIdByCanvas?.[formatId]) ||
+      state?.activeTabId;
+    const resolvedActive =
+      scopedTabs.find((t) => t.id === preferredTabId)?.id ||
+      scopedTabs[0]?.id ||
+      null;
+    if (state?.activeTabId !== undefined) setActiveTabId(resolvedActive);
+    const act = scopedTabs.find((t: InsiteTabInfo) => t.id === resolvedActive) || null;
+    if (act?.url && !urlFocusedRef.current) {
+      setUrlInput(act.url);
+    }
+  };
+
   // Listen to live multi-tab state events from Electron main process
   useEffect(() => {
     if (!hasNative || !bridge?.onInsiteTabsStateChanged) return;
-    const applyState = (state: any) => {
-      if (Array.isArray(state?.tabs)) setTabs(state.tabs);
-      if (state?.activeTabId !== undefined) setActiveTabId(state.activeTabId);
-      const act = Array.isArray(state?.tabs)
-        ? state.tabs.find((t: InsiteTabInfo) => t.id === state.activeTabId)
-        : null;
-      if (act?.url && !urlFocusedRef.current) {
-        setUrlInput(act.url);
-      }
-    };
-    const unsub = bridge.onInsiteTabsStateChanged(applyState);
+    const unsub = bridge.onInsiteTabsStateChanged(applyScopedState);
     bridge.insiteTabsGetState?.().then?.((state: any) => {
-      if (mountedRef.current && state) applyState(state);
+      if (mountedRef.current && state) applyScopedState(state);
     }).catch?.(() => {});
     return () => {
       unsub?.();
     };
-  }, [hasNative]);
+  }, [hasNative, formatId]);
 
   // Open/attach tabs pool whenever session params change (never closes sibling profiles/boxes)
   useEffect(() => {
@@ -192,6 +222,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             groupName: session.groupName || '',
             boxId: sa?.boxId || session.boxId || '',
             boxLabel: sa?.boxLabel || session.boxLabel || '',
+            canvasId: formatId || '',
             platform: sa?.platform || '',
             tabUrls: session.tabUrls,
             workerCount: session.workerCount || session.tabUrls.length || 1,
@@ -200,33 +231,31 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 session.boxId ||
                 Object.keys(session.socialAutofillByBox || {}).length > 0
             ),
-            bounds: getNativeBounds(pos, size),
-            visible: !Boolean(session.minimized),
+            bounds: getClippedNativeLayout(pos, size).bounds,
+            visible: isCanvasVisibleRef.current
+              ? (!Boolean(session.minimized) && !getClippedNativeLayout(pos, size).hiddenByDrawer)
+              : visibleInsiteOverlayIds.size > 0,
           });
         }
         if (!cancelled && mountedRef.current) {
           const state = await bridge?.insiteTabsGetState?.().catch?.(() => null);
           if (!cancelled && mountedRef.current && state) {
-            if (Array.isArray(state.tabs)) setTabs(state.tabs);
-            if (state.activeTabId !== undefined) setActiveTabId(state.activeTabId);
-            const act = Array.isArray(state.tabs)
-              ? state.tabs.find((t: InsiteTabInfo) => t.id === state.activeTabId)
-              : null;
-            if (act?.url && !urlFocusedRef.current) {
-              setUrlInput(act.url);
+            applyScopedState(state);
+          }
+          if (isCanvasVisibleRef.current) {
+            const clippedLayout = getClippedNativeLayout(pos, size);
+            const nextVis = !Boolean(session.minimized) && !clippedLayout.hiddenByDrawer;
+            if (lastSentVisRef.current !== nextVis) {
+              lastSentVisRef.current = nextVis;
+              await bridge?.insiteTabsSetVisible?.(nextVis, formatId || undefined).catch?.(() => {});
             }
-          }
-          const nextVis = !Boolean(session.minimized);
-          if (lastSentVisRef.current !== nextVis) {
-            lastSentVisRef.current = nextVis;
-            await bridge?.insiteTabsSetVisible?.(nextVis).catch?.(() => {});
-          }
-          if (nextVis) {
-            const b = getNativeBounds(pos, size);
-            const bKey = `${b.x},${b.y},${b.width},${b.height}`;
-            if (lastSentBoundsKeyRef.current !== bKey) {
-              lastSentBoundsKeyRef.current = bKey;
-              await bridge?.insiteTabsSetBounds?.(b).catch?.(() => {});
+            if (nextVis) {
+              const b = clippedLayout.bounds;
+              const bKey = `${b.x},${b.y},${b.width},${b.height}`;
+              if (lastSentBoundsKeyRef.current !== bKey) {
+                lastSentBoundsKeyRef.current = bKey;
+                await bridge?.insiteTabsSetBounds?.({ ...b, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+              }
             }
           }
         }
@@ -270,54 +299,73 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     };
   }, [hasNative]);
 
-  // Keep native WebContentsView bounds & visibility synced with overlay state (only when changed)
-  useEffect(() => {
-    if (!hasNative || !mountedRef.current) return;
-    const nextVis = !isMinimized;
-    if (lastSentVisRef.current !== nextVis) {
-      lastSentVisRef.current = nextVis;
-      bridge.insiteTabsSetVisible?.(nextVis).catch?.(() => {});
-    }
-    if (nextVis) {
-      const b = getNativeBounds(pos, size);
-      const bKey = `${b.x},${b.y},${b.width},${b.height}`;
-      if (lastSentBoundsKeyRef.current !== bKey) {
-        lastSentBoundsKeyRef.current = bKey;
-        bridge.insiteTabsSetBounds?.(b).catch?.(() => {});
-      }
-    }
-  }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative, syncBanner]);
-
-  // Hide native view on unmount (defer slightly so React StrictMode double-mount never hides/flashes the view)
+  // Keep native WebContentsView bounds & visibility synced with overlay state & canvas visibility
+  // When switching away (isCanvasVisible === false), hide the native view visually without closing background tabs
   const unmountHideTimerRef = useRef<any>(null);
   useEffect(() => {
     mountedRef.current = true;
+    const instanceId = overlayInstanceIdRef.current;
     if (unmountHideTimerRef.current) {
       clearTimeout(unmountHideTimerRef.current);
       unmountHideTimerRef.current = null;
     }
-    const nextVis = !isMinimized;
-    lastSentVisRef.current = nextVis;
-    bridge?.insiteTabsSetVisible?.(nextVis).catch?.(() => {});
-    if (nextVis) {
-      const b = getNativeBounds(pos, size);
-      lastSentBoundsKeyRef.current = `${b.x},${b.y},${b.width},${b.height}`;
-      bridge?.insiteTabsSetBounds?.(b).catch?.(() => {});
+
+    if (!isCanvasVisible) {
+      visibleInsiteOverlayIds.delete(instanceId);
+      lastSentVisRef.current = null;
+      lastSentBoundsKeyRef.current = '';
+      if (hasNative) {
+        unmountHideTimerRef.current = setTimeout(() => {
+          if (visibleInsiteOverlayIds.size === 0) {
+            bridge?.insiteTabsSetVisible?.(false, formatId || undefined).catch?.(() => {});
+          }
+        }, 16);
+      }
+      return () => {
+        if (unmountHideTimerRef.current) {
+          clearTimeout(unmountHideTimerRef.current);
+          unmountHideTimerRef.current = null;
+        }
+      };
     }
+
+    visibleInsiteOverlayIds.add(instanceId);
+    if (!hasNative) return;
+    const clippedLayout = getClippedNativeLayout(pos, size, canvasesDrawerOpen);
+    const nextVis = !isMinimized && !clippedLayout.hiddenByDrawer;
+    if (lastSentVisRef.current !== nextVis) {
+      lastSentVisRef.current = nextVis;
+      bridge.insiteTabsSetVisible?.(nextVis, formatId || undefined).catch?.(() => {});
+    }
+    if (nextVis) {
+      const b = clippedLayout.bounds;
+      const bKey = `${b.x},${b.y},${b.width},${b.height}`;
+      if (lastSentBoundsKeyRef.current !== bKey) {
+        lastSentBoundsKeyRef.current = bKey;
+        bridge.insiteTabsSetBounds?.({ ...b, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+      }
+    }
+  }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative, syncBanner, canvasesDrawerOpen, isCanvasVisible]);
+
+  // Hide native view on unmount only if no sibling canvas overlay is visible
+  useEffect(() => {
+    mountedRef.current = true;
+    const instanceId = overlayInstanceIdRef.current;
     return () => {
       mountedRef.current = false;
+      visibleInsiteOverlayIds.delete(instanceId);
       lastSentVisRef.current = null;
       lastSentBoundsKeyRef.current = '';
       unmountHideTimerRef.current = setTimeout(() => {
-        if (!mountedRef.current) {
-          bridge?.insiteTabsSetVisible?.(false).catch?.(() => {});
+        if (!mountedRef.current && visibleInsiteOverlayIds.size === 0) {
+          bridge?.insiteTabsSetVisible?.(false, formatId || undefined).catch?.(() => {});
         }
       }, 60);
     };
   }, []);
 
   const handleCloseAll = async () => {
-    await bridge?.insiteTabsCloseAll?.().catch?.(() => {});
+    await bridge?.insiteTabsCloseAll?.(formatId ? { canvasId: formatId } : undefined).catch?.(() => {});
     onClose();
   };
 
@@ -512,7 +560,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           bottom: '18px',
           transform: 'translateX(-50%)',
           zIndex: 9999,
-          display: 'inline-flex',
+          display: isCanvasVisible ? 'inline-flex' : 'none',
           alignItems: 'center',
           gap: '0.6rem',
           padding: '0.42rem 0.48rem 0.42rem 0.62rem',
@@ -745,7 +793,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         border: `1px solid ${borderCol}`,
         boxShadow: '0 24px 64px rgba(0, 0, 0, 0.65)',
         overflow: 'hidden',
-        display: 'flex',
+        display: isCanvasVisible ? 'flex' : 'none',
         flexDirection: 'column',
       }}
     >
@@ -887,7 +935,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           <button
             type="button"
             onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => bridge?.insiteTabsNew?.({ url: 'https://chatgpt.com/', profileKey: activeProfileKey, profileName: activeProfileName })}
+            onClick={() => bridge?.insiteTabsNew?.({ url: 'https://chatgpt.com/', profileKey: activeProfileKey, profileName: activeProfileName, ...(formatId ? { canvasId: formatId } : {}) })}
             title={`New Tab (${activeProfileName})`}
             style={{
               width: '26px',
@@ -1222,6 +1270,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                     profileName: sa.profileName || activeProfileName,
                     boxId: sa.boxId || activeTab?.boxId || '',
                     boxLabel: sa.boxLabel || activeTab?.boxLabel || 'FB Marketplace',
+                    ...(formatId ? { canvasId: formatId } : {}),
                     targetUrl: sa.targetUrl || urlInput,
                     cookies: sa.cookies,
                     autoFill: true,
@@ -1284,6 +1333,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 const res = await bridge.insiteTabsMarketplacePublish({
                   boxId: activeSocialAutofill.boxId || activeTab?.boxId || '',
                   tabId: activeTab?.id || '',
+                  ...(formatId ? { canvasId: formatId } : {}),
                 });
                 if (res?.ok) {
                   setMarketplaceStageByBox((prev) => ({ ...prev, [activeBoxKey]: 'published' }));
@@ -1358,6 +1408,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                   uploadMode: 'serial',
                   boxId: sa.boxId || '',
                   boxLabel: sa.boxLabel || '',
+                  ...(formatId ? { canvasId: formatId } : {}),
                   batchItemId: sa.batchItemId || '',
                   dispatchId: sa.dispatchId || '',
                   autoFill: true,

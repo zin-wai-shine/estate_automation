@@ -1,5 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FiArrowLeft, FiArrowRight, FiRefreshCw, FiSearch, FiX, FiMaximize2, FiMinimize2, FiSkipForward, FiCheckCircle, FiAlertCircle } from 'react-icons/fi';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FiArrowLeft,
+  FiArrowRight,
+  FiRefreshCw,
+  FiSearch,
+  FiX,
+  FiMaximize2,
+  FiMinimize2,
+  FiPlus,
+  FiCheckCircle,
+  FiAlertCircle,
+  FiPause,
+  FiPlay,
+  FiSend,
+  FiZap,
+} from 'react-icons/fi';
+import {
+  useCanvasesDrawerOpen,
+  clipNativeBoundsAroundCanvasesDrawer,
+} from '../workflow/WorkflowCanvasListDrawer';
 
 export interface GroupPostRunQueue {
   urls: string[];
@@ -13,6 +32,23 @@ export interface GroupPostRunQueue {
   onResultsChange?: (results: Array<{ url: string; status: string; error?: string }>) => void;
 }
 
+export interface GroupBoxRunJob {
+  boxId: string;
+  title: string;
+  accountLabel?: string;
+  postAsType?: 'account' | 'page';
+  pageId?: string;
+  pageName?: string;
+  urls: string[];
+  groupTitles?: Record<string, string>;
+  description: string;
+  imageUrls: string[];
+  autoPublish: boolean;
+  nonce?: number;
+  onAutoPublishChange?: (next: boolean) => void;
+  onResultsChange?: (results: Array<{ url: string; status: string; error?: string }>) => void;
+}
+
 export interface GroupFloatingBrowserState {
   boxId: string;
   url: string;
@@ -22,24 +58,86 @@ export interface GroupFloatingBrowserState {
   pageId?: string;
   pageName?: string;
   runQueue?: GroupPostRunQueue;
+  jobs?: GroupBoxRunJob[];
+  parallelTabs?: number;
+}
+
+interface NativeGroupTab {
+  id: string;
+  canvasId?: string;
+  boxId: string;
+  boxTitle?: string;
+  accountLabel?: string;
+  url: string;
+  groupTitle?: string;
+  status: string;
+  statusMessage?: string;
+  attachedCount?: number;
+}
+
+type TaskStatus = 'pending' | 'opening' | 'filling' | 'waiting_manual' | 'auto_posting' | 'posted' | 'error';
+
+interface GroupQueueTask {
+  key: string;
+  boxId: string;
+  boxTitle: string;
+  accountLabel?: string;
+  postAsType: 'account' | 'page';
+  pageId: string;
+  pageName: string;
+  url: string;
+  groupTitle: string;
+  description: string;
+  imageUrls: string[];
+  status: TaskStatus;
+  tabId?: string;
+  error?: string;
+  nonce: number;
+  onAutoPublishChange?: (next: boolean) => void;
+  onResultsChange?: (results: Array<{ url: string; status: string; error?: string }>) => void;
 }
 
 interface GroupFloatingBrowserOverlayProps {
   session: GroupFloatingBrowserState;
   isDark: boolean;
+  formatId?: string;
+  isCanvasVisible?: boolean;
   onClose: () => void;
 }
+
+const PARALLEL_TABS_STORAGE_KEY = 'bave_group_parallel_tabs';
+
+const loadSavedParallelTabs = (): number => {
+  try {
+    const raw = Number(localStorage.getItem(PARALLEL_TABS_STORAGE_KEY) || '3');
+    if (Number.isFinite(raw) && raw >= 1 && raw <= 6) return Math.round(raw);
+  } catch (_) {}
+  return 3;
+};
+
+const shortUrlLabel = (url: string, fallback = 'Group'): string => {
+  const m = String(url || '').match(/facebook\.com\/groups\/([^/?#]+)/i);
+  if (m && m[1]) return m[1];
+  try {
+    const u = new URL(url);
+    return u.hostname.replace(/^www\./, '');
+  } catch (_) {
+    return fallback;
+  }
+};
 
 export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayProps> = ({
   session,
   isDark,
+  formatId = '',
+  isCanvasVisible = true,
   onClose,
 }) => {
   const getFittedBounds = () => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
-    const width = Math.min(1120, Math.max(520, vw - 96));
-    const height = Math.min(760, Math.max(400, vh - 96));
+    const width = Math.min(1140, Math.max(560, vw - 96));
+    const height = Math.min(780, Math.max(420, vh - 96));
     const x = Math.max(24, Math.round((vw - width) / 2));
     const y = Math.max(24, Math.round((vh - height) / 2));
     return { x, y, width, height };
@@ -47,7 +145,10 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
 
   const initialBounds = getFittedBounds();
   const [pos, setPos] = useState<{ x: number; y: number }>({ x: initialBounds.x, y: initialBounds.y });
-  const [size, setSize] = useState<{ width: number; height: number }>({ width: initialBounds.width, height: initialBounds.height });
+  const [size, setSize] = useState<{ width: number; height: number }>({
+    width: initialBounds.width,
+    height: initialBounds.height,
+  });
   const [isMaximized, setIsMaximized] = useState(false);
   const savedBoundsRef = useRef<{ x: number; y: number; width: number; height: number }>(initialBounds);
   const [urlInput, setUrlInput] = useState(session.url || 'https://www.facebook.com/');
@@ -64,45 +165,610 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
   const wheelFlushingRef = useRef(false);
   const lastInteractionRef = useRef<number>(0);
 
-  const runQueue = session.runQueue;
-  const hasQueue = Boolean(runQueue && runQueue.urls.length > 0);
-  const [queueIdx, setQueueIdx] = useState(0);
-  const [autoPostMode, setAutoPostMode] = useState<boolean>(Boolean(runQueue?.autoPublish));
-  const autoPostModeRef = useRef<boolean>(Boolean(runQueue?.autoPublish));
-  const [queueStage, setQueueStage] = useState<'idle' | 'opening' | 'filling' | 'waiting_manual' | 'auto_posting' | 'posted' | 'error' | 'done'>(
-    hasQueue ? 'opening' : 'idle'
-  );
-  const [queueMsg, setQueueMsg] = useState<string>('');
-  const queueResultsRef = useRef<Array<{ url: string; status: string; error?: string }>>([]);
-  const syncedBoxCookiesRef = useRef<string | null>(null);
-  const [refillNonce, setRefillNonce] = useState(0);
-
-  const activeTargetUrl = hasQueue
-    ? (runQueue!.urls[Math.min(queueIdx, runQueue!.urls.length - 1)] || session.url)
-    : session.url;
-
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const hasNativeView = Boolean(bridge?.groupViewOpen);
-  const topChromeHeight = hasQueue ? 86 : 45;
+  const canvasesDrawerOpen = useCanvasesDrawerOpen();
+
+  // Normalize single runQueue or multi-group jobs[] into a unified list of jobs
+  const effectiveJobs: GroupBoxRunJob[] = useMemo(() => {
+    if (Array.isArray(session.jobs) && session.jobs.length > 0) {
+      return session.jobs;
+    }
+    if (session.runQueue && session.runQueue.urls.length > 0) {
+      return [
+        {
+          boxId: session.boxId,
+          title: session.title || 'Group Post',
+          accountLabel: session.accountLabel,
+          postAsType: session.postAsType || session.runQueue.postAsType || 'account',
+          pageId: session.pageId || session.runQueue.pageId || '',
+          pageName: session.pageName || session.runQueue.pageName || '',
+          urls: session.runQueue.urls,
+          description: session.runQueue.description,
+          imageUrls: session.runQueue.imageUrls,
+          autoPublish: session.runQueue.autoPublish,
+          nonce: 1,
+          onAutoPublishChange: session.runQueue.onAutoPublishChange,
+          onResultsChange: session.runQueue.onResultsChange,
+        },
+      ];
+    }
+    return [];
+  }, [session.jobs, session.runQueue, session.boxId, session.title, session.accountLabel, session.postAsType, session.pageId, session.pageName]);
+
+  const hasQueue = effectiveJobs.length > 0;
+
+  // Native Electron multi-tab state (scoped strictly to this canvas formatId)
+  const [nativeTabs, setNativeTabs] = useState<NativeGroupTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>('');
+  const activeTabIdRef = useRef<string>('');
+  activeTabIdRef.current = activeTabId;
+
+  const [parallelTabs, setParallelTabs] = useState<number>(() => session.parallelTabs || loadSavedParallelTabs());
+  const parallelTabsRef = useRef<number>(parallelTabs);
+  parallelTabsRef.current = parallelTabs;
+
+  const [isPaused, setIsPaused] = useState(false);
+  const isPausedRef = useRef(false);
+  isPausedRef.current = isPaused;
+
+  const [autoPostMode, setAutoPostMode] = useState<boolean>(() =>
+    effectiveJobs.length > 0 ? effectiveJobs.some((j) => Boolean(j.autoPublish)) : Boolean(session.runQueue?.autoPublish)
+  );
+  const autoPostModeRef = useRef<boolean>(autoPostMode);
+  autoPostModeRef.current = autoPostMode;
+
+  const [selectedJobBoxId, setSelectedJobBoxId] = useState<string>('');
+
+  // Multi-group + Multi-tab queue task store
+  const tasksRef = useRef<GroupQueueTask[]>([]);
+  const [taskVersion, setTaskVersion] = useState(0);
+  const bumpTasks = () => setTaskVersion((v) => v + 1);
+
+  const resultsByBoxRef = useRef<Record<string, Array<{ url: string; status: string; error?: string }>>>({});
+  const cookiesByBoxRef = useRef<Record<string, any[]>>({});
+  const unmountedRef = useRef(false);
+  const rrCursorRef = useRef(0);
+  const pumpScheduledRef = useRef(false);
+  const pumpRunnerRef = useRef<() => void>(() => {});
+  // Tabs completed in Auto Post that can be reused for the same boxId (or closed if another boxId needs the slot)
+  const recyclableTabIdsRef = useRef<Set<string>>(new Set());
+
+  const showTabStrip = hasNativeView && (nativeTabs.length > 0 || hasQueue);
+  const topChromeHeight = 42 + (showTabStrip ? 34 : 0) + (hasQueue ? 40 : 0) + 1;
 
   const getNativeBounds = (p: { x: number; y: number }, s: { width: number; height: number }) => ({
     x: Math.round(p.x + 1),
     y: Math.round(p.y + topChromeHeight),
     width: Math.max(200, Math.round(s.width - 2)),
-    height: Math.max(160, Math.round(s.height - topChromeHeight - 17)), // leave 16px bottom strip for smooth corner resize handle
+    height: Math.max(160, Math.round(s.height - topChromeHeight - 17)),
   });
 
-  const recordGroupResult = (url: string, status: string, error?: string) => {
-    const next = [...queueResultsRef.current.filter((r) => r.url !== url), { url, status, ...(error ? { error } : {}) }];
-    queueResultsRef.current = next;
-    runQueue?.onResultsChange?.(next);
+  const applyScopedNativeState = (state: any) => {
+    if (!state) return;
+    const rawTabs: NativeGroupTab[] = Array.isArray(state.tabs) ? state.tabs : [];
+    const hasTaggedTabs = rawTabs.some((t) => Boolean(t?.canvasId));
+    const scopedTabs =
+      formatId && hasTaggedTabs
+        ? rawTabs.filter((t) => String(t?.canvasId || '') === String(formatId))
+        : formatId
+        ? rawTabs.filter((t) => !t?.canvasId || String(t.canvasId) === String(formatId))
+        : rawTabs;
+    setNativeTabs(scopedTabs);
+
+    const canvasActive =
+      (formatId && state?.activeTabIdByCanvas?.[formatId]) || state.activeTabId || '';
+    const resolvedActive = scopedTabs.some((t) => t.id === canvasActive)
+      ? canvasActive
+      : scopedTabs[0]?.id || '';
+    setActiveTabId(resolvedActive);
+
+    const activeTabObj = scopedTabs.find((t) => t.id === resolvedActive);
+    if (activeTabObj?.url && !urlFocusedRef.current) {
+      setUrlInput(activeTabObj.url);
+    }
+    if (scopedTabs.length > 0) {
+      setIsLoading(false);
+    }
   };
+
+  // Record a group URL's completion/result and immediately notify that box's callback (so Sidebox + localStorage update live)
+  const recordTaskResult = (task: GroupQueueTask, status: string, error?: string) => {
+    const prevList = resultsByBoxRef.current[task.boxId] || [];
+    const nextList = [
+      ...prevList.filter((r) => r.url !== task.url),
+      { url: task.url, status, ...(error ? { error } : {}) },
+    ];
+    resultsByBoxRef.current[task.boxId] = nextList;
+    try {
+      task.onResultsChange?.(nextList);
+    } catch (_) {}
+  };
+
+  const fetchCookiesForBox = async (boxId: string): Promise<any[]> => {
+    if (cookiesByBoxRef.current[boxId]) return cookiesByBoxRef.current[boxId];
+    try {
+      const cRes = await fetch(`http://127.0.0.1:9224/group-post/cookies?boxId=${encodeURIComponent(boxId)}`);
+      const cData = await cRes.json();
+      const list = Array.isArray(cData?.cookies) ? cData.cookies : [];
+      cookiesByBoxRef.current[boxId] = list;
+      return list;
+    } catch (_) {
+      return [];
+    }
+  };
+
+  const schedulePump = () => {
+    if (pumpScheduledRef.current || unmountedRef.current) return;
+    pumpScheduledRef.current = true;
+    queueMicrotask(() => {
+      pumpScheduledRef.current = false;
+      if (!unmountedRef.current) pumpRunnerRef.current();
+    });
+  };
+
+  // Subscribe to native multi-tab Group Browser state & URL changes
+  useEffect(() => {
+    unmountedRef.current = false;
+    if (!hasNativeView) return;
+    let unsubUrl: (() => void) | null = null;
+    let unsubState: (() => void) | null = null;
+
+    bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => {});
+
+    if (bridge?.onGroupViewState) {
+      unsubState = bridge.onGroupViewState((st: any) => applyScopedNativeState(st));
+    }
+    if (bridge?.onGroupViewUrlChanged) {
+      unsubUrl = bridge.onGroupViewUrlChanged((d: any) => {
+        if (d?.canvasId && formatId && String(d.canvasId) !== String(formatId)) return;
+        if (d?.tabId && activeTabIdRef.current && d.tabId !== activeTabIdRef.current) return;
+        if (d?.url && !urlFocusedRef.current) setUrlInput(d.url);
+      });
+    }
+    return () => {
+      unmountedRef.current = true;
+      if (unsubUrl) unsubUrl();
+      if (unsubState) unsubState();
+      bridge.groupViewClose?.(formatId ? { canvasId: formatId } : undefined).catch?.(() => {});
+    };
+  }, [hasNativeView, formatId]);
+
+  // Sync incoming jobs[] / runQueue into tasksRef cleanly (preserving already posted/active tasks and appending new boxes!)
+  useEffect(() => {
+    if (!hasQueue) return;
+
+    const activeBoxIds = new Set(effectiveJobs.map((j) => j.boxId));
+    const existingByKey = new Map<string, GroupQueueTask>();
+    for (const t of tasksRef.current) {
+      if (activeBoxIds.has(t.boxId)) {
+        existingByKey.set(t.key, t);
+      }
+    }
+
+    const nextTasks: GroupQueueTask[] = [];
+    for (const job of effectiveJobs) {
+      const incomingNonce = Number(job.nonce || 1);
+      for (const rawUrl of job.urls) {
+        const cleanUrl = String(rawUrl || '').trim();
+        if (!cleanUrl) continue;
+        const key = `${job.boxId}::${cleanUrl}`;
+        const prev = existingByKey.get(key);
+        if (prev) {
+          // If this box was explicitly re-triggered with a newer nonce and previously errored/posted, reset if not currently running
+          const canReset =
+            incomingNonce > prev.nonce &&
+            (prev.status === 'error' || prev.status === 'posted');
+          nextTasks.push({
+            ...prev,
+            boxTitle: job.title || prev.boxTitle,
+            accountLabel: job.accountLabel || prev.accountLabel,
+            postAsType: job.postAsType || prev.postAsType,
+            pageId: job.pageId || prev.pageId,
+            pageName: job.pageName || prev.pageName,
+            groupTitle: job.groupTitles?.[cleanUrl] || prev.groupTitle || shortUrlLabel(cleanUrl),
+            description: job.description,
+            imageUrls: job.imageUrls,
+            nonce: incomingNonce,
+            onAutoPublishChange: job.onAutoPublishChange,
+            onResultsChange: job.onResultsChange,
+            ...(canReset ? { status: 'pending' as TaskStatus, error: undefined, tabId: undefined } : {}),
+          });
+        } else {
+          nextTasks.push({
+            key,
+            boxId: job.boxId,
+            boxTitle: job.title || 'Group Post',
+            accountLabel: job.accountLabel,
+            postAsType: job.postAsType || 'account',
+            pageId: job.pageId || '',
+            pageName: job.pageName || '',
+            url: cleanUrl,
+            groupTitle: job.groupTitles?.[cleanUrl] || shortUrlLabel(cleanUrl),
+            description: job.description,
+            imageUrls: job.imageUrls,
+            status: 'pending',
+            nonce: incomingNonce,
+            onAutoPublishChange: job.onAutoPublishChange,
+            onResultsChange: job.onResultsChange,
+          });
+        }
+      }
+    }
+
+    tasksRef.current = nextTasks;
+    bumpTasks();
+    if (hasNativeView) {
+      schedulePump();
+    }
+  }, [effectiveJobs, hasQueue, hasNativeView]);
+
+  // Execute one group task inside a native Chromium WebContentsView tab
+  const runTaskInNativeTab = async (task: GroupQueueTask, reuseTabId?: string, shouldActivate = false) => {
+    if (unmountedRef.current || !bridge?.groupViewOpen) return;
+
+    const cookies = await fetchCookiesForBox(task.boxId);
+    if (unmountedRef.current) return;
+
+    const clipped = isCanvasVisible
+      ? clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(pos, size), canvasesDrawerOpen, 200).bounds
+      : { x: -10000, y: -10000, width: 200, height: 160 };
+
+    try {
+      const openRes = await bridge.groupViewOpen({
+        tabId: reuseTabId || undefined,
+        newTab: !reuseTabId,
+        activate: shouldActivate,
+        canvasId: formatId || undefined,
+        boxId: task.boxId,
+        boxTitle: task.boxTitle,
+        accountLabel: task.accountLabel || '',
+        groupTitle: task.groupTitle || shortUrlLabel(task.url),
+        url: task.url,
+        bounds: clipped,
+        cookies,
+        postAsType: task.postAsType,
+        pageId: task.pageId,
+        pageName: task.pageName,
+      });
+
+      if (unmountedRef.current) return;
+      if (!openRes?.ok || !openRes.tabId) {
+        task.status = 'error';
+        task.error = openRes?.error || 'Could not open group tab';
+        recordTaskResult(task, 'error', task.error);
+        bumpTasks();
+        schedulePump();
+        return;
+      }
+
+      task.tabId = openRes.tabId;
+      task.status = 'filling';
+      bumpTasks();
+
+      if (!bridge?.groupViewFillCurrent) {
+        task.status = 'waiting_manual';
+        bumpTasks();
+        return;
+      }
+
+      const fillRes = await bridge.groupViewFillCurrent({
+        tabId: task.tabId,
+        canvasId: formatId || undefined,
+        boxId: task.boxId,
+        description: task.description,
+        imageUrls: task.imageUrls,
+        autoPublish: autoPostModeRef.current,
+        postAsType: task.postAsType,
+        pageId: task.pageId,
+        pageName: task.pageName,
+      });
+
+      if (unmountedRef.current) return;
+      if (fillRes?.status === 'cancelled') return;
+
+      if (!fillRes?.ok || fillRes?.status === 'error') {
+        task.status = 'error';
+        task.error = fillRes?.error || 'Autofill failed';
+        recordTaskResult(task, 'error', task.error);
+        bumpTasks();
+        schedulePump();
+        return;
+      }
+
+      if (fillRes.status === 'posted') {
+        task.status = 'posted';
+        recordTaskResult(task, 'posted');
+        bumpTasks();
+        // Recycle this tab after a short settle delay if more groups remain!
+        setTimeout(() => {
+          if (unmountedRef.current) return;
+          const hasMore = tasksRef.current.some((t) => t.status === 'pending');
+          if (hasMore && task.tabId) {
+            recyclableTabIdsRef.current.add(task.tabId);
+            schedulePump();
+          }
+        }, 900);
+        return;
+      }
+
+      task.status = 'waiting_manual';
+      recordTaskResult(task, 'ready');
+      bumpTasks();
+    } catch (err: any) {
+      if (unmountedRef.current) return;
+      task.status = 'error';
+      task.error = err?.message || 'Group run failed';
+      recordTaskResult(task, 'error', task.error);
+      bumpTasks();
+      schedulePump();
+    }
+  };
+
+  // Smart Round-Robin Multi-Tab & Multi-Group Pump:
+  // Keeps up to `parallelTabs` concurrent tabs running, spreading slots across distinct FB Group boxes first!
+  const pumpScheduler = async () => {
+    if (unmountedRef.current || !hasNativeView || !hasQueue || isPausedRef.current) return;
+
+    const all = tasksRef.current;
+    const activeCount = all.filter(
+      (t) =>
+        t.status === 'opening' ||
+        t.status === 'filling' ||
+        t.status === 'auto_posting' ||
+        t.status === 'waiting_manual'
+    ).length;
+
+    const maxParallel = Math.max(1, Math.min(6, parallelTabsRef.current));
+    const slotsFree = maxParallel - activeCount;
+    if (slotsFree <= 0) return;
+
+    const pending = all.filter((t) => t.status === 'pending');
+    if (pending.length === 0) return;
+
+    // Pick pending tasks round-robin by boxId so all FB Groups nodes make progress together safely!
+    const distinctBoxIds: string[] = [];
+    for (const j of effectiveJobs) {
+      if (pending.some((t) => t.boxId === j.boxId) && !distinctBoxIds.includes(j.boxId)) {
+        distinctBoxIds.push(j.boxId);
+      }
+    }
+
+    const picked: GroupQueueTask[] = [];
+    const pickedKeys = new Set<string>();
+    if (distinctBoxIds.length > 0) {
+      let guard = 0;
+      while (picked.length < slotsFree && guard < pending.length + distinctBoxIds.length * 2) {
+        const boxId = distinctBoxIds[rrCursorRef.current % distinctBoxIds.length];
+        rrCursorRef.current += 1;
+        guard += 1;
+        const candidate = pending.find((t) => t.boxId === boxId && !pickedKeys.has(t.key));
+        if (candidate) {
+          picked.push(candidate);
+          pickedKeys.add(candidate.key);
+        }
+      }
+    }
+
+    if (picked.length === 0) return;
+
+    const hadAnyTabsBefore = activeCount > 0 || nativeTabs.length > 0;
+    const latestState = await bridge?.groupViewGetState?.().catch(() => null);
+    const liveNativeTabs: NativeGroupTab[] = Array.isArray(latestState?.tabs)
+      ? latestState.tabs.filter((t: any) => !formatId || !t?.canvasId || t.canvasId === formatId)
+      : nativeTabs;
+
+    for (let i = 0; i < picked.length; i++) {
+      const task = picked[i];
+      task.status = 'opening';
+
+      // Prefer reusing a recyclable (posted) tab from the SAME boxId so its partition & cookies are already warm
+      let reuseId = '';
+      for (const rId of Array.from(recyclableTabIdsRef.current)) {
+        const matchTab = liveNativeTabs.find((nt) => nt.id === rId);
+        if (matchTab && matchTab.boxId === task.boxId) {
+          reuseId = rId;
+          recyclableTabIdsRef.current.delete(rId);
+          break;
+        }
+      }
+      // If no same-box tab is recyclable but another box's posted tab is sitting in recyclable pool and we hit tab limit, close it to keep memory light
+      if (!reuseId && recyclableTabIdsRef.current.size > 0) {
+        const firstOther = Array.from(recyclableTabIdsRef.current)[0];
+        if (firstOther) {
+          recyclableTabIdsRef.current.delete(firstOther);
+          bridge?.groupViewCloseTab?.({ tabId: firstOther, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+        }
+      }
+
+      const activateThis = !hadAnyTabsBefore && i === 0;
+      void runTaskInNativeTab(task, reuseId || undefined, activateThis);
+    }
+    bumpTasks();
+  };
+  pumpRunnerRef.current = pumpScheduler;
+
+  // Trigger pump whenever parallelTabs or pause toggles
+  useEffect(() => {
+    if (hasNativeView && hasQueue && !isPaused) {
+      schedulePump();
+    }
+  }, [parallelTabs, isPaused, hasNativeView, hasQueue]);
+
+  // Fast batch poller for ALL Manual Post tabs (`waiting_manual`): detects user clicking Post in ANY tab
+  useEffect(() => {
+    if (!hasNativeView || !hasQueue) return;
+    const waitingTasks = tasksRef.current.filter((t) => t.status === 'waiting_manual' && t.tabId);
+    if (waitingTasks.length === 0) return;
+
+    let active = true;
+    const timer = setInterval(async () => {
+      if (!active) return;
+      const currentWaiting = tasksRef.current.filter((t) => t.status === 'waiting_manual' && t.tabId);
+      if (currentWaiting.length === 0) return;
+      const tabIds = currentWaiting.map((t) => t.tabId!);
+      try {
+        const res = await bridge?.groupViewCheckAllDialogs?.({ tabIds });
+        if (!active || !res?.ok || !res.results) return;
+        let changed = false;
+        for (const task of currentWaiting) {
+          const st = res.results[task.tabId!];
+          if (st?.ok && st.dialogOpen === false) {
+            task.status = 'posted';
+            recordTaskResult(task, 'posted');
+            changed = true;
+            if (task.tabId) {
+              const tid = task.tabId;
+              setTimeout(() => {
+                if (unmountedRef.current) return;
+                const hasMore = tasksRef.current.some((x) => x.status === 'pending');
+                if (hasMore) {
+                  recyclableTabIdsRef.current.add(tid);
+                  schedulePump();
+                }
+              }, 800);
+            }
+          }
+        }
+        if (changed) {
+          bumpTasks();
+          // If user just posted the currently viewed tab manually, focus the next ready tab smoothly!
+          const activeTask = tasksRef.current.find((t) => t.tabId === activeTabIdRef.current);
+          if (activeTask && activeTask.status === 'posted') {
+            const nextReady = tasksRef.current.find((t) => t.status === 'waiting_manual' && t.tabId);
+            if (nextReady?.tabId) {
+              bridge?.groupViewSwitchTab?.({ tabId: nextReady.tabId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+            }
+          }
+        }
+      } catch (_) {}
+    }, 1300);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [hasNativeView, hasQueue, taskVersion, formatId]);
+
+  // Standalone single-URL open fallback (no queue: "Open in site" on a single group)
+  useEffect(() => {
+    if (hasQueue || !hasNativeView || !session.url) return;
+    let cancelled = false;
+    setIsLoading(true);
+    setErrorMsg('');
+    setUrlInput(session.url);
+    (async () => {
+      const cookies = await fetchCookiesForBox(session.boxId);
+      if (cancelled) return;
+      const clipped = isCanvasVisible
+        ? clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(pos, size), canvasesDrawerOpen, 200).bounds
+        : { x: -10000, y: -10000, width: 200, height: 160 };
+      const res = await bridge.groupViewOpen({
+        canvasId: formatId || undefined,
+        boxId: session.boxId,
+        boxTitle: session.title || 'FB Group',
+        accountLabel: session.accountLabel || '',
+        url: session.url,
+        bounds: clipped,
+        cookies,
+        postAsType: session.postAsType || 'account',
+        pageId: session.pageId || '',
+        pageName: session.pageName || '',
+        newTab: false,
+        activate: true,
+      });
+      if (!cancelled) {
+        setIsLoading(false);
+        if (!res?.ok) setErrorMsg(res?.error || 'Could not open browser tab');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasQueue, hasNativeView, session.boxId, session.url, formatId]);
+
+  // HTTP fallback (non-Electron web preview)
+  useEffect(() => {
+    if (hasNativeView) return;
+    let active = true;
+    let timer: any = null;
+    (async () => {
+      try {
+        const res = await fetch('http://127.0.0.1:9224/group-post/interactive/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            boxId: session.boxId,
+            url: session.url,
+            width: Math.max(480, Math.round(size.width)),
+            height: Math.max(320, Math.round(size.height - topChromeHeight)),
+            postAsType: session.postAsType || 'account',
+            pageId: session.pageId || '',
+            pageName: session.pageName || '',
+          }),
+        });
+        const data = await res.json();
+        if (active) {
+          if (!data?.ok) setErrorMsg(data?.error || 'Could not start browser session');
+          else {
+            if (data.width && data.height) setViewportDims({ width: data.width, height: data.height });
+            if (data.url) setUrlInput(data.url);
+          }
+          setIsLoading(false);
+        }
+      } catch (e: any) {
+        if (active) {
+          setErrorMsg(e?.message || 'Companion service (:9224) unreachable');
+          setIsLoading(false);
+        }
+      }
+    })();
+
+    const tick = async () => {
+      if (!active) return;
+      try {
+        const res = await fetch(`http://127.0.0.1:9224/group-post/interactive/frame?boxId=${encodeURIComponent(session.boxId)}`);
+        const data = await res.json();
+        if (active && data?.ok && data.screenshot) {
+          setScreenshot(data.screenshot);
+          if (data.width && data.height) setViewportDims({ width: data.width, height: data.height });
+          if (data.url && !urlFocusedRef.current) setUrlInput(data.url);
+          setIsLoading(false);
+        }
+      } catch (_) {}
+      if (active) {
+        const recent = Date.now() - lastInteractionRef.current < 2000;
+        timer = setTimeout(tick, recent ? 110 : 320);
+      }
+    };
+    timer = setTimeout(tick, 350);
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [hasNativeView, session.boxId, session.url]);
+
+  // Keep native WebContentsView bounds & per-canvas visibility synced smoothly
+  useEffect(() => {
+    if (!hasNativeView) return;
+    if (!isCanvasVisible) {
+      bridge.groupViewSetVisible?.(false, formatId || undefined).catch?.(() => {});
+      return;
+    }
+    const clipped = clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(pos, size), canvasesDrawerOpen, 200);
+    bridge.groupViewSetBounds?.({ ...clipped.bounds, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+    bridge.groupViewSetVisible?.(true, formatId || undefined).catch?.(() => {});
+  }, [pos.x, pos.y, size.width, size.height, hasNativeView, topChromeHeight, canvasesDrawerOpen, isCanvasVisible, formatId]);
 
   const sendAction = async (payload: Record<string, any>) => {
     lastInteractionRef.current = Date.now();
     if (hasNativeView && ['back', 'forward', 'reload', 'goto'].includes(payload.type)) {
       try {
-        const res = await bridge.groupViewAction(payload);
+        const res = await bridge.groupViewAction({
+          ...payload,
+          tabId: activeTabIdRef.current || undefined,
+          ...(formatId ? { canvasId: formatId } : {}),
+        });
         if (res?.url && !urlFocusedRef.current) setUrlInput(res.url);
       } catch (_) {}
       return;
@@ -114,12 +780,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         body: JSON.stringify({ boxId: session.boxId, ...payload }),
       });
       const data = await res.json();
-      if (data?.screenshot) {
-        setScreenshot(data.screenshot);
-      }
-      if (data?.url && !urlFocusedRef.current) {
-        setUrlInput(data.url);
-      }
+      if (data?.screenshot) setScreenshot(data.screenshot);
+      if (data?.url && !urlFocusedRef.current) setUrlInput(data.url);
     } catch (_) {}
   };
 
@@ -138,275 +800,110 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     }
   };
 
-  // Close native view only on unmount
-  useEffect(() => {
-    if (!hasNativeView) return;
-    let unsubUrl: (() => void) | null = null;
-    if (bridge?.onGroupViewUrlChanged) {
-      unsubUrl = bridge.onGroupViewUrlChanged((d: any) => {
-        if (d?.url && !urlFocusedRef.current) setUrlInput(d.url);
-      });
-    }
-    return () => {
-      if (unsubUrl) unsubUrl();
-      bridge.groupViewClose?.().catch?.(() => {});
-    };
-  }, [hasNativeView]);
-
-  // Open/navigate the interactive browser (and run 1-by-1 autofill if runQueue is active)
-  useEffect(() => {
-    let cancelled = false;
-    setIsLoading(true);
-    setErrorMsg('');
-    setUrlInput(activeTargetUrl);
-
-    if (hasNativeView) {
-      (async () => {
-        let cookies: any[] = [];
-        if (syncedBoxCookiesRef.current !== session.boxId) {
-          try {
-            const cRes = await fetch(`http://127.0.0.1:9224/group-post/cookies?boxId=${encodeURIComponent(session.boxId)}`);
-            const cData = await cRes.json();
-            if (Array.isArray(cData?.cookies)) cookies = cData.cookies;
-          } catch (_) {}
-          syncedBoxCookiesRef.current = session.boxId;
-        }
-
-        if (cancelled) return;
-        if (hasQueue) {
-          setQueueStage('opening');
-          setQueueMsg(`Opening Group ${queueIdx + 1}/${runQueue!.urls.length}...`);
-        }
-
-        try {
-          const res = await bridge.groupViewOpen({
-            boxId: session.boxId,
-            url: activeTargetUrl,
-            bounds: getNativeBounds(pos, size),
-            cookies,
-            postAsType: session.postAsType || runQueue?.postAsType || 'account',
-            pageId: session.pageId || runQueue?.pageId || '',
-            pageName: session.pageName || runQueue?.pageName || '',
-          });
-          if (cancelled) return;
-          if (!res?.ok) {
-            setErrorMsg(res?.error || 'Could not open native browser view');
-            setIsLoading(false);
-            if (hasQueue) {
-              setQueueStage('error');
-              setQueueMsg(res?.error || 'Failed to open group page');
-            }
-            return;
-          }
-          setIsLoading(false);
-
-          if (hasQueue && bridge?.groupViewFillCurrent) {
-            const imgCount = runQueue!.imageUrls.length;
-            setQueueStage('filling');
-            setQueueMsg(
-              imgCount > 0
-                ? `Attaching ${imgCount} image${imgCount === 1 ? '' : 's'} & content...`
-                : 'Filling post content...'
-            );
-
-            const fillRes = await bridge.groupViewFillCurrent({
-              description: runQueue!.description,
-              imageUrls: runQueue!.imageUrls,
-              autoPublish: autoPostModeRef.current,
-              postAsType: session.postAsType || runQueue?.postAsType || 'account',
-              pageId: session.pageId || runQueue?.pageId || '',
-              pageName: session.pageName || runQueue?.pageName || '',
-            });
-            if (cancelled) return;
-
-            if (!fillRes?.ok || fillRes?.status === 'error') {
-              recordGroupResult(activeTargetUrl, 'error', fillRes?.error || 'Autofill failed');
-              setQueueStage('error');
-              setQueueMsg(fillRes?.error || 'Could not fill post dialog');
-              return;
-            }
-
-            if (fillRes.status === 'posted') {
-              recordGroupResult(activeTargetUrl, 'posted');
-              if (queueIdx + 1 < runQueue!.urls.length) {
-                setQueueStage('posted');
-                setQueueMsg('Posted ✓ — moving to next group...');
-                setTimeout(() => {
-                  if (!cancelled) setQueueIdx((idx) => idx + 1);
-                }, 1800);
-              } else {
-                setQueueStage('done');
-                setQueueMsg(`Completed all ${runQueue!.urls.length} group(s) ✓`);
-              }
-            } else {
-              recordGroupResult(activeTargetUrl, 'ready');
-              setQueueStage('waiting_manual');
-              setQueueMsg('Images & content ready — click Post in Facebook');
-            }
-          }
-        } catch (err: any) {
-          if (cancelled) return;
-          setIsLoading(false);
-          const msg = err?.message || 'Autofill interrupted';
-          if (hasQueue) {
-            recordGroupResult(activeTargetUrl, 'error', msg);
-            setQueueStage('error');
-            setQueueMsg(msg);
-          } else {
-            setErrorMsg(msg);
-          }
-        }
-      })();
-
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    (async () => {
-      try {
-        const res = await fetch('http://127.0.0.1:9224/group-post/interactive/open', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            boxId: session.boxId,
-            url: activeTargetUrl,
-            width: Math.max(480, Math.round(size.width)),
-            height: Math.max(320, Math.round(size.height - topChromeHeight)),
-            postAsType: session.postAsType || runQueue?.postAsType || 'account',
-            pageId: session.pageId || runQueue?.pageId || '',
-            pageName: session.pageName || runQueue?.pageName || '',
-          }),
-        });
-        const data = await res.json();
-        if (!cancelled) {
-          if (!data?.ok) {
-            setErrorMsg(data?.error || 'Could not start interactive browser session');
-          } else {
-            if (data.width && data.height) setViewportDims({ width: data.width, height: data.height });
-            if (data.url) setUrlInput(data.url);
-          }
-          setIsLoading(false);
-        }
-      } catch (e: any) {
-        if (!cancelled) {
-          setErrorMsg(e?.message || 'Companion service (:9224) unreachable');
-          setIsLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [session.boxId, activeTargetUrl, hasNativeView, hasQueue, queueIdx, refillNonce]);
-
-  // Manual mode watcher: detect when user clicks Post and Facebook closes the Create Post dialog -> advance smoothly to next group
-  useEffect(() => {
-    if (!hasNativeView || !hasQueue || queueStage !== 'waiting_manual' || !bridge?.groupViewCheckDialog) return;
-    let active = true;
-    let timer: any = null;
-
-    const poll = async () => {
-      if (!active) return;
-      try {
-        const st = await bridge.groupViewCheckDialog();
-        if (!active) return;
-        if (st?.ok && st.dialogOpen === false) {
-          recordGroupResult(activeTargetUrl, 'posted');
-          if (queueIdx + 1 < runQueue!.urls.length) {
-            setQueueStage('posted');
-            setQueueMsg('Posted ✓ — moving to next group...');
-            setTimeout(() => {
-              if (active) setQueueIdx((idx) => idx + 1);
-            }, 1500);
-          } else {
-            setQueueStage('done');
-            setQueueMsg(`Completed all ${runQueue!.urls.length} group(s) ✓`);
-          }
-          return;
-        }
-      } catch (_) {}
-      if (active) timer = setTimeout(poll, 1200);
-    };
-
-    timer = setTimeout(poll, 1500);
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [hasNativeView, hasQueue, queueStage, queueIdx, activeTargetUrl]);
-
   const handleToggleAutoPost = async () => {
     const next = !autoPostMode;
     setAutoPostMode(next);
     autoPostModeRef.current = next;
-    runQueue?.onAutoPublishChange?.(next);
-
-    // If user switched Manual -> Auto while current group is already filled and waiting, click Post right away!
-    if (next && queueStage === 'waiting_manual' && hasNativeView && bridge?.groupViewClickPost) {
-      setQueueStage('auto_posting');
-      setQueueMsg('Auto-posting current group...');
-      const res = await bridge.groupViewClickPost();
-      if (res?.status === 'posted') {
-        recordGroupResult(activeTargetUrl, 'posted');
-        if (hasQueue && queueIdx + 1 < runQueue!.urls.length) {
-          setQueueStage('posted');
-          setQueueMsg('Posted ✓ — moving to next group...');
-          setTimeout(() => setQueueIdx((idx) => idx + 1), 1600);
-        } else {
-          setQueueStage('done');
-          setQueueMsg(`Completed all ${runQueue!.urls.length} group(s) ✓`);
-        }
-      } else {
-        setQueueStage('waiting_manual');
-        setQueueMsg(res?.error || 'Post button not ready — click Post manually');
-      }
+    for (const j of effectiveJobs) {
+      j.onAutoPublishChange?.(next);
+    }
+    if (next) {
+      void handlePostAllReady();
     }
   };
 
-  // Keep native Electron WebContentsView bounds synced smoothly during drag/resize/maximize
-  useEffect(() => {
-    if (!hasNativeView) return;
-    bridge.groupViewSetBounds?.(getNativeBounds(pos, size));
-  }, [pos.x, pos.y, size.width, size.height, hasNativeView, topChromeHeight]);
+  const handlePostAllReady = async () => {
+    if (!hasNativeView || !bridge?.groupViewClickPost) return;
+    const readyTasks = tasksRef.current.filter((t) => t.status === 'waiting_manual' && t.tabId);
+    if (readyTasks.length === 0) return;
 
-  // Poll live frames while open (HTTP fallback only — native Electron WebContentsView renders at native 60-120 FPS!)
-  useEffect(() => {
-    if (hasNativeView) return;
-    let active = true;
-    let timer: any = null;
-
-    const tick = async () => {
-      if (!active) return;
-      try {
-        const res = await fetch(
-          `http://127.0.0.1:9224/group-post/interactive/frame?boxId=${encodeURIComponent(session.boxId)}`
-        );
-        const data = await res.json();
-        if (active && data?.ok && data.screenshot) {
-          setScreenshot(data.screenshot);
-          if (data.width && data.height) setViewportDims({ width: data.width, height: data.height });
-          if (data.url && !urlFocusedRef.current) setUrlInput(data.url);
-          setIsLoading(false);
+    await Promise.all(
+      readyTasks.map(async (task) => {
+        task.status = 'auto_posting';
+        bumpTasks();
+        try {
+          const res = await bridge.groupViewClickPost({ tabId: task.tabId, ...(formatId ? { canvasId: formatId } : {}) });
+          if (res?.status === 'posted') {
+            task.status = 'posted';
+            recordTaskResult(task, 'posted');
+            if (task.tabId) {
+              const tid = task.tabId;
+              setTimeout(() => {
+                if (unmountedRef.current) return;
+                if (tasksRef.current.some((x) => x.status === 'pending')) {
+                  recyclableTabIdsRef.current.add(tid);
+                  schedulePump();
+                }
+              }, 800);
+            }
+          } else if (res?.status === 'error') {
+            task.status = 'error';
+            task.error = res?.error || 'Post failed';
+            recordTaskResult(task, 'error', task.error);
+          } else {
+            task.status = 'waiting_manual';
+          }
+        } catch (err: any) {
+          task.status = 'error';
+          task.error = err?.message || 'Post failed';
+          recordTaskResult(task, 'error', task.error);
         }
-      } catch (_) {}
-      if (active) {
-        const recentlyInteracted = Date.now() - lastInteractionRef.current < 2000;
-        timer = setTimeout(tick, recentlyInteracted ? 110 : 320);
-      }
-    };
+        bumpTasks();
+      })
+    );
+    schedulePump();
+  };
 
-    timer = setTimeout(tick, 350);
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [session.boxId]);
+  const handleRefillActiveTab = () => {
+    const activeTab = nativeTabs.find((t) => t.id === activeTabId);
+    if (!activeTab) return;
+    const matchTask = tasksRef.current.find((t) => t.tabId === activeTab.id || (t.boxId === activeTab.boxId && t.url === activeTab.url));
+    if (!matchTask) return;
+    matchTask.status = 'filling';
+    bumpTasks();
+    void runTaskInNativeTab(matchTask, activeTab.id, true);
+  };
+
+  const handleOpenNewBlankTab = async () => {
+    if (!hasNativeView || !bridge?.groupViewOpen) return;
+    const activeTab = nativeTabs.find((t) => t.id === activeTabId);
+    const targetBoxId = activeTab?.boxId || session.boxId;
+    const cookies = await fetchCookiesForBox(targetBoxId);
+    const clipped = isCanvasVisible
+      ? clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(pos, size), canvasesDrawerOpen, 200).bounds
+      : { x: -10000, y: -10000, width: 200, height: 160 };
+    await bridge.groupViewOpen({
+      newTab: true,
+      activate: true,
+      canvasId: formatId || undefined,
+      boxId: targetBoxId,
+      boxTitle: activeTab?.boxTitle || session.title || 'Facebook',
+      accountLabel: activeTab?.accountLabel || session.accountLabel || '',
+      groupTitle: 'New Tab',
+      url: 'https://www.facebook.com/',
+      bounds: clipped,
+      cookies,
+      postAsType: session.postAsType || 'account',
+      pageId: session.pageId || '',
+      pageName: session.pageName || '',
+    });
+  };
+
+  const handleClearDoneTabs = async () => {
+    if (!hasNativeView || !bridge?.groupViewCloseTab) return;
+    const doneTabs = nativeTabs.filter((t) => {
+      const task = tasksRef.current.find((k) => k.tabId === t.id);
+      return t.status === 'posted' || task?.status === 'posted';
+    });
+    for (const dt of doneTabs) {
+      recyclableTabIdsRef.current.delete(dt.id);
+      await bridge.groupViewCloseTab({ tabId: dt.id, ...(formatId ? { canvasId: formatId } : {}) }).catch(() => {});
+    }
+  };
 
   const handleClose = () => {
     if (hasNativeView) {
-      bridge.groupViewClose?.().catch?.(() => {});
+      bridge.groupViewClose?.(formatId ? { canvasId: formatId } : undefined).catch?.(() => {});
     } else {
       fetch('http://127.0.0.1:9224/group-post/interactive/close', {
         method: 'POST',
@@ -418,7 +915,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
   };
 
   const handleStartDrag = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('input, button')) return;
+    if ((e.target as HTMLElement).closest('input, button, select')) return;
     e.preventDefault();
     e.stopPropagation();
     const startX = e.clientX;
@@ -449,8 +946,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     let latestH = origH;
 
     const onMove = (ev: MouseEvent) => {
-      latestW = Math.max(460, Math.min(window.innerWidth - pos.x - 16, origW + (ev.clientX - startX)));
-      latestH = Math.max(320, Math.min(window.innerHeight - pos.y - 16, origH + (ev.clientY - startY)));
+      latestW = Math.max(520, Math.min(window.innerWidth - pos.x - 16, origW + (ev.clientX - startX)));
+      latestH = Math.max(360, Math.min(window.innerHeight - pos.y - 16, origH + (ev.clientY - startY)));
       setSize({ width: latestW, height: latestH });
     };
     const onUp = () => {
@@ -495,6 +992,43 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     }
   };
 
+  // Compute live summary metrics from tasksRef (recomputed when taskVersion or nativeTabs changes)
+  const summary = useMemo(() => {
+    const all = tasksRef.current;
+    const posted = all.filter((t) => t.status === 'posted').length;
+    const errors = all.filter((t) => t.status === 'error').length;
+    const waiting = all.filter((t) => t.status === 'waiting_manual').length;
+    const running = all.filter((t) => t.status === 'opening' || t.status === 'filling' || t.status === 'auto_posting').length;
+    const pending = all.filter((t) => t.status === 'pending').length;
+    const total = all.length;
+    const allDone = total > 0 && posted + errors === total;
+
+    const perJob = effectiveJobs.map((j) => {
+      const jt = all.filter((t) => t.boxId === j.boxId);
+      const jPosted = jt.filter((t) => t.status === 'posted').length;
+      const jRunning = jt.some((t) => t.status === 'opening' || t.status === 'filling' || t.status === 'auto_posting');
+      const jWaiting = jt.filter((t) => t.status === 'waiting_manual').length;
+      return {
+        boxId: j.boxId,
+        title: j.title,
+        posted: jPosted,
+        total: jt.length,
+        running: jRunning,
+        waiting: jWaiting,
+      };
+    });
+
+    return { posted, errors, waiting, running, pending, total, allDone, perJob };
+  }, [taskVersion, effectiveJobs]);
+
+  const activeNativeTab = nativeTabs.find((t) => t.id === activeTabId) || null;
+  const activeAccountDisplay = activeNativeTab?.accountLabel || session.accountLabel || '';
+  const visibleTabs = selectedJobBoxId ? nativeTabs.filter((t) => t.boxId === selectedJobBoxId) : nativeTabs;
+  const doneTabsCount = nativeTabs.filter((t) => {
+    const task = tasksRef.current.find((k) => k.tabId === t.id);
+    return t.status === 'posted' || task?.status === 'posted';
+  }).length;
+
   return (
     <div
       onMouseDown={(e) => e.stopPropagation()}
@@ -510,21 +1044,21 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         border: isDark ? '1px solid rgba(255,255,255,0.14)' : '1px solid #CBD5E1',
         boxShadow: '0 22px 60px rgba(0, 0, 0, 0.55)',
         zIndex: 9990,
-        display: 'flex',
+        display: isCanvasVisible ? 'flex' : 'none',
         flexDirection: 'column',
         overflow: 'hidden',
       }}
     >
-      {/* Sleek Draggable Top Bar matching the Live Browser Box */}
+      {/* Row 1: Sleek Draggable Top Chrome */}
       <div
         onMouseDown={handleStartDrag}
         style={{
-          height: '44px',
-          minHeight: '44px',
-          padding: '0 0.75rem',
+          height: '42px',
+          minHeight: '42px',
+          padding: '0 0.7rem',
           display: 'flex',
           alignItems: 'center',
-          gap: '0.5rem',
+          gap: '0.45rem',
           backgroundColor: isDark ? '#1F2328' : '#F1F5F9',
           borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #E2E8F0',
           cursor: 'grab',
@@ -536,12 +1070,16 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             width: '9px',
             height: '9px',
             borderRadius: '50%',
-            backgroundColor: errorMsg ? '#EF4444' : '#10B981',
+            backgroundColor: errorMsg
+              ? '#EF4444'
+              : summary.running > 0
+              ? '#F59E0B'
+              : '#10B981',
             flexShrink: 0,
           }}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.15rem' }}>
           <button
             type="button"
             title="Back"
@@ -560,7 +1098,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
           </button>
           <button
             type="button"
-            title="Reload"
+            title="Reload active tab"
             onClick={() => sendAction({ type: 'reload' })}
             style={{ background: 'transparent', border: 'none', color: '#9BA1A8', cursor: 'pointer', padding: '4px', display: 'flex' }}
           >
@@ -578,7 +1116,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             display: 'flex',
             alignItems: 'center',
             gap: '0.4rem',
-            padding: '0.25rem 0.55rem',
+            padding: '0.22rem 0.5rem',
             borderRadius: '6px',
             backgroundColor: isDark ? '#14171A' : '#FFFFFF',
             border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #CBD5E1',
@@ -596,14 +1134,14 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               background: 'transparent',
               border: 'none',
               color: isDark ? '#E6EDF3' : '#0F172A',
-              fontSize: '0.75rem',
+              fontSize: '0.73rem',
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
               outline: 'none',
             }}
           />
         </form>
 
-        {session.accountLabel && (
+        {activeAccountDisplay && (
           <span
             style={{
               fontSize: '0.625rem',
@@ -613,9 +1151,13 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               backgroundColor: 'rgba(16, 185, 129, 0.14)',
               color: '#10B981',
               whiteSpace: 'nowrap',
+              maxWidth: '150px',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
             }}
+            title={activeAccountDisplay}
           >
-            {session.accountLabel}
+            {activeAccountDisplay}
           </span>
         )}
 
@@ -627,18 +1169,18 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               savedBoundsRef.current = { x: pos.x, y: pos.y, width: size.width, height: size.height };
               const vw = window.innerWidth;
               const vh = window.innerHeight;
-              const nextW = Math.max(520, vw - 32);
-              const nextH = Math.max(400, vh - 32);
+              const nextW = Math.max(560, vw - 32);
+              const nextH = Math.max(420, vh - 32);
               setPos({ x: 16, y: 16 });
               setSize({ width: nextW, height: nextH });
               setIsMaximized(true);
-              sendAction({ type: 'resize', width: Math.round(nextW), height: Math.max(300, Math.round(nextH - 44)) });
+              sendAction({ type: 'resize', width: Math.round(nextW), height: Math.max(300, Math.round(nextH - topChromeHeight)) });
             } else {
               const prev = savedBoundsRef.current || getFittedBounds();
               setPos({ x: prev.x, y: prev.y });
               setSize({ width: prev.width, height: prev.height });
               setIsMaximized(false);
-              sendAction({ type: 'resize', width: Math.round(prev.width), height: Math.max(300, Math.round(prev.height - 44)) });
+              sendAction({ type: 'resize', width: Math.round(prev.width), height: Math.max(300, Math.round(prev.height - topChromeHeight)) });
             }
           }}
           style={{
@@ -655,7 +1197,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
 
         <button
           type="button"
-          title="Close browser"
+          title="Close Group Browser"
           onClick={handleClose}
           style={{
             background: 'transparent',
@@ -670,87 +1212,316 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         </button>
       </div>
 
-      {/* 1-by-1 Group Post Queue Bar (Manual / Auto Post Switch + Next Group) */}
-      {hasQueue && runQueue && (
+      {/* Row 2: Multi-Tab Strip (each FB Group / Account gets its own live tab) */}
+      {showTabStrip && (
         <div
           style={{
-            height: '41px',
-            minHeight: '41px',
-            padding: '0 0.75rem',
+            height: '34px',
+            minHeight: '34px',
+            padding: '0 0.55rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.3rem',
+            backgroundColor: isDark ? '#14171C' : '#E2E8F0',
+            borderBottom: isDark ? '1px solid rgba(255,255,255,0.07)' : '1px solid #CBD5E1',
+            overflowX: 'auto',
+            overflowY: 'hidden',
+          }}
+        >
+          {visibleTabs.map((t) => {
+            const isActive = t.id === activeTabId;
+            const taskMatch = tasksRef.current.find((k) => k.tabId === t.id);
+            const st = taskMatch?.status || t.status || 'idle';
+            const dotColor =
+              st === 'posted' || st === 'done'
+                ? '#10B981'
+                : st === 'error'
+                ? '#EF4444'
+                : st === 'waiting_manual'
+                ? '#38BDF8'
+                : st === 'opening' || st === 'filling' || st === 'auto_posting'
+                ? '#F59E0B'
+                : '#64748B';
+            const prefix = effectiveJobs.length > 1 && t.boxTitle ? `${t.boxTitle.replace(/\s*Group\s*Post\s*/i, '').trim() || t.boxTitle} · ` : '';
+            const label = `${prefix}${t.groupTitle || shortUrlLabel(t.url, 'Facebook')}`;
+
+            return (
+              <div
+                key={t.id}
+                onClick={() => {
+                  bridge?.groupViewSwitchTab?.({ tabId: t.id, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+                }}
+                title={`${t.boxTitle ? `[${t.boxTitle}] ` : ''}${t.statusMessage || t.url}`}
+                style={{
+                  height: '26px',
+                  maxWidth: '215px',
+                  padding: '0 0.45rem 0 0.5rem',
+                  borderRadius: '7px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                  backgroundColor: isActive
+                    ? isDark
+                      ? '#252A32'
+                      : '#FFFFFF'
+                    : isDark
+                    ? 'rgba(255,255,255,0.03)'
+                    : 'rgba(255,255,255,0.55)',
+                  border: isActive
+                    ? isDark
+                      ? '1px solid rgba(56, 189, 248, 0.45)'
+                      : '1px solid #94A3B8'
+                    : '1px solid transparent',
+                  color: isActive ? (isDark ? '#F1F5F9' : '#0F172A') : (isDark ? '#94A3B8' : '#475569'),
+                  fontSize: '0.7rem',
+                  fontWeight: isActive ? 600 : 500,
+                }}
+              >
+                <span
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    backgroundColor: dotColor,
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+                <button
+                  type="button"
+                  title="Close tab"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    recyclableTabIdsRef.current.delete(t.id);
+                    bridge?.groupViewCloseTab?.({ tabId: t.id, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+                  }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#64748B',
+                    cursor: 'pointer',
+                    padding: '1px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <FiX size={11} />
+                </button>
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            title="Open new tab with active FB account"
+            onClick={handleOpenNewBlankTab}
+            style={{
+              width: '24px',
+              height: '24px',
+              borderRadius: '6px',
+              border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
+              backgroundColor: 'transparent',
+              color: '#94A3B8',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <FiPlus size={13} />
+          </button>
+
+          {doneTabsCount > 0 && (
+            <button
+              type="button"
+              onClick={handleClearDoneTabs}
+              title="Close posted tabs"
+              style={{
+                height: '24px',
+                padding: '0 0.45rem',
+                borderRadius: '6px',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                color: '#10B981',
+                fontSize: '0.65rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                flexShrink: 0,
+                marginLeft: 'auto',
+              }}
+            >
+              Clear Done ({doneTabsCount})
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Row 3: Smart Multi-Group & Parallel Tab Scheduler Bar */}
+      {hasQueue && (
+        <div
+          style={{
+            height: '40px',
+            minHeight: '40px',
+            padding: '0 0.7rem',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '0.6rem',
+            gap: '0.5rem',
             backgroundColor: isDark ? '#16191E' : '#F8FAFC',
             borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #E2E8F0',
-            fontSize: '0.72rem',
+            fontSize: '0.7rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flex: 1, overflowX: 'auto' }}>
             <span
               style={{
-                padding: '0.16rem 0.5rem',
+                padding: '0.15rem 0.5rem',
                 borderRadius: '999px',
-                backgroundColor: 'rgba(24, 119, 242, 0.16)',
-                color: '#38BDF8',
+                backgroundColor: summary.allDone ? 'rgba(16, 185, 129, 0.16)' : 'rgba(24, 119, 242, 0.16)',
+                color: summary.allDone ? '#10B981' : '#38BDF8',
                 fontWeight: 700,
                 whiteSpace: 'nowrap',
+                flexShrink: 0,
               }}
             >
-              Group {Math.min(queueIdx + 1, runQueue.urls.length)} / {runQueue.urls.length}
+              {summary.posted}/{summary.total} Posted
             </span>
+
+            {summary.perJob.length > 1 &&
+              summary.perJob.map((pj) => {
+                const activeFilter = selectedJobBoxId === pj.boxId;
+                return (
+                  <button
+                    key={pj.boxId}
+                    type="button"
+                    onClick={() => setSelectedJobBoxId((cur) => (cur === pj.boxId ? '' : pj.boxId))}
+                    title={`${pj.title}: ${pj.posted}/${pj.total} posted (click to filter tabs)`}
+                    style={{
+                      padding: '0.12rem 0.42rem',
+                      borderRadius: '6px',
+                      border: activeFilter
+                        ? '1px solid #38BDF8'
+                        : isDark
+                        ? '1px solid rgba(255,255,255,0.1)'
+                        : '1px solid #CBD5E1',
+                      backgroundColor: activeFilter ? 'rgba(56,189,248,0.14)' : 'transparent',
+                      color: pj.posted === pj.total && pj.total > 0 ? '#10B981' : pj.running ? '#F59E0B' : '#94A3B8',
+                      fontSize: '0.65rem',
+                      fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {pj.title.replace(/\s*Group\s*Post\s*/i, ' ').trim() || pj.title} ({pj.posted}/{pj.total})
+                  </button>
+                );
+              })}
+
             <span
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.3rem',
+                gap: '0.25rem',
                 color:
-                  queueStage === 'error'
+                  summary.allDone
+                    ? '#10B981'
+                    : summary.errors > 0 && summary.running === 0
                     ? '#F87171'
-                    : queueStage === 'done' || queueStage === 'posted'
-                      ? '#10B981'
-                      : queueStage === 'waiting_manual'
-                        ? '#F59E0B'
-                        : isDark
-                          ? '#CBD5E1'
-                          : '#334155',
+                    : summary.waiting > 0
+                    ? '#38BDF8'
+                    : '#CBD5E1',
                 fontWeight: 600,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
               }}
             >
-              {queueStage === 'error' && <FiAlertCircle size={13} style={{ flexShrink: 0 }} />}
-              {(queueStage === 'done' || queueStage === 'posted') && <FiCheckCircle size={13} style={{ flexShrink: 0 }} />}
-              {queueMsg || 'Preparing...'}
+              {summary.allDone && <FiCheckCircle size={12} />}
+              {summary.errors > 0 && !summary.allDone && <FiAlertCircle size={12} />}
+              {summary.allDone
+                ? `Completed ${summary.posted} group(s) ✓`
+                : isPaused
+                ? 'Paused'
+                : summary.running > 0
+                ? `Filling ${summary.running} tab${summary.running > 1 ? 's' : ''} (${summary.waiting} ready · ${summary.pending} queued)`
+                : summary.waiting > 0
+                ? `${summary.waiting} tab${summary.waiting > 1 ? 's' : ''} ready to Post${summary.pending > 0 ? ` · ${summary.pending} next` : ''}`
+                : 'Ready'}
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
-            {/* Manual / Auto Post Live Toggle */}
-            <button
-              type="button"
-              onClick={handleToggleAutoPost}
-              title={autoPostMode ? 'Auto Post is ON — clicks Post automatically' : 'Manual Post — you click Post yourself'}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexShrink: 0 }}>
+            {/* Parallel Tab Concurrency Picker */}
+            <label
+              title="How many group tabs to open and fill simultaneously"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.2rem 0.45rem',
+                gap: '0.25rem',
+                padding: '0.16rem 0.4rem',
+                borderRadius: '6px',
+                border: isDark ? '1px solid rgba(255,255,255,0.12)' : '1px solid #CBD5E1',
+                color: isDark ? '#CBD5E1' : '#334155',
+                fontSize: '0.66rem',
+                fontWeight: 600,
+              }}
+            >
+              <FiZap size={11} style={{ color: '#F59E0B' }} />
+              <select
+                value={parallelTabs}
+                onChange={(e) => {
+                  const val = Number(e.target.value) || 3;
+                  setParallelTabs(val);
+                  parallelTabsRef.current = val;
+                  try {
+                    localStorage.setItem(PARALLEL_TABS_STORAGE_KEY, String(val));
+                  } catch (_) {}
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'inherit',
+                  fontSize: '0.66rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  outline: 'none',
+                }}
+              >
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n} style={{ backgroundColor: '#1F2328', color: '#F8FAFC' }}>
+                    {n}x Tabs
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Manual / Auto Post Switch */}
+            <button
+              type="button"
+              onClick={handleToggleAutoPost}
+              title={autoPostMode ? 'Auto Post is ON — automatically clicks Post and advances' : 'Manual Post — pre-fills parallel tabs for your review'}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.18rem 0.42rem',
                 borderRadius: '999px',
                 border: isDark ? '1px solid rgba(255,255,255,0.12)' : '1px solid #CBD5E1',
                 backgroundColor: autoPostMode ? 'rgba(16, 185, 129, 0.14)' : 'rgba(255, 255, 255, 0.04)',
                 color: autoPostMode ? '#10B981' : isDark ? '#E2E8F0' : '#334155',
-                fontSize: '0.6875rem',
+                fontSize: '0.66rem',
                 fontWeight: 600,
                 cursor: 'pointer',
               }}
             >
-              <span>{autoPostMode ? 'Auto Post' : 'Manual Post'}</span>
+              <span>{autoPostMode ? 'Auto' : 'Manual'}</span>
               <div
                 style={{
-                  width: '28px',
-                  height: '15px',
+                  width: '24px',
+                  height: '13px',
                   borderRadius: '999px',
                   backgroundColor: autoPostMode ? '#10B981' : '#4B5563',
                   padding: '2px',
@@ -758,22 +1529,46 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   justifyContent: autoPostMode ? 'flex-end' : 'flex-start',
                 }}
               >
-                <div style={{ width: '11px', height: '11px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
+                <div style={{ width: '9px', height: '9px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
               </div>
             </button>
 
-            {/* Refill button */}
-            {queueStage !== 'opening' && queueStage !== 'filling' && queueStage !== 'done' && (
+            {summary.waiting > 0 && (
               <button
                 type="button"
-                onClick={() => setRefillNonce((n) => n + 1)}
+                onClick={handlePostAllReady}
+                title="Publish all ready/filled tabs simultaneously"
                 style={{
-                  padding: '0.24rem 0.55rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.25rem',
+                  padding: '0.22rem 0.52rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: '#10B981',
+                  color: '#FFFFFF',
+                  fontSize: '0.66rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <FiSend size={10} />
+                <span>Post Ready ({summary.waiting})</span>
+              </button>
+            )}
+
+            {activeNativeTab && (
+              <button
+                type="button"
+                onClick={handleRefillActiveTab}
+                title="Re-run fill on the currently focused tab"
+                style={{
+                  padding: '0.22rem 0.48rem',
                   borderRadius: '6px',
                   border: isDark ? '1px solid rgba(255,255,255,0.12)' : '1px solid #CBD5E1',
                   backgroundColor: 'transparent',
                   color: isDark ? '#CBD5E1' : '#334155',
-                  fontSize: '0.6875rem',
+                  fontSize: '0.66rem',
                   fontWeight: 600,
                   cursor: 'pointer',
                 }}
@@ -782,27 +1577,27 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               </button>
             )}
 
-            {/* Next Group button */}
-            {queueIdx + 1 < runQueue.urls.length && queueStage !== 'done' && (
+            {!summary.allDone && (
               <button
                 type="button"
-                onClick={() => setQueueIdx((idx) => idx + 1)}
+                onClick={() => setIsPaused((p) => !p)}
+                title={isPaused ? 'Resume opening remaining group tabs' : 'Pause opening new group tabs'}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.3rem',
-                  padding: '0.26rem 0.65rem',
+                  gap: '0.22rem',
+                  padding: '0.22rem 0.5rem',
                   borderRadius: '6px',
                   border: 'none',
-                  backgroundColor: '#1877F2',
+                  backgroundColor: isPaused ? '#1877F2' : '#475569',
                   color: '#FFFFFF',
-                  fontSize: '0.6875rem',
+                  fontSize: '0.66rem',
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}
               >
-                <span>Next Group</span>
-                <FiSkipForward size={12} />
+                {isPaused ? <FiPlay size={10} /> : <FiPause size={10} />}
+                <span>{isPaused ? 'Resume' : 'Pause'}</span>
               </button>
             )}
           </div>
@@ -829,7 +1624,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       >
         {hasNativeView ? (
           <div style={{ color: errorMsg ? '#F87171' : '#64748B', fontSize: '0.75rem', padding: '1rem', textAlign: 'center' }}>
-            {errorMsg || (isLoading ? 'Loading native Chromium view...' : '')}
+            {errorMsg || (isLoading ? 'Launching parallel group tabs...' : '')}
           </div>
         ) : screenshot ? (
           <img

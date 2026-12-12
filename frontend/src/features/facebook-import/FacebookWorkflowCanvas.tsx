@@ -100,7 +100,7 @@ import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload,
 import { MarketplaceSettingsSidebox, MarketplacePayloadPanel, resolveMarketplacePayload } from './MarketplaceSidebox';
 import { LineQuickShareSettingsPanel, LineQuickSharePayloadPanel } from './LineQuickShareSidebox';
 import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
-import { GroupFloatingBrowserOverlay, type GroupFloatingBrowserState } from './GroupFloatingBrowserOverlay';
+import { GroupFloatingBrowserOverlay, type GroupFloatingBrowserState, type GroupBoxRunJob } from './GroupFloatingBrowserOverlay';
 import {
   listLineProfiles,
   testLineConnection,
@@ -3944,6 +3944,7 @@ export interface WorkflowExecutionState {
 export interface FacebookWorkflowCanvasProps {
   formatId?: string;
   isFormatActive?: boolean;
+  isCanvasVisible?: boolean;
   initialConfig?: FacebookWorkflowConfig;
   onSwitchToLiveImport?: () => void;
   onConfigChange?: (config: FacebookWorkflowConfig, formatId?: string) => void;
@@ -4174,6 +4175,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   {
     formatId,
     isFormatActive,
+    isCanvasVisible = true,
     initialConfig,
     onConfigChange,
     allowEditPrompt: _allowEditPrompt = false,
@@ -4224,6 +4226,8 @@ export const FacebookWorkflowCanvas = forwardRef<
 ) {
   const { actualTheme } = useTheme();
   const isDark = actualTheme === 'dark';
+  const isCanvasVisibleRef = useRef<boolean>(isCanvasVisible !== false);
+  isCanvasVisibleRef.current = isCanvasVisible !== false;
   const RECEPTIVE_COLOR = isDark ? '#EAB308' : '#D97706';
   const canvasRef = useRef<HTMLDivElement>(null);
   const canvasStorageKey = formatId ? `${LOCAL_STORAGE_KEY}_${formatId}` : LOCAL_STORAGE_KEY;
@@ -4732,7 +4736,13 @@ export const FacebookWorkflowCanvas = forwardRef<
   }, [locallyRunningNodeIds.length, executionState?.isRunning]);
 
   useEffect(() => {
-    const handleStopAll = () => {
+    const handleStopAll = (e: Event) => {
+      const detail = (e as CustomEvent<{ formatId?: string }>)?.detail;
+      if (detail?.formatId) {
+        if (String(detail.formatId) !== String(formatId || '')) return;
+      } else if (!isCanvasVisibleRef.current) {
+        return;
+      }
       setLocallyRunningNodeIds([]);
       setIsSimulating(false);
       setSimulationStep(-1);
@@ -5325,6 +5335,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       setCanvasContextMenu(null);
     };
     const handleEsc = (e: KeyboardEvent) => {
+      if (!isCanvasVisibleRef.current) return;
       if (e.key === 'Escape') setCanvasContextMenu(null);
     };
     window.addEventListener('mousedown', handleOutside, true);
@@ -7632,7 +7643,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             e.stopPropagation();
             e.preventDefault();
             if (isThisNodeRunning) {
-              window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
+              window.dispatchEvent(new CustomEvent('ea_workflow_stop_all', { detail: formatId ? { formatId } : undefined }));
               stopAutomation().catch(() => { });
               setLocallyRunningNodeIds([]);
             } else {
@@ -7755,6 +7766,8 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [liveBrowserBoxPos, setLiveBrowserBoxPos] = useState<{ x: number; y: number }>({ x: 64, y: 76 });
   const [groupFloatingBrowser, setGroupFloatingBrowser] = useState<GroupFloatingBrowserState | null>(null);
   const [insiteMultiTabSession, setInsiteMultiTabSession] = useState<InsiteMultiTabSessionState | null>(null);
+  const insiteMultiTabSessionRef = useRef<InsiteMultiTabSessionState | null>(null);
+  insiteMultiTabSessionRef.current = insiteMultiTabSession;
   const [insiteLiveStatusMsg, setInsiteLiveStatusMsg] = useState<string>('');
   const [socialQueueByBox, setSocialQueueByBox] = useState<
     Record<string, { items: any[]; activeIndex: number }>
@@ -7837,6 +7850,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         uploadMode: 'serial',
         boxId: item.boxId || '',
         boxLabel: item.boxLabel || 'Internal Autofill',
+        ...(formatId ? { canvasId: formatId } : {}),
         batchItemId: item.batchItemId || '',
         dispatchId: item.dispatchId || '',
         autoFill: isAutoFill,
@@ -7960,7 +7974,15 @@ export const FacebookWorkflowCanvas = forwardRef<
   };
 
   useEffect(() => {
+    const doesEventBelongToCanvas = (detail: any): boolean => {
+      if (detail && detail.formatId) {
+        return String(detail.formatId) === String(formatId || '');
+      }
+      return isCanvasVisibleRef.current;
+    };
+
     const onClearInsiteQueueEvent = (e: any) => {
+      if (!doesEventBelongToCanvas(e?.detail)) return;
       const boxIds: string[] = Array.isArray(e?.detail?.boxIds)
         ? e.detail.boxIds.map((x: any) => String(x || '').trim()).filter(Boolean)
         : [];
@@ -7991,6 +8013,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     const onOpenInsiteTabsEvent = (e: any) => {
       const detail = e?.detail;
       if (!detail || !detail.profileKey) return;
+      if (!doesEventBelongToCanvas(detail)) return;
 
       const isEnqueue = detail.queueMode === 'enqueue' && Boolean(detail.socialAutofill);
       const sa = detail.socialAutofill
@@ -8095,8 +8118,9 @@ export const FacebookWorkflowCanvas = forwardRef<
       });
     };
     const bridge = (window as any).electronInsiteBridge;
-    const onCloseInsiteTabsEvent = () => {
-      bridge?.insiteTabsCloseAll?.().catch?.(() => {});
+    const onCloseInsiteTabsEvent = (e?: any) => {
+      if (!doesEventBelongToCanvas(e?.detail)) return;
+      bridge?.insiteTabsCloseAll?.(formatId ? { canvasId: formatId } : undefined).catch?.(() => {});
       Object.values(publishAdvanceTimersRef.current).forEach((t) => clearTimeout(t));
       publishAdvanceTimersRef.current = {};
       publishWaitKeyRef.current = {};
@@ -8107,6 +8131,18 @@ export const FacebookWorkflowCanvas = forwardRef<
     window.addEventListener('bave_open_insite_tabs', onOpenInsiteTabsEvent);
     window.addEventListener('bave_close_insite_tabs', onCloseInsiteTabsEvent);
     const unsubProg = bridge?.onInsiteTabsProgress?.((p: any) => {
+      const eventCanvasId = String(p?.canvasId || p?.formatId || '').trim();
+      if (eventCanvasId) {
+        if (eventCanvasId !== String(formatId || '')) return;
+      } else {
+        const eventBoxId = String(p?.nodeId || p?.boxId || '').trim();
+        const hasNodeHere = eventBoxId
+          ? configAiBoxesRef.current.some((b) => (b as any).extensionBoxId === eventBoxId || b.id === eventBoxId) ||
+            insiteMultiTabSessionRef.current?.boxId === eventBoxId
+          : false;
+        if (eventBoxId && !hasNodeHere) return;
+        if (!eventBoxId && !isCanvasVisibleRef.current) return;
+      }
       if (p?.message) setInsiteLiveStatusMsg(String(p.message));
       if (p?.kind === 'social_autofill' && p?.boxId) {
         const targetNodeId = configAiBoxesRef.current.find((b) => (b as any).extensionBoxId === p.boxId || b.id === p.boxId)?.id || String(p.boxId);
@@ -8232,16 +8268,17 @@ export const FacebookWorkflowCanvas = forwardRef<
     };
   }, []);
 
-  const handleStartGroupPostRun = (targetBox: any) => {
-    if (!targetBox) return;
+  const buildGroupBoxRunJob = (
+    targetBox: any,
+    joinedSourcesOverride?: any[]
+  ): { job: GroupBoxRunJob; targetUrls: string[]; combinedDescription: string; orderedImages: string[]; postAsType: 'account' | 'page'; pageId: string; pageName: string; runKey: string } | null => {
+    if (!targetBox) return null;
     const urls: string[] = Array.isArray(targetBox.groupUrls) ? targetBox.groupUrls.filter(Boolean) : [];
-    if (urls.length === 0) {
-      // Open settings modal if no groups added yet
-      setActiveModalNode({ type: 'ai-box', boxId: targetBox.id });
-      return;
-    }
+    if (urls.length === 0) return null;
 
-    const joinedSources = resolveTerminalJoinedSources(targetBox.id);
+    const joinedSources = Array.isArray(joinedSourcesOverride)
+      ? joinedSourcesOverride
+      : resolveTerminalJoinedSources(targetBox.id);
 
     const { combinedDescription, orderedImages } = resolveGroupPostPayload(targetBox, joinedSources);
     const autoPublish = Boolean(targetBox.groupAutoPublish);
@@ -8253,7 +8290,6 @@ export const FacebookWorkflowCanvas = forwardRef<
       saveMemorizedPostedGroups(targetBox.id, runKey, [], (p) => handleUpdateAIBox(targetBox.id, p));
     }
 
-    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
     const postAsType: 'account' | 'page' = targetBox.groupFbPostAsType === 'page' ? 'page' : 'account';
     const pageId = String(targetBox.groupFbPageId || '');
     const pageName = String(targetBox.groupFbPageName || '');
@@ -8266,95 +8302,191 @@ export const FacebookWorkflowCanvas = forwardRef<
             ? `FB · ${targetBox.groupFbUserId}`
             : undefined;
 
+    const job: GroupBoxRunJob = {
+      boxId: targetBox.id,
+      title: targetBox.title || 'Group Post',
+      accountLabel,
+      postAsType,
+      pageId,
+      pageName,
+      urls: targetUrls,
+      description: combinedDescription,
+      imageUrls: orderedImages,
+      autoPublish,
+      nonce: Date.now(),
+      onAutoPublishChange: (next) => handleUpdateAIBox(targetBox.id, { groupAutoPublish: next }),
+      onResultsChange: (results) => {
+        handleUpdateAIBox(targetBox.id, { groupLastResults: results });
+        const postedNow = results.filter((r) => r.status === 'posted').map((r) => r.url);
+        if (postedNow.length > 0) {
+          const cur = getMemorizedPostedGroups(targetBox, runKey);
+          saveMemorizedPostedGroups(targetBox.id, runKey, [...cur, ...postedNow], (p) =>
+            handleUpdateAIBox(targetBox.id, p)
+          );
+        }
+      },
+    };
+    return { job, targetUrls, combinedDescription, orderedImages, postAsType, pageId, pageName, runKey };
+  };
+
+  const handleStartGroupPostRun = (targetBoxesInput: any | any[], joinedSourcesOverride?: any[]) => {
+    const inputList = (Array.isArray(targetBoxesInput) ? targetBoxesInput : [targetBoxesInput]).filter(Boolean);
+    if (inputList.length === 0) return;
+
+    if (inputList.length === 1) {
+      const only = inputList[0];
+      const urls: string[] = Array.isArray(only.groupUrls) ? only.groupUrls.filter(Boolean) : [];
+      if (urls.length === 0) {
+        setActiveModalNode({ type: 'ai-box', boxId: only.id });
+        return;
+      }
+    }
+
+    const builtList = inputList
+      .map((b) => buildGroupBoxRunJob(b, inputList.length === 1 ? joinedSourcesOverride : undefined))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    if (builtList.length === 0) return;
+
+    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+
     if (bridge?.groupViewOpen) {
-      setGroupFloatingBrowser({
-        boxId: targetBox.id,
-        url: targetUrls[0],
-        title: targetBox.title || 'Group Post',
-        accountLabel,
-        postAsType,
-        pageId,
-        pageName,
-        runQueue: {
-          urls: targetUrls,
-          description: combinedDescription,
-          imageUrls: orderedImages,
-          autoPublish,
-          postAsType,
-          pageId,
-          pageName,
-          onAutoPublishChange: (next) => handleUpdateAIBox(targetBox.id, { groupAutoPublish: next }),
-          onResultsChange: (results) => {
-            handleUpdateAIBox(targetBox.id, { groupLastResults: results });
-            const postedNow = results.filter((r) => r.status === 'posted').map((r) => r.url);
-            if (postedNow.length > 0) {
-              const cur = getMemorizedPostedGroups(targetBox, runKey);
-              saveMemorizedPostedGroups(targetBox.id, runKey, [...cur, ...postedNow], (p) =>
-                handleUpdateAIBox(targetBox.id, p)
-              );
-            }
-          },
-        },
+      const first = builtList[0];
+      setGroupFloatingBrowser((prev) => {
+        const existingJobs = Array.isArray(prev?.jobs)
+          ? prev.jobs
+          : prev?.runQueue && prev.boxId
+          ? [
+              {
+                boxId: prev.boxId,
+                title: prev.title || 'Group Post',
+                accountLabel: prev.accountLabel,
+                postAsType: prev.postAsType || prev.runQueue.postAsType || 'account',
+                pageId: prev.pageId || prev.runQueue.pageId || '',
+                pageName: prev.pageName || prev.runQueue.pageName || '',
+                urls: prev.runQueue.urls,
+                description: prev.runQueue.description,
+                imageUrls: prev.runQueue.imageUrls,
+                autoPublish: prev.runQueue.autoPublish,
+                nonce: 1,
+                onAutoPublishChange: prev.runQueue.onAutoPublishChange,
+                onResultsChange: prev.runQueue.onResultsChange,
+              } as GroupBoxRunJob,
+            ]
+          : [];
+
+        const incomingMap = new Map<string, GroupBoxRunJob>();
+        for (const item of builtList) incomingMap.set(item.job.boxId, item.job);
+        const mergedJobs: GroupBoxRunJob[] = [
+          ...existingJobs.filter((j) => !incomingMap.has(j.boxId)),
+          ...builtList.map((b) => b.job),
+        ];
+
+        return {
+          boxId: prev?.boxId || first.job.boxId,
+          url: prev?.url || first.targetUrls[0],
+          title: prev?.title || first.job.title,
+          accountLabel: prev?.accountLabel || first.job.accountLabel,
+          postAsType: prev?.postAsType || first.postAsType,
+          pageId: prev?.pageId || first.pageId,
+          pageName: prev?.pageName || first.pageName,
+          jobs: mergedJobs,
+        };
       });
     } else {
-      // Non-Electron web browser: launch serial Playwright runner on mac_companion (:9224)
-      setLocallyRunningNodeIds((prev) => (prev.includes(targetBox.id) ? prev : [...prev, targetBox.id]));
-      fetch('http://127.0.0.1:9224/group-post/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          boxId: targetBox.id,
-          groupUrls: targetUrls,
-          description: combinedDescription,
-          imageUrls: orderedImages,
-          autoPublish,
-          postAsType,
-          pageId,
-          pageName,
-        }),
-      })
-        .then((r) => r.json())
-        .then((res) => {
-          if (!res?.ok) {
-            setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
-            return;
-          }
-          // Poll until serial run finishes or is stopped, memorizing each posted group immediately
-          const pollDone = () => {
-            fetch(`http://127.0.0.1:9224/group-post/run-status?boxId=${encodeURIComponent(targetBox.id)}`)
-              .then((r) => r.json())
-              .then((st) => {
-                if (Array.isArray(st?.results) && st.results.length > 0) {
-                  const postedNow = st.results.filter((r: any) => r.status === 'posted').map((r: any) => r.url);
-                  if (postedNow.length > 0) {
-                    const cur = getMemorizedPostedGroups(targetBox, runKey);
-                    if (postedNow.some((u: string) => !cur.includes(u))) {
-                      saveMemorizedPostedGroups(targetBox.id, runKey, [...cur, ...postedNow], (p) =>
-                        handleUpdateAIBox(targetBox.id, p)
-                      );
+      // Non-Electron web browser: launch serial Playwright runner on mac_companion (:9224) for each box
+      for (const built of builtList) {
+        const targetBoxId = built.job.boxId;
+        setLocallyRunningNodeIds((prev) => (prev.includes(targetBoxId) ? prev : [...prev, targetBoxId]));
+        fetch('http://127.0.0.1:9224/group-post/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            boxId: targetBoxId,
+            groupUrls: built.targetUrls,
+            description: built.combinedDescription,
+            imageUrls: built.orderedImages,
+            autoPublish: built.job.autoPublish,
+            postAsType: built.postAsType,
+            pageId: built.pageId,
+            pageName: built.pageName,
+          }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            if (!res?.ok) {
+              setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBoxId));
+              return;
+            }
+            const pollDone = () => {
+              fetch(`http://127.0.0.1:9224/group-post/run-status?boxId=${encodeURIComponent(targetBoxId)}`)
+                .then((r) => r.json())
+                .then((st) => {
+                  if (Array.isArray(st?.results) && st.results.length > 0) {
+                    const postedNow = st.results.filter((r: any) => r.status === 'posted').map((r: any) => r.url);
+                    if (postedNow.length > 0) {
+                      const cur = getMemorizedPostedGroups({ id: targetBoxId }, built.runKey);
+                      if (postedNow.some((u: string) => !cur.includes(u))) {
+                        saveMemorizedPostedGroups(targetBoxId, built.runKey, [...cur, ...postedNow], (p) =>
+                          handleUpdateAIBox(targetBoxId, p)
+                        );
+                      }
                     }
                   }
-                }
-                if (st?.running) {
-                  setTimeout(pollDone, 1200);
-                } else {
-                  setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
-                  if (Array.isArray(st?.results) && st.results.length > 0) {
-                    handleUpdateAIBox(targetBox.id, { groupLastResults: st.results });
+                  if (st?.running) {
+                    setTimeout(pollDone, 1200);
+                  } else {
+                    setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBoxId));
+                    if (Array.isArray(st?.results) && st.results.length > 0) {
+                      handleUpdateAIBox(targetBoxId, { groupLastResults: st.results });
+                    }
                   }
-                }
-              })
-              .catch(() => {
-                setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
-              });
-          };
-          setTimeout(pollDone, 1200);
-        })
-        .catch(() => {
-          setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBox.id));
-        });
+                })
+                .catch(() => {
+                  setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBoxId));
+                });
+            };
+            setTimeout(pollDone, 1200);
+          })
+          .catch(() => {
+            setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== targetBoxId));
+          });
+      }
     }
   };
+
+  const handleRunAllGroupPostBoxes = (subset?: any[]) => {
+    const candidates = (Array.isArray(subset) && subset.length > 0
+      ? subset
+      : config.aiBoxes.filter((b) => isGroupPostBox(b) && b.enabled !== false)
+    ).filter((b) => isGroupPostBox(b) && Array.isArray((b as any).groupUrls) && (b as any).groupUrls.length > 0);
+    if (candidates.length === 0) return;
+    handleStartGroupPostRun(candidates);
+  };
+
+  const handleStartGroupPostRunRef = useRef(handleStartGroupPostRun);
+  handleStartGroupPostRunRef.current = handleStartGroupPostRun;
+  useEffect(() => {
+    const onRunGroupPostEvent = (e: any) => {
+      const detail = e?.detail || {};
+      if (detail.formatId) {
+        if (String(detail.formatId) !== String(formatId || '')) return;
+      } else if (!isCanvasVisibleRef.current) {
+        return;
+      }
+      const boxIds: string[] = Array.isArray(detail.boxIds)
+        ? detail.boxIds.map((x: any) => String(x || '')).filter(Boolean)
+        : detail.boxId
+        ? [String(detail.boxId)]
+        : [];
+      if (boxIds.length === 0) return;
+      const targets = configAiBoxesRef.current.filter((b) => boxIds.includes(b.id) && isGroupPostBox(b));
+      if (targets.length === 0) return;
+      handleStartGroupPostRunRef.current(targets, detail.joinedSources);
+    };
+    window.addEventListener('bave_run_group_post_box', onRunGroupPostEvent);
+    return () => window.removeEventListener('bave_run_group_post_box', onRunGroupPostEvent);
+  }, []);
 
   const resolveMarketplaceFallbackCondo = (boxId: string): string => {
     const connFromIds = new Set((config.connections || []).filter((c) => c.toNodeId === boxId).map((c) => c.fromNodeId));
@@ -8717,6 +8849,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           uploadMode: 'serial',
           boxId: socialPayload.boxId,
           boxLabel: socialPayload.boxLabel,
+          ...(formatId ? { canvasId: formatId } : {}),
           batchItemId: socialPayload.batchItemId,
           dispatchId: socialPayload.dispatchId,
           autoFill: true,
@@ -8903,6 +9036,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         profileName: syncedProfileName,
         boxId: effectiveBox.id,
         boxLabel: effectiveBox.title || 'FB Marketplace',
+        ...(formatId ? { canvasId: formatId } : {}),
         targetUrl,
         cookies: profileCookies.length > 0 ? profileCookies : undefined,
         autoFill,
@@ -8956,6 +9090,11 @@ export const FacebookWorkflowCanvas = forwardRef<
   useEffect(() => {
     const onRunMarketplaceEvent = (e: any) => {
       const detail = e?.detail || {};
+      if (detail.formatId) {
+        if (String(detail.formatId) !== String(formatId || '')) return;
+      } else if (!isCanvasVisibleRef.current) {
+        return;
+      }
       const boxId = String(detail.boxId || '');
       if (!boxId) return;
       const targetBox = configAiBoxesRef.current.find((b) => b.id === boxId);
@@ -9124,6 +9263,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (!contextMenu) return;
     const handleClose = () => setContextMenu(null);
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isCanvasVisibleRef.current) return;
       if (e.key === 'Escape') setContextMenu(null);
     };
     window.addEventListener('click', handleClose);
@@ -9297,6 +9437,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Comprehensive Escape Key Listener to dismiss any active drawer, modal, or popover
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isCanvasVisibleRef.current) return;
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         if (viewingPromptTemplate) {
@@ -12236,6 +12377,23 @@ export const FacebookWorkflowCanvas = forwardRef<
           : parentBox?.groupFbUserId
             ? `FB · ${parentBox.groupFbUserId}`
             : 'Isolated FB';
+    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    if (groupFloatingBrowser && bridge?.groupViewOpen) {
+      bridge.groupViewOpen({
+        newTab: true,
+        activate: true,
+        canvasId: formatId || undefined,
+        boxId: groupPostBoxId,
+        boxTitle: parentBox?.title || 'Group Post',
+        accountLabel,
+        groupTitle: label || 'Facebook Group',
+        url,
+        postAsType,
+        pageId,
+        pageName,
+      }).catch?.(() => {});
+      return;
+    }
     setGroupFloatingBrowser({
       boxId: groupPostBoxId,
       url,
@@ -13693,6 +13851,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Keyboard shortcut listener for multi-selection deletion & cross-canvas copy/paste
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isCanvasVisibleRef.current) return;
       // Never intercept or fire configured keyboard shortcuts while the user is typing in any input/editable control
       if (isEditableEventTarget(e)) {
         return;
@@ -14722,6 +14881,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     };
 
     const onKeyZoom = (e: KeyboardEvent) => {
+      if (!isCanvasVisibleRef.current) return;
       if (!(e.metaKey || e.ctrlKey)) return;
       const key = e.key;
       if (key !== '=' && key !== '+' && key !== '-' && key !== '_' && key !== '0') return;
@@ -28832,6 +28992,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                         }))}
                       onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                         onRunGroupPost={() => handleStartGroupPostRun(currentModalAIBox)}
+                        onRunAllGroupPosts={() => handleRunAllGroupPostBoxes()}
+                        allEnabledGroupBoxesCount={
+                          config.aiBoxes.filter(
+                            (b: any) =>
+                              isGroupPostBox(b) &&
+                              b.enabled !== false &&
+                              Array.isArray(b.groupUrls) &&
+                              b.groupUrls.length > 0
+                          ).length
+                        }
                       />
                     ) : isMarketplaceBox(currentModalAIBox) ? (
                       <MarketplacePayloadPanel
@@ -29184,6 +29354,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                               boxConfig={effectiveBoxConfig}
                               isProfileNode={isProfileNode}
                               isTabGroupNode={isTabGroupNode}
+                              formatId={formatId}
                               executionEngine={isInsiteNode ? 'insite' : 'external'}
                               onOpenInsiteTabs={(opts) => mergeInsiteMultiTabSession(opts)}
                               connectedProfileNodeId={connectedProfileBox?.id}
@@ -37480,13 +37651,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ boxId: id }),
                       }).catch(() => {});
-                      window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
+                      window.dispatchEvent(new CustomEvent('ea_workflow_stop_all', { detail: formatId ? { formatId } : undefined }));
                       setLocallyRunningNodeIds((prev) => prev.filter((x) => x !== id));
                     } else {
                       handleStartGroupPostRun(ctxBox);
                     }
                   } else if (isRunningCtx) {
-                    window.dispatchEvent(new CustomEvent('ea_workflow_stop_all'));
+                    window.dispatchEvent(new CustomEvent('ea_workflow_stop_all', { detail: formatId ? { formatId } : undefined }));
                     stopAutomation().catch(() => {});
                     setLocallyRunningNodeIds([]);
                   } else if (ctxBox && isMarketplaceBox(ctxBox)) {
@@ -37523,6 +37694,85 @@ export const FacebookWorkflowCanvas = forwardRef<
                 <FiPlay size={13} style={{ fill: 'currentColor', flexShrink: 0, opacity: 0.85 }} />
                 <span>{isRunningCtx ? 'Stop' : 'Run'}</span>
               </button>
+            );
+          })()}
+
+          {/* 1b. Run All / Selected FB Groups Together (Parallel Multi-Tab) */}
+          {contextMenu.nodeType === 'ai-box' && contextMenu.box && isGroupPostBox(contextMenu.box) && (() => {
+            const allEnabledGroups = config.aiBoxes.filter(
+              (b) => isGroupPostBox(b) && b.enabled !== false && Array.isArray((b as any).groupUrls) && (b as any).groupUrls.length > 0
+            );
+            const selectedGroupBoxes = allEnabledGroups.filter((b) => selectedNodeIds.has(b.id));
+            if (allEnabledGroups.length <= 1) return null;
+            return (
+              <>
+                {selectedGroupBoxes.length > 1 && (
+                  <button
+                    type="button"
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      handleRunAllGroupPostBoxes(selectedGroupBoxes);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      width: '100%',
+                      padding: '7px 9px',
+                      borderRadius: '5px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#38BDF8',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(56, 189, 248, 0.12)' : 'rgba(56, 189, 248, 0.08)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                    }}
+                  >
+                    <FiLayers size={13} style={{ flexShrink: 0 }} />
+                    <span>Run Selected Groups ({selectedGroupBoxes.length})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="context-menu-item"
+                  onClick={() => {
+                    setContextMenu(null);
+                    handleRunAllGroupPostBoxes();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '7px 9px',
+                    borderRadius: '5px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#10B981',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(16, 185, 129, 0.12)' : 'rgba(16, 185, 129, 0.08)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = 'transparent';
+                  }}
+                >
+                  <FiLayers size={13} style={{ flexShrink: 0 }} />
+                  <span>Run All FB Groups ({allEnabledGroups.length})</span>
+                </button>
+              </>
             );
           })()}
 
@@ -39810,6 +40060,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         <GroupFloatingBrowserOverlay
           session={groupFloatingBrowser}
           isDark={isDark}
+          formatId={formatId}
+          isCanvasVisible={isCanvasVisible}
           onClose={() => setGroupFloatingBrowser(null)}
         />
       )}
@@ -39818,6 +40070,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         <InsiteMultiTabOverlay
           session={insiteMultiTabSession}
           isDark={isDark}
+          formatId={formatId}
+          isCanvasVisible={isCanvasVisible}
           statusMessage={insiteLiveStatusMsg}
           socialQueueByBox={socialQueueByBox}
           onAdvanceSocialQueue={(boxKey) => {

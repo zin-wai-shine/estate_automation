@@ -26,20 +26,35 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('group-view:open', payload),
   groupViewSetBounds: (bounds) =>
     ipcRenderer.invoke('group-view:set-bounds', bounds),
+  groupViewSetVisible: (visible, canvasId) =>
+    ipcRenderer.invoke('group-view:set-visible', { visible, canvasId }),
+  groupViewSwitchTab: (payload) =>
+    ipcRenderer.invoke('group-view:switch-tab', payload),
+  groupViewCloseTab: (payload) =>
+    ipcRenderer.invoke('group-view:close-tab', payload),
+  groupViewGetState: () =>
+    ipcRenderer.invoke('group-view:get-state'),
   groupViewAction: (payload) =>
     ipcRenderer.invoke('group-view:action', payload),
-  groupViewClose: () =>
-    ipcRenderer.invoke('group-view:close'),
+  groupViewClose: (payload) =>
+    ipcRenderer.invoke('group-view:close', payload || {}),
   groupViewFillCurrent: (payload) =>
     ipcRenderer.invoke('group-view:fill-current', payload),
-  groupViewCheckDialog: () =>
-    ipcRenderer.invoke('group-view:check-dialog'),
-  groupViewClickPost: () =>
-    ipcRenderer.invoke('group-view:click-post'),
+  groupViewCheckDialog: (payload) =>
+    ipcRenderer.invoke('group-view:check-dialog', payload || {}),
+  groupViewCheckAllDialogs: (payload) =>
+    ipcRenderer.invoke('group-view:check-all-dialogs', payload || {}),
+  groupViewClickPost: (payload) =>
+    ipcRenderer.invoke('group-view:click-post', payload || {}),
   onGroupViewUrlChanged: (cb) => {
     const handler = (_e, data) => cb(data);
     ipcRenderer.on('group-view:url-changed', handler);
     return () => ipcRenderer.removeListener('group-view:url-changed', handler);
+  },
+  onGroupViewState: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('group-view:state', handler);
+    return () => ipcRenderer.removeListener('group-view:state', handler);
   },
 
   // ── Isolated Facebook Marketplace Per-Node Login & Step-by-Step Browser Runner ──
@@ -90,8 +105,8 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
   // ── In-App Multi-Tab Insite Browser & Smart Tab Automation ──────────────
   insiteTabsOpen: (payload) =>
     ipcRenderer.invoke('insite-tabs:open', payload),
-  insiteTabsSwitch: (tabId) =>
-    ipcRenderer.invoke('insite-tabs:switch-tab', { tabId }),
+  insiteTabsSwitch: (payloadOrTabId) =>
+    ipcRenderer.invoke('insite-tabs:switch-tab', typeof payloadOrTabId === 'string' ? { tabId: payloadOrTabId } : (payloadOrTabId || {})),
   insiteTabsNew: (payload) =>
     ipcRenderer.invoke('insite-tabs:new-tab', payload),
   insiteTabsCloseTab: (tabId) =>
@@ -100,10 +115,17 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-tabs:nav', payload),
   insiteTabsSetBounds: (bounds) =>
     ipcRenderer.invoke('insite-tabs:set-bounds', bounds),
-  insiteTabsSetVisible: (visible) =>
-    ipcRenderer.invoke('insite-tabs:set-visible', { visible }),
-  insiteTabsCloseAll: () =>
-    ipcRenderer.invoke('insite-tabs:close-all'),
+  insiteTabsSetFocusCanvas: (canvasId) =>
+    ipcRenderer.invoke('insite-tabs:set-focus-canvas', { canvasId }),
+  insiteTabsSetVisible: (visibleOrPayload, canvasId) =>
+    ipcRenderer.invoke(
+      'insite-tabs:set-visible',
+      typeof visibleOrPayload === 'object' && visibleOrPayload !== null
+        ? visibleOrPayload
+        : { visible: Boolean(visibleOrPayload), ...(canvasId ? { canvasId } : {}) }
+    ),
+  insiteTabsCloseAll: (payload) =>
+    ipcRenderer.invoke('insite-tabs:close-all', payload || {}),
   insiteTabsClearSession: (profileKey) =>
     ipcRenderer.invoke('insite-tabs:clear-session', { profileKey }),
   insiteTabsSyncCookies: (payload) =>

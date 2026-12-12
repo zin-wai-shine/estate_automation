@@ -19,6 +19,7 @@ import {
   FiSearch,
   FiUser,
   FiFlag,
+  FiLayers,
 } from 'react-icons/fi';
 import { FaFacebook } from 'react-icons/fa';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
@@ -63,6 +64,8 @@ interface GroupPostSharedProps {
   onToggleEnabled?: () => void;
   onOpenGroupInCanvas?: (url: string, title: string) => void;
   onRunGroupPost?: () => void;
+  onRunAllGroupPosts?: () => void;
+  allEnabledGroupBoxesCount?: number;
 }
 
 export function computeGroupPostRunKey(description: string, imageUrls: string[]): string {
@@ -2293,6 +2296,83 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
             </button>
           </div>
         )}
+
+        {/* Auto-Run on Workflow Toggle */}
+        {processMode !== 'extension' && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              padding: '0.65rem 0.75rem',
+              borderRadius: '9px',
+              backgroundColor: cardBg,
+              border: `1px solid ${borderCol}`,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: textPrimary }}>
+                Auto-Run on Workflow
+              </div>
+              <div style={{ fontSize: '0.6875rem', color: textMuted }}>
+                Automatically launch into Multi-Tab Group Browser when workflow finishes
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(box.autoRun && box.groupAutoRunOnWorkflow !== false)}
+              onClick={() => {
+                const cur = Boolean(box.autoRun && box.groupAutoRunOnWorkflow !== false);
+                onUpdateBox({ autoRun: !cur, groupAutoRunOnWorkflow: !cur });
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: 0,
+                flexShrink: 0,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
+                  color: box.autoRun && box.groupAutoRunOnWorkflow !== false ? '#10B981' : textMuted,
+                }}
+              >
+                {box.autoRun && box.groupAutoRunOnWorkflow !== false ? 'Auto' : 'Manual'}
+              </span>
+              <div
+                style={{
+                  width: '36px',
+                  height: '20px',
+                  borderRadius: '999px',
+                  backgroundColor: box.autoRun && box.groupAutoRunOnWorkflow !== false ? '#10B981' : (isDark ? '#374151' : '#CBD5E1'),
+                  padding: '2px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: box.autoRun && box.groupAutoRunOnWorkflow !== false ? 'flex-end' : 'flex-start',
+                  transition: 'background-color 0.18s ease',
+                }}
+              >
+                <div
+                  style={{
+                    width: '16px',
+                    height: '16px',
+                    borderRadius: '50%',
+                    backgroundColor: '#FFFFFF',
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.3)',
+                  }}
+                />
+              </div>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -2304,6 +2384,8 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
   joinedSources,
   onUpdateBox,
   onRunGroupPost,
+  onRunAllGroupPosts,
+  allEnabledGroupBoxesCount = 0,
 }) => {
   const [isRunning, setIsRunning] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -2704,14 +2786,36 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
             cursor: 'pointer',
           }}
         >
-          {processMode === 'extension' ? <FiSend size={14} /> : <FiPlay size={14} />}
-          {processMode === 'extension'
-            ? 'Push to Extension (FB Group)'
-            : postedInListCount > 0 && remainingUrls.length > 0
+          <FiPlay size={14} />
+          {postedInListCount > 0 && remainingUrls.length > 0
               ? `Resume Group Post (${remainingUrls.length} Left · ${postedInListCount} Done)`
               : postedInListCount > 0 && remainingUrls.length === 0 && groupUrls.length > 0
                 ? `All ${groupUrls.length} Posted ✓ — Run Again`
                 : `Run Group Post (${groupUrls.length} Groups)`}
+        </button>
+      )}
+
+      {!isRunning && processMode !== 'extension' && allEnabledGroupBoxesCount > 1 && onRunAllGroupPosts && (
+        <button
+          type="button"
+          onClick={onRunAllGroupPosts}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.4rem',
+            padding: '0.5rem 0.85rem',
+            borderRadius: '8px',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            backgroundColor: 'rgba(56, 189, 248, 0.12)',
+            color: '#38BDF8',
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          <FiLayers size={13} />
+          Run All {allEnabledGroupBoxesCount} FB Groups Together (Parallel Tabs)
         </button>
       )}
     </div>

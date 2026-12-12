@@ -18,7 +18,7 @@ function loadWindowState() {
     if (fs.existsSync(file)) {
       return JSON.parse(fs.readFileSync(file, 'utf8'));
     }
-  } catch (_) {}
+  } catch (_) { }
   return { width: 1480, height: 940 };
 }
 
@@ -27,7 +27,7 @@ function saveWindowState() {
   try {
     const bounds = mainWindow.getBounds();
     fs.writeFileSync(getWindowStateFile(), JSON.stringify(bounds), 'utf8');
-  } catch (_) {}
+  } catch (_) { }
 }
 
 // Check if a local port is responding
@@ -66,21 +66,21 @@ function createMenu() {
   const template = [
     ...(isMac
       ? [
-          {
-            label: app.name,
-            submenu: [
-              { role: 'about' },
-              { type: 'separator' },
-              { role: 'services' },
-              { type: 'separator' },
-              { role: 'hide' },
-              { role: 'hideOthers' },
-              { role: 'unhide' },
-              { type: 'separator' },
-              { role: 'quit' },
-            ],
-          },
-        ]
+        {
+          label: app.name,
+          submenu: [
+            { role: 'about' },
+            { type: 'separator' },
+            { role: 'services' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit' },
+          ],
+        },
+      ]
       : []),
     {
       label: 'Edit',
@@ -249,7 +249,7 @@ async function createWindow() {
                       }
                       return;
                     }
-                  } catch (_) {}
+                  } catch (_) { }
                   synced = false;
                 });
               }
@@ -258,7 +258,7 @@ async function createWindow() {
             req.write(payload);
             req.end();
           }
-        } catch (_) {}
+        } catch (_) { }
       };
 
       const pollTimer = setInterval(checkAndSyncFacebookCookies, 1500);
@@ -307,9 +307,9 @@ app.whenReady().then(async () => {
             expirationDate: c.expirationDate ? Number(c.expirationDate) : undefined,
           });
           count++;
-        } catch (_) {}
+        } catch (_) { }
       }
-      await ses.cookies.flushStore().catch(() => {});
+      await ses.cookies.flushStore().catch(() => { });
       return { ok: true, count };
     } catch (err) {
       return { ok: false, error: err.message, count: 0 };
@@ -341,27 +341,131 @@ app.whenReady().then(async () => {
       const wc = view.webContents;
       if (wc && !wc.isDestroyed()) {
         if (wc.debugger && wc.debugger.isAttached()) {
-          try { wc.debugger.detach(); } catch (_) {}
+          try { wc.debugger.detach(); } catch (_) { }
         }
-        try { wc.stop(); } catch (_) {}
-        try { wc.removeAllListeners(); } catch (_) {}
+        try { wc.stop(); } catch (_) { }
+        try { wc.removeAllListeners(); } catch (_) { }
         setTimeout(() => {
           try {
             if (!wc.isDestroyed()) wc.close();
-          } catch (_) {}
+          } catch (_) { }
         }, 250);
       }
-    } catch (_) {}
+    } catch (_) { }
   };
 
-  // ── Native GPU-Accelerated Embedded WebContentsView for In-Site Group Browser ──
-  let activeGroupEmbeddedView = null; // { view, boxId, partition }
-  let activeGroupFillToken = 0;
+  // ── Native GPU-Accelerated Multi-Tab Embedded WebContentsViews for In-Site Group Browser ──
+  const groupSession = {
+    tabs: [], // { id, canvasId, boxId, boxTitle, accountLabel, partition, postAsType, pageId, pageName, url, groupTitle, status, statusMessage, attachedCount, fillToken, view, closed }
+    activeTabId: '',
+    activeTabIdByCanvas: {}, // canvasId -> tabId
+    bounds: { x: 80, y: 120, width: 1000, height: 640 },
+    boundsByCanvas: {}, // canvasId -> bounds
+    visible: false,
+    visibleCanvasId: '',
+    rendererFocusCanvasId: '',
+    nextTabSeq: 1,
+  };
+  const groupImageMaterializeCache = new Map(); // cacheKey -> { expiresAt, paths }
+  const groupImageMaterializeInFlight = new Map(); // cacheKey -> Promise<string[]>
+
+  const serializeGroupTab = (t) => ({
+    id: t.id,
+    canvasId: t.canvasId || '',
+    boxId: t.boxId || '',
+    boxTitle: t.boxTitle || '',
+    accountLabel: t.accountLabel || '',
+    url: t.url || '',
+    groupTitle: t.groupTitle || '',
+    status: t.status || 'idle',
+    statusMessage: t.statusMessage || '',
+    attachedCount: Number(t.attachedCount || 0),
+  });
+
+  const emitGroupTabsState = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const alive = groupSession.tabs.filter((t) => !t.closed && t.view && !t.view.webContents.isDestroyed());
+    try {
+      mainWindow.webContents.send('group-view:state', {
+        tabs: alive.map(serializeGroupTab),
+        activeTabId: groupSession.activeTabId || '',
+        activeTabIdByCanvas: { ...(groupSession.activeTabIdByCanvas || {}) },
+        visible: Boolean(groupSession.visible),
+        visibleCanvasId: groupSession.visibleCanvasId || '',
+      });
+    } catch (_) { }
+  };
+
+  const resolveTargetGroupTab = ({ tabId = '', canvasId = '', boxId = '' } = {}) => {
+    const cleanTabId = String(tabId || '').trim();
+    const cleanCid = String(canvasId || '').trim();
+    const cleanBox = String(boxId || '').trim();
+    const alive = groupSession.tabs.filter((t) => !t.closed && t.view && !t.view.webContents.isDestroyed());
+    if (cleanTabId) {
+      const exact = alive.find((t) => t.id === cleanTabId);
+      if (exact) return exact;
+    }
+    if (cleanCid && groupSession.activeTabIdByCanvas[cleanCid]) {
+      const byCanvasActive = alive.find((t) => t.id === groupSession.activeTabIdByCanvas[cleanCid]);
+      if (byCanvasActive) return byCanvasActive;
+    }
+    if (groupSession.activeTabId) {
+      const active = alive.find((t) => t.id === groupSession.activeTabId);
+      if (active && (!cleanCid || !active.canvasId || active.canvasId === cleanCid)) return active;
+    }
+    if (cleanBox) {
+      const byBox = alive.find((t) => t.boxId === cleanBox && (!cleanCid || !t.canvasId || t.canvasId === cleanCid));
+      if (byBox) return byBox;
+    }
+    if (cleanCid) {
+      const byCid = alive.find((t) => t.canvasId === cleanCid);
+      if (byCid) return byCid;
+    }
+    return alive[0] || null;
+  };
+
+  const layoutGroupActiveTab = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const focusCid = String(groupSession.rendererFocusCanvasId || groupSession.visibleCanvasId || '').trim();
+    const activeForFocus =
+      (focusCid && groupSession.activeTabIdByCanvas[focusCid]) ||
+      groupSession.activeTabId ||
+      '';
+    const children = mainWindow.contentView.children || [];
+    for (const t of groupSession.tabs) {
+      if (t.closed || !t.view || t.view.webContents.isDestroyed()) continue;
+      const belongsToVisibleCanvas =
+        (!focusCid || !t.canvasId || t.canvasId === focusCid) &&
+        (!groupSession.rendererFocusCanvasId || !t.canvasId || t.canvasId === groupSession.rendererFocusCanvasId);
+      const shouldShow = Boolean(groupSession.visible && belongsToVisibleCanvas && t.id === activeForFocus);
+      try {
+        if (shouldShow) {
+          if (!children.includes(t.view)) {
+            mainWindow.contentView.addChildView(t.view);
+            t.view.__eaAttached = true;
+          }
+          const b = (t.canvasId && groupSession.boundsByCanvas[t.canvasId]) || groupSession.bounds || { x: 80, y: 120, width: 1000, height: 640 };
+          t.view.setVisible(true);
+          t.view.setBounds({
+            x: Math.round(b.x || 0),
+            y: Math.round(b.y || 0),
+            width: Math.max(200, Math.round(b.width || 800)),
+            height: Math.max(160, Math.round(b.height || 520)),
+          });
+        } else {
+          if (children.includes(t.view)) {
+            t.view.setVisible(false);
+            t.view.setBounds({ x: -10000, y: -10000, width: 200, height: 160 });
+          }
+        }
+      } catch (_) { }
+    }
+  };
 
   const syncGroupAuthToCompanion = async (boxId, ses) => {
     if (!boxId || !ses) return;
     try {
-      await ses.cookies.flushStore().catch(() => {});
+      await ses.cookies.flushStore().catch(() => { });
       const cookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
       const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
       const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
@@ -371,55 +475,169 @@ app.whenReady().then(async () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ boxId, cUser, cookies }),
         signal: AbortSignal.timeout(4000),
-      }).catch(() => {});
-    } catch (_) {}
+      }).catch(() => { });
+    } catch (_) { }
   };
 
-  const closeActiveGroupView = () => {
-    activeGroupFillToken += 1;
-    if (!activeGroupEmbeddedView) return;
-    const closingView = activeGroupEmbeddedView;
-    activeGroupEmbeddedView = null;
+  const closeGroupTabById = (tabId) => {
+    const idx = groupSession.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return false;
+    const closingTab = groupSession.tabs[idx];
+    closingTab.fillToken = (closingTab.fillToken || 0) + 1;
+    closingTab.closed = true;
+    groupSession.tabs.splice(idx, 1);
     try {
-      if (closingView.partition) {
-        const ses = session.fromPartition(closingView.partition);
-        syncGroupAuthToCompanion(closingView.boxId, ses).catch(() => {});
+      if (closingTab.partition) {
+        const ses = session.fromPartition(closingTab.partition);
+        syncGroupAuthToCompanion(closingTab.boxId, ses).catch(() => { });
       }
-      safeCloseWebContentsView(closingView.view);
-    } catch (_) {}
+      safeCloseWebContentsView(closingTab.view);
+    } catch (_) { }
+
+    const cid = closingTab.canvasId || '';
+    if (cid && groupSession.activeTabIdByCanvas[cid] === tabId) {
+      const replacement = groupSession.tabs.find((t) => !t.closed && t.canvasId === cid);
+      if (replacement) groupSession.activeTabIdByCanvas[cid] = replacement.id;
+      else delete groupSession.activeTabIdByCanvas[cid];
+    }
+    if (groupSession.activeTabId === tabId) {
+      const replacement =
+        (cid ? groupSession.tabs.find((t) => !t.closed && t.canvasId === cid) : null) ||
+        groupSession.tabs.find((t) => !t.closed) ||
+        null;
+      groupSession.activeTabId = replacement ? replacement.id : '';
+    }
+    if (!groupSession.tabs.some((t) => !t.closed && (!cid || t.canvasId === cid))) {
+      if (!cid || groupSession.visibleCanvasId === cid) {
+        groupSession.visible = false;
+      }
+    }
+    layoutGroupActiveTab();
+    emitGroupTabsState();
+    return true;
   };
 
-  ipcMain.handle('group-view:open', async (_event, { boxId, url, bounds, cookies, postAsType, pageId, pageName }) => {
+  const closeActiveGroupView = (targetCanvasId = '') => {
+    const cleanCid = String(targetCanvasId || '').trim();
+    const toClose = groupSession.tabs.filter((t) => !cleanCid || !t.canvasId || t.canvasId === cleanCid);
+    if (toClose.length === 0) {
+      if (!cleanCid || groupSession.visibleCanvasId === cleanCid) {
+        groupSession.visible = false;
+        groupSession.visibleCanvasId = '';
+      }
+      layoutGroupActiveTab();
+      emitGroupTabsState();
+      return;
+    }
+    const syncedPartitions = new Set();
+    for (const closingTab of toClose) {
+      closingTab.fillToken = (closingTab.fillToken || 0) + 1;
+      closingTab.closed = true;
+      try {
+        if (closingTab.partition && !syncedPartitions.has(closingTab.partition)) {
+          syncedPartitions.add(closingTab.partition);
+          const ses = session.fromPartition(closingTab.partition);
+          syncGroupAuthToCompanion(closingTab.boxId, ses).catch(() => { });
+        }
+        safeCloseWebContentsView(closingTab.view);
+      } catch (_) { }
+    }
+    if (cleanCid) {
+      groupSession.tabs = groupSession.tabs.filter((t) => t.canvasId && t.canvasId !== cleanCid);
+      delete groupSession.activeTabIdByCanvas[cleanCid];
+      if (groupSession.visibleCanvasId === cleanCid) {
+        groupSession.visibleCanvasId = '';
+        groupSession.visible = false;
+      }
+      if (!groupSession.tabs.some((t) => t.id === groupSession.activeTabId)) {
+        groupSession.activeTabId = groupSession.tabs[0]?.id || '';
+      }
+    } else {
+      groupSession.tabs = [];
+      groupSession.activeTabId = '';
+      groupSession.activeTabIdByCanvas = {};
+      groupSession.visible = false;
+      groupSession.visibleCanvasId = '';
+    }
+    layoutGroupActiveTab();
+    emitGroupTabsState();
+  };
+
+  ipcMain.handle('group-view:get-state', async () => {
+    const alive = groupSession.tabs.filter((t) => !t.closed && t.view && !t.view.webContents.isDestroyed());
+    return {
+      ok: true,
+      tabs: alive.map(serializeGroupTab),
+      activeTabId: groupSession.activeTabId || '',
+      activeTabIdByCanvas: { ...(groupSession.activeTabIdByCanvas || {}) },
+      visible: Boolean(groupSession.visible),
+      visibleCanvasId: groupSession.visibleCanvasId || '',
+    };
+  });
+
+  ipcMain.handle('group-view:open', async (_event, payload = {}) => {
     try {
       if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Main window unavailable' };
-      activeGroupFillToken += 1;
-      const partition = getGroupPartition(boxId);
+      const {
+        tabId = '',
+        canvasId = '',
+        formatId = '',
+        boxId = 'default',
+        boxTitle = '',
+        accountLabel = '',
+        groupTitle = '',
+        url,
+        bounds,
+        cookies,
+        postAsType,
+        pageId,
+        pageName,
+        newTab = false,
+        activate = true,
+      } = payload || {};
+
+      const cleanBoxId = String(boxId || 'default').trim() || 'default';
+      const resolvedCanvasId = String(canvasId || formatId || '').trim();
+      const resolvedUrl = String(url || '').trim();
+      const partition = getGroupPartition(cleanBoxId);
       const ses = session.fromPartition(partition);
       try {
         ses.setUserAgent(getCleanChromeUserAgent(ses));
-      } catch (_) {}
+      } catch (_) { }
 
       const existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
       const alreadyHasAuth =
         existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
         existingFbCookies.some((c) => c.name === 'xs' && c.value);
 
-      const needCookieSync = !activeGroupEmbeddedView || activeGroupEmbeddedView.boxId !== boxId;
-      // Only bootstrap cookies from mac_companion if this Electron partition has NO active FB auth yet;
-      // never overwrite fresh live Electron cookies with older bolthaven_auth.json cookies on reopen!
-      if (!alreadyHasAuth && needCookieSync && Array.isArray(cookies) && cookies.length > 0) {
+      const hasExistingPartitionTab = groupSession.tabs.some((t) => !t.closed && t.partition === partition);
+      if (!alreadyHasAuth && !hasExistingPartitionTab && Array.isArray(cookies) && cookies.length > 0) {
         await applyPartitionCookies(ses, cookies);
       }
 
       if (postAsType !== undefined || pageId !== undefined) {
-        await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => {});
+        await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => { });
       }
 
-      if (activeGroupEmbeddedView && activeGroupEmbeddedView.boxId !== boxId) {
-        closeActiveGroupView();
+      const cleanTabId = String(tabId || '').trim();
+      let entry = cleanTabId
+        ? groupSession.tabs.find((t) => t.id === cleanTabId && !t.closed && t.view && !t.view.webContents.isDestroyed()) || null
+        : null;
+
+      if (!entry && !newTab && resolvedUrl) {
+        entry =
+          groupSession.tabs.find(
+            (t) =>
+              !t.closed &&
+              t.view &&
+              !t.view.webContents.isDestroyed() &&
+              t.boxId === cleanBoxId &&
+              (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
+              t.url === resolvedUrl
+          ) || null;
       }
 
-      if (!activeGroupEmbeddedView) {
+      if (!entry) {
         const view = new WebContentsView({
           webPreferences: {
             nodeIntegration: false,
@@ -429,59 +647,209 @@ app.whenReady().then(async () => {
         });
         try {
           view.webContents.setUserAgent(getCleanChromeUserAgent(view.webContents.session));
-        } catch (_) {}
+        } catch (_) { }
         view.setBackgroundColor('#0b0f17');
         mainWindow.contentView.addChildView(view);
+        view.__eaAttached = true;
+
+        const createdId = `gtab_${groupSession.nextTabSeq++}_${Date.now().toString(36).slice(-4)}`;
+        entry = {
+          id: createdId,
+          canvasId: resolvedCanvasId,
+          boxId: cleanBoxId,
+          boxTitle: String(boxTitle || '').trim(),
+          accountLabel: String(accountLabel || '').trim(),
+          partition,
+          postAsType: postAsType === 'page' ? 'page' : 'account',
+          pageId: String(pageId || ''),
+          pageName: String(pageName || ''),
+          url: resolvedUrl,
+          groupTitle: String(groupTitle || '').trim(),
+          status: 'opening',
+          statusMessage: 'Opening group...',
+          attachedCount: 0,
+          fillToken: 0,
+          view,
+          closed: false,
+        };
+        groupSession.tabs.push(entry);
+
         view.webContents.on('did-navigate', (_e, nextUrl) => {
-          ses.cookies.flushStore().catch(() => {});
+          ses.cookies.flushStore().catch(() => { });
+          if (entry && !entry.closed) entry.url = nextUrl;
           if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('group-view:url-changed', { url: nextUrl });
+            mainWindow.webContents.send('group-view:url-changed', {
+              tabId: entry.id,
+              canvasId: entry.canvasId,
+              boxId: entry.boxId,
+              url: nextUrl,
+            });
           }
+          emitGroupTabsState();
         });
         view.webContents.on('did-navigate-in-page', (_e, nextUrl) => {
+          if (entry && !entry.closed) entry.url = nextUrl;
           if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('group-view:url-changed', { url: nextUrl });
+            mainWindow.webContents.send('group-view:url-changed', {
+              tabId: entry.id,
+              canvasId: entry.canvasId,
+              boxId: entry.boxId,
+              url: nextUrl,
+            });
           }
         });
-        activeGroupEmbeddedView = { view, boxId, partition };
+        view.webContents.on('page-title-updated', (_e, title) => {
+          if (!entry || entry.closed) return;
+          const clean = String(title || '').replace(/\s*\|\s*Facebook\s*$/i, '').replace(/^\(\d+\)\s*/, '').trim();
+          if (clean && !/^facebook$/i.test(clean) && !/^log\s*in/i.test(clean)) {
+            entry.groupTitle = clean;
+            emitGroupTabsState();
+          }
+        });
+      } else {
+        if (resolvedCanvasId && !entry.canvasId) entry.canvasId = resolvedCanvasId;
+        if (boxTitle) entry.boxTitle = String(boxTitle).trim();
+        if (accountLabel) entry.accountLabel = String(accountLabel).trim();
+        if (groupTitle) entry.groupTitle = String(groupTitle).trim();
+        entry.postAsType = postAsType === 'page' ? 'page' : entry.postAsType;
+        if (pageId !== undefined) entry.pageId = String(pageId || '');
+        if (pageName !== undefined) entry.pageName = String(pageName || '');
       }
 
       if (bounds) {
-        activeGroupEmbeddedView.view.setBounds({
+        const cleanB = {
           x: Math.round(bounds.x || 0),
           y: Math.round(bounds.y || 0),
           width: Math.max(200, Math.round(bounds.width || 800)),
           height: Math.max(160, Math.round(bounds.height || 520)),
-        });
+        };
+        if (resolvedCanvasId) groupSession.boundsByCanvas[resolvedCanvasId] = cleanB;
+        const canUpdateGlobal =
+          !groupSession.rendererFocusCanvasId ||
+          !resolvedCanvasId ||
+          groupSession.rendererFocusCanvasId === resolvedCanvasId;
+        if (canUpdateGlobal) groupSession.bounds = cleanB;
       }
 
-      if (url) {
-        await activeGroupEmbeddedView.view.webContents.loadURL(url).catch(() => {});
+      const canShowNow =
+        !groupSession.rendererFocusCanvasId ||
+        !resolvedCanvasId ||
+        groupSession.rendererFocusCanvasId === resolvedCanvasId;
+
+      const hasActiveOnCanvas = resolvedCanvasId
+        ? Boolean(groupSession.activeTabIdByCanvas[resolvedCanvasId] && groupSession.tabs.some((t) => !t.closed && t.id === groupSession.activeTabIdByCanvas[resolvedCanvasId]))
+        : Boolean(groupSession.activeTabId && groupSession.tabs.some((t) => !t.closed && t.id === groupSession.activeTabId));
+
+      if (activate || !hasActiveOnCanvas) {
+        if (resolvedCanvasId) groupSession.activeTabIdByCanvas[resolvedCanvasId] = entry.id;
+        if (canShowNow) {
+          groupSession.activeTabId = entry.id;
+          if (resolvedCanvasId) groupSession.visibleCanvasId = resolvedCanvasId;
+          groupSession.visible = true;
+        }
+      } else if (canShowNow) {
+        if (resolvedCanvasId) groupSession.visibleCanvasId = resolvedCanvasId;
+        groupSession.visible = true;
       }
-      return { ok: true, url: activeGroupEmbeddedView.view.webContents.getURL() };
+
+      layoutGroupActiveTab();
+      emitGroupTabsState();
+
+      if (resolvedUrl) {
+        entry.url = resolvedUrl;
+        entry.status = 'opening';
+        entry.fillToken = (entry.fillToken || 0) + 1;
+        emitGroupTabsState();
+        await entry.view.webContents.loadURL(resolvedUrl).catch(() => { });
+      }
+      const liveUrl = !entry.view.webContents.isDestroyed() ? entry.view.webContents.getURL() : resolvedUrl;
+      return { ok: true, tabId: entry.id, url: liveUrl || resolvedUrl };
     } catch (err) {
       return { ok: false, error: err.message };
     }
   });
 
-  ipcMain.handle('group-view:set-bounds', async (_event, bounds) => {
-    if (!activeGroupEmbeddedView || !bounds) return { ok: false };
+  ipcMain.handle('group-view:switch-tab', async (_event, payload = {}) => {
+    const cleanTabId = String(payload?.tabId || '').trim();
+    const cleanCid = String(payload?.canvasId || payload?.formatId || '').trim();
+    const target = resolveTargetGroupTab({ tabId: cleanTabId, canvasId: cleanCid });
+    if (!target) return { ok: false, error: 'Tab not found' };
+    const cid = cleanCid || target.canvasId || '';
+    if (cid) {
+      groupSession.activeTabIdByCanvas[cid] = target.id;
+      groupSession.visibleCanvasId = cid;
+    }
+    groupSession.activeTabId = target.id;
+    groupSession.visible = true;
+    layoutGroupActiveTab();
+    emitGroupTabsState();
+    return {
+      ok: true,
+      tabId: target.id,
+      url: !target.view.webContents.isDestroyed() ? target.view.webContents.getURL() || target.url : target.url,
+    };
+  });
+
+  ipcMain.handle('group-view:close-tab', async (_event, payload = {}) => {
+    const cleanTabId = String(payload?.tabId || '').trim();
+    if (!cleanTabId) return { ok: false };
+    const closed = closeGroupTabById(cleanTabId);
+    return { ok: closed };
+  });
+
+  ipcMain.handle('group-view:set-bounds', async (_event, bounds = {}) => {
+    if (!bounds || typeof bounds.x !== 'number') return { ok: false };
     try {
-      activeGroupEmbeddedView.view.setBounds({
+      const cleanCid = String(bounds.canvasId || bounds.formatId || '').trim();
+      const cleanB = {
         x: Math.round(bounds.x || 0),
         y: Math.round(bounds.y || 0),
         width: Math.max(200, Math.round(bounds.width || 800)),
         height: Math.max(160, Math.round(bounds.height || 520)),
-      });
+      };
+      if (cleanCid) groupSession.boundsByCanvas[cleanCid] = cleanB;
+      if (!groupSession.rendererFocusCanvasId || !cleanCid || groupSession.rendererFocusCanvasId === cleanCid) {
+        groupSession.bounds = cleanB;
+      }
+      layoutGroupActiveTab();
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };
     }
   });
 
-  ipcMain.handle('group-view:action', async (_event, { type, url }) => {
-    if (!activeGroupEmbeddedView) return { ok: false };
-    const wc = activeGroupEmbeddedView.view.webContents;
+  ipcMain.handle('group-view:set-visible', async (_event, payload = {}) => {
+    const nextVis = typeof payload === 'boolean' ? payload : Boolean(payload?.visible);
+    const cleanCid = typeof payload === 'object' ? String(payload?.canvasId || payload?.formatId || '').trim() : '';
+    const canApply =
+      !nextVis ||
+      !groupSession.rendererFocusCanvasId ||
+      !cleanCid ||
+      groupSession.rendererFocusCanvasId === cleanCid;
+    if (!canApply) {
+      return { ok: true, skippedForHiddenCanvas: true, visible: Boolean(groupSession.visible) };
+    }
+    if (nextVis) {
+      if (cleanCid) {
+        groupSession.visibleCanvasId = cleanCid;
+        if (groupSession.activeTabIdByCanvas[cleanCid]) {
+          groupSession.activeTabId = groupSession.activeTabIdByCanvas[cleanCid];
+        }
+      }
+      groupSession.visible = true;
+    } else if (!cleanCid || !groupSession.visibleCanvasId || groupSession.visibleCanvasId === cleanCid) {
+      groupSession.visible = false;
+    }
+    layoutGroupActiveTab();
+    emitGroupTabsState();
+    return { ok: true, visible: Boolean(groupSession.visible) };
+  });
+
+  ipcMain.handle('group-view:action', async (_event, payload = {}) => {
+    const { type, url, tabId = '', canvasId = '' } = payload || {};
+    const target = resolveTargetGroupTab({ tabId, canvasId });
+    if (!target || target.view.webContents.isDestroyed()) return { ok: false };
+    const wc = target.view.webContents;
     try {
       if (type === 'back' && wc.navigationHistory?.canGoBack?.()) wc.navigationHistory.goBack();
       else if (type === 'back' && wc.canGoBack()) wc.goBack();
@@ -491,31 +859,50 @@ app.whenReady().then(async () => {
       else if (type === 'goto' && url) {
         let next = String(url).trim();
         if (!/^https?:\/\//i.test(next)) next = `https://${next}`;
-        await wc.loadURL(next).catch(() => {});
+        target.url = next;
+        await wc.loadURL(next).catch(() => { });
       }
-      return { ok: true, url: wc.getURL() };
+      return { ok: true, tabId: target.id, url: wc.getURL() };
     } catch (err) {
       return { ok: false, error: err.message };
     }
   });
 
-  ipcMain.handle('group-view:close', async () => {
-    closeActiveGroupView();
+  ipcMain.handle('group-view:close', async (_event, payload = {}) => {
+    const cleanCid = String(payload?.canvasId || payload?.formatId || '').trim();
+    closeActiveGroupView(cleanCid);
     return { ok: true };
   });
 
-  // Helper: materialize image URLs / data URIs to local temp files concurrently with timeout for CDP DOM.setFileInputFiles
+  // Helper: materialize image URLs / data URIs to local temp files concurrently with timeout + shared cache for fast parallel tabs
   const materializeGroupImages = async (imageUrls, preserveSlots = false, targetBasenames = null) => {
     const baseTmpDir = path.join(os.tmpdir(), 'bave-group-post-imgs');
     const useCustomNames = Array.isArray(targetBasenames) && targetBasenames.length > 0;
-    const tmpDir = useCustomNames
-      ? path.join(baseTmpDir, `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`)
-      : baseTmpDir;
-    try { fs.mkdirSync(tmpDir, { recursive: true }); } catch (_) {}
     const list = Array.isArray(imageUrls) ? imageUrls : [];
-    const results = new Array(list.length).fill(null);
-    const workers = Math.min(6, Math.max(1, list.length));
-    let cursor = 0;
+    if (list.length === 0) return [];
+
+    const canUseCache = !preserveSlots && !useCustomNames;
+    const cacheKey = canUseCache ? JSON.stringify(list) : '';
+    if (canUseCache) {
+      const hit = groupImageMaterializeCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now() && Array.isArray(hit.paths) && hit.paths.length > 0 && hit.paths.every((p) => fs.existsSync(p))) {
+        return [...hit.paths];
+      }
+      const inFlight = groupImageMaterializeInFlight.get(cacheKey);
+      if (inFlight) {
+        const res = await inFlight;
+        return [...res];
+      }
+    }
+
+    const runMaterialize = async () => {
+      const tmpDir = useCustomNames
+        ? path.join(baseTmpDir, `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`)
+        : baseTmpDir;
+      try { fs.mkdirSync(tmpDir, { recursive: true }); } catch (_) { }
+      const results = new Array(list.length).fill(null);
+      const workers = Math.min(6, Math.max(1, list.length));
+      let cursor = 0;
 
     const buildOutPath = (i, ext) => {
       const customBase = useCustomNames && targetBasenames[i]
@@ -568,22 +955,42 @@ app.whenReady().then(async () => {
       }
     };
 
-    await Promise.all(
-      Array.from({ length: workers }, async () => {
-        while (cursor < list.length) {
-          const idx = cursor++;
-          await processOne(idx);
-        }
-      })
-    );
-    return preserveSlots ? results : results.filter(Boolean);
+      await Promise.all(
+        Array.from({ length: workers }, async () => {
+          while (cursor < list.length) {
+            const idx = cursor++;
+            await processOne(idx);
+          }
+        })
+      );
+      return preserveSlots ? results : results.filter(Boolean);
+    };
+
+    if (!canUseCache) {
+      return await runMaterialize();
+    }
+    const promise = runMaterialize();
+    groupImageMaterializeInFlight.set(cacheKey, promise);
+    try {
+      const out = await promise;
+      if (Array.isArray(out) && out.length > 0) {
+        groupImageMaterializeCache.set(cacheKey, {
+          expiresAt: Date.now() + 5 * 60 * 1000,
+          paths: [...out],
+        });
+      }
+      return [...out];
+    } finally {
+      groupImageMaterializeInFlight.delete(cacheKey);
+    }
   };
 
-  ipcMain.handle('group-view:check-dialog', async () => {
-    if (!activeGroupEmbeddedView || activeGroupEmbeddedView.view.webContents.isDestroyed()) {
+  ipcMain.handle('group-view:check-dialog', async (_event, payload = {}) => {
+    const target = resolveTargetGroupTab(payload || {});
+    if (!target || target.view.webContents.isDestroyed()) {
       return { ok: false, dialogOpen: false, postButtonEnabled: false };
     }
-    const wc = activeGroupEmbeddedView.view.webContents;
+    const wc = target.view.webContents;
     try {
       const state = await wc.executeJavaScript(`
         (() => {
@@ -601,18 +1008,56 @@ app.whenReady().then(async () => {
           return { dialogOpen: true, postButtonEnabled: Boolean(postBtn) };
         })()
       `);
-      return { ok: true, ...state, url: wc.getURL() };
+      return { ok: true, tabId: target.id, ...state, url: wc.getURL() };
     } catch (err) {
-      return { ok: false, dialogOpen: false, postButtonEnabled: false, error: err.message };
+      return { ok: false, tabId: target.id, dialogOpen: false, postButtonEnabled: false, error: err.message };
     }
   });
 
-  ipcMain.handle('group-view:click-post', async () => {
-    if (!activeGroupEmbeddedView || activeGroupEmbeddedView.view.webContents.isDestroyed()) {
+  ipcMain.handle('group-view:check-all-dialogs', async (_event, payload = {}) => {
+    const tabIds = Array.isArray(payload?.tabIds) ? payload.tabIds.map((x) => String(x || '')).filter(Boolean) : [];
+    const targets = tabIds.length > 0
+      ? groupSession.tabs.filter((t) => !t.closed && tabIds.includes(t.id) && t.view && !t.view.webContents.isDestroyed())
+      : groupSession.tabs.filter((t) => !t.closed && t.view && !t.view.webContents.isDestroyed());
+    const results = {};
+    await Promise.all(
+      targets.map(async (t) => {
+        try {
+          const state = await t.view.webContents.executeJavaScript(`
+            (() => {
+              const dialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                const txt = (d.innerText || '').toLowerCase();
+                return txt.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+              }) || null;
+              if (!dialog) return { dialogOpen: false, postButtonEnabled: false };
+              const postBtn = Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
+                const txt = (el.textContent || '').trim().toLowerCase();
+                const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
+                return !disabled && (txt === 'post' || aria === 'post');
+              });
+              return { dialogOpen: true, postButtonEnabled: Boolean(postBtn) };
+            })()
+          `);
+          results[t.id] = { ok: true, ...state };
+        } catch (_) {
+          results[t.id] = { ok: false, dialogOpen: true, postButtonEnabled: false };
+        }
+      })
+    );
+    return { ok: true, results };
+  });
+
+  ipcMain.handle('group-view:click-post', async (_event, payload = {}) => {
+    const target = resolveTargetGroupTab(payload || {});
+    if (!target || target.view.webContents.isDestroyed()) {
       return { ok: false, error: 'View not active' };
     }
-    const wc = activeGroupEmbeddedView.view.webContents;
+    const wc = target.view.webContents;
     try {
+      target.status = 'auto_posting';
+      target.statusMessage = 'Posting...';
+      emitGroupTabsState();
       const res = await wc.executeJavaScript(`
         (async () => {
           const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -642,35 +1087,56 @@ app.whenReady().then(async () => {
           return { status: clicked ? 'posted' : 'ready', error: clicked ? '' : 'Post button not enabled yet' };
         })()
       `);
-      return { ok: true, ...(res || {}) };
+      if (res?.status === 'posted') {
+        target.status = 'posted';
+        target.statusMessage = 'Posted ✓';
+      } else if (res?.status === 'error') {
+        target.status = 'error';
+        target.statusMessage = res?.error || 'Post failed';
+      } else {
+        target.status = 'waiting_manual';
+        target.statusMessage = 'Ready — click Post';
+      }
+      emitGroupTabsState();
+      return { ok: true, tabId: target.id, ...(res || {}) };
     } catch (err) {
-      return { ok: false, error: err.message };
+      target.status = 'error';
+      target.statusMessage = err.message;
+      emitGroupTabsState();
+      return { ok: false, tabId: target.id, error: err.message };
     }
   });
 
-  ipcMain.handle('group-view:fill-current', async (_event, { description, imageUrls, autoPublish, postAsType, pageId, pageName }) => {
-    if (!activeGroupEmbeddedView || activeGroupEmbeddedView.view.webContents.isDestroyed()) {
+  ipcMain.handle('group-view:fill-current', async (_event, payload = {}) => {
+    const { tabId = '', canvasId = '', boxId = '', description, imageUrls, autoPublish, postAsType, pageId, pageName } = payload || {};
+    const target = resolveTargetGroupTab({ tabId, canvasId, boxId });
+    if (!target || target.view.webContents.isDestroyed()) {
       return { ok: false, status: 'error', error: 'Native group browser view is not open.' };
     }
-    const wc = activeGroupEmbeddedView.view.webContents;
-    const myFillToken = ++activeGroupFillToken;
-    const isStale = () => myFillToken !== activeGroupFillToken || wc.isDestroyed();
+    const wc = target.view.webContents;
+    const myFillToken = ++target.fillToken;
+    const isStale = () => myFillToken !== target.fillToken || Boolean(target.closed) || wc.isDestroyed();
     let debuggerAttachedByUs = false;
+    target.status = 'filling';
+    target.statusMessage = 'Filling post...';
+    emitGroupTabsState();
     try {
       const hasImages = Array.isArray(imageUrls) && imageUrls.length > 0;
-      // Download images concurrently IN PARALLEL while the Facebook group page stabilizes
+      // Download images concurrently IN PARALLEL while the Facebook group page stabilizes (shared across tabs via cache)
       const imagesPromise = hasImages ? materializeGroupImages(imageUrls) : Promise.resolve([]);
 
       // Wait briefly for page DOM to stabilize if still loading
       const waitStart = Date.now();
       while (wc.isLoading() && Date.now() - waitStart < 12000) {
-        if (isStale()) return { ok: false, status: 'cancelled' };
+        if (isStale()) return { ok: false, tabId: target.id, status: 'cancelled' };
         await new Promise((r) => setTimeout(r, 200));
       }
       await new Promise((r) => setTimeout(r, 700));
-      if (isStale()) return { ok: false, status: 'cancelled' };
+      if (isStale()) return { ok: false, tabId: target.id, status: 'cancelled' };
 
-      try { wc.focus(); } catch (_) {}
+      try {
+        if (groupSession.visible && target.id === groupSession.activeTabId) wc.focus();
+      } catch (_) { }
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach('1.3');
         debuggerAttachedByUs = true;
@@ -679,7 +1145,7 @@ app.whenReady().then(async () => {
       const dispatchTrustedClick = async (x, y) => {
         await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
           type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
-        }).catch(() => {});
+        }).catch(() => { });
         await humanDelay(90, 170);
         await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
           type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
@@ -757,8 +1223,8 @@ app.whenReady().then(async () => {
                 }
               }
             })()
-          `).catch(() => {});
-          await dispatchTrustedClick(probe.x, probe.y).catch(() => {});
+          `).catch(() => { });
+          await dispatchTrustedClick(probe.x, probe.y).catch(() => { });
         }
         await new Promise((r) => setTimeout(r, 300));
       }
@@ -808,7 +1274,7 @@ app.whenReady().then(async () => {
               document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
             }
           })()
-        `).catch(() => {});
+        `).catch(() => { });
       }
 
       // 1b. Hydrate dialog buttons, click Photo/video if file input isn't in DOM yet, and mark file + editor nodes
@@ -869,7 +1335,7 @@ app.whenReady().then(async () => {
       `);
 
       if (hasImages && prep?.ok && !prep.hasFileInput && prep.photoBtnRect) {
-        await dispatchTrustedClick(prep.photoBtnRect.x, prep.photoBtnRect.y).catch(() => {});
+        await dispatchTrustedClick(prep.photoBtnRect.x, prep.photoBtnRect.y).catch(() => { });
         const fWait = Date.now();
         while (Date.now() - fWait < 3500 && !prep.hasFileInput) {
           await new Promise((r) => setTimeout(r, 200));
@@ -994,7 +1460,7 @@ app.whenReady().then(async () => {
           })()
         `).catch(() => prep.edRect);
         if (curEdRect) {
-          await dispatchTrustedClick(curEdRect.x, curEdRect.y).catch(() => {});
+          await dispatchTrustedClick(curEdRect.x, curEdRect.y).catch(() => { });
         }
         await new Promise((r) => setTimeout(r, 220));
 
@@ -1119,14 +1585,17 @@ app.whenReady().then(async () => {
         }
       }
 
-      // Always detach debugger before auto-post or manual handoff (only if still owner of this fill token)
-      if (debuggerAttachedByUs && myFillToken === activeGroupFillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch (_) {}
+      // Always detach debugger before auto-post or manual handoff (only if still owner of this tab's fill token)
+      if (debuggerAttachedByUs && myFillToken === target.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        try { wc.debugger.detach(); } catch (_) { }
         debuggerAttachedByUs = false;
       }
 
       // 4. Auto-Publish if enabled, otherwise leave open for Manual posting
       if (autoPublish) {
+        target.status = 'auto_posting';
+        target.statusMessage = 'Clicking Post...';
+        emitGroupTabsState();
         await new Promise((r) => setTimeout(r, 800));
         const postRes = await wc.executeJavaScript(`
           (async () => {
@@ -1160,7 +1629,12 @@ app.whenReady().then(async () => {
             return { status: clicked ? 'posted' : 'ready', error: clicked ? '' : 'Post button did not become enabled in time' };
           })()
         `);
-        return { ok: true, attachedCount, ...(postRes || { status: 'posted' }) };
+        const finalSt = postRes?.status || 'posted';
+        target.attachedCount = attachedCount;
+        target.status = finalSt === 'error' ? 'error' : finalSt === 'ready' ? 'waiting_manual' : 'posted';
+        target.statusMessage = finalSt === 'error' ? (postRes?.error || 'Auto-post failed') : finalSt === 'ready' ? 'Ready — click Post' : 'Posted ✓';
+        emitGroupTabsState();
+        return { ok: true, tabId: target.id, attachedCount, ...(postRes || { status: 'posted' }) };
       }
 
       // Show sleek frosted-dark top-right toast inside the Facebook page for Manual mode
@@ -1175,14 +1649,23 @@ app.whenReady().then(async () => {
           }
           el.innerHTML = '<div style="width:28px;height:28px;border-radius:8px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.32);display:flex;align-items:center;justify-content:center;flex-shrink:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div><div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;"><span style="font-size:12.5px;font-weight:600;color:#F8FAFC;">Ready to Post</span><span style="font-size:11.5px;color:#94A3B8;">' + ${JSON.stringify(`${attachedCount} photo${attachedCount === 1 ? '' : 's'} & caption attached`)} + '</span></div>';
         })()
-      `).catch(() => {});
+      `).catch(() => { });
 
-      return { ok: true, status: 'ready', attachedCount };
+      target.attachedCount = attachedCount;
+      target.status = 'waiting_manual';
+      target.statusMessage = `Ready (${attachedCount} photos)`;
+      emitGroupTabsState();
+      return { ok: true, tabId: target.id, status: 'ready', attachedCount };
     } catch (err) {
-      if (debuggerAttachedByUs && myFillToken === activeGroupFillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch (_) {}
+      if (debuggerAttachedByUs && myFillToken === target.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        try { wc.debugger.detach(); } catch (_) { }
       }
-      return { ok: false, status: 'error', error: err.message };
+      if (myFillToken === target.fillToken) {
+        target.status = 'error';
+        target.statusMessage = err?.message || 'Fill error';
+        emitGroupTabsState();
+      }
+      return { ok: false, tabId: target.id, status: 'error', error: err.message };
     }
   });
 
@@ -1231,11 +1714,11 @@ app.whenReady().then(async () => {
               expirationDate: rawExp,
             });
             applied++;
-          } catch (_) {}
+          } catch (_) { }
         })
       );
     }
-    await ses.cookies.flushStore().catch(() => {});
+    await ses.cookies.flushStore().catch(() => { });
     return applied;
   };
 
@@ -1256,17 +1739,17 @@ app.whenReady().then(async () => {
         secure: true,
         httpOnly: false,
         sameSite: 'no_restriction',
-      }).catch(() => {});
-      await ses.cookies.flushStore().catch(() => {});
+      }).catch(() => { });
+      await ses.cookies.flushStore().catch(() => { });
       return { ok: true, activePageId: targetId, switched: true };
     }
 
     // Direct Personal Account mode -> clear any active Page i_user cookie
     if (currentIUser) {
       for (const removeUrl of ['https://www.facebook.com', 'https://facebook.com', 'https://m.facebook.com', 'https://web.facebook.com']) {
-        await ses.cookies.remove(removeUrl, 'i_user').catch(() => {});
+        await ses.cookies.remove(removeUrl, 'i_user').catch(() => { });
       }
-      await ses.cookies.flushStore().catch(() => {});
+      await ses.cookies.flushStore().catch(() => { });
       return { ok: true, activePageId: '', switched: true };
     }
     return { ok: true, activePageId: '', switched: false };
@@ -1284,7 +1767,7 @@ app.whenReady().then(async () => {
 
     // Temporarily inspect under personal account if i_user is active so /pages/?category=your_pages renders managed pages cleanly, then restore i_user
     if (activePageId) {
-      await ensurePartitionPostingIdentity(ses, { postAsType: 'account' }).catch(() => {});
+      await ensurePartitionPostingIdentity(ses, { postAsType: 'account' }).catch(() => { });
     }
 
     const win = new BrowserWindow({
@@ -1299,7 +1782,7 @@ app.whenReady().then(async () => {
     });
 
     try {
-      await win.loadURL('https://www.facebook.com/pages/?category=your_pages').catch(() => {});
+      await win.loadURL('https://www.facebook.com/pages/?category=your_pages').catch(() => { });
       await new Promise((r) => setTimeout(r, 2200));
 
       const pageExtract = await win.webContents.executeJavaScript(`
@@ -1465,7 +1948,7 @@ app.whenReady().then(async () => {
       return { ok: false, error: err.message, cUser, accountName: '', pages: [] };
     } finally {
       if (activePageId) {
-        await ensurePartitionPostingIdentity(ses, { postAsType: 'page', pageId: activePageId }).catch(() => {});
+        await ensurePartitionPostingIdentity(ses, { postAsType: 'page', pageId: activePageId }).catch(() => { });
       }
       if (!win.isDestroyed()) win.close();
     }
@@ -1503,7 +1986,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('group-post:set-cookies', async (_event, { boxId, cookies }) => {
     try {
       const ses = session.fromPartition(getGroupPartition(boxId));
-      await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => {});
+      await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => { });
       // Copy auth cookies without any leftover i_user from another node so each node starts cleanly as the base account or picks its own page
       const filtered = Array.isArray(cookies) ? cookies.filter((c) => c && c.name !== 'i_user') : [];
       await applyPartitionCookies(ses, filtered);
@@ -1530,13 +2013,13 @@ app.whenReady().then(async () => {
     try {
       const ses = session.fromPartition(getGroupPartition(boxId));
       await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] });
-      await ses.cookies.flushStore().catch(() => {});
+      await ses.cookies.flushStore().catch(() => { });
       await fetch('http://127.0.0.1:9224/group-post/logout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ boxId }),
         signal: AbortSignal.timeout(3000),
-      }).catch(() => {});
+      }).catch(() => { });
       return { ok: true, connected: false };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -1548,7 +2031,7 @@ app.whenReady().then(async () => {
     const ses = session.fromPartition(partition);
     try {
       ses.setUserAgent(getCleanChromeUserAgent(ses));
-    } catch (_) {}
+    } catch (_) { }
 
     return new Promise((resolve) => {
       let settled = false;
@@ -1566,7 +2049,7 @@ app.whenReady().then(async () => {
       });
       try {
         loginWin.webContents.setUserAgent(getCleanChromeUserAgent(loginWin.webContents.session));
-      } catch (_) {}
+      } catch (_) { }
 
       const finish = (result) => {
         if (settled) return;
@@ -1586,7 +2069,7 @@ app.whenReady().then(async () => {
             await syncGroupAuthToCompanion(boxId, ses);
             setTimeout(() => finish({ connected: true, cUser }), 500);
           }
-        } catch (_) {}
+        } catch (_) { }
       };
 
       const pollTimer = setInterval(checkCookies, 1200);
@@ -1613,7 +2096,7 @@ app.whenReady().then(async () => {
       return { ok: false, error: 'Facebook account not logged in for this Group Post box.', results: [] };
     }
 
-    await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => {});
+    await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => { });
 
     const urls = Array.isArray(groupUrls) ? groupUrls.filter(Boolean) : [];
     if (urls.length === 0) {
@@ -1634,7 +2117,7 @@ app.whenReady().then(async () => {
     });
     try {
       runWin.webContents.setUserAgent(getCleanChromeUserAgent(runWin.webContents.session));
-    } catch (_) {}
+    } catch (_) { }
 
     const results = [];
     for (const groupUrl of urls) {
@@ -1791,7 +2274,7 @@ app.whenReady().then(async () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('marketplace-view:state-changed', buildMarketplaceStateSnapshot());
       }
-    } catch (_) {}
+    } catch (_) { }
   };
 
   const layoutMarketplaceViews = () => {
@@ -1806,7 +2289,7 @@ app.whenReady().then(async () => {
       if (!entry.view || entry.view.webContents.isDestroyed()) continue;
       try {
         mainWindow.contentView.removeChildView(entry.view);
-      } catch (_) {}
+      } catch (_) { }
     }
     if (!marketplaceVisible) return;
     const allEntries = Array.from(marketplaceViews.values());
@@ -1817,7 +2300,7 @@ app.whenReady().then(async () => {
       try {
         mainWindow.contentView.addChildView(entry.view);
         entry.view.setBounds(viewBounds);
-      } catch (_) {}
+      } catch (_) { }
     }
   };
 
@@ -1828,10 +2311,10 @@ app.whenReady().then(async () => {
     marketplaceViews.delete(boxId);
     try {
       if (entry.partition) {
-        session.fromPartition(entry.partition).cookies.flushStore().catch(() => {});
+        session.fromPartition(entry.partition).cookies.flushStore().catch(() => { });
       }
       safeCloseWebContentsView(entry.view);
-    } catch (_) {}
+    } catch (_) { }
     if (activeMarketplaceBoxId === boxId) {
       const remaining = Array.from(marketplaceViews.keys());
       activeMarketplaceBoxId = remaining[remaining.length - 1] || null;
@@ -1851,7 +2334,8 @@ app.whenReady().then(async () => {
 
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.__eaMarketplaceReloadCleanupBound) {
     mainWindow.__eaMarketplaceReloadCleanupBound = true;
-    mainWindow.webContents.on('did-start-loading', () => {
+    mainWindow.webContents.on('did-start-navigation', (details) => {
+      if (!details?.isMainFrame || details?.isSameDocument) return;
       closeActiveMarketplaceView();
       closeActiveGroupView();
     });
@@ -1904,7 +2388,7 @@ app.whenReady().then(async () => {
     try {
       const ses = session.fromPartition(getMarketplacePartition(boxId));
       await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] });
-      await ses.cookies.flushStore().catch(() => {});
+      await ses.cookies.flushStore().catch(() => { });
       return { ok: true, connected: false };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -1916,7 +2400,7 @@ app.whenReady().then(async () => {
     const ses = session.fromPartition(partition);
     try {
       ses.setUserAgent(getCleanChromeUserAgent(ses));
-    } catch (_) {}
+    } catch (_) { }
 
     return new Promise((resolve) => {
       let settled = false;
@@ -1934,7 +2418,7 @@ app.whenReady().then(async () => {
       });
       try {
         loginWin.webContents.setUserAgent(getCleanChromeUserAgent(loginWin.webContents.session));
-      } catch (_) {}
+      } catch (_) { }
 
       const finish = (result) => {
         if (settled) return;
@@ -1951,10 +2435,10 @@ app.whenReady().then(async () => {
           const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
           const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
           if (cUser && hasXs) {
-            await ses.cookies.flushStore().catch(() => {});
+            await ses.cookies.flushStore().catch(() => { });
             setTimeout(() => finish({ connected: true, cUser }), 500);
           }
-        } catch (_) {}
+        } catch (_) { }
       };
 
       const pollTimer = setInterval(checkCookies, 1200);
@@ -1981,7 +2465,7 @@ app.whenReady().then(async () => {
       const ses = session.fromPartition(partition);
       try {
         ses.setUserAgent(getCleanChromeUserAgent(ses));
-      } catch (_) {}
+      } catch (_) { }
 
       let existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
       let alreadyHasAuth =
@@ -1989,7 +2473,7 @@ app.whenReady().then(async () => {
         existingFbCookies.some((c) => c.name === 'xs' && c.value);
 
       if (!alreadyHasAuth && profileKey && typeof syncChromeProfileCookiesIfNeeded === 'function') {
-        await syncChromeProfileCookiesIfNeeded(profileKey, profileName || profileKey, false, targetUrl).catch(() => {});
+        await syncChromeProfileCookiesIfNeeded(profileKey, profileName || profileKey, false, targetUrl).catch(() => { });
         existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
         alreadyHasAuth =
           existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
@@ -2002,7 +2486,7 @@ app.whenReady().then(async () => {
       const existingCUser = String(existingFbCookies.find((c) => c.name === 'c_user' && c.value)?.value || '');
       if (Array.isArray(cookies) && cookies.length > 0 && (!alreadyHasAuth || (incomingCUser && incomingCUser !== existingCUser))) {
         await applyPartitionCookies(ses, cookies);
-        await ses.cookies.flushStore().catch(() => {});
+        await ses.cookies.flushStore().catch(() => { });
       }
 
       let entry = marketplaceViews.get(targetBoxId) || null;
@@ -2022,7 +2506,7 @@ app.whenReady().then(async () => {
         });
         try {
           view.webContents.setUserAgent(getCleanChromeUserAgent(view.webContents.session));
-        } catch (_) {}
+        } catch (_) { }
         view.setBackgroundColor('#0b0f17');
         entry = {
           view,
@@ -2040,7 +2524,7 @@ app.whenReady().then(async () => {
 
         const viewRef = entry;
         view.webContents.on('did-navigate', (_e, nextUrl) => {
-          ses.cookies.flushStore().catch(() => {});
+          ses.cookies.flushStore().catch(() => { });
           viewRef.url = nextUrl || viewRef.url;
           emitMarketplaceState();
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -2066,7 +2550,7 @@ app.whenReady().then(async () => {
       layoutMarketplaceViews();
       emitMarketplaceState();
 
-      await entry.view.webContents.loadURL(targetUrl).catch(() => {});
+      await entry.view.webContents.loadURL(targetUrl).catch(() => { });
       entry.url = entry.view.webContents.getURL() || targetUrl;
       emitMarketplaceState();
       return { ok: true, boxId: targetBoxId, url: entry.url };
@@ -2122,7 +2606,7 @@ app.whenReady().then(async () => {
       else if (type === 'reload') wc.reload();
       else if (type === 'goto' && url) {
         const cleanUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
-        await wc.loadURL(cleanUrl).catch(() => {});
+        await wc.loadURL(cleanUrl).catch(() => { });
       }
       targetEntry.url = wc.getURL() || targetEntry.url;
       emitMarketplaceState();
@@ -2190,6 +2674,7 @@ app.whenReady().then(async () => {
             step: extra.stage || 'filling',
             tabId: targetEntry.id,
             boxId: targetEntry.boxId || '',
+            canvasId: targetEntry.canvasId || '',
             current: step,
             total: totalSteps,
             message,
@@ -2203,7 +2688,7 @@ app.whenReady().then(async () => {
             message,
           });
         }
-      } catch (_) {}
+      } catch (_) { }
     };
 
     const paceMult = !safeMode ? 0.35 : safetyPace === 'slow' ? 1.65 : 1.0;
@@ -2259,7 +2744,7 @@ app.whenReady().then(async () => {
       await waitLoad();
       if (isStale()) return { ok: false, status: 'cancelled' };
 
-      try { wc.focus(); } catch (_) {}
+      try { wc.focus(); } catch (_) { }
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach('1.3');
         debuggerAttachedByUs = true;
@@ -2268,7 +2753,7 @@ app.whenReady().then(async () => {
       const dispatchTrustedClick = async (x, y) => {
         await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
           type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
-        }).catch(() => {});
+        }).catch(() => { });
         await humanDelay(90, 170);
         await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
           type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
@@ -2326,7 +2811,7 @@ app.whenReady().then(async () => {
 
           if (createCoords?.found) {
             await humanDelay(350, 650);
-            await dispatchTrustedClick(createCoords.x, createCoords.y).catch(() => {});
+            await dispatchTrustedClick(createCoords.x, createCoords.y).catch(() => { });
             const t0 = Date.now();
             while (Date.now() - t0 < 8000) {
               if (isStale()) return { ok: false, status: 'cancelled' };
@@ -2365,9 +2850,9 @@ app.whenReady().then(async () => {
           `).catch(() => ({ found: false }));
 
           if (rentalCardCoords?.found) {
-            await dispatchTrustedClick(rentalCardCoords.x, rentalCardCoords.y).catch(() => {});
+            await dispatchTrustedClick(rentalCardCoords.x, rentalCardCoords.y).catch(() => { });
           } else {
-            await wc.loadURL('https://www.facebook.com/marketplace/create/rental').catch(() => {});
+            await wc.loadURL('https://www.facebook.com/marketplace/create/rental').catch(() => { });
           }
 
           const t1 = Date.now();
@@ -2529,7 +3014,7 @@ app.whenReady().then(async () => {
           trigger = await readTriggerState();
           if (!trigger?.found) return false;
 
-          await dispatchTrustedClick(trigger.x, trigger.y).catch(() => {});
+          await dispatchTrustedClick(trigger.x, trigger.y).catch(() => { });
 
           // Poll up to 1.5s for the opened dropdown option list to appear
           let firstOpt = { found: false };
@@ -2567,12 +3052,12 @@ app.whenReady().then(async () => {
           }
 
           if (firstOpt?.found) {
-            await dispatchTrustedClick(firstOpt.x, firstOpt.y).catch(() => {});
+            await dispatchTrustedClick(firstOpt.x, firstOpt.y).catch(() => { });
             await new Promise((r) => setTimeout(r, 480));
           } else {
-            await dispatchKey('ArrowDown', 'ArrowDown', 40).catch(() => {});
+            await dispatchKey('ArrowDown', 'ArrowDown', 40).catch(() => { });
             await new Promise((r) => setTimeout(r, 150));
-            await dispatchKey('Enter', 'Enter', 13).catch(() => {});
+            await dispatchKey('Enter', 'Enter', 13).catch(() => { });
             await new Promise((r) => setTimeout(r, 480));
           }
 
@@ -2580,7 +3065,7 @@ app.whenReady().then(async () => {
           if (checkAfter?.hasValue || (checkAfter?.text && trigger.text && checkAfter.text !== trigger.text)) return true;
 
           // Close any lingering menu cleanly before next retry
-          await dispatchKey('Escape', 'Escape', 27).catch(() => {});
+          await dispatchKey('Escape', 'Escape', 27).catch(() => { });
           await new Promise((r) => setTimeout(r, 250));
         }
         return false;
@@ -2686,14 +3171,14 @@ app.whenReady().then(async () => {
 
         if (!fieldInfo?.found) return false;
         if (!isLocation && fieldInfo.valueAfter !== val) {
-          await dispatchTrustedClick(fieldInfo.x, fieldInfo.y).catch(() => {});
+          await dispatchTrustedClick(fieldInfo.x, fieldInfo.y).catch(() => { });
           await new Promise((r) => setTimeout(r, 140));
-          await wc.debugger.sendCommand('Input.insertText', { text: val }).catch(() => {});
+          await wc.debugger.sendCommand('Input.insertText', { text: val }).catch(() => { });
           await new Promise((r) => setTimeout(r, 120));
         }
         if (isLocation) {
           // Click Location box, clear existing text, and paste via CDP Input.insertText so Facebook triggers typeahead results
-          await dispatchTrustedClick(fieldInfo.x, fieldInfo.y).catch(() => {});
+          await dispatchTrustedClick(fieldInfo.x, fieldInfo.y).catch(() => { });
           await new Promise((r) => setTimeout(r, 200));
           await wc.executeJavaScript(`
             (() => {
@@ -2702,14 +3187,14 @@ app.whenReady().then(async () => {
                 inp.select?.();
               }
             })()
-          `).catch(() => {});
+          `).catch(() => { });
           await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
             type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
-          }).catch(() => {});
+          }).catch(() => { });
           await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
             type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
-          }).catch(() => {});
-          await wc.debugger.sendCommand('Input.insertText', { text: val }).catch(() => {});
+          }).catch(() => { });
+          await wc.debugger.sendCommand('Input.insertText', { text: val }).catch(() => { });
 
           // Wait up to 3.5s for autocomplete dropdown below Location field, then select the 1st result
           let locPick = { found: false };
@@ -2744,25 +3229,25 @@ app.whenReady().then(async () => {
           if (locPick?.found) {
             await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
               type: 'mouseMoved', x: locPick.x, y: locPick.y, button: 'none',
-            }).catch(() => {});
+            }).catch(() => { });
             await new Promise((r) => setTimeout(r, 60));
-            await dispatchTrustedClick(locPick.x, locPick.y).catch(() => {});
+            await dispatchTrustedClick(locPick.x, locPick.y).catch(() => { });
             await new Promise((r) => setTimeout(r, 450));
           } else {
             // Keyboard fallback: ArrowDown + Enter
             await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
               type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40,
-            }).catch(() => {});
+            }).catch(() => { });
             await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
               type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40,
-            }).catch(() => {});
+            }).catch(() => { });
             await new Promise((r) => setTimeout(r, 150));
             await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
               type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
-            }).catch(() => {});
+            }).catch(() => { });
             await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
               type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
-            }).catch(() => {});
+            }).catch(() => { });
             await new Promise((r) => setTimeout(r, 350));
           }
         }
@@ -2810,7 +3295,7 @@ app.whenReady().then(async () => {
             })()
           `).catch(() => ({ click: false }));
           if (expandedAdvanced?.click) {
-            await dispatchTrustedClick(expandedAdvanced.x, expandedAdvanced.y).catch(() => {});
+            await dispatchTrustedClick(expandedAdvanced.x, expandedAdvanced.y).catch(() => { });
             await humanDelay(300, 500);
           }
           await fillLabeledField(
@@ -2854,7 +3339,7 @@ app.whenReady().then(async () => {
         `).catch(() => ({ found: false }));
 
         if (nextBtn?.found) {
-          await dispatchTrustedClick(nextBtn.x, nextBtn.y).catch(() => {});
+          await dispatchTrustedClick(nextBtn.x, nextBtn.y).catch(() => { });
           clickedNext = true;
           await humanDelay(1200, 1800);
         }
@@ -2884,7 +3369,7 @@ app.whenReady().then(async () => {
             })()
           `).catch(() => ({ found: false }));
           if (pubBtn?.found) {
-            await dispatchTrustedClick(pubBtn.x, pubBtn.y).catch(() => {});
+            await dispatchTrustedClick(pubBtn.x, pubBtn.y).catch(() => { });
             clickedPublish = true;
             await humanDelay(1800, 2500);
           }
@@ -2892,7 +3377,7 @@ app.whenReady().then(async () => {
       }
 
       if (debuggerAttachedByUs && !wc.isDestroyed() && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch (_) {}
+        try { wc.debugger.detach(); } catch (_) { }
       }
 
       targetEntry.status = 'done';
@@ -2911,6 +3396,7 @@ app.whenReady().then(async () => {
           marketplaceStage: doneStage,
           tabId: targetEntry.id,
           boxId: targetEntry.boxId || '',
+          canvasId: targetEntry.canvasId || '',
           attachedCount: attachedPhotos,
           message: targetEntry.statusMessage,
         });
@@ -2936,11 +3422,12 @@ app.whenReady().then(async () => {
           marketplaceStage: 'error',
           tabId: targetEntry.id,
           boxId: targetEntry.boxId || '',
+          canvasId: targetEntry.canvasId || '',
           message: targetEntry.statusMessage,
         });
       }
       if (debuggerAttachedByUs && myFillToken === targetEntry.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch (_) {}
+        try { wc.debugger.detach(); } catch (_) { }
       }
       return { ok: false, boxId: targetEntry.boxId, status: 'error', error: err.message };
     }
@@ -2998,7 +3485,7 @@ app.whenReady().then(async () => {
         .replace(/\s+bolthaven[^\s]*/ig, '')
         .replace(/\s+frontend[^\s]*/ig, '');
       if (cleaned.includes('Chrome/')) return cleaned;
-    } catch (_) {}
+    } catch (_) { }
     return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
   };
 
@@ -3006,8 +3493,12 @@ app.whenReady().then(async () => {
     profileKey: '',
     partition: '',
     groupName: '',
-    tabs: [], // [{ id, title, url, isLoading, status, view }]
+    tabs: [], // [{ id, title, url, canvasId, isLoading, status, view }]
     activeTabId: null,
+    activeTabIdByCanvas: {}, // canvasId -> tabId
+    boundsByCanvas: {}, // canvasId -> { x, y, width, height }
+    rendererFocusCanvasId: '',
+    visibleCanvasId: '',
     bounds: { x: 80, y: 120, width: 1080, height: 680 },
     hasRendererBounds: false,
     visible: false,
@@ -3037,7 +3528,20 @@ app.whenReady().then(async () => {
   let insiteStopToken = 0;
   let insiteActiveRunCount = 0;
   let insiteCloseEpoch = 0;
-  const activeInsiteRuns = new Map(); // runId -> { runId, nodeId, boxId, groupName, profileKey, kind, cancelled }
+  const activeInsiteRuns = new Map(); // runId -> { runId, nodeId, boxId, canvasId, groupName, profileKey, kind, cancelled }
+
+  const resolveCanvasActiveTab = (canvasId = '') => {
+    const cid = String(canvasId || '').trim();
+    if (!cid) {
+      return insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId) || insiteSession.tabs[0] || null;
+    }
+    const mappedId = insiteSession.activeTabIdByCanvas?.[cid];
+    if (mappedId) {
+      const mapped = insiteSession.tabs.find((t) => t.id === mappedId && (!t.canvasId || t.canvasId === cid));
+      if (mapped) return mapped;
+    }
+    return insiteSession.tabs.find((t) => t.canvasId === cid) || null;
+  };
 
   const buildInsiteTabsSnapshot = () => {
     const profileKeys = new Set(
@@ -3051,6 +3555,7 @@ app.whenReady().then(async () => {
         runId: r.runId,
         nodeId: r.nodeId || '',
         boxId: r.boxId || '',
+        canvasId: r.canvasId || '',
         groupName: r.groupName || '',
         profileKey: r.profileKey || '',
         kind: r.kind || '',
@@ -3060,6 +3565,8 @@ app.whenReady().then(async () => {
       profileCount: profileKeys.size,
       groupName: insiteSession.groupName,
       activeTabId: insiteSession.activeTabId,
+      activeTabIdByCanvas: { ...(insiteSession.activeTabIdByCanvas || {}) },
+      visibleCanvasId: insiteSession.visibleCanvasId || '',
       visible: insiteSession.visible,
       isRunning: insiteActiveRunCount > 0 || activeRuns.length > 0 || insiteSession.tabs.some((t) => t.status === 'running'),
       activeRuns,
@@ -3075,6 +3582,7 @@ app.whenReady().then(async () => {
         partition: t.partition || insiteSession.partition || '',
         boxId: t.boxId || '',
         boxLabel: t.boxLabel || '',
+        canvasId: t.canvasId || '',
         platform: t.platform || '',
         groupName: t.groupName || '',
         statusMessage: t.statusMessage || '',
@@ -3110,10 +3618,13 @@ app.whenReady().then(async () => {
 
   const layoutInsiteActiveTab = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    const rawX = Number(insiteSession.bounds.x);
-    const rawY = Number(insiteSession.bounds.y);
-    const rawW = Number(insiteSession.bounds.width);
-    const rawH = Number(insiteSession.bounds.height);
+    const activeBounds =
+      (insiteSession.visibleCanvasId && insiteSession.boundsByCanvas?.[insiteSession.visibleCanvasId]) ||
+      insiteSession.bounds;
+    const rawX = Number(activeBounds?.x);
+    const rawY = Number(activeBounds?.y);
+    const rawW = Number(activeBounds?.width);
+    const rawH = Number(activeBounds?.height);
     const viewBounds = {
       x: Math.round(Number.isFinite(rawX) ? rawX : 80),
       y: Math.round(Number.isFinite(rawY) ? rawY : 120),
@@ -3122,17 +3633,30 @@ app.whenReady().then(async () => {
     };
     const currentChildren = mainWindow.contentView.children || [];
     const hasChild = (view) => Boolean(view && currentChildren.includes(view));
-    if (!insiteSession.visible) {
+    const displayTab = !insiteSession.visible
+      ? null
+      : (resolveCanvasActiveTab(insiteSession.visibleCanvasId) ||
+        insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId) ||
+        null);
+
+    if (!insiteSession.visible || !displayTab) {
       insiteSession._lastTopTabId = null;
       for (const tab of insiteSession.tabs) {
         if (!tab.view || tab.view.webContents.isDestroyed()) continue;
-        if (hasChild(tab.view)) {
-          try {
+        try {
+          // Prefer WebContentsView.setVisible(false) so macOS NSView hierarchy stays intact while hidden
+          if (typeof tab.view.setVisible === 'function') {
+            if (!hasChild(tab.view)) {
+              mainWindow.contentView.addChildView(tab.view);
+              tab.view.__eaAttached = true;
+            }
+            tab.view.setVisible(false);
+          } else if (hasChild(tab.view)) {
             mainWindow.contentView.removeChildView(tab.view);
             tab.view.__eaAttached = false;
             tab._lastBounds = null;
-          } catch (_) {}
-        }
+          }
+        } catch (_) { }
       }
       return;
     }
@@ -3152,9 +3676,7 @@ app.whenReady().then(async () => {
       }
     };
 
-    // Attach missing inactive tabs without detaching already-mounted views (avoids macOS CALayer flicker)
-    const inactiveTabs = insiteSession.tabs.filter((t) => t.id !== insiteSession.activeTabId);
-    const activeTab = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId);
+    const inactiveTabs = insiteSession.tabs.filter((t) => t.id !== displayTab.id);
     for (const tab of inactiveTabs) {
       if (!tab.view || tab.view.webContents.isDestroyed()) continue;
       try {
@@ -3164,27 +3686,30 @@ app.whenReady().then(async () => {
           tab.view.__eaAttached = true;
         }
         syncBoundsIfChanged(tab, !wasAttached);
-      } catch (_) {}
+        if (typeof tab.view.setVisible === 'function') {
+          tab.view.setVisible(false);
+        }
+      } catch (_) { }
     }
 
-    if (activeTab && activeTab.view && !activeTab.view.webContents.isDestroyed()) {
+    if (displayTab && displayTab.view && !displayTab.view.webContents.isDestroyed()) {
       try {
         const latestChildren = mainWindow.contentView.children || [];
-        const wasAttached = hasChild(activeTab.view);
+        const wasAttached = hasChild(displayTab.view);
         const isAlreadyTop =
           wasAttached &&
-          ((latestChildren.length > 0 && latestChildren[latestChildren.length - 1] === activeTab.view) ||
-            insiteSession._lastTopTabId === activeTab.id);
+          ((latestChildren.length > 0 && latestChildren[latestChildren.length - 1] === displayTab.view) ||
+            insiteSession._lastTopTabId === displayTab.id);
         if (!isAlreadyTop) {
-          mainWindow.contentView.addChildView(activeTab.view);
-          activeTab.view.__eaAttached = true;
-          insiteSession._lastTopTabId = activeTab.id;
+          mainWindow.contentView.addChildView(displayTab.view);
+          displayTab.view.__eaAttached = true;
+          insiteSession._lastTopTabId = displayTab.id;
         }
-        if (typeof activeTab.view.setVisible === 'function') {
-          activeTab.view.setVisible(true);
+        if (typeof displayTab.view.setVisible === 'function') {
+          displayTab.view.setVisible(true);
         }
-        syncBoundsIfChanged(activeTab, !wasAttached);
-      } catch (_) {}
+        syncBoundsIfChanged(displayTab, !wasAttached);
+      } catch (_) { }
     }
   };
 
@@ -3198,7 +3723,15 @@ app.whenReady().then(async () => {
         insiteSession._lastTopTabId = null;
       }
       safeCloseWebContentsView(removed.view);
-    } catch (_) {}
+    } catch (_) { }
+    if (removed.canvasId) {
+      const sameCanvasNext = insiteSession.tabs.find((t) => t.canvasId === removed.canvasId) || null;
+      if (sameCanvasNext) {
+        insiteSession.activeTabIdByCanvas[removed.canvasId] = sameCanvasNext.id;
+      } else {
+        delete insiteSession.activeTabIdByCanvas[removed.canvasId];
+      }
+    }
     if (insiteSession.activeTabId === tabId) {
       const nextTab = insiteSession.tabs[Math.min(idx, insiteSession.tabs.length - 1)] || null;
       insiteSession.activeTabId = nextTab?.id || null;
@@ -3209,17 +3742,65 @@ app.whenReady().then(async () => {
     }
     if (insiteSession.tabs.length === 0) {
       insiteSession.visible = false;
+      insiteSession.visibleCanvasId = '';
     }
     layoutInsiteActiveTab();
     emitInsiteTabsState();
   };
 
-  const closeAllInsiteTabs = () => {
+  const insiteLogPath = path.join(os.homedir(), '.bolthaven-insite-outputs', 'insite_lifecycle.log');
+  const logInsiteLifecycle = (event, data = {}) => {
+    try {
+      fs.mkdirSync(path.dirname(insiteLogPath), { recursive: true });
+      if (fs.existsSync(insiteLogPath) && fs.statSync(insiteLogPath).size > 65536) {
+        fs.writeFileSync(insiteLogPath, '');
+      }
+      fs.appendFileSync(insiteLogPath, `[${new Date().toISOString()}] ${event} ${JSON.stringify(data)}\n`);
+    } catch (_) { }
+  };
+
+  const closeAllInsiteTabs = (targetCanvasId = '') => {
+    const cleanCanvasId = String(targetCanvasId || '').trim();
+    logInsiteLifecycle('closeAllInsiteTabs', { cleanCanvasId, tabCount: insiteSession.tabs.length, activeRuns: activeInsiteRuns.size });
+    if (cleanCanvasId) {
+      const toClose = insiteSession.tabs.filter((t) => t.canvasId === cleanCanvasId);
+      insiteSession.tabs = insiteSession.tabs.filter((t) => t.canvasId !== cleanCanvasId);
+      for (const tab of toClose) {
+        tab.closed = true;
+        if (insiteSession._lastTopTabId === tab.id) {
+          insiteSession._lastTopTabId = null;
+        }
+        safeCloseWebContentsView(tab.view);
+      }
+      for (const runEntry of activeInsiteRuns.values()) {
+        if (runEntry.canvasId === cleanCanvasId) {
+          runEntry.cancelled = true;
+        }
+      }
+      delete insiteSession.activeTabIdByCanvas[cleanCanvasId];
+      if (!insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
+        insiteSession.activeTabId = insiteSession.tabs[0]?.id || null;
+      }
+      if (insiteSession.visibleCanvasId === cleanCanvasId) {
+        insiteSession.visibleCanvasId = '';
+        insiteSession.visible = false;
+      }
+      if (insiteSession.tabs.length === 0) {
+        insiteSession.visible = false;
+        insiteSession.hasRendererBounds = false;
+      }
+      layoutInsiteActiveTab();
+      emitInsiteTabsState();
+      return;
+    }
     insiteRunToken += 1;
     insiteStopToken += 1;
     insiteCloseEpoch += 1;
     insiteSession.visible = false;
+    insiteSession.visibleCanvasId = '';
     insiteSession.activeTabId = null;
+    insiteSession.activeTabIdByCanvas = {};
+    insiteSession.boundsByCanvas = {};
     insiteSession._lastTopTabId = null;
     insiteSession.hasRendererBounds = false;
     for (const tab of insiteSession.tabs) {
@@ -3252,6 +3833,7 @@ app.whenReady().then(async () => {
       partition: tabPartition,
       boxId: String(tabMeta.boxId || ''),
       boxLabel: String(tabMeta.boxLabel || ''),
+      canvasId: String(tabMeta.canvasId || ''),
       platform: String(tabMeta.platform || ''),
       groupName: String(tabMeta.groupName || insiteSession.groupName || ''),
       statusMessage: '',
@@ -3265,7 +3847,7 @@ app.whenReady().then(async () => {
     const wc = view.webContents;
     try {
       wc.setUserAgent(getCleanChromeUserAgent(wc.session));
-    } catch (_) {}
+    } catch (_) { }
     wc.setWindowOpenHandler(({ url }) => {
       if (url && /^https?:\/\//i.test(url)) {
         const opened = createInsiteTab(url, 'Tab', {
@@ -3313,7 +3895,7 @@ app.whenReady().then(async () => {
 
     insiteSession.tabs.push(tabObj);
     if (tabObj.url) {
-      wc.loadURL(tabObj.url).catch(() => {});
+      wc.loadURL(tabObj.url).catch(() => { });
     }
     return tabObj;
   };
@@ -3334,7 +3916,7 @@ app.whenReady().then(async () => {
           }
           return true;
         })()`);
-      } catch (_) {}
+      } catch (_) { }
     }
   };
 
@@ -3342,7 +3924,7 @@ app.whenReady().then(async () => {
   let insitePoolLock = Promise.resolve();
   const withInsitePoolLock = (fn) => {
     const next = insitePoolLock.then(fn, fn);
-    insitePoolLock = next.catch(() => {});
+    insitePoolLock = next.catch(() => { });
     return next;
   };
 
@@ -3351,7 +3933,7 @@ app.whenReady().then(async () => {
     const ses = session.fromPartition(partition);
     try {
       ses.setUserAgent(getCleanChromeUserAgent(ses));
-    } catch (_) {}
+    } catch (_) { }
 
     const activeTabUrl = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId)?.url || insiteSession.tabs[0]?.url || '';
     const resolvedTargetUrl = String(targetUrl || activeTabUrl || 'https://chatgpt.com/').trim() || 'https://chatgpt.com/';
@@ -3381,7 +3963,7 @@ app.whenReady().then(async () => {
           lastSyncedCookieTsByPartition.set(partition, remoteTs || Date.now());
           return { ok: true, count: applied || cookies.length, originStorage: data?.originStorage || null, reused: false };
         }
-      } catch (_) {}
+      } catch (_) { }
       if (hasSessionAuth) return { ok: true, count: existing.length, reused: true };
       return { ok: false, count: 0 };
     }
@@ -3429,6 +4011,8 @@ app.whenReady().then(async () => {
     groupName,
     boxId = '',
     boxLabel = '',
+    canvasId = '',
+    formatId = '',
     platform = '',
     tabUrls,
     workerCount,
@@ -3438,177 +4022,209 @@ app.whenReady().then(async () => {
     preserveExistingTabs = false,
   }) =>
     withInsitePoolLock(async () => {
-    const partition = explicitPartition || getInsitePartition(profileKey);
-    const ses = session.fromPartition(partition);
-    const resolvedProfileKey = String(profileKey || 'default');
-    const resolvedProfileName = String(profileName || resolvedProfileKey);
-    const resolvedBoxId = String(boxId || '').trim();
-    const resolvedBoxLabel = String(boxLabel || '').trim();
-    const resolvedPlatform = String(platform || '').trim();
+      const partition = explicitPartition || getInsitePartition(profileKey);
+      const ses = session.fromPartition(partition);
+      const resolvedProfileKey = String(profileKey || 'default');
+      const resolvedProfileName = String(profileName || resolvedProfileKey);
+      const resolvedBoxId = String(boxId || '').trim();
+      const resolvedBoxLabel = String(boxLabel || '').trim();
+      const resolvedCanvasId = String(canvasId || formatId || '').trim();
+      const resolvedPlatform = String(platform || '').trim();
 
-    const myCloseEpoch = insiteCloseEpoch;
-    const prevGroupName = String(insiteSession.groupName || '').trim();
-    const nextGroupName = String(groupName || '').trim();
-    const groupChanged = Boolean(nextGroupName && prevGroupName && nextGroupName.toLowerCase() !== prevGroupName.toLowerCase());
-    insiteSession.profileKey = resolvedProfileKey;
-    insiteSession.partition = partition;
-    insiteSession.groupName = nextGroupName;
-    if (bounds) {
-      insiteSession.bounds = bounds;
-      insiteSession.hasRendererBounds = true;
-    }
-    insiteSession.visible = Boolean(visible);
-
-    const desiredUrls = (Array.isArray(tabUrls) && tabUrls.length > 0 ? tabUrls : ['https://chatgpt.com/'])
-      .map((u) => String(u || 'https://chatgpt.com/').trim())
-      .filter(Boolean);
-    const targetCount = Math.max(desiredUrls.length, Number(workerCount) || desiredUrls.length || 1);
-    while (desiredUrls.length < targetCount) {
-      desiredUrls.push(desiredUrls[0] || 'https://chatgpt.com/');
-    }
-
-    if (Array.isArray(cookies) && cookies.length > 0) {
-      await applyPartitionCookies(ses, cookies);
-    } else {
-      await syncChromeProfileCookiesIfNeeded(resolvedProfileKey, resolvedProfileName, false, desiredUrls[0]).catch(() => {});
-    }
-
-    if (myCloseEpoch !== insiteCloseEpoch) {
-      insiteSession.visible = false;
-      layoutInsiteActiveTab();
-      return insiteSession.tabs;
-    }
-
-    const isAdditiveMode = Boolean(preserveExistingTabs || nextGroupName === 'social-autofill');
-
-    if (isAdditiveMode) {
-      let matchedTab = null;
-      const desiredUrl = desiredUrls[0];
-      if (resolvedBoxId) {
-        matchedTab = insiteSession.tabs.find(
-          (t) => t.partition === partition && t.boxId === resolvedBoxId && !t.view.webContents.isDestroyed()
-        ) || null;
+      const myCloseEpoch = insiteCloseEpoch;
+      const prevGroupName = String(insiteSession.groupName || '').trim();
+      const nextGroupName = String(groupName || '').trim();
+      const groupChanged = Boolean(nextGroupName && prevGroupName && nextGroupName.toLowerCase() !== prevGroupName.toLowerCase());
+      insiteSession.profileKey = resolvedProfileKey;
+      insiteSession.partition = partition;
+      insiteSession.groupName = nextGroupName;
+      const canShowNow = !insiteSession.rendererFocusCanvasId || !resolvedCanvasId || insiteSession.rendererFocusCanvasId === resolvedCanvasId;
+      if (bounds) {
+        const cleanB = {
+          x: Math.round(bounds.x || 80),
+          y: Math.round(bounds.y || 120),
+          width: Math.max(240, Math.round(bounds.width || 1000)),
+          height: Math.max(200, Math.round(bounds.height || 640)),
+        };
+        if (resolvedCanvasId) insiteSession.boundsByCanvas[resolvedCanvasId] = cleanB;
+        if (canShowNow) insiteSession.bounds = cleanB;
+        insiteSession.hasRendererBounds = true;
       }
-      if (!matchedTab) {
-        let wantHost = '';
-        try { wantHost = new URL(desiredUrl).hostname.replace(/^www\./, ''); } catch (_) {}
-        matchedTab = insiteSession.tabs.find((t) => {
-          if (t.partition !== partition || t.view.webContents.isDestroyed()) return false;
-          if (resolvedBoxId && t.boxId !== resolvedBoxId) return false;
-          try {
-            const curHost = new URL(t.view.webContents.getURL() || t.url || '').hostname.replace(/^www\./, '');
-            return Boolean(curHost && wantHost && (curHost === wantHost || curHost.endsWith(`.${wantHost}`) || wantHost.endsWith(`.${curHost}`)));
-          } catch {
-            return false;
-          }
-        }) || null;
+      if (visible && canShowNow) {
+        if (resolvedCanvasId) insiteSession.visibleCanvasId = resolvedCanvasId;
+        insiteSession.visible = true;
+      } else if (!visible && (!resolvedCanvasId || insiteSession.visibleCanvasId === resolvedCanvasId)) {
+        insiteSession.visible = false;
       }
 
-      if (matchedTab) {
-        matchedTab.profileKey = resolvedProfileKey;
-        matchedTab.profileName = resolvedProfileName;
-        if (resolvedBoxId) matchedTab.boxId = resolvedBoxId;
-        if (resolvedBoxLabel) matchedTab.boxLabel = resolvedBoxLabel;
-        if (resolvedPlatform) matchedTab.platform = resolvedPlatform;
-        const curUrl = matchedTab.view.webContents.getURL() || '';
-        let shouldNav = false;
-        try {
-          shouldNav = !curUrl || new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
-        } catch {
-          shouldNav = curUrl !== desiredUrl;
-        }
-        if (shouldNav && desiredUrl) {
-          matchedTab.url = desiredUrl;
-          matchedTab.view.webContents.loadURL(desiredUrl).catch(() => {});
-        }
-        insiteSession.activeTabId = matchedTab.id;
+      const desiredUrls = (Array.isArray(tabUrls) && tabUrls.length > 0 ? tabUrls : ['https://chatgpt.com/'])
+        .map((u) => String(u || 'https://chatgpt.com/').trim())
+        .filter(Boolean);
+      const targetCount = Math.max(desiredUrls.length, Number(workerCount) || desiredUrls.length || 1);
+      while (desiredUrls.length < targetCount) {
+        desiredUrls.push(desiredUrls[0] || 'https://chatgpt.com/');
+      }
+
+      if (Array.isArray(cookies) && cookies.length > 0) {
+        await applyPartitionCookies(ses, cookies);
       } else {
-        const created = createInsiteTab(desiredUrl, resolvedBoxLabel || `Tab ${insiteSession.tabs.length + 1}`, {
-          profileKey: resolvedProfileKey,
-          profileName: resolvedProfileName,
-          partition,
-          boxId: resolvedBoxId,
-          boxLabel: resolvedBoxLabel,
-          platform: resolvedPlatform,
-          groupName: nextGroupName,
-        });
-        insiteSession.activeTabId = created.id;
-      }
-    } else {
-      // Batch tab-pool mode (Enhance / Hero): keep each node/group's own tabs isolated from sibling nodes & social-autofill
-      const matchingPoolTabs = insiteSession.tabs.filter((t) => {
-        if (t.partition !== partition || t.groupName === 'social-autofill') return false;
-        if (resolvedBoxId) return t.boxId === resolvedBoxId;
-        if (nextGroupName) return t.groupName === nextGroupName && !t.boxId;
-        return !t.boxId && !t.groupName;
-      });
-      while (matchingPoolTabs.length > targetCount) {
-        const removed = matchingPoolTabs.pop();
-        const globalIdx = insiteSession.tabs.indexOf(removed);
-        if (globalIdx !== -1) insiteSession.tabs.splice(globalIdx, 1);
-        if (removed) removed.closed = true;
-        safeCloseWebContentsView(removed?.view);
+        await syncChromeProfileCookiesIfNeeded(resolvedProfileKey, resolvedProfileName, false, desiredUrls[0]).catch(() => { });
       }
 
-      for (let i = 0; i < targetCount; i++) {
-        const desiredUrl = desiredUrls[i];
-        const isMemorizedThread = Boolean(desiredUrl && desiredUrl.includes('/c/'));
-        const existingSlot = matchingPoolTabs[i];
-        if (existingSlot && !existingSlot.view.webContents.isDestroyed()) {
-          const curUrl = existingSlot.view.webContents.getURL() || '';
-          const shouldNavigate = (() => {
-            if (!desiredUrl) return false;
-            if (isMemorizedThread) {
-              return !curUrl.includes(desiredUrl.split('?')[0].replace(/^https?:\/\//, ''));
-            }
-            if (groupChanged && curUrl.includes('/c/')) {
-              return true;
-            }
+      if (myCloseEpoch !== insiteCloseEpoch) {
+        insiteSession.visible = false;
+        layoutInsiteActiveTab();
+        return insiteSession.tabs;
+      }
+
+      const isAdditiveMode = Boolean(preserveExistingTabs || nextGroupName === 'social-autofill');
+
+      if (isAdditiveMode) {
+        let matchedTab = null;
+        const desiredUrl = desiredUrls[0];
+        if (resolvedBoxId) {
+          matchedTab = insiteSession.tabs.find(
+            (t) =>
+              t.partition === partition &&
+              t.boxId === resolvedBoxId &&
+              (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
+              !t.view.webContents.isDestroyed()
+          ) || null;
+        }
+        if (!matchedTab) {
+          let wantHost = '';
+          try { wantHost = new URL(desiredUrl).hostname.replace(/^www\./, ''); } catch (_) { }
+          matchedTab = insiteSession.tabs.find((t) => {
+            if (t.partition !== partition || t.view.webContents.isDestroyed()) return false;
+            if (resolvedCanvasId && t.canvasId && t.canvasId !== resolvedCanvasId) return false;
+            if (resolvedBoxId && t.boxId !== resolvedBoxId) return false;
             try {
-              return new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
+              const curHost = new URL(t.view.webContents.getURL() || t.url || '').hostname.replace(/^www\./, '');
+              return Boolean(curHost && wantHost && (curHost === wantHost || curHost.endsWith(`.${wantHost}`) || wantHost.endsWith(`.${curHost}`)));
             } catch {
-              return curUrl !== desiredUrl;
+              return false;
             }
-          })();
-          existingSlot.memorizedUrl = isMemorizedThread ? desiredUrl : '';
-          existingSlot.profileKey = resolvedProfileKey;
-          existingSlot.profileName = resolvedProfileName;
-          existingSlot.groupName = nextGroupName;
-          if (resolvedBoxId) existingSlot.boxId = resolvedBoxId;
-          if (resolvedBoxLabel) existingSlot.boxLabel = resolvedBoxLabel;
-          if (resolvedPlatform) existingSlot.platform = resolvedPlatform;
-          if (shouldNavigate) {
-            existingSlot.url = desiredUrl;
-            existingSlot.view.webContents.loadURL(desiredUrl).catch(() => {});
+          }) || null;
+        }
+
+        if (matchedTab) {
+          matchedTab.profileKey = resolvedProfileKey;
+          matchedTab.profileName = resolvedProfileName;
+          if (resolvedBoxId) matchedTab.boxId = resolvedBoxId;
+          if (resolvedBoxLabel) matchedTab.boxLabel = resolvedBoxLabel;
+          if (resolvedCanvasId) matchedTab.canvasId = resolvedCanvasId;
+          if (resolvedPlatform) matchedTab.platform = resolvedPlatform;
+          const curUrl = matchedTab.view.webContents.getURL() || '';
+          let shouldNav = false;
+          try {
+            shouldNav = !curUrl || new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
+          } catch {
+            shouldNav = curUrl !== desiredUrl;
           }
+          if (shouldNav && desiredUrl) {
+            matchedTab.url = desiredUrl;
+            matchedTab.view.webContents.loadURL(desiredUrl).catch(() => { });
+          }
+          insiteSession.activeTabId = matchedTab.id;
+          if (resolvedCanvasId) insiteSession.activeTabIdByCanvas[resolvedCanvasId] = matchedTab.id;
         } else {
-          const created = createInsiteTab(desiredUrl, resolvedBoxLabel || nextGroupName || `Tab ${insiteSession.tabs.length + 1}`, {
+          const created = createInsiteTab(desiredUrl, resolvedBoxLabel || `Tab ${insiteSession.tabs.length + 1}`, {
             profileKey: resolvedProfileKey,
             profileName: resolvedProfileName,
             partition,
             boxId: resolvedBoxId,
-            boxLabel: resolvedBoxLabel || nextGroupName || '',
+            boxLabel: resolvedBoxLabel,
+            canvasId: resolvedCanvasId,
             platform: resolvedPlatform,
             groupName: nextGroupName,
           });
-          created.memorizedUrl = isMemorizedThread ? desiredUrl : '';
-          matchingPoolTabs.push(created);
+          insiteSession.activeTabId = created.id;
+          if (resolvedCanvasId) insiteSession.activeTabIdByCanvas[resolvedCanvasId] = created.id;
+        }
+      } else {
+        // Batch tab-pool mode (Enhance / Hero): keep each canvas & node/group's own tabs strictly isolated
+        const matchingPoolTabs = insiteSession.tabs.filter((t) => {
+          if (t.partition !== partition || t.groupName === 'social-autofill') return false;
+          if (resolvedCanvasId && t.canvasId && t.canvasId !== resolvedCanvasId) return false;
+          if (resolvedBoxId) return t.boxId === resolvedBoxId;
+          if (nextGroupName) return t.groupName === nextGroupName && !t.boxId;
+          return !t.boxId && !t.groupName;
+        });
+        while (matchingPoolTabs.length > targetCount) {
+          const removed = matchingPoolTabs.pop();
+          const globalIdx = insiteSession.tabs.indexOf(removed);
+          if (globalIdx !== -1) insiteSession.tabs.splice(globalIdx, 1);
+          if (removed) removed.closed = true;
+          safeCloseWebContentsView(removed?.view);
+        }
+
+        for (let i = 0; i < targetCount; i++) {
+          const desiredUrl = desiredUrls[i];
+          const isMemorizedThread = Boolean(desiredUrl && desiredUrl.includes('/c/'));
+          const existingSlot = matchingPoolTabs[i];
+          if (existingSlot && !existingSlot.view.webContents.isDestroyed()) {
+            const curUrl = existingSlot.view.webContents.getURL() || '';
+            const shouldNavigate = (() => {
+              if (!desiredUrl) return false;
+              if (isMemorizedThread) {
+                return !curUrl.includes(desiredUrl.split('?')[0].replace(/^https?:\/\//, ''));
+              }
+              if (groupChanged && curUrl.includes('/c/')) {
+                return true;
+              }
+              try {
+                return new URL(curUrl).hostname !== new URL(desiredUrl).hostname;
+              } catch {
+                return curUrl !== desiredUrl;
+              }
+            })();
+            existingSlot.memorizedUrl = isMemorizedThread ? desiredUrl : '';
+            existingSlot.profileKey = resolvedProfileKey;
+            existingSlot.profileName = resolvedProfileName;
+            existingSlot.groupName = nextGroupName;
+            if (resolvedBoxId) existingSlot.boxId = resolvedBoxId;
+            if (resolvedBoxLabel) existingSlot.boxLabel = resolvedBoxLabel;
+            if (resolvedCanvasId) existingSlot.canvasId = resolvedCanvasId;
+            if (resolvedPlatform) existingSlot.platform = resolvedPlatform;
+            if (shouldNavigate) {
+              existingSlot.url = desiredUrl;
+              existingSlot.view.webContents.loadURL(desiredUrl).catch(() => { });
+            }
+          } else {
+            const created = createInsiteTab(desiredUrl, resolvedBoxLabel || nextGroupName || `Tab ${insiteSession.tabs.length + 1}`, {
+              profileKey: resolvedProfileKey,
+              profileName: resolvedProfileName,
+              partition,
+              boxId: resolvedBoxId,
+              boxLabel: resolvedBoxLabel || nextGroupName || '',
+              canvasId: resolvedCanvasId,
+              platform: resolvedPlatform,
+              groupName: nextGroupName,
+            });
+            created.memorizedUrl = isMemorizedThread ? desiredUrl : '';
+            matchingPoolTabs.push(created);
+          }
+        }
+
+        if (resolvedCanvasId && matchingPoolTabs.length > 0) {
+          const curCidTabId = insiteSession.activeTabIdByCanvas[resolvedCanvasId];
+          if (!curCidTabId || !matchingPoolTabs.some((t) => t.id === curCidTabId)) {
+            insiteSession.activeTabIdByCanvas[resolvedCanvasId] = matchingPoolTabs[0].id;
+          }
+        }
+        if (
+          !insiteSession.activeTabId ||
+          !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId) ||
+          (activeInsiteRuns.size <= 1 && matchingPoolTabs.length > 0 && !preserveExistingTabs)
+        ) {
+          insiteSession.activeTabId = matchingPoolTabs[0]?.id || insiteSession.tabs[0]?.id || null;
         }
       }
 
-      if (
-        !insiteSession.activeTabId ||
-        !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId) ||
-        (activeInsiteRuns.size <= 1 && matchingPoolTabs.length > 0 && !preserveExistingTabs)
-      ) {
-        insiteSession.activeTabId = matchingPoolTabs[0]?.id || insiteSession.tabs[0]?.id || null;
-      }
-    }
-
-    layoutInsiteActiveTab();
-    emitInsiteTabsState();
-    return insiteSession.tabs;
-  });
+      layoutInsiteActiveTab();
+      emitInsiteTabsState();
+      return insiteSession.tabs;
+    });
 
   ipcMain.handle('insite-tabs:open', async (_event, payload) => {
     try {
@@ -3619,10 +4235,17 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('insite-tabs:switch-tab', async (_event, { tabId }) => {
+  ipcMain.handle('insite-tabs:switch-tab', async (_event, payload = {}) => {
+    const { tabId, canvasId, formatId } = payload || {};
+    const resolvedCid = String(canvasId || formatId || '').trim();
     const targetTab = insiteSession.tabs.find((t) => t.id === tabId);
     if (targetTab) {
       insiteSession.activeTabId = tabId;
+      const cid = resolvedCid || targetTab.canvasId || '';
+      if (cid) {
+        insiteSession.activeTabIdByCanvas[cid] = tabId;
+        insiteSession.visibleCanvasId = cid;
+      }
       if (targetTab.profileKey) insiteSession.profileKey = targetTab.profileKey;
       if (targetTab.partition) insiteSession.partition = targetTab.partition;
       layoutInsiteActiveTab();
@@ -3633,7 +4256,8 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('insite-tabs:new-tab', async (_event, payload = {}) => {
-    const { url, profileKey, profileName } = payload || {};
+    const { url, profileKey, profileName, canvasId, formatId } = payload || {};
+    const resolvedCid = String(canvasId || formatId || insiteSession.visibleCanvasId || '').trim();
     const activeTab = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId);
     const resolvedKey = String(profileKey || activeTab?.profileKey || insiteSession.profileKey || 'default');
     const resolvedName = String(profileName || activeTab?.profileName || resolvedKey);
@@ -3642,8 +4266,13 @@ app.whenReady().then(async () => {
       profileKey: resolvedKey,
       profileName: resolvedName,
       partition: resolvedPartition,
+      canvasId: resolvedCid,
     });
     insiteSession.activeTabId = created.id;
+    if (resolvedCid) {
+      insiteSession.activeTabIdByCanvas[resolvedCid] = created.id;
+      insiteSession.visibleCanvasId = resolvedCid;
+    }
     layoutInsiteActiveTab();
     emitInsiteTabsState();
     return { ok: true, tabId: created.id };
@@ -3668,12 +4297,48 @@ app.whenReady().then(async () => {
       else if (type === 'goto' && url) {
         let next = String(url).trim();
         if (!/^https?:\/\//i.test(next)) next = `https://${next}`;
-        await wc.loadURL(next).catch(() => {});
+        await wc.loadURL(next).catch(() => { });
       }
       return { ok: true, url: wc.getURL() };
     } catch (err) {
       return { ok: false, error: err.message };
     }
+  });
+
+  ipcMain.handle('insite-tabs:set-focus-canvas', async (_event, payload = {}) => {
+    const cleanCid = String(payload?.canvasId || payload?.formatId || '').trim();
+    insiteSession.rendererFocusCanvasId = cleanCid;
+    groupSession.rendererFocusCanvasId = cleanCid;
+    if (!cleanCid) {
+      if (insiteSession.visible || insiteSession.visibleCanvasId) {
+        insiteSession.visibleCanvasId = '';
+        insiteSession.visible = false;
+        layoutInsiteActiveTab();
+        emitInsiteTabsState();
+      }
+      if (groupSession.visible || groupSession.visibleCanvasId) {
+        groupSession.visibleCanvasId = '';
+        groupSession.visible = false;
+        layoutGroupActiveTab();
+        emitGroupTabsState();
+      }
+      return { ok: true, canvasId: '' };
+    }
+    if (insiteSession.visibleCanvasId && insiteSession.visibleCanvasId !== cleanCid) {
+      insiteSession.visibleCanvasId = '';
+      insiteSession.visible = false;
+      layoutInsiteActiveTab();
+      emitInsiteTabsState();
+    }
+    if (groupSession.visibleCanvasId && groupSession.visibleCanvasId !== cleanCid) {
+      groupSession.visibleCanvasId = '';
+      groupSession.visible = false;
+      layoutGroupActiveTab();
+      emitGroupTabsState();
+    } else {
+      layoutGroupActiveTab();
+    }
+    return { ok: true, canvasId: cleanCid };
   });
 
   ipcMain.handle('insite-tabs:set-bounds', async (_event, bounds) => {
@@ -3682,37 +4347,69 @@ app.whenReady().then(async () => {
     const ny = Math.round(bounds.y || 120);
     const nw = Math.max(240, Math.round(bounds.width || 1000));
     const nh = Math.max(200, Math.round(bounds.height || 640));
+    const bCid = String(bounds.canvasId || bounds.formatId || '').trim();
     insiteSession.hasRendererBounds = true;
-    const prev = insiteSession.bounds || {};
-    if (prev.x === nx && prev.y === ny && prev.width === nw && prev.height === nh) {
-      return { ok: true };
+    const nextB = { x: nx, y: ny, width: nw, height: nh };
+    if (bCid) {
+      const prevC = insiteSession.boundsByCanvas?.[bCid];
+      if (prevC && prevC.x === nx && prevC.y === ny && prevC.width === nw && prevC.height === nh) {
+        if (!insiteSession.visibleCanvasId || insiteSession.visibleCanvasId === bCid) {
+          return { ok: true };
+        }
+      }
+      insiteSession.boundsByCanvas[bCid] = nextB;
+      if (insiteSession.visibleCanvasId && insiteSession.visibleCanvasId !== bCid) {
+        return { ok: true };
+      }
+    } else {
+      const prev = insiteSession.bounds || {};
+      if (prev.x === nx && prev.y === ny && prev.width === nw && prev.height === nh) {
+        return { ok: true };
+      }
     }
-    insiteSession.bounds = { x: nx, y: ny, width: nw, height: nh };
+    insiteSession.bounds = nextB;
     layoutInsiteActiveTab();
     return { ok: true };
   });
 
-  ipcMain.handle('insite-tabs:set-visible', async (_event, { visible }) => {
-    const nextVis = Boolean(visible);
-    if (insiteSession.visible === nextVis) {
+  ipcMain.handle('insite-tabs:set-visible', async (_event, payload = {}) => {
+    const nextVis = Boolean(payload?.visible);
+    const resolvedCid = String(payload?.canvasId || payload?.formatId || '').trim();
+    if (!nextVis) {
+      // Do not hide if a different canvas currently owns the visible slot
+      if (resolvedCid && insiteSession.visibleCanvasId && insiteSession.visibleCanvasId !== resolvedCid) {
+        return { ok: true, visible: insiteSession.visible };
+      }
+      if (resolvedCid && insiteSession.visibleCanvasId === resolvedCid) {
+        insiteSession.visibleCanvasId = '';
+      }
+      insiteSession.visible = false;
       layoutInsiteActiveTab();
-      return { ok: true, visible: insiteSession.visible };
+      emitInsiteTabsState();
+      return { ok: true, visible: false };
     }
-    insiteSession.visible = nextVis;
+    if (resolvedCid) {
+      insiteSession.rendererFocusCanvasId = resolvedCid;
+      insiteSession.visibleCanvasId = resolvedCid;
+      const cidTab = resolveCanvasActiveTab(resolvedCid);
+      if (cidTab) insiteSession.activeTabId = cidTab.id;
+    }
+    insiteSession.visible = true;
     layoutInsiteActiveTab();
     emitInsiteTabsState();
     return { ok: true, visible: insiteSession.visible };
   });
 
-  ipcMain.handle('insite-tabs:close-all', async () => {
-    closeAllInsiteTabs();
+  ipcMain.handle('insite-tabs:close-all', async (_event, payload = {}) => {
+    const targetCanvasId = String(payload?.canvasId || payload?.formatId || '').trim();
+    closeAllInsiteTabs(targetCanvasId);
     return { ok: true };
   });
 
   ipcMain.handle('insite-tabs:clear-session', async (_event, { profileKey }) => {
     const partition = getInsitePartition(profileKey || insiteSession.profileKey);
     const ses = session.fromPartition(partition);
-    await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => {});
+    await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => { });
     for (const tab of insiteSession.tabs) {
       if (tab.partition === partition && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
     }
@@ -3733,7 +4430,7 @@ app.whenReady().then(async () => {
         try {
           mainWindow.show();
           mainWindow.focus();
-        } catch (_) {}
+        } catch (_) { }
       }
     }
     return res;
@@ -3781,10 +4478,10 @@ app.whenReady().then(async () => {
     try {
       if (fs.existsSync(outDir)) {
         for (const f of fs.readdirSync(outDir)) {
-          try { fs.unlinkSync(path.join(outDir, f)); } catch (_) {}
+          try { fs.unlinkSync(path.join(outDir, f)); } catch (_) { }
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   };
 
   ipcMain.handle('insite-tabs:clear-outputs', async () => {
@@ -3816,7 +4513,7 @@ app.whenReady().then(async () => {
           }
         }
       }
-    } catch (_) {}
+    } catch (_) { }
     return { ok: false, dataUrl: '' };
   });
 
@@ -3824,28 +4521,38 @@ app.whenReady().then(async () => {
     const cleanNodeId = String(payload?.nodeId || '').trim();
     const cleanBoxId = String(payload?.boxId || '').trim();
     const cleanGroupName = String(payload?.groupName || '').trim();
-    const hasFilter = Boolean(cleanNodeId || cleanBoxId || cleanGroupName);
+    const cleanCanvasId = String(payload?.canvasId || payload?.formatId || '').trim();
+    const hasFilter = Boolean(cleanNodeId || cleanBoxId || cleanGroupName || cleanCanvasId);
+    logInsiteLifecycle('insite-tabs:stop', { cleanNodeId, cleanBoxId, cleanGroupName, cleanCanvasId, hasFilter });
 
     if (hasFilter) {
       for (const runEntry of activeInsiteRuns.values()) {
+        if (cleanCanvasId && runEntry.canvasId !== cleanCanvasId) {
+          continue;
+        }
         const matchesNode =
           (cleanNodeId && (runEntry.nodeId === cleanNodeId || runEntry.boxId === cleanNodeId)) ||
           (cleanBoxId && (runEntry.boxId === cleanBoxId || runEntry.nodeId === cleanBoxId)) ||
-          (cleanGroupName && !runEntry.nodeId && !runEntry.boxId && runEntry.groupName === cleanGroupName);
+          (cleanGroupName && !runEntry.nodeId && !runEntry.boxId && runEntry.groupName === cleanGroupName) ||
+          (cleanCanvasId && !cleanNodeId && !cleanBoxId && !cleanGroupName && runEntry.canvasId === cleanCanvasId);
         if (matchesNode) {
           runEntry.cancelled = true;
         }
       }
       for (const tab of insiteSession.tabs) {
+        if (cleanCanvasId && tab.canvasId && tab.canvasId !== cleanCanvasId) {
+          continue;
+        }
         const tabMatches =
           (cleanNodeId && tab.boxId === cleanNodeId) ||
           (cleanBoxId && tab.boxId === cleanBoxId) ||
-          (cleanGroupName && !tab.boxId && tab.groupName === cleanGroupName);
+          (cleanGroupName && !tab.boxId && tab.groupName === cleanGroupName) ||
+          (cleanCanvasId && !cleanNodeId && !cleanBoxId && !cleanGroupName && tab.canvasId === cleanCanvasId);
         if (tabMatches) {
           tab.status = 'idle';
           tab.statusMessage = 'Stopped';
           if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.debugger.isAttached()) {
-            try { tab.view.webContents.debugger.detach(); } catch (_) {}
+            try { tab.view.webContents.debugger.detach(); } catch (_) { }
           }
         }
       }
@@ -3862,7 +4569,7 @@ app.whenReady().then(async () => {
     for (const tab of insiteSession.tabs) {
       tab.status = 'idle';
       if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.debugger.isAttached()) {
-        try { tab.view.webContents.debugger.detach(); } catch (_) {}
+        try { tab.view.webContents.debugger.detach(); } catch (_) { }
       }
     }
     emitInsiteTabsState();
@@ -3879,7 +4586,7 @@ app.whenReady().then(async () => {
     ses.on('will-download', (_event, item, webContents) => {
       try {
         const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
-        try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) {}
+        try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) { }
         const wcId = webContents && !webContents.isDestroyed() ? webContents.id : null;
         const pending = wcId ? pendingInsiteDownloads.get(wcId) : null;
         const origName = item.getFilename() || `insite_${Date.now()}.png`;
@@ -3896,7 +4603,7 @@ app.whenReady().then(async () => {
             pending?.resolve?.({ ok: false });
           }
         });
-      } catch (_) {}
+      } catch (_) { }
     });
   };
 
@@ -3919,9 +4626,9 @@ app.whenReady().then(async () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ groupName, profileKey: insiteSession.profileKey || 'default', tabs: tabsPayload }),
           signal: AbortSignal.timeout(4000),
-        }).catch(() => {});
+        }).catch(() => { });
       }
-    } catch (_) {}
+    } catch (_) { }
   };
 
   // Sequential setup-and-send lock across parallel Insite worker tabs (mirrors Extension acquireAttachmentMutex)
@@ -3930,7 +4637,7 @@ app.whenReady().then(async () => {
     const prev = insiteSetupChain;
     let release;
     insiteSetupChain = new Promise((r) => { release = r; });
-    await prev.catch(() => {});
+    await prev.catch(() => { });
     try {
       return await fn();
     } finally {
@@ -3947,12 +4654,12 @@ app.whenReady().then(async () => {
     const convId = convMatch ? convMatch[1] : '';
     if (!convId || liveUrl.includes('local-chatgpt')) {
       try {
-        await wc.loadURL('https://chatgpt.com/').catch(() => {});
+        await wc.loadURL('https://chatgpt.com/').catch(() => { });
         tabObj.url = 'https://chatgpt.com/';
         tabObj.memorizedUrl = '';
         tabObj.title = 'ChatGPT';
         emitInsiteTabsState();
-      } catch (_) {}
+      } catch (_) { }
       return true;
     }
 
@@ -4072,7 +4779,7 @@ app.whenReady().then(async () => {
           }
         }
       }
-    } catch (_) {}
+    } catch (_) { }
 
     // 4. Fallback via authenticated backend-api PATCH is_visible: false if UI modal didn't confirm
     if (!deletedOk) {
@@ -4099,7 +4806,7 @@ app.whenReady().then(async () => {
     // 5. Ensure tab is reset cleanly to a brand-new ChatGPT home (New Chat)
     const afterUrl = wc.getURL() || '';
     if (afterUrl.includes('/c/')) {
-      await wc.loadURL('https://chatgpt.com/').catch(() => {});
+      await wc.loadURL('https://chatgpt.com/').catch(() => { });
     }
     tabObj.url = 'https://chatgpt.com/';
     tabObj.memorizedUrl = '';
@@ -4237,7 +4944,7 @@ app.whenReady().then(async () => {
             const ext = cleanName.toLowerCase().endsWith('.jpg') || cleanName.toLowerCase().endsWith('.jpeg') ? 'image/jpeg' : cleanName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/png';
             dataUrl = `data:${ext};base64,${buf.toString('base64')}`;
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 2. Fallback: in-page authenticated fetch (supports blob:, relative /backend-api/estuary/..., and CDN URLs with cookies)
@@ -4280,7 +4987,7 @@ app.whenReady().then(async () => {
               dataUrl = `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`;
             }
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 3.5 Fallback: Electron WebContents.downloadURL using live authenticated session + will-download handler
@@ -4294,7 +5001,7 @@ app.whenReady().then(async () => {
               const ext = cleanName.toLowerCase().endsWith('.jpg') || cleanName.toLowerCase().endsWith('.jpeg') ? 'image/jpeg' : cleanName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/png';
               dataUrl = `data:${ext};base64,${buf.toString('base64')}`;
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       }
 
@@ -4319,7 +5026,7 @@ app.whenReady().then(async () => {
       if (!dataUrl) return { dataUrl: '', savedUrl: imgSrc || '', localPath: '', filename: cleanName };
 
       const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
-      try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) {}
+      try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) { }
       if (!localPath) {
         const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
         localPath = path.join(outDir, cleanName);
@@ -4349,7 +5056,7 @@ app.whenReady().then(async () => {
         if (compJson?.url) companionUrl = compJson.url;
         else if (compJson?.file_url) companionUrl = compJson.file_url;
         if (compJson?.filename) savedFilename = compJson.filename;
-      } catch (_) {}
+      } catch (_) { }
 
       return { dataUrl, savedUrl: companionUrl || dataUrl, localPath, filename: savedFilename };
     };
@@ -4367,7 +5074,7 @@ app.whenReady().then(async () => {
         : false;
 
       if (!alreadyOnTarget) {
-        await wc.loadURL(startTargetUrl).catch(() => {});
+        await wc.loadURL(startTargetUrl).catch(() => { });
         const loadStart = Date.now();
         while (wc.isLoading() && Date.now() - loadStart < 15000) {
           if (isCancelled()) return { ok: false, cancelled: true };
@@ -4410,7 +5117,7 @@ app.whenReady().then(async () => {
           if (state.notFoundErr || state.hasAccountErr || (forceFreshChat && state.wasStoppedErr)) {
             if (!clickedNewChatReset) {
               clickedNewChatReset = true;
-              await wc.loadURL('https://chatgpt.com/').catch(() => {});
+              await wc.loadURL('https://chatgpt.com/').catch(() => { });
               await new Promise((r) => setTimeout(r, 700));
               continue;
             }
@@ -4423,7 +5130,7 @@ app.whenReady().then(async () => {
             }
             if (!clickedNewChatReset && state.wasStoppedErr) {
               clickedNewChatReset = true;
-              await wc.loadURL('https://chatgpt.com/').catch(() => {});
+              await wc.loadURL('https://chatgpt.com/').catch(() => { });
               await new Promise((r) => setTimeout(r, 700));
               continue;
             }
@@ -4439,9 +5146,9 @@ app.whenReady().then(async () => {
                   const b = document.querySelector('[data-testid="create-new-chat-button"], a[href="/"]');
                   if (b) b.click();
                 })()
-              `).catch(() => {});
+              `).catch(() => { });
               await new Promise((r) => setTimeout(r, 700));
-              await wc.loadURL('https://chatgpt.com/').catch(() => {});
+              await wc.loadURL('https://chatgpt.com/').catch(() => { });
             } else if (state.hasEd && Date.now() - compStart > 4500 && !state.hasAccountErr) {
               composerReady = true;
               break;
@@ -4633,7 +5340,7 @@ app.whenReady().then(async () => {
                   } catch (_) {}
                 });
               })()
-            `).catch(() => {});
+            `).catch(() => { });
             let fileCount = await wc.executeJavaScript(`document.querySelectorAll('input[type="file"]').length`).catch(() => 0);
             if (!fileCount) {
               await wc.executeJavaScript(`
@@ -4641,7 +5348,7 @@ app.whenReady().then(async () => {
                   const btn = document.querySelector('button[data-testid="composer-plus-btn"], button[aria-label*="Add files" i], button[aria-label*="Attach" i], button[aria-label*="Upload" i]');
                   if (btn) btn.click();
                 })()
-              `).catch(() => {});
+              `).catch(() => { });
               await new Promise((r) => setTimeout(r, 450));
               await wc.executeJavaScript(`
                 (() => {
@@ -4649,7 +5356,7 @@ app.whenReady().then(async () => {
                     try { fi.multiple = true; } catch (_) {}
                   });
                 })()
-              `).catch(() => {});
+              `).catch(() => { });
             }
             const doc = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1 });
             const formInputs = await wc.debugger.sendCommand('DOM.querySelectorAll', { nodeId: doc.root.nodeId, selector: 'form input[type="file"]' }).catch(() => ({ nodeIds: [] }));
@@ -4753,7 +5460,7 @@ app.whenReady().then(async () => {
                     `).catch(() => false);
                     if (pastedOk) attachSet = true;
                     await new Promise((r) => setTimeout(r, 700));
-                  } catch (_) {}
+                  } catch (_) { }
                 }
               }
             }
@@ -4813,10 +5520,10 @@ app.whenReady().then(async () => {
                 })()
               `).catch(() => null);
               if (edRect) {
-                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
-                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => {});
+                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => { });
+                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edRect.x, y: edRect.y, button: 'left', clickCount: 1 }).catch(() => { });
               }
-              await wc.debugger.sendCommand('Input.insertText', { text: String(prompt) }).catch(() => {});
+              await wc.debugger.sendCommand('Input.insertText', { text: String(prompt) }).catch(() => { });
             });
           }
           await new Promise((r) => setTimeout(r, 300));
@@ -4972,15 +5679,15 @@ app.whenReady().then(async () => {
               if (await checkTurnSubmitted()) return true;
               const checkMouse = await verifyCanSendAtPoint();
               if (!checkMouse.safe) return await checkTurnSubmitted();
-              await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
-              await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => {});
+              await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => { });
+              await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btnInfo.x, y: btnInfo.y, button: 'left', clickCount: 1 }).catch(() => { });
               await new Promise((r) => setTimeout(r, 850));
               if (await checkTurnSubmitted()) return true;
               const checkEnter = await verifyCanSendAtPoint();
               if (!checkEnter.safe) return await checkTurnSubmitted();
-              await wc.executeJavaScript(`(() => { const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea'); if (ed) ed.focus(); })()`).catch(() => {});
-              await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
-              await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => {});
+              await wc.executeJavaScript(`(() => { const ed = document.querySelector('#prompt-textarea, div[contenteditable="true"], textarea'); if (ed) ed.focus(); })()`).catch(() => { });
+              await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => { });
+              await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }).catch(() => { });
               await new Promise((r) => setTimeout(r, 850));
               return await checkTurnSubmitted();
             });
@@ -5366,7 +6073,7 @@ app.whenReady().then(async () => {
         tabObj.status = 'done';
         const liveUrl = wc.getURL() || '';
         if (autoDeleteChat) {
-          await deleteChatGptConversationInInsiteTab(tabObj).catch(() => {});
+          await deleteChatGptConversationInInsiteTab(tabObj).catch(() => { });
         } else {
           if (liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
             tabObj.url = liveUrl;
@@ -5374,7 +6081,7 @@ app.whenReady().then(async () => {
           }
           emitInsiteTabsState();
           if (groupName && liveUrl.includes('/c/') && !liveUrl.includes('local-chatgpt')) {
-            reportInsiteMemorizedTabs(groupName).catch(() => {});
+            reportInsiteMemorizedTabs(groupName).catch(() => { });
           }
         }
         return { ok: true, imageUrl: saved.savedUrl, dataUrl: saved.dataUrl, localPath: saved.localPath, filename: saved.filename, text: resultText };
@@ -5382,17 +6089,29 @@ app.whenReady().then(async () => {
 
       tabObj.status = resultText ? 'done' : 'error';
       if (autoDeleteChat && resultText) {
-        await deleteChatGptConversationInInsiteTab(tabObj).catch(() => {});
+        await deleteChatGptConversationInInsiteTab(tabObj).catch(() => { });
       }
       emitInsiteTabsState();
       return { ok: Boolean(resultText), text: resultText };
     } catch (err) {
-      tabObj.status = 'error';
-      emitInsiteTabsState();
-      return { ok: false, retryable: true, error: err.message };
+      const destroyedOrCancelled = isCancelled() || !wc || wc.isDestroyed() || /Object has been destroyed/i.test(String(err?.message || ''));
+      if (!tabObj.closed) {
+        tabObj.status = destroyedOrCancelled && isCancelled() ? 'idle' : 'error';
+        emitInsiteTabsState();
+      }
+      if (destroyedOrCancelled && isCancelled()) {
+        return { ok: false, cancelled: true, retryable: false, error: 'Stopped by user' };
+      }
+      return {
+        ok: false,
+        retryable: !tabObj.closed,
+        error: !wc || wc.isDestroyed() || /Object has been destroyed/i.test(String(err?.message || ''))
+          ? 'Insite tab was closed before finishing'
+          : err.message,
+      };
     } finally {
       if (attached && !wc.isDestroyed() && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch (_) {}
+        try { wc.debugger.detach(); } catch (_) { }
       }
     }
   };
@@ -5406,6 +6125,8 @@ app.whenReady().then(async () => {
       nodeId = '',
       boxId = '',
       boxLabel = '',
+      canvasId = '',
+      formatId = '',
       tabUrls,
       workerCount = 4,
       images = [],
@@ -5418,11 +6139,13 @@ app.whenReady().then(async () => {
     const resolvedNodeId = String(nodeId || boxId || '').trim();
     const resolvedBoxId = String(boxId || nodeId || '').trim();
     const resolvedBoxLabel = String(boxLabel || groupName || 'Enhance IMG').trim();
+    const resolvedCanvasId = String(canvasId || formatId || '').trim();
     const runId = `run_${insiteRunSeq++}`;
     const runEntry = {
       runId,
       nodeId: resolvedNodeId,
       boxId: resolvedBoxId,
+      canvasId: resolvedCanvasId,
       groupName: String(groupName || 'Enhance IMG'),
       profileKey: String(profileKey || ''),
       kind: 'enhance',
@@ -5477,6 +6200,7 @@ app.whenReady().then(async () => {
         groupName: groupName || 'Enhance IMG',
         boxId: resolvedBoxId,
         boxLabel: resolvedBoxLabel,
+        canvasId: resolvedCanvasId,
         platform: 'enhance',
         tabUrls,
         workerCount: desiredWorkers,
@@ -5488,7 +6212,8 @@ app.whenReady().then(async () => {
       }
       const myRunToken = insiteRunToken;
       const nodePool = allPoolTabs.filter((t) =>
-        resolvedBoxId ? t.boxId === resolvedBoxId : t.groupName === (groupName || 'Enhance IMG')
+        (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
+        (resolvedBoxId ? t.boxId === resolvedBoxId : t.groupName === (groupName || 'Enhance IMG'))
       );
       const healthyFirst = [
         ...nodePool.filter((t) => t.status !== 'error'),
@@ -5526,6 +6251,7 @@ app.whenReady().then(async () => {
               groupName,
               nodeId: resolvedNodeId,
               boxId: resolvedBoxId,
+              canvasId: resolvedCanvasId,
               tabId: tabObj.id,
               tabIndex: tIdx + 1,
               completed,
@@ -5571,6 +6297,7 @@ app.whenReady().then(async () => {
                 groupName,
                 nodeId: resolvedNodeId,
                 boxId: resolvedBoxId,
+                canvasId: resolvedCanvasId,
                 tabId: tabObj.id,
                 completed,
                 total,
@@ -5597,12 +6324,17 @@ app.whenReady().then(async () => {
         for (const t of tabs) {
           closeSingleInsiteTab(t.id);
         }
-        allTabsClosed = insiteSession.tabs.length === 0 && activeInsiteRuns.size <= 1;
+        allTabsClosed =
+          activeInsiteRuns.size <= 1 &&
+          (resolvedCanvasId
+            ? !insiteSession.tabs.some((t) => t.canvasId === resolvedCanvasId)
+            : insiteSession.tabs.length === 0);
         emitInsiteProgress({
           kind: 'enhance',
           groupName,
           nodeId: resolvedNodeId,
           boxId: resolvedBoxId,
+          canvasId: resolvedCanvasId,
           completed,
           total,
           autoClosed: allTabsClosed,
@@ -5617,6 +6349,7 @@ app.whenReady().then(async () => {
           groupName,
           nodeId: resolvedNodeId,
           boxId: resolvedBoxId,
+          canvasId: resolvedCanvasId,
           completed,
           total,
           step: 'error',
@@ -5632,6 +6365,7 @@ app.whenReady().then(async () => {
         groupName,
         nodeId: resolvedNodeId,
         boxId: resolvedBoxId,
+        canvasId: resolvedCanvasId,
         step: 'error',
         message: `❌ ${err.message}`,
       });
@@ -5652,6 +6386,8 @@ app.whenReady().then(async () => {
       nodeId = '',
       boxId = '',
       boxLabel = '',
+      canvasId = '',
+      formatId = '',
       tabUrls,
       skipTab1 = false,
       condoName = '',
@@ -5665,11 +6401,13 @@ app.whenReady().then(async () => {
     const resolvedNodeId = String(nodeId || boxId || '').trim();
     const resolvedBoxId = String(boxId || nodeId || '').trim();
     const resolvedBoxLabel = String(boxLabel || groupName || 'FB Hero').trim();
+    const resolvedCanvasId = String(canvasId || formatId || '').trim();
     const runId = `run_${insiteRunSeq++}`;
     const runEntry = {
       runId,
       nodeId: resolvedNodeId,
       boxId: resolvedBoxId,
+      canvasId: resolvedCanvasId,
       groupName: String(groupName || 'FB Hero'),
       profileKey: String(profileKey || ''),
       kind: 'hero',
@@ -5688,6 +6426,7 @@ app.whenReady().then(async () => {
         groupName,
         boxId: resolvedBoxId,
         boxLabel: resolvedBoxLabel,
+        canvasId: resolvedCanvasId,
         platform: 'hero',
         tabUrls,
         workerCount,
@@ -5698,7 +6437,8 @@ app.whenReady().then(async () => {
         return { ok: false, cancelled: true, error: 'Stopped by user' };
       }
       const tabs = allPoolTabs.filter((t) =>
-        resolvedBoxId ? t.boxId === resolvedBoxId : t.groupName === groupName
+        (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
+        (resolvedBoxId ? t.boxId === resolvedBoxId : t.groupName === groupName)
       );
       if (!Array.isArray(tabs) || tabs.length === 0) {
         return { ok: false, error: 'Could not open worker tab inside Insite Browser' };
@@ -5713,6 +6453,7 @@ app.whenReady().then(async () => {
           groupName,
           nodeId: resolvedNodeId,
           boxId: resolvedBoxId,
+          canvasId: resolvedCanvasId,
           tabId: tabs[0].id,
           step: 'stage1_running',
           message: `Insite Tab #1: generating prompt for ${condoName || 'Hero'}...`,
@@ -5740,7 +6481,10 @@ app.whenReady().then(async () => {
       }
 
       const targetTab = (!skipTab1 && tabs.length >= 2) ? tabs[1] : tabs[0];
-      if (activeInsiteRuns.size <= 1 || !insiteSession.activeTabId || !insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
+      if (resolvedCanvasId) {
+        insiteSession.activeTabIdByCanvas[resolvedCanvasId] = targetTab.id;
+      }
+      if (!resolvedCanvasId || !insiteSession.visibleCanvasId || insiteSession.visibleCanvasId === resolvedCanvasId) {
         insiteSession.activeTabId = targetTab.id;
       }
       layoutInsiteActiveTab();
@@ -5757,6 +6501,7 @@ app.whenReady().then(async () => {
         groupName,
         nodeId: resolvedNodeId,
         boxId: resolvedBoxId,
+        canvasId: resolvedCanvasId,
         tabId: targetTab.id,
         step: 'generating_image',
         message: `Insite Tab: attaching ${attachPaths.length} photo(s) & generating Hero image...`,
@@ -5807,6 +6552,7 @@ app.whenReady().then(async () => {
           groupName,
           nodeId: resolvedNodeId,
           boxId: resolvedBoxId,
+          canvasId: resolvedCanvasId,
           tabId: targetTab?.id,
           condoName,
           step: 'error',
@@ -5822,13 +6568,18 @@ app.whenReady().then(async () => {
         for (const t of tabs) {
           closeSingleInsiteTab(t.id);
         }
-        allTabsClosed = insiteSession.tabs.length === 0 && activeInsiteRuns.size <= 1;
+        allTabsClosed =
+          activeInsiteRuns.size <= 1 &&
+          (resolvedCanvasId
+            ? !insiteSession.tabs.some((t) => t.canvasId === resolvedCanvasId)
+            : insiteSession.tabs.length === 0);
       }
       emitInsiteProgress({
         kind: 'hero',
         groupName,
         nodeId: resolvedNodeId,
         boxId: resolvedBoxId,
+        canvasId: resolvedCanvasId,
         tabId: targetTab.id,
         condoName,
         filename: resolvedFilename,
@@ -5839,8 +6590,8 @@ app.whenReady().then(async () => {
         downloaded_data_url: genRes.dataUrl || finalUrl,
         message: autoDeleteChat
           ? (allTabsClosed
-              ? `✓ Hero downloaded & chat deleted — browser closed [${groupName}]!`
-              : `✓ Hero downloaded & tab deleted [${groupName}]!`)
+            ? `✓ Hero downloaded & chat deleted — browser closed [${groupName}]!`
+            : `✓ Hero downloaded & tab deleted [${groupName}]!`)
           : `✓ Hero image downloaded inside Insite Browser [${groupName}]!`,
       });
 
@@ -5858,6 +6609,7 @@ app.whenReady().then(async () => {
         groupName,
         nodeId: resolvedNodeId,
         boxId: resolvedBoxId,
+        canvasId: resolvedCanvasId,
         condoName,
         step: 'error',
         message: `❌ ${err.message}`,
@@ -5891,10 +6643,13 @@ app.whenReady().then(async () => {
       uploadMode = 'serial',
       boxId = '',
       boxLabel = '',
+      canvasId = '',
+      formatId = '',
       batchItemId = '',
       dispatchId = '',
       bounds = null,
     } = payload || {};
+    const resolvedCanvasId = String(canvasId || formatId || '').trim();
 
     const defaultUrlForPlatform = (plat) => {
       if (plat === 'tiktok') return 'https://www.tiktok.com/tiktokstudio/upload';
@@ -5939,12 +6694,23 @@ app.whenReady().then(async () => {
       if (cleanBoxId) {
         existingTab =
           insiteSession.tabs.find(
-            (t) => t.partition === targetPartition && t.boxId === cleanBoxId && t.view && !t.view.webContents.isDestroyed()
+            (t) =>
+              t.partition === targetPartition &&
+              t.boxId === cleanBoxId &&
+              (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
+              t.view &&
+              !t.view.webContents.isDestroyed()
           ) || null;
       }
       if (!existingTab && reuseCurrentTab && !cleanBoxId && insiteSession.tabs.length > 0) {
         const curActive = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId);
-        if (curActive && curActive.partition === targetPartition && curActive.view && !curActive.view.webContents.isDestroyed()) {
+        if (
+          curActive &&
+          curActive.partition === targetPartition &&
+          (!resolvedCanvasId || !curActive.canvasId || curActive.canvasId === resolvedCanvasId) &&
+          curActive.view &&
+          !curActive.view.webContents.isDestroyed()
+        ) {
           const curUrl = (curActive.view.webContents.getURL() || '').toLowerCase();
           try {
             const wantHost = new URL(resolvedUrl).hostname.replace(/^www\./, '');
@@ -5952,7 +6718,7 @@ app.whenReady().then(async () => {
             if (curHost && (curHost === wantHost || curHost.endsWith(`.${wantHost}`) || wantHost.endsWith(`.${curHost}`))) {
               existingTab = curActive;
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       }
 
@@ -5965,6 +6731,7 @@ app.whenReady().then(async () => {
           groupName: 'social-autofill',
           boxId: cleanBoxId,
           boxLabel: String(boxLabel || ''),
+          canvasId: resolvedCanvasId,
           platform: resolvedPlatHint,
           tabUrls: [resolvedUrl],
           workerCount: 1,
@@ -6013,8 +6780,8 @@ app.whenReady().then(async () => {
           existingTab.status = 'running';
           existingTab.statusMessage = 'Loading next composer...';
           emitInsiteTabsState();
-          await targetWc.loadURL(resolvedUrl).catch(() => {});
-        } catch (_) {}
+          await targetWc.loadURL(resolvedUrl).catch(() => { });
+        } catch (_) { }
       }
       try {
         if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
@@ -6023,7 +6790,7 @@ app.whenReady().then(async () => {
         if (insiteSession.activeTabId === existingTab.id) {
           targetWc.focus();
         }
-      } catch (_) {}
+      } catch (_) { }
 
       if (openOnly || !autoFill) {
         const openWaitStart = Date.now();
@@ -6113,9 +6880,9 @@ app.whenReady().then(async () => {
       }
 
       const cdp = (method, params = {}) => targetWc.debugger.sendCommand(method, params);
-      await cdp('Page.enable').catch(() => {});
-      await cdp('DOM.enable').catch(() => {});
-      await cdp('Runtime.enable').catch(() => {});
+      await cdp('Page.enable').catch(() => { });
+      await cdp('DOM.enable').catch(() => { });
+      await cdp('Runtime.enable').catch(() => { });
 
       const evalPage = async (expression) => {
         try {
@@ -6126,7 +6893,7 @@ app.whenReady().then(async () => {
           } else if (r?.result && 'value' in r.result) {
             return r.result.value;
           }
-        } catch (_) {}
+        } catch (_) { }
         try {
           return await targetWc.executeJavaScript(expression);
         } catch (err) {
@@ -6145,15 +6912,15 @@ app.whenReady().then(async () => {
             try {
               const r = await frm.executeJavaScript(expression);
               if (r && (r.found || r === true)) return { res: r, frame: frm };
-            } catch (_) {}
+            } catch (_) { }
           }
-        } catch (_) {}
+        } catch (_) { }
         return { res: mainRes, frame: targetWc.mainFrame };
       };
       const cdpClick = async (x, y) => {
         const rx = Math.round(x);
         const ry = Math.round(y);
-        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rx, y: ry, button: 'none' }).catch(() => {});
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rx, y: ry, button: 'none' }).catch(() => { });
         await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: rx, y: ry, button: 'left', clickCount: 1 });
         await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rx, y: ry, button: 'left', clickCount: 1 });
       };
@@ -6178,7 +6945,7 @@ app.whenReady().then(async () => {
             document.body.appendChild(t);
             setTimeout(() => t.remove(), 4500);
           })()
-        `).catch(() => {});
+        `).catch(() => { });
 
       // Mirror Chrome Extension publish-click + return-to-composer tracking
       const armInsitePublishWatcher = async (composerReturnUrl, effPlat) => {
@@ -6210,7 +6977,7 @@ app.whenReady().then(async () => {
                       batchItemId: info.batchItemId || '',
                       status: 'done',
                     }),
-                  }).catch(() => {});
+                  }).catch(() => { });
                 }
                 if (info.returnUrl && info.platform === 'meta' && !info.keepOpenOnPublish) {
                   if (targetWc.__bolthavenReturnTimer) {
@@ -6222,26 +6989,26 @@ app.whenReady().then(async () => {
                       if (!targetWc.isDestroyed()) {
                         const curU = targetWc.getURL() || '';
                         if (info.forceReturn || (curU.includes('business.facebook.com') && !curU.includes('/latest/composer'))) {
-                          targetWc.loadURL(info.returnUrl).catch(() => {});
+                          targetWc.loadURL(info.returnUrl).catch(() => { });
                         }
                       }
-                    } catch (_) {}
+                    } catch (_) { }
                   }, 1400);
                 }
-              } catch (_) {}
+              } catch (_) { }
             });
           }
 
           await targetWc.executeJavaScript(`
             (() => {
               window.__bolthavenInsiteActiveMeta = ${JSON.stringify({
-                boxId: String(boxId || ''),
-                batchItemId: String(batchItemId || ''),
-                dispatchId: String(dispatchId || ''),
-                platform: String(effPlat || ''),
-                returnUrl: String(composerReturnUrl || ''),
-                keepOpenOnPublish: Boolean(keepOpenOnPublish),
-              })};
+            boxId: String(boxId || ''),
+            batchItemId: String(batchItemId || ''),
+            dispatchId: String(dispatchId || ''),
+            platform: String(effPlat || ''),
+            returnUrl: String(composerReturnUrl || ''),
+            keepOpenOnPublish: Boolean(keepOpenOnPublish),
+          })};
               if (window.__bolthavenInsiteWatcherInstalled) return;
               window.__bolthavenInsiteWatcherInstalled = true;
               const matchPublishBtn = (target) => {
@@ -6280,8 +7047,8 @@ app.whenReady().then(async () => {
                 }
               }, true);
             })()
-          `).catch(() => {});
-        } catch (_) {}
+          `).catch(() => { });
+        } catch (_) { }
       };
 
       // Auto Publish & Close helper shared by Meta, TikTok, and Facebook Group
@@ -6414,11 +7181,11 @@ app.whenReady().then(async () => {
                 batchItemId: batchItemId || '',
                 status: 'done',
               }),
-            }).catch(() => {});
+            }).catch(() => { });
           }
 
           if (attachedHere && targetWc && !targetWc.isDestroyed() && targetWc.debugger.isAttached()) {
-            try { targetWc.debugger.detach(); } catch (_) {}
+            try { targetWc.debugger.detach(); } catch (_) { }
             attachedHere = false;
           }
 
@@ -6427,16 +7194,21 @@ app.whenReady().then(async () => {
             if (closedTabId) {
               closeSingleInsiteTab(closedTabId);
             } else {
-              closeAllInsiteTabs();
+              closeAllInsiteTabs(resolvedCanvasId);
             }
           }
           emitInsiteProgress({
             kind: 'social_autofill',
             step: 'published',
-            autoClosed: !keepOpenOnPublish && insiteSession.tabs.length === 0,
+            autoClosed:
+              !keepOpenOnPublish &&
+              (resolvedCanvasId
+                ? !insiteSession.tabs.some((t) => t.canvasId === resolvedCanvasId)
+                : insiteSession.tabs.length === 0),
             platform: effPlat,
             tabId: closedTabId || '',
             boxId,
+            canvasId: resolvedCanvasId,
             batchItemId,
             dispatchId,
             via: `auto_publish:${pubBtn.label}`,
@@ -6666,7 +7438,7 @@ app.whenReady().then(async () => {
         // 2. Always attempt Media Upload (even if text failed earlier) with per-photo tracking
         let attachedCount = 0;
         if (localPaths.length > 0) {
-          await cdp('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
+          await cdp('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => { });
           let chooserParams = null;
           const onDbgEvent = (_ev, method, params) => {
             if (method === 'Page.fileChooserOpened') {
@@ -6825,7 +7597,7 @@ app.whenReady().then(async () => {
             }
           } finally {
             targetWc.debugger.removeListener('message', onDbgEvent);
-            await cdp('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+            await cdp('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => { });
           }
         }
 
@@ -7035,7 +7807,7 @@ app.whenReady().then(async () => {
           await cdp('Runtime.callFunctionOn', {
             objectId: inpObjId,
             functionDeclaration: 'function() { try { this.value = ""; } catch (_) {} }',
-          }).catch(() => {});
+          }).catch(() => { });
 
           const beforeSnap = await probeTikTokUploads();
           await cdp('DOM.setFileInputFiles', { objectId: inpObjId, files: batch });
@@ -7320,7 +8092,7 @@ app.whenReady().then(async () => {
         existingTab.status = 'idle';
       }
       if (attachedHere && targetWc && !targetWc.isDestroyed() && targetWc.debugger.isAttached()) {
-        try { targetWc.debugger.detach(); } catch (_) {}
+        try { targetWc.debugger.detach(); } catch (_) { }
       }
       insiteActiveRunCount = Math.max(0, insiteActiveRunCount - 1);
       emitInsiteTabsState();
@@ -7334,6 +8106,8 @@ app.whenReady().then(async () => {
       profileName = '',
       boxId = 'default',
       boxLabel = 'FB Marketplace',
+      canvasId = '',
+      formatId = '',
       targetUrl = 'https://www.facebook.com/marketplace',
       cookies,
       autoFill = true,
@@ -7343,6 +8117,7 @@ app.whenReady().then(async () => {
     } = payload || {};
 
     const cleanBoxId = String(boxId || 'default').trim() || 'default';
+    const resolvedCanvasId = String(canvasId || formatId || '').trim();
     const resolvedUrl = String(targetUrl || '').trim() || 'https://www.facebook.com/marketplace';
     const rawProfKey = String(profileKey || '').trim();
     const resolvedProfKey = rawProfKey || `mp_${cleanBoxId}`;
@@ -7350,6 +8125,10 @@ app.whenReady().then(async () => {
     const targetPartition = getMarketplaceSessionPartition(cleanBoxId, rawProfKey);
 
     const showOverlayBounds = resolveDefaultInsiteOverlayBounds(bounds);
+    const canShowNow =
+      !insiteSession.rendererFocusCanvasId ||
+      !resolvedCanvasId ||
+      insiteSession.rendererFocusCanvasId === resolvedCanvasId;
 
     insiteActiveRunCount += 1;
     emitInsiteTabsState();
@@ -7357,7 +8136,7 @@ app.whenReady().then(async () => {
     let targetTab = null;
     try {
       const ses = session.fromPartition(targetPartition);
-      try { ses.setUserAgent(getCleanChromeUserAgent(ses)); } catch (_) {}
+      try { ses.setUserAgent(getCleanChromeUserAgent(ses)); } catch (_) { }
 
       let existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
       let alreadyHasAuth =
@@ -7365,7 +8144,7 @@ app.whenReady().then(async () => {
         existingFbCookies.some((c) => c.name === 'xs' && c.value);
 
       if (!alreadyHasAuth && rawProfKey && typeof syncChromeProfileCookiesIfNeeded === 'function') {
-        await syncChromeProfileCookiesIfNeeded(rawProfKey, resolvedProfName, false, resolvedUrl).catch(() => {});
+        await syncChromeProfileCookiesIfNeeded(rawProfKey, resolvedProfName, false, resolvedUrl).catch(() => { });
         existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
         alreadyHasAuth =
           existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
@@ -7378,11 +8157,16 @@ app.whenReady().then(async () => {
       const existingCUser = String(existingFbCookies.find((c) => c.name === 'c_user' && c.value)?.value || '');
       if (Array.isArray(cookies) && cookies.length > 0 && (!alreadyHasAuth || (incomingCUser && incomingCUser !== existingCUser))) {
         await applyPartitionCookies(ses, cookies);
-        await ses.cookies.flushStore().catch(() => {});
+        await ses.cookies.flushStore().catch(() => { });
       }
 
       targetTab = insiteSession.tabs.find(
-        (t) => t.partition === targetPartition && t.boxId === cleanBoxId && t.view && !t.view.webContents.isDestroyed()
+        (t) =>
+          t.partition === targetPartition &&
+          t.boxId === cleanBoxId &&
+          (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
+          t.view &&
+          !t.view.webContents.isDestroyed()
       ) || null;
 
       if (!targetTab) {
@@ -7393,16 +8177,18 @@ app.whenReady().then(async () => {
           groupName: 'social-autofill',
           boxId: cleanBoxId,
           boxLabel: String(boxLabel || 'FB Marketplace'),
+          canvasId: resolvedCanvasId,
           platform: 'marketplace',
           tabUrls: [resolvedUrl],
           workerCount: 1,
           bounds: (!insiteSession.hasRendererBounds || bounds) ? showOverlayBounds : undefined,
           cookies,
-          visible: true,
+          visible: canShowNow,
           preserveExistingTabs: true,
         });
         targetTab =
-          tabs.find((t) => t.partition === targetPartition && t.boxId === cleanBoxId) ||
+          tabs.find((t) => t.partition === targetPartition && t.boxId === cleanBoxId && (!resolvedCanvasId || t.canvasId === resolvedCanvasId)) ||
+          tabs.find((t) => resolvedCanvasId && t.id === insiteSession.activeTabIdByCanvas[resolvedCanvasId]) ||
           tabs.find((t) => t.id === insiteSession.activeTabId) ||
           tabs[tabs.length - 1] ||
           null;
@@ -7411,20 +8197,32 @@ app.whenReady().then(async () => {
         targetTab.profileName = resolvedProfName;
         targetTab.boxId = cleanBoxId;
         targetTab.boxLabel = String(boxLabel || targetTab.boxLabel || 'FB Marketplace');
+        if (resolvedCanvasId && !targetTab.canvasId) {
+          targetTab.canvasId = resolvedCanvasId;
+        }
         targetTab.platform = 'marketplace';
-        insiteSession.activeTabId = targetTab.id;
-        insiteSession.profileKey = resolvedProfKey;
-        insiteSession.partition = targetPartition;
-        insiteSession.visible = true;
-        if (!insiteSession.hasRendererBounds || bounds) {
-          insiteSession.bounds = showOverlayBounds;
+        if (resolvedCanvasId) {
+          insiteSession.activeTabIdByCanvas[resolvedCanvasId] = targetTab.id;
+        }
+        if (bounds && resolvedCanvasId) {
+          insiteSession.boundsByCanvas[resolvedCanvasId] = showOverlayBounds;
+        }
+        if (canShowNow) {
+          insiteSession.activeTabId = targetTab.id;
+          insiteSession.profileKey = resolvedProfKey;
+          insiteSession.partition = targetPartition;
+          if (resolvedCanvasId) insiteSession.visibleCanvasId = resolvedCanvasId;
+          insiteSession.visible = true;
+          if (!insiteSession.hasRendererBounds || bounds) {
+            insiteSession.bounds = showOverlayBounds;
+          }
         }
         layoutInsiteActiveTab();
         emitInsiteTabsState();
 
         if (!fillOnly) {
           targetTab.url = resolvedUrl;
-          await targetTab.view.webContents.loadURL(resolvedUrl).catch(() => {});
+          await targetTab.view.webContents.loadURL(resolvedUrl).catch(() => { });
         }
       }
 
@@ -7433,13 +8231,13 @@ app.whenReady().then(async () => {
       }
 
       try {
-        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        if (canShowNow && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
           mainWindow.show();
         }
-        if (insiteSession.activeTabId === targetTab.id) {
+        if (canShowNow && insiteSession.activeTabId === targetTab.id) {
           targetTab.view.webContents.focus();
         }
-      } catch (_) {}
+      } catch (_) { }
 
       if (!autoFill) {
         targetTab.status = 'idle';
@@ -7452,6 +8250,7 @@ app.whenReady().then(async () => {
           marketplaceStage: 'idle',
           tabId: targetTab.id,
           boxId: cleanBoxId,
+          canvasId: targetTab.canvasId || resolvedCanvasId,
           message: targetTab.statusMessage,
         });
         return {
@@ -7484,9 +8283,17 @@ app.whenReady().then(async () => {
   ipcMain.handle('insite-tabs:marketplace-publish', async (_event, payload = {}) => {
     const cleanBoxId = String(payload?.boxId || '').trim();
     const cleanTabId = String(payload?.tabId || '').trim();
+    const resolvedCanvasId = String(payload?.canvasId || payload?.formatId || '').trim();
     const targetTab =
       (cleanTabId ? insiteSession.tabs.find((t) => t.id === cleanTabId) : null) ||
-      (cleanBoxId ? insiteSession.tabs.find((t) => t.boxId === cleanBoxId) : null) ||
+      (cleanBoxId
+        ? insiteSession.tabs.find(
+            (t) => t.boxId === cleanBoxId && (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId)
+          )
+        : null) ||
+      (resolvedCanvasId && insiteSession.activeTabIdByCanvas[resolvedCanvasId]
+        ? insiteSession.tabs.find((t) => t.id === insiteSession.activeTabIdByCanvas[resolvedCanvasId])
+        : null) ||
       insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId) ||
       null;
 
@@ -7520,6 +8327,7 @@ app.whenReady().then(async () => {
           marketplaceStage: 'published',
           tabId: targetTab.id,
           boxId: targetTab.boxId || cleanBoxId,
+          canvasId: targetTab.canvasId || resolvedCanvasId,
           message: targetTab.statusMessage,
         });
         emitInsiteTabsState();
@@ -7546,11 +8354,14 @@ app.whenReady().then(async () => {
 
   const attachMainReloadCleanup = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    mainWindow.webContents.on('did-start-loading', () => {
+    mainWindow.webContents.on('did-start-navigation', (details) => {
+      if (!details?.isMainFrame || details?.isSameDocument) return;
+      logInsiteLifecycle('mainWindow:full-navigation', { url: details?.url || '' });
       closeAllInsiteTabs();
       closeActiveGroupView();
     });
     mainWindow.webContents.on('render-process-gone', () => {
+      logInsiteLifecycle('mainWindow:render-process-gone');
       closeAllInsiteTabs();
       closeActiveGroupView();
     });
@@ -7559,7 +8370,7 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow().then(attachMainReloadCleanup).catch(() => {});
+      createWindow().then(attachMainReloadCleanup).catch(() => { });
     } else if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();

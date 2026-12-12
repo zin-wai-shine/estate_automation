@@ -13,6 +13,10 @@ import {
   FiSend,
   FiX,
 } from 'react-icons/fi';
+import {
+  useCanvasesDrawerOpen,
+  clipNativeBoundsAroundCanvasesDrawer,
+} from '../workflow/WorkflowCanvasListDrawer';
 
 export interface MarketplaceBrowserSession {
   boxId: string;
@@ -103,6 +107,7 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const usingFallbackViewRef = useRef(false);
   const topChromeHeight = 114;
+  const canvasesDrawerOpen = useCanvasesDrawerOpen();
   const isMissingIpc = (err: any) =>
     /no handler registered/i.test(String(err?.message || err || ''));
 
@@ -112,6 +117,9 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
     width: Math.max(240, Math.round(s.width - 2)),
     height: Math.max(200, Math.round(s.height - topChromeHeight - 17)),
   });
+
+  const getClippedBounds = (p: { x: number; y: number }, s: { width: number; height: number }, drawerOpen = canvasesDrawerOpen) =>
+    clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(p, s), drawerOpen, 240);
 
   const urlInput = activeSession ? (urlByBox[activeSession.boxId] ?? activeSession.url ?? 'https://www.facebook.com/marketplace') : 'https://www.facebook.com/marketplace';
   const statusMsg = activeSession
@@ -293,15 +301,19 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
   }, [activeBoxId]);
 
   useEffect(() => {
+    const clipped = getClippedBounds(pos, size, canvasesDrawerOpen);
     if (usingFallbackViewRef.current) {
-      bridge?.groupViewSetBounds?.(getNativeBounds(pos, size)).catch?.(() => {});
+      if (!clipped.hiddenByDrawer) {
+        bridge?.groupViewSetBounds?.(clipped.bounds).catch?.(() => {});
+      }
     } else {
-      bridge?.marketplaceViewSetVisible?.(!isMinimized).catch?.(() => {});
-      if (!isMinimized) {
-        bridge?.marketplaceViewSetBounds?.(getNativeBounds(pos, size)).catch?.(() => {});
+      const nextVis = !isMinimized && !clipped.hiddenByDrawer;
+      bridge?.marketplaceViewSetVisible?.(nextVis).catch?.(() => {});
+      if (nextVis) {
+        bridge?.marketplaceViewSetBounds?.(clipped.bounds).catch?.(() => {});
       }
     }
-  }, [pos.x, pos.y, size.width, size.height, isMinimized]);
+  }, [pos.x, pos.y, size.width, size.height, isMinimized, canvasesDrawerOpen]);
 
   const handleClose = () => {
     if (usingFallbackViewRef.current) {

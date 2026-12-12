@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
@@ -65,6 +65,7 @@ import { getSavedCropFormats, formatImageWithCropFormat, type CropStudioFormat }
 import { loadActiveWatermarkConfig } from '../autopost/watermarkStorage';
 import { WorkflowBundleModal } from './WorkflowBundleModal';
 import { BatchLinksFloatingBar } from './BatchLinksFloatingBar';
+import { WorkflowCanvasListDrawer, type CanvasSessionStatus } from './WorkflowCanvasListDrawer';
 import {
   parseBatchUrlLines,
   saveBatchStateToIndexedDB,
@@ -104,6 +105,7 @@ import {
   FiFolder,
   FiFolderPlus,
   FiChevronRight,
+  FiList,
 } from 'react-icons/fi';
 import { FaFacebook, FaTiktok } from 'react-icons/fa';
 import { HiSparkles } from 'react-icons/hi2';
@@ -300,7 +302,8 @@ async function runMarketplaceBoxStep(
   primaryCopy: string,
   mpImages: string[],
   projName: string,
-  autoRunOpenBrowser: boolean
+  autoRunOpenBrowser: boolean,
+  formatId?: string
 ): Promise<Record<string, any>> {
   const joinedSources = buildMarketplaceJoinedSources(
     box,
@@ -348,6 +351,7 @@ async function runMarketplaceBoxStep(
     new CustomEvent('bave_run_marketplace_box', {
       detail: {
         boxId: box.id,
+        ...(formatId ? { formatId } : {}),
         autoFill: autoRunOpenBrowser,
         onlyUpdateFields: !autoRunOpenBrowser,
         joinedSources,
@@ -373,6 +377,7 @@ async function dispatchInternalSocialAutofill(
     batchTotal?: number;
     queueMode?: 'enqueue' | 'replace';
     dispatchId?: string;
+    formatId?: string;
   }
 ): Promise<boolean> {
   const plat = (params.platform || 'auto') as 'auto' | 'meta' | 'tiktok' | 'facebook_group';
@@ -402,6 +407,7 @@ async function dispatchInternalSocialAutofill(
     window.dispatchEvent(
       new CustomEvent('bave_open_insite_tabs', {
         detail: {
+          ...(params.formatId ? { formatId: params.formatId } : {}),
           profileKey,
           profileName,
           groupName: 'social-autofill',
@@ -456,6 +462,7 @@ async function dispatchInternalSocialAutofill(
     uploadMode: 'serial',
     boxId,
     boxLabel: box?.title || 'Internal Autofill',
+    ...(params.formatId ? { canvasId: params.formatId } : {}),
     batchItemId,
     dispatchId,
     autoFill: fillMode === 'auto',
@@ -879,385 +886,72 @@ const resolveCurrentFormatId = () => {
   }
 };
 
-export const CreateWorkflowView: React.FC = () => {
-  const { actualTheme } = useTheme();
-  const isDark = actualTheme === 'dark';
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+interface WorkflowCanvasSessionProps {
+  format: WorkflowFormat;
+  isVisible: boolean;
+  isFormatActive: boolean;
+  isDark: boolean;
+  otherRunningCount: number;
+  runningCountBadge: number;
+  runShortcutLabel: string;
+  clearShortcutLabel: string;
+  resetLayoutShortcutLabel: string;
+  backShortcutLabel: string;
+  canvasListShortcutLabel: string;
+  runModalRequestId: number;
+  stopRequestId: number;
+  onUpdateFormatConfig: (formatId: string, newConfig: FacebookWorkflowConfig, nameOverride?: string) => void;
+  onSaveFormat: (format: WorkflowFormat, name: string, desc: string) => void;
+  onActivateFormat: (formatId: string, name: string, desc: string) => void;
+  onStatusChange: (status: CanvasSessionStatus) => void;
+  onBackToList: () => void;
+  onToggleListDrawer: () => void;
+  onOpenExportBundle: (format: WorkflowFormat, currentName: string) => void;
+  onOpenImportBundle: (format: WorkflowFormat) => void;
+  onUseInFacebookImport: (formatId: string) => void;
+}
+
+const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
+  format,
+  isVisible,
+  isFormatActive,
+  isDark,
+  otherRunningCount,
+  runningCountBadge,
+  runShortcutLabel,
+  clearShortcutLabel,
+  resetLayoutShortcutLabel,
+  backShortcutLabel,
+  canvasListShortcutLabel,
+  runModalRequestId,
+  stopRequestId,
+  onUpdateFormatConfig,
+  onSaveFormat,
+  onActivateFormat,
+  onStatusChange,
+  onBackToList,
+  onToggleListDrawer,
+  onOpenExportBundle,
+  onOpenImportBundle,
+  onUseInFacebookImport,
+}) => {
   const canvasRef = useRef<FacebookWorkflowCanvasRef>(null);
-  const [formats, setFormats] = useState<WorkflowFormat[]>(() => getSavedWorkflowFormats());
-  const formatsRef = useRef<WorkflowFormat[]>(formats);
-  formatsRef.current = formats;
-  const [activeFormatId, setActiveId] = useState<string>(() => getActiveWorkflowFormatId());
-  const [runShortcutLabel, setRunShortcutLabel] = useState<string>(() =>
-    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'run_workflow')?.key || 'r')
-  );
-  const [clearShortcutLabel, setClearShortcutLabel] = useState<string>(() =>
-    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'clear_data')?.key || 'mod+d')
-  );
-  const [resetLayoutShortcutLabel, setResetLayoutShortcutLabel] = useState<string>(() =>
-    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'reset_layout')?.key || 'mod+l')
-  );
-  const [backShortcutLabel, setBackShortcutLabel] = useState<string>(() =>
-    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'back_to_workflows')?.key || 'mod+shift+b')
-  );
-  const handleBackClickRef = useRef<() => void>(() => {});
-  const closeTopParentModalRef = useRef<() => boolean>(() => false);
-  const closeBottomParentPanelRef = useRef<() => boolean>(() => false);
-  useEffect(() => {
-    const b = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
-    b?.marketplaceViewClose?.().catch?.(() => {});
-    b?.groupViewClose?.().catch?.(() => {});
-    return () => {
-      const bridgeOnLeave = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
-      bridgeOnLeave?.marketplaceViewClose?.().catch?.(() => {});
-      bridgeOnLeave?.groupViewClose?.().catch?.(() => {});
-    };
-  }, []);
-  useEffect(() => {
-    const syncRunKey = (e: Event) => {
-      const detail = (e as CustomEvent<CanvasShortcutItem[]>).detail;
-      const list = Array.isArray(detail) ? detail : loadCanvasShortcuts();
-      const runItem = list.find((s) => s.id === 'run_workflow');
-      setRunShortcutLabel(formatShortcutKey(runItem?.key || 'r'));
-      const clearItem = list.find((s) => s.id === 'clear_data');
-      setClearShortcutLabel(formatShortcutKey(clearItem?.key || 'mod+d'));
-      const resetItem = list.find((s) => s.id === 'reset_layout');
-      setResetLayoutShortcutLabel(formatShortcutKey(resetItem?.key || 'mod+l'));
-      const backItem = list.find((s) => s.id === 'back_to_workflows');
-      setBackShortcutLabel(backItem?.key ? formatShortcutKey(backItem.key) : '');
-    };
-    window.addEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
-    const handleClosePanels = () => {
-      if (closeTopParentModalRef.current()) return;
-      closeBottomParentPanelRef.current();
-    };
-    const handleGlobalCloseCapture = (e: KeyboardEvent) => {
-      if (isEditableEventTarget(e)) return;
-      const shortcutsList = loadCanvasShortcuts();
-      const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
-      if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
-        if (closeTopParentModalRef.current()) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-        }
-      }
-    };
-    const handleGlobalCloseKeyDown = (e: KeyboardEvent) => {
-      if (isEditableEventTarget(e)) return;
-      const shortcutsList = loadCanvasShortcuts();
-      const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
-      if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
-        if (closeBottomParentPanelRef.current()) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-        }
-        return;
-      }
-      const backItem = shortcutsList.find((s) => s.id === 'back_to_workflows');
-      if (matchesShortcutEvent(e, backItem || 'mod+shift+b')) {
-        e.preventDefault();
-        handleBackClickRef.current();
-      }
-    };
-    window.addEventListener('ea_close_active_panels', handleClosePanels);
-    window.addEventListener('keydown', handleGlobalCloseCapture, true);
-    window.addEventListener('keydown', handleGlobalCloseKeyDown);
-    return () => {
-      window.removeEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
-      window.removeEventListener('ea_close_active_panels', handleClosePanels);
-      window.removeEventListener('keydown', handleGlobalCloseCapture, true);
-      window.removeEventListener('keydown', handleGlobalCloseKeyDown);
-    };
-  }, []);
-  const [bundleModalState, setBundleModalState] = useState<{
-    open: boolean;
-    tab: 'export' | 'import';
-    targetFormat?: WorkflowFormat | null;
-  }>({
-    open: false,
-    tab: 'export',
-    targetFormat: null,
-  });
-  const [cardMenuFormatId, setCardMenuFormatId] = useState<string | null>(null);
-  const [cardMenuPos, setCardMenuPos] = useState<{
-    left: number;
-    top?: number;
-    bottom?: number;
-    maxHeight: number;
-  } | null>(null);
-  const [cardMenuGroupSubmenuId, setCardMenuGroupSubmenuId] = useState<string | null>(null);
-  const [cardMenuGroupSubmenuPos, setCardMenuGroupSubmenuPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-  } | null>(null);
-  const [workflowGroups, setWorkflowGroups] = useState<WorkflowGroup[]>(() => getSavedWorkflowGroups());
-  const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
-  const [groupModalName, setGroupModalName] = useState('');
-  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
-  const [renamingGroupName, setRenamingGroupName] = useState('');
+  const editingFormat = format;
+  const editingFormatRef = useRef<WorkflowFormat>(format);
+  editingFormatRef.current = format;
+  const isVisibleRef = useRef<boolean>(isVisible);
+  isVisibleRef.current = isVisible;
+  const otherRunningCountRef = useRef<number>(otherRunningCount);
+  otherRunningCountRef.current = otherRunningCount;
 
-  const handleCreateGroup = () => {
-    const trimmed = groupModalName.trim();
-    if (!trimmed) return;
-    const newGroup: WorkflowGroup = {
-      id: `group-${Date.now()}`,
-      name: trimmed,
-      createdAt: Date.now(),
-    };
-    const updated = [...workflowGroups, newGroup];
-    setWorkflowGroups(updated);
-    saveWorkflowGroups(updated);
-    setGroupModalName('');
-    setIsGroupModalOpen(false);
-  };
-
-  const handleSaveGroupRename = (groupId: string) => {
-    const trimmed = renamingGroupName.trim();
-    if (!trimmed) {
-      setRenamingGroupId(null);
-      return;
-    }
-    const updated = workflowGroups.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g));
-    setWorkflowGroups(updated);
-    saveWorkflowGroups(updated);
-    setRenamingGroupId(null);
-  };
-
-  const handleDeleteGroup = (groupId: string) => {
-    const updatedGroups = workflowGroups.filter((g) => g.id !== groupId);
-    setWorkflowGroups(updatedGroups);
-    saveWorkflowGroups(updatedGroups);
-
-    const updatedFormats = formats.map((f) => (f.groupId === groupId ? { ...f, groupId: undefined } : f));
-    setFormats(updatedFormats);
-    saveWorkflowFormatsList(updatedFormats);
-  };
-
-  const handleMoveFormatToGroup = (formatId: string, groupId?: string) => {
-    const updatedFormats = formats.map((f) =>
-      f.id === formatId ? { ...f, groupId } : f
-    );
-    setFormats(updatedFormats);
-    saveWorkflowFormatsList(updatedFormats);
-  };
-
-  useEffect(() => {
-    if (!cardMenuFormatId) {
-      setCardMenuGroupSubmenuId(null);
-      setCardMenuGroupSubmenuPos(null);
-      return;
-    }
-    const closeMenu = () => {
-      setCardMenuFormatId(null);
-      setCardMenuPos(null);
-      setCardMenuGroupSubmenuId(null);
-      setCardMenuGroupSubmenuPos(null);
-    };
-    const handleScrollClose = (e: Event) => {
-      const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest?.('[data-workflow-card-menu="true"]')) return;
-      closeMenu();
-    };
-    window.addEventListener('click', closeMenu);
-    window.addEventListener('resize', closeMenu);
-    window.addEventListener('scroll', handleScrollClose, { capture: true, passive: true });
-    return () => {
-      window.removeEventListener('click', closeMenu);
-      window.removeEventListener('resize', closeMenu);
-      window.removeEventListener('scroll', handleScrollClose, { capture: true });
-    };
-  }, [cardMenuFormatId]);
-  const [headerTitleEl, setHeaderTitleEl] = useState<HTMLElement | null>(null);
-  const [headerCenterEl, setHeaderCenterEl] = useState<HTMLElement | null>(null);
-  const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
-
-  useEffect(() => {
-    setHeaderTitleEl(document.getElementById('header-title-portal'));
-    setHeaderCenterEl(document.getElementById('header-center-portal'));
-    setHeaderActionEl(document.getElementById('header-action-portal'));
-
-    const applyPersistedEnabledToFormats = (list: WorkflowFormat[]): WorkflowFormat[] =>
-      ensureFormatsAreIsolated(list).map((f) =>
-        f && f.config ? { ...f, config: applyPersistedNodeEnabledToConfig(f.config, f.id) } : f
-      );
-
-    // Sync latest workflow formats from backend API
-    const syncFromBackend = () => {
-      fetch('/api/workflow/config')
-        .then((res) => res.json())
-        .then((data) => {
-          if (data && Array.isArray(data.workflow_formats) && data.workflow_formats.length > 0) {
-            // Check if local storage has newer updates or more formats (e.g. newly created/copied format)
-            try {
-              const localRaw = localStorage.getItem('estate_saved_workflow_formats_v2');
-              if (localRaw) {
-                const localParsed = JSON.parse(localRaw);
-                if (Array.isArray(localParsed)) {
-                  // If local storage has more formats (e.g. newly copied/created format), immediately persist local to backend
-                  if (localParsed.length > data.workflow_formats.length) {
-                    saveWorkflowFormatsList(localParsed, true);
-                    return;
-                  }
-                  const maxLocalUpdated = Math.max(...localParsed.map((f: any) => f.updatedAt || 0), 0);
-                  if (data.timestamp && maxLocalUpdated > data.timestamp) {
-                    saveWorkflowFormatsList(localParsed, true);
-                    return;
-                  }
-                }
-              }
-            } catch {}
-
-            const syncedFormats = applyPersistedEnabledToFormats(data.workflow_formats);
-            setFormats(syncedFormats);
-            try {
-              localStorage.setItem('estate_saved_workflow_formats_v2', JSON.stringify(syncedFormats));
-            } catch {
-              try {
-                const compact = syncedFormats.map((f) =>
-                  f.config ? { ...f, config: stripLargeBase64FromWorkflowConfig(f.config) } : f
-                );
-                localStorage.setItem('estate_saved_workflow_formats_v2', JSON.stringify(compact));
-              } catch {}
-            }
-            setEditingFormat((prev) => {
-              const sp = new URLSearchParams(window.location.search);
-              const urlId = sp.get('id') || sp.get('format');
-              const targetId = urlId || prev?.id;
-              const found = syncedFormats.find((f: WorkflowFormat) => f.id === targetId);
-              return found || prev || syncedFormats[0];
-            });
-          } else if (data && (!data.workflow_formats || data.workflow_formats.length === 0)) {
-            const local = getSavedWorkflowFormats();
-            if (local.length > 0) {
-              saveWorkflowFormatsList(local, true);
-            }
-          }
-        })
-        .catch(() => {});
-    };
-
-    syncFromBackend();
-
-    const handleWfSync = () => {
-      syncFromBackend();
-    };
-
-    window.addEventListener('ea_workflow_updated', handleWfSync);
-    window.addEventListener('ea_crop_formats_updated', handleWfSync);
-    return () => {
-      window.removeEventListener('ea_workflow_updated', handleWfSync);
-      window.removeEventListener('ea_crop_formats_updated', handleWfSync);
-    };
-  }, []);
-
-  // Canvas Page view state (replaces modal popup with full-page canvas)
-  const [isCanvasOpen, setIsCanvasOpen] = useState<boolean>(() => {
-    try {
-      const sp = new URLSearchParams(window.location.search);
-      if (sp.get('id') || sp.get('format') || sp.get('canvas') === 'true') return true;
-      return localStorage.getItem('ea_workflow_canvas_open') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [editingFormat, setEditingFormat] = useState<WorkflowFormat | null>(() => {
-    const list = getSavedWorkflowFormats();
-    const sp = new URLSearchParams(window.location.search);
-    const urlId = sp.get('id') || sp.get('format');
-    const id = urlId || getActiveWorkflowFormatId();
-    return list.find((f) => f.id === id) || list[0] || null;
-  });
-  const editingFormatRef = useRef<WorkflowFormat | null>(editingFormat);
-  editingFormatRef.current = editingFormat;
-  const [modalFormatName, setModalFormatName] = useState<string>(() => {
-    const list = getSavedWorkflowFormats();
-    const sp = new URLSearchParams(window.location.search);
-    const urlId = sp.get('id') || sp.get('format');
-    const id = urlId || getActiveWorkflowFormatId();
-    const found = list.find((f) => f.id === id) || list[0];
-    return found ? found.name : '';
-  });
-  const [modalFormatDesc, setModalFormatDesc] = useState<string>(() => {
-    const list = getSavedWorkflowFormats();
-    const sp = new URLSearchParams(window.location.search);
-    const urlId = sp.get('id') || sp.get('format');
-    const id = urlId || getActiveWorkflowFormatId();
-    const found = list.find((f) => f.id === id) || list[0];
-    return found ? found.description || '' : '';
-  });
+  const [modalFormatName, setModalFormatName] = useState<string>(() => format.name || '');
+  const [modalFormatDesc, setModalFormatDesc] = useState<string>(() => format.description || '');
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // Inline format renaming on dashboard cards
-  const [inlineRenamingId, setInlineRenamingId] = useState<string | null>(null);
-  const [inlineRenamingName, setInlineRenamingName] = useState<string>('');
-
-  // Debounced auto-save timer for workflow format name editing
-  const formatNameSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const handleFormatNameChange = (newName: string) => {
-    setModalFormatName(newName);
-    if (!editingFormat) return;
-
-    const updated: WorkflowFormat = {
-      ...editingFormat,
-      name: newName,
-      updatedAt: Date.now(),
-    };
-    setEditingFormat(updated);
-    setFormats((prevFormats) =>
-      prevFormats.map((f) => (f.id === editingFormat.id ? updated : f))
-    );
-
-    if (formatNameSaveTimerRef.current) {
-      clearTimeout(formatNameSaveTimerRef.current);
-    }
-    formatNameSaveTimerRef.current = setTimeout(() => {
-      setFormats((latestFormats) => {
-        saveWorkflowFormatsList(latestFormats);
-        return latestFormats;
-      });
-    }, 400);
-  };
-
-  const handleFormatNameCommit = () => {
-    if (formatNameSaveTimerRef.current) {
-      clearTimeout(formatNameSaveTimerRef.current);
-    }
-    if (!editingFormat) return;
-    const finalName = modalFormatName.trim() || editingFormat.name || 'Untitled Workflow Format';
-    setModalFormatName(finalName);
-    const updated: WorkflowFormat = {
-      ...editingFormat,
-      name: finalName,
-      updatedAt: Date.now(),
-    };
-    setEditingFormat(updated);
-    setFormats((prevFormats) => {
-      const updatedList = prevFormats.map((f) => (f.id === editingFormat.id ? updated : f));
-      saveWorkflowFormatsList(updatedList);
-      return updatedList;
-    });
-  };
-
-  const handleSaveInlineRename = (formatId: string) => {
-    const trimmed = inlineRenamingName.trim();
-    if (trimmed) {
-      setFormats((prevFormats) => {
-        const updatedList = prevFormats.map((f) =>
-          f.id === formatId ? { ...f, name: trimmed, updatedAt: Date.now() } : f
-        );
-        saveWorkflowFormatsList(updatedList);
-        return updatedList;
-      });
-      if (editingFormat?.id === formatId) {
-        setEditingFormat((prev) => (prev ? { ...prev, name: trimmed, updatedAt: Date.now() } : null));
-        setModalFormatName(trimmed);
-      }
-    }
-    setInlineRenamingId(null);
-  };
+  useEffect(() => {
+    setModalFormatName(format.name || '');
+    setModalFormatDesc(format.description || '');
+  }, [format.id, format.name, format.description]);
 
   // Auto Save state (default: true)
   const [autoSave, setAutoSave] = useState<boolean>(() => {
@@ -1276,17 +970,14 @@ export const CreateWorkflowView: React.FC = () => {
     } catch {}
   };
 
-  // General Settings sidebar open state
   const [isGeneralSettingsOpen, setIsGeneralSettingsOpen] = useState(false);
   const [showManualImagesOrderModal, setShowManualImagesOrderModal] = useState(false);
-
-  // Undo & Run States
   const [undoStack, setUndoStack] = useState<FacebookWorkflowConfig[]>([]);
   const [isRunModalOpen, setIsRunModalOpen] = useState(false);
   const [runLinkMode, setRunLinkMode] = useState<'single' | 'batch'>('single');
   const [batchUrlsInput, setBatchUrlsInput] = useState<string>('');
   const [batchItems, setBatchItems] = useState<BatchLinkItem[]>(() => {
-    const saved = getSavedWorkflowRunData(resolveCurrentFormatId());
+    const saved = getSavedWorkflowRunData(format.id);
     if (Array.isArray(saved?.batchItems)) {
       return saved.batchItems.map((it: BatchLinkItem) =>
         it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
@@ -1297,7 +988,7 @@ export const CreateWorkflowView: React.FC = () => {
   const batchItemsRef = useRef<BatchLinkItem[]>(batchItems);
   batchItemsRef.current = batchItems;
   const [activeBatchItemId, setActiveBatchItemId] = useState<string | null>(() => {
-    const saved = getSavedWorkflowRunData(resolveCurrentFormatId());
+    const saved = getSavedWorkflowRunData(format.id);
     if (Array.isArray(saved?.batchItems) && saved.batchItems.length > 0) {
       if (saved.activeBatchItemId && saved.batchItems.some((it: BatchLinkItem) => it.id === saved.activeBatchItemId)) {
         return saved.activeBatchItemId;
@@ -1311,7 +1002,6 @@ export const CreateWorkflowView: React.FC = () => {
   const [manualDraftText, setManualDraftText] = useState('');
   const manualDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Keyboard shortcut (default: J) for Adjust Images Order inside the Manual Run Modal
   useEffect(() => {
     if (!isRunModalOpen) return;
     const handleRunModalOrderKey = (e: KeyboardEvent) => {
@@ -1362,24 +1052,14 @@ export const CreateWorkflowView: React.FC = () => {
       },
     });
   };
+
   const [runFacebookUrl, setRunFacebookUrl] = useState<string>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
-    if (saved?.runFacebookUrl) return saved.runFacebookUrl;
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.url) return parsed.url;
-      }
-    } catch {}
-    return '';
+    const saved = getSavedWorkflowRunData(format.id);
+    return saved?.runFacebookUrl || '';
   });
 
-  // Workflow Live Execution States (Canvas execution runner)
   const [executionState, setExecutionState] = useState<WorkflowExecutionState | undefined>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
+    const saved = getSavedWorkflowRunData(format.id);
     if (saved?.executionState) {
       return {
         ...saved.executionState,
@@ -1390,17 +1070,8 @@ export const CreateWorkflowView: React.FC = () => {
     return undefined;
   });
   const [extractedContent, setExtractedContent] = useState<string>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
-    if (saved?.extractedContent) return saved.extractedContent;
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.caption) return parsed.caption;
-      }
-    } catch {}
-    return '';
+    const saved = getSavedWorkflowRunData(format.id);
+    return saved?.extractedContent || '';
   });
   const [extractedImages, setExtractedImages] = useState<
     Array<{
@@ -1414,60 +1085,19 @@ export const CreateWorkflowView: React.FC = () => {
       status?: string;
     }>
   >(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
+    const saved = getSavedWorkflowRunData(format.id);
     if (Array.isArray(saved?.extractedImages) && saved.extractedImages.length > 0) {
       return saved.extractedImages;
     }
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (Array.isArray(parsed?.images) && parsed.images.length > 0) {
-          return parsed.images.map((img: any, idx: number) => ({
-            index: typeof img.index === 'number' && img.index > 0 ? img.index : idx + 1,
-            facebook_photo_id: img.facebook_photo_id || img.id || `photo-${idx + 1}`,
-            source_url: img.source_url || img.url || '',
-            stored_url: img.stored_url || img.url || '',
-            filename: img.filename || `Photo #${idx + 1}`,
-            width: img.width,
-            height: img.height,
-            status: 'verified',
-          }));
-        }
-      }
-    } catch {}
     return [];
   });
   const [watermarkedPhotos, setWatermarkedPhotos] = useState<Record<number, string>>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
-    if (saved?.watermarkedPhotos && Object.keys(saved.watermarkedPhotos).length > 0) {
-      return saved.watermarkedPhotos;
-    }
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.watermarkedPhotos) return parsed.watermarkedPhotos;
-      }
-    } catch {}
-    return {};
+    const saved = getSavedWorkflowRunData(format.id);
+    return saved?.watermarkedPhotos || {};
   });
   const [enhancedPhotos, setEnhancedPhotos] = useState<Record<number, string>>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
-    if (saved?.enhancedPhotos && Object.keys(saved.enhancedPhotos).length > 0) {
-      return saved.enhancedPhotos;
-    }
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.enhancedPhotos) return parsed.enhancedPhotos;
-      }
-    } catch {}
-    return {};
+    const saved = getSavedWorkflowRunData(format.id);
+    return saved?.enhancedPhotos || {};
   });
   const [lineLastResults, setLineLastResults] = useState<Record<string, LinePushResult>>({});
   const [heroPersistTick, setHeroPersistTick] = useState<number>(0);
@@ -1481,77 +1111,33 @@ export const CreateWorkflowView: React.FC = () => {
     };
   }, []);
   const [aiGeneratedOutputs, setAiGeneratedOutputs] = useState<Record<string, string>>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
-    if (saved?.aiGeneratedOutputs && Object.keys(saved.aiGeneratedOutputs).length > 0) {
-      return saved.aiGeneratedOutputs;
-    }
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.aiGeneratedOutputs) return parsed.aiGeneratedOutputs;
-      }
-    } catch {}
-    return {};
+    const saved = getSavedWorkflowRunData(format.id);
+    return saved?.aiGeneratedOutputs || {};
   });
   const [aiGeneratedCopy, setAiGeneratedCopy] = useState<string>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
-    if (saved?.aiGeneratedCopy) return saved.aiGeneratedCopy;
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.aiGeneratedCopy) return parsed.aiGeneratedCopy;
-      }
-    } catch {}
-    return '';
+    const saved = getSavedWorkflowRunData(format.id);
+    return saved?.aiGeneratedCopy || '';
   });
   const [projectName, setProjectName] = useState<string>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
+    const saved = getSavedWorkflowRunData(format.id);
     if (saved?.projectName) return saved.projectName;
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.propertyData?.project_name) return parsed.propertyData.project_name;
-      }
-    } catch {}
+    if (saved?.propertyData?.project_name) return saved.propertyData.project_name;
     return '';
   });
   const [propertyData, setPropertyData] = useState<any>(() => {
-    const formatId = resolveCurrentFormatId();
-    const saved = getSavedWorkflowRunData(formatId);
-    if (saved?.propertyData) return saved.propertyData;
-    try {
-      const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
-      if (fbSession) {
-        const parsed = JSON.parse(fbSession);
-        if (parsed?.propertyData) return parsed.propertyData;
-      }
-    } catch {}
-    return null;
+    const saved = getSavedWorkflowRunData(format.id);
+    return saved?.propertyData || null;
   });
   const [isRunningWorkflow, setIsRunningWorkflow] = useState<boolean>(false);
-  const [showLeaveConfirmModal, setShowLeaveConfirmModal] = useState<boolean>(false);
   const [showClearConfirmModal, setShowClearConfirmModal] = useState<boolean>(false);
   const [clearConfirmChecked, setClearConfirmChecked] = useState<boolean>(false);
-  const [deleteFormatConfirmChecked, setDeleteFormatConfirmChecked] = useState<boolean>(false);
   useEffect(() => {
     setClearConfirmChecked(false);
   }, [showClearConfirmModal]);
-  const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
-  closeTopParentModalRef.current = () => {
-    if (showLeaveConfirmModal) {
-      setShowLeaveConfirmModal(false);
-      return true;
-    }
-    if (deleteFormatTarget) {
-      setDeleteFormatTarget(null);
-      return true;
-    }
+
+  const closeTopSessionModalRef = useRef<() => boolean>(() => false);
+  const closeBottomSessionPanelRef = useRef<() => boolean>(() => false);
+  closeTopSessionModalRef.current = () => {
     if (showClearConfirmModal) {
       setShowClearConfirmModal(false);
       return true;
@@ -1564,19 +1150,54 @@ export const CreateWorkflowView: React.FC = () => {
       setIsRunModalOpen(false);
       return true;
     }
-    if (bundleModalState.open) {
-      setBundleModalState((prev) => ({ ...prev, open: false }));
-      return true;
-    }
     return false;
   };
-  closeBottomParentPanelRef.current = () => {
+  closeBottomSessionPanelRef.current = () => {
     if (isGeneralSettingsOpen) {
       setIsGeneralSettingsOpen(false);
       return true;
     }
     return false;
   };
+
+  useEffect(() => {
+    const handleClosePanels = () => {
+      if (!isVisibleRef.current && !isRunModalOpen) return;
+      if (closeTopSessionModalRef.current()) return;
+      closeBottomSessionPanelRef.current();
+    };
+    const handleGlobalCloseCapture = (e: KeyboardEvent) => {
+      if ((!isVisibleRef.current && !isRunModalOpen) || isEditableEventTarget(e)) return;
+      const shortcutsList = loadCanvasShortcuts();
+      const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
+      if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
+        if (closeTopSessionModalRef.current()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      }
+    };
+    const handleGlobalCloseKeyDown = (e: KeyboardEvent) => {
+      if ((!isVisibleRef.current && !isRunModalOpen) || isEditableEventTarget(e)) return;
+      const shortcutsList = loadCanvasShortcuts();
+      const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
+      if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
+        if (closeBottomSessionPanelRef.current()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      }
+    };
+    window.addEventListener('ea_close_active_panels', handleClosePanels);
+    window.addEventListener('keydown', handleGlobalCloseCapture, true);
+    window.addEventListener('keydown', handleGlobalCloseKeyDown);
+    return () => {
+      window.removeEventListener('ea_close_active_panels', handleClosePanels);
+      window.removeEventListener('keydown', handleGlobalCloseCapture, true);
+      window.removeEventListener('keydown', handleGlobalCloseKeyDown);
+    };
+  }, [isRunModalOpen]);
+
   const isCancelledRef = useRef<boolean>(false);
   const runIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -1635,15 +1256,15 @@ export const CreateWorkflowView: React.FC = () => {
     targetUrl: string;
     listingCode: string;
   }>({
-    rawCaption: '',
-    imageList: [],
-    propData: null,
-    projName: '',
-    localWatermarkedMap: {},
-    generatedOutputsMap: {},
-    primaryCopy: '',
-    targetUrl: '',
-    listingCode: '',
+    rawCaption: extractedContent || '',
+    imageList: extractedImages || [],
+    propData: propertyData || null,
+    projName: projectName || '',
+    localWatermarkedMap: watermarkedPhotos || {},
+    generatedOutputsMap: aiGeneratedOutputs || {},
+    primaryCopy: aiGeneratedCopy || '',
+    targetUrl: runFacebookUrl || '',
+    listingCode: executionState?.listingCode || '',
   });
 
   const updateBatchItemById = (
@@ -1747,7 +1368,7 @@ export const CreateWorkflowView: React.FC = () => {
 
   // Poll Mac Companion for Extension publish completion ('done') while queued batch items exist
   useEffect(() => {
-    if (!isCanvasOpen || batchItems.length === 0) return;
+    if ((!isVisible && !isRunningWorkflow) || batchItems.length === 0) return;
     const hasQueued = batchItems.some(
       (it) => it.extensionStatus === 'queued' && it.extensionDispatchIds.length > 0
     );
@@ -1789,7 +1410,6 @@ export const CreateWorkflowView: React.FC = () => {
           batchItemsRef.current = nextList;
           setBatchItems(nextList);
 
-          // Auto-select the next unpublished item when the active item is published
           if (prevActiveJustFinished) {
             const nextPending =
               nextList.find((it) => it.extensionStatus !== 'done' && it.status === 'completed') ||
@@ -1812,192 +1432,11 @@ export const CreateWorkflowView: React.FC = () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isCanvasOpen, batchItems]);
-
-  // Global navigation & page unload guards when workflow is actively executing
-  useEffect(() => {
-    if (!isRunningWorkflow) {
-      (window as any).__workflowConfirmLeave = null;
-      (window as any).__isWorkflowProcessing = false;
-      return;
-    }
-
-    (window as any).__isWorkflowProcessing = true;
-    (window as any).__workflowConfirmLeave = (targetAction: () => void) => {
-      setPendingLeaveAction(() => targetAction);
-      setShowLeaveConfirmModal(true);
-    };
-
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-      return '';
-    };
-
-    const handlePopState = () => {
-      window.history.pushState(null, '', window.location.href);
-      setPendingLeaveAction(() => () => {
-        handleCloseCanvas();
-      });
-      setShowLeaveConfirmModal(true);
-    };
-
-    window.history.pushState(null, '', window.location.href);
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    window.addEventListener('popstate', handlePopState);
-
-    return () => {
-      (window as any).__workflowConfirmLeave = null;
-      (window as any).__isWorkflowProcessing = false;
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [isRunningWorkflow]);
-
-  // Synchronize when URL searchParams change
-  useEffect(() => {
-    const urlId = searchParams.get('id') || searchParams.get('format');
-    const canvasFlag = searchParams.get('canvas') === 'true';
-    if (urlId) {
-      const found = formatsRef.current.find((f) => f.id === urlId);
-      if (found) {
-        setEditingFormat(found);
-        setModalFormatName(found.name);
-        setModalFormatDesc(found.description || '');
-      }
-      setIsCanvasOpen(true);
-      if (found?.id) {
-        setActiveWorkflowFormatId(found.id);
-      }
-      try {
-        localStorage.setItem('ea_workflow_canvas_open', 'true');
-      } catch {}
-      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
-    } else if (!canvasFlag) {
-      // Missing id/format in URL -> return to format list view
-      setIsCanvasOpen(false);
-      try {
-        localStorage.removeItem('ea_workflow_canvas_open');
-      } catch {}
-      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
-    }
-  }, [searchParams]);
-
-  // Open Canvas as full page for an existing format (isolated per-canvas run data)
-  const handleOpenCanvas = (format: WorkflowFormat) => {
-    setEditingFormat(format);
-    setActiveId(format.id);
-    setActiveWorkflowFormatId(format.id);
-    setModalFormatName(format.name);
-    setModalFormatDesc(format.description || '');
-    setUndoStack([]);
-
-    const saved = getSavedWorkflowRunData(format.id);
-    setExecutionState(saved?.executionState || undefined);
-    setRunFacebookUrl(saved?.runFacebookUrl || '');
-    setExtractedContent(saved?.extractedContent || '');
-    setExtractedImages(Array.isArray(saved?.extractedImages) ? saved.extractedImages : []);
-    setWatermarkedPhotos(saved?.watermarkedPhotos || {});
-    setEnhancedPhotos(saved?.enhancedPhotos || {});
-    setAiGeneratedOutputs(saved?.aiGeneratedOutputs || {});
-    setAiGeneratedCopy(saved?.aiGeneratedCopy || '');
-    setProjectName(saved?.projectName || '');
-    setPropertyData(saved?.propertyData || null);
-    if (saved?.heroImagesMap) {
-      restoreHeroImagesSnapshot(saved.heroImagesMap);
-    }
-    if (workflowContextRef.current) {
-      workflowContextRef.current.rawCaption = saved?.extractedContent || '';
-      workflowContextRef.current.imageList = Array.isArray(saved?.extractedImages) ? saved.extractedImages : [];
-      workflowContextRef.current.listingCode = saved?.executionState?.listingCode || '';
-    }
-    const restoredBatch = Array.isArray(saved?.batchItems)
-      ? saved.batchItems.map((it: BatchLinkItem) =>
-          it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
-        )
-      : [];
-    batchItemsRef.current = restoredBatch;
-    setBatchItems(restoredBatch);
-    const restoredActiveId = saved?.activeBatchItemId && restoredBatch.some((it: BatchLinkItem) => it.id === saved.activeBatchItemId)
-      ? saved.activeBatchItemId
-      : (restoredBatch[0]?.id || null);
-    activeBatchItemIdRef.current = restoredActiveId;
-    setActiveBatchItemId(restoredActiveId);
-
-    setIsCanvasOpen(true);
-    navigate(`/create-workflow?id=${encodeURIComponent(format.id)}`, { replace: false });
-    try {
-      localStorage.setItem('ea_workflow_canvas_open', 'true');
-    } catch {}
-    window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
-  };
-
-  // Close Canvas Page and return to list
-  const handleCloseCanvas = () => {
-    handleFormatNameCommit();
-    // Ensure latest editingFormat with all node coordinates is committed synchronously before unmounting canvas
-    if (editingFormat) {
-      setFormats((latestFormats) => {
-        const found = latestFormats.find((f) => f.id === editingFormat.id);
-        const updatedList = found
-          ? latestFormats.map((f) => (f.id === editingFormat.id ? editingFormat : f))
-          : [...latestFormats, editingFormat];
-        saveWorkflowFormatsList(updatedList);
-        return updatedList;
-      });
-    }
-    setIsCanvasOpen(false);
-    try {
-      localStorage.removeItem('ea_workflow_canvas_open');
-    } catch {}
-    window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
-    navigate('/create-workflow', { replace: false });
-  };
-
-  // Safe Back click on canvas portal header: prompts confirmation if currently running
-  const handleBackClick = () => {
-    if (isRunningWorkflow) {
-      setPendingLeaveAction(() => () => handleCloseCanvas());
-      setShowLeaveConfirmModal(true);
-    } else {
-      handleCloseCanvas();
-    }
-  };
-  handleBackClickRef.current = handleBackClick;
-
-  // Confirm leave while workflow is actively processing
-  const handleConfirmLeave = () => {
-    runIdRef.current += 1;
-    isCancelledRef.current = true;
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    setIsRunningWorkflow(false);
-    (window as any).__isWorkflowProcessing = false;
-    (window as any).__workflowConfirmLeave = null;
-    setExecutionState((prev) => (prev ? { ...prev, isRunning: false, activeNodeIds: [] } : undefined));
-    setShowLeaveConfirmModal(false);
-    stopAutomation().catch((e) => console.warn('Failed to stop automation:', e));
-
-    if (pendingLeaveAction) {
-      const action = pendingLeaveAction;
-      setPendingLeaveAction(null);
-      action();
-    } else {
-      handleCloseCanvas();
-    }
-  };
-
-  // Cancel leave - dismiss modal and keep running
-  const handleCancelLeave = () => {
-    setShowLeaveConfirmModal(false);
-    setPendingLeaveAction(null);
-  };
+  }, [isVisible, isRunningWorkflow, batchItems]);
 
   const isStoppingWorkflowRef = useRef(false);
 
-  // Stop workflow execution immediately on demand
+  // Stop THIS canvas workflow execution without disrupting other running canvases
   const handleStopWorkflow = (options?: { skipAutomationStop?: boolean }) => {
     if (isStoppingWorkflowRef.current) return;
     isStoppingWorkflowRef.current = true;
@@ -2009,19 +1448,35 @@ export const CreateWorkflowView: React.FC = () => {
         abortControllerRef.current = null;
       }
       setIsRunningWorkflow(false);
-      (window as any).__isWorkflowProcessing = false;
-      (window as any).__workflowConfirmLeave = null;
       setExecutionState((prev) =>
         prev
           ? { ...prev, isRunning: false, activeNodeIds: [], currentStepMessage: '⏹ Workflow stopped' }
           : undefined
       );
-      // Halt Electron Insite Browser tabs immediately if any are running
+
+      // Targeted Electron Insite Browser tab stop for THIS workflow's nodes
       try {
-        (window as any).electronInsiteBridge?.insiteTabsStop?.().catch?.(() => {});
+        const bridge = (window as any).electronInsiteBridge;
+        if (bridge?.insiteTabsStop) {
+          if (otherRunningCountRef.current === 0) {
+            bridge.insiteTabsStop({ canvasId: editingFormatRef.current?.id || format.id }).catch?.(() => {});
+          } else {
+            const insiteBoxes = (editingFormatRef.current?.config?.aiBoxes || []).filter(
+              (b: any) =>
+                isInsiteExternalBrowserMainBox(b) ||
+                isInsiteProfileBox(b) ||
+                isInsiteTabGroupBox(b) ||
+                b.type === 'social_post' ||
+                b.type === 'marketplace'
+            );
+            insiteBoxes.forEach((b: any) => {
+              bridge.insiteTabsStop({ nodeId: b.id, canvasId: editingFormatRef.current?.id || format.id }).catch?.(() => {});
+            });
+          }
+        }
       } catch {}
-      // Halt external browser processing, companion, OpenClaw extractor, and queue dispatch immediately
-      if (!options?.skipAutomationStop) {
+
+      if (!options?.skipAutomationStop && otherRunningCountRef.current === 0) {
         stopAutomation().catch((e) => console.warn('Failed to stop automation:', e));
       }
     } finally {
@@ -2031,121 +1486,127 @@ export const CreateWorkflowView: React.FC = () => {
     }
   };
 
-  // Stop active workflow / step runs whenever node-level Stop dispatches ea_workflow_stop_all
+  // Report live execution status to Coordinator so Left List Drawer & Cards always stay live
   useEffect(() => {
-    const onStopAllEvent = () => {
+    const enabledNodesCount =
+      (format.config?.trigger?.enabled ? 1 : 0) +
+      (format.config?.getContent?.enabled ? 1 : 0) +
+      (format.config?.getImages?.enabled ? 1 : 0) +
+      (format.config?.aiBoxes || []).filter((b: any) => b?.enabled !== false).length;
+
+    onStatusChange({
+      formatId: format.id,
+      isRunning: isRunningWorkflow,
+      hasError: Boolean(executionState?.hasError),
+      completedCount: executionState?.completedNodeIds?.length || 0,
+      failedCount: executionState?.failedNodeIds?.length || 0,
+      totalCount: enabledNodesCount,
+      currentStepMessage:
+        executionState?.currentStepMessage ||
+        (isRunningWorkflow ? 'Running workflow...' : undefined),
+      updatedAt: Date.now(),
+    });
+  }, [
+    format.id,
+    format.config,
+    isRunningWorkflow,
+    executionState?.hasError,
+    executionState?.completedNodeIds?.length,
+    executionState?.failedNodeIds?.length,
+    executionState?.currentStepMessage,
+  ]);
+
+  // Trigger Run Modal when requested from Left List Drawer
+  const lastRunReqRef = useRef<number>(runModalRequestId);
+  useEffect(() => {
+    if (runModalRequestId > 0 && runModalRequestId !== lastRunReqRef.current) {
+      lastRunReqRef.current = runModalRequestId;
+      setIsRunModalOpen(true);
+    }
+  }, [runModalRequestId]);
+
+  // Trigger Stop when requested from Left List Drawer or Parent Leave Confirm
+  const lastStopReqRef = useRef<number>(stopRequestId);
+  useEffect(() => {
+    if (stopRequestId > 0 && stopRequestId !== lastStopReqRef.current) {
+      lastStopReqRef.current = stopRequestId;
+      handleStopWorkflow();
+    }
+  }, [stopRequestId]);
+
+  // Stop active workflow / step runs whenever node-level Stop dispatches ea_workflow_stop_all for this workflow
+  useEffect(() => {
+    const onStopAllEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ formatId?: string }>)?.detail;
+      if (detail?.formatId) {
+        if (detail.formatId !== format.id) return;
+      } else if (!isVisibleRef.current) {
+        return;
+      }
       handleStopWorkflow({ skipAutomationStop: true });
     };
     window.addEventListener('ea_workflow_stop_all', onStopAllEvent);
     return () => window.removeEventListener('ea_workflow_stop_all', onStopAllEvent);
-  }, []);
+  }, [format.id]);
 
-  // Sync format name and description when editingFormat changes
+  // Restore full un-compacted run state & batch items from IndexedDB once on session mount
   useEffect(() => {
-    if (editingFormat) {
-      setModalFormatName(editingFormat.name || '');
-      setModalFormatDesc(editingFormat.description || '');
-    }
-  }, [editingFormat?.id]);
-
-  // Switch / restore saved execution data when editingFormat changes
-  useEffect(() => {
-    const targetId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
-    try {
-      const saved = getSavedWorkflowRunData(targetId);
-      if (saved) {
-        if (saved.executionState) {
-          setExecutionState({
-            ...saved.executionState,
-            isRunning: false,
-            activeNodeIds: [],
-          });
-        }
-        if (saved.runFacebookUrl !== undefined) setRunFacebookUrl(saved.runFacebookUrl);
-        if (saved.extractedContent !== undefined) setExtractedContent(saved.extractedContent);
-        if (Array.isArray(saved.extractedImages) && saved.extractedImages.length > 0) {
-          setExtractedImages(saved.extractedImages);
-        }
-        if (saved.watermarkedPhotos) setWatermarkedPhotos(saved.watermarkedPhotos);
-        if (saved.enhancedPhotos) setEnhancedPhotos(saved.enhancedPhotos);
-        if (saved.aiGeneratedOutputs) setAiGeneratedOutputs(saved.aiGeneratedOutputs);
-        if (saved.aiGeneratedCopy !== undefined) setAiGeneratedCopy(saved.aiGeneratedCopy);
-        if (saved.projectName !== undefined) setProjectName(saved.projectName);
-        else if (saved.propertyData?.project_name) setProjectName(saved.propertyData.project_name);
-        if (saved.propertyData !== undefined) setPropertyData(saved.propertyData);
-        if (saved.heroImagesMap) restoreHeroImagesSnapshot(saved.heroImagesMap);
-        const restoredBatch = Array.isArray(saved.batchItems)
-          ? saved.batchItems.map((it: BatchLinkItem) =>
-              it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
-            )
-          : [];
-        batchItemsRef.current = restoredBatch;
-        setBatchItems(restoredBatch);
-        const restoredActiveId = saved.activeBatchItemId && restoredBatch.some((it: BatchLinkItem) => it.id === saved.activeBatchItemId)
-          ? saved.activeBatchItemId
-          : (restoredBatch[0]?.id || null);
-        activeBatchItemIdRef.current = restoredActiveId;
-        setActiveBatchItemId(restoredActiveId);
+    let cancelled = false;
+    const targetId = format.id;
+    loadWorkflowRunFromIndexedDB(targetId).then((idbRun) => {
+      if (cancelled || !idbRun) return;
+      cachedWorkflowRunMemory[targetId] = { ...(cachedWorkflowRunMemory[targetId] || {}), ...idbRun };
+      if (idbRun.executionState) {
+        setExecutionState((prev) => prev || { ...idbRun.executionState, isRunning: false, activeNodeIds: [] });
       }
-      let cancelled = false;
-      // Restore full un-compacted run state (including large enhanced/watermarked/hero images) from IndexedDB
-      loadWorkflowRunFromIndexedDB(targetId).then((idbRun) => {
-        if (cancelled || !idbRun) return;
-        cachedWorkflowRunMemory[targetId] = { ...(cachedWorkflowRunMemory[targetId] || {}), ...idbRun };
-        if (idbRun.executionState) {
-          setExecutionState((prev) => prev || { ...idbRun.executionState, isRunning: false, activeNodeIds: [] });
-        }
-        if (Array.isArray(idbRun.extractedImages) && idbRun.extractedImages.length > 0) {
-          setExtractedImages((prev) => {
-            if (!prev || prev.length === 0) return idbRun.extractedImages;
-            const prevHasLarge = prev.some((p: any) => Boolean(p?.url || p?.dataUrl || p?.stored_url));
-            return prevHasLarge ? prev : idbRun.extractedImages;
-          });
-        }
-        if (idbRun.watermarkedPhotos && Object.keys(idbRun.watermarkedPhotos).length > 0) {
-          setWatermarkedPhotos((prev) => ({ ...idbRun.watermarkedPhotos, ...prev }));
-        }
-        if (idbRun.enhancedPhotos && Object.keys(idbRun.enhancedPhotos).length > 0) {
-          setEnhancedPhotos((prev) => ({ ...idbRun.enhancedPhotos, ...prev }));
-        }
-        if (idbRun.aiGeneratedOutputs && Object.keys(idbRun.aiGeneratedOutputs).length > 0) {
-          setAiGeneratedOutputs((prev) => ({ ...idbRun.aiGeneratedOutputs, ...prev }));
-        }
-        if (idbRun.heroImagesMap) {
-          restoreHeroImagesSnapshot(idbRun.heroImagesMap);
-        }
-      });
-      // Also restore full batchItems from IndexedDB (supports 30+ links exceeding 5MB localStorage cap)
-      loadBatchStateFromIndexedDB(targetId).then((idbData) => {
-        if (cancelled || !idbData || !Array.isArray(idbData.items) || idbData.items.length === 0) return;
-        const normalized = idbData.items.map((it: BatchLinkItem) =>
-          it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
-        );
-        batchItemsRef.current = normalized;
-        setBatchItems(normalized);
-        const targetActive =
-          idbData.activeItemId && normalized.some((it) => it.id === idbData.activeItemId)
-            ? idbData.activeItemId
-            : normalized[0]?.id || null;
-        activeBatchItemIdRef.current = targetActive;
-        setActiveBatchItemId(targetActive);
-      });
-      return () => {
-        cancelled = true;
-      };
-    } catch {}
-  }, [editingFormat?.id]);
+      if (Array.isArray(idbRun.extractedImages) && idbRun.extractedImages.length > 0) {
+        setExtractedImages((prev) => {
+          if (!prev || prev.length === 0) return idbRun.extractedImages;
+          const prevHasLarge = prev.some((p: any) => Boolean(p?.url || p?.dataUrl || p?.stored_url));
+          return prevHasLarge ? prev : idbRun.extractedImages;
+        });
+      }
+      if (idbRun.watermarkedPhotos && Object.keys(idbRun.watermarkedPhotos).length > 0) {
+        setWatermarkedPhotos((prev) => ({ ...idbRun.watermarkedPhotos, ...prev }));
+      }
+      if (idbRun.enhancedPhotos && Object.keys(idbRun.enhancedPhotos).length > 0) {
+        setEnhancedPhotos((prev) => ({ ...idbRun.enhancedPhotos, ...prev }));
+      }
+      if (idbRun.aiGeneratedOutputs && Object.keys(idbRun.aiGeneratedOutputs).length > 0) {
+        setAiGeneratedOutputs((prev) => ({ ...idbRun.aiGeneratedOutputs, ...prev }));
+      }
+      if (idbRun.heroImagesMap) {
+        restoreHeroImagesSnapshot(idbRun.heroImagesMap);
+      }
+    });
+    loadBatchStateFromIndexedDB(targetId).then((idbData) => {
+      if (cancelled || !idbData || !Array.isArray(idbData.items) || idbData.items.length === 0) return;
+      const normalized = idbData.items.map((it: BatchLinkItem) =>
+        it.status === 'running' ? { ...it, status: 'failed' as const, error: it.error || 'Interrupted' } : it
+      );
+      batchItemsRef.current = normalized;
+      setBatchItems(normalized);
+      const targetActive =
+        idbData.activeItemId && normalized.some((it) => it.id === idbData.activeItemId)
+          ? idbData.activeItemId
+          : normalized[0]?.id || null;
+      activeBatchItemIdRef.current = targetActive;
+      setActiveBatchItemId(targetActive);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [format.id]);
 
-  // Persist batchItems to IndexedDB whenever they update so reloads always keep the batch button
+  // Persist batchItems to IndexedDB whenever they update
   useEffect(() => {
-    const targetId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
-    if (!targetId || batchItems.length === 0) return;
-    saveBatchStateToIndexedDB(targetId, batchItems, activeBatchItemId);
-  }, [editingFormat?.id, activeFormatId, batchItems, activeBatchItemId]);
+    if (!format.id || batchItems.length === 0) return;
+    saveBatchStateToIndexedDB(format.id, batchItems, activeBatchItemId);
+  }, [format.id, batchItems, activeBatchItemId]);
 
-  // Automatically persist workflow run data whenever outputs or execution states update
+  // Automatically persist workflow run data for THIS canvas formatId
   useEffect(() => {
-    const targetFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
+    const targetFormatId = format.id;
     if (!targetFormatId) return;
 
     const heroSnapshot = collectHeroImagesSnapshot();
@@ -2189,38 +1650,38 @@ export const CreateWorkflowView: React.FC = () => {
       try {
         localStorage.setItem(getWorkflowRunStorageKey(targetFormatId), JSON.stringify(toSave));
       } catch {
-        // Fallback when base64 images exceed 5MB localStorage quota: keep executionState & text outputs
         try {
           const compact = stripLargeDataUrlsFromRunData(toSave);
           localStorage.setItem(getWorkflowRunStorageKey(targetFormatId), JSON.stringify(compact));
         } catch {}
       }
 
-      // Also keep estate_facebook_import_session_v1 synchronized so navigating to FB import or other views retains everything
-      try {
-        const existingRaw = localStorage.getItem('estate_facebook_import_session_v1');
-        const parsed = existingRaw ? JSON.parse(existingRaw) : {};
-        localStorage.setItem(
-          'estate_facebook_import_session_v1',
-          JSON.stringify({
-            ...parsed,
-            url: runFacebookUrl || parsed.url || '',
-            caption: extractedContent || parsed.caption || '',
-            images: extractedImages.length > 0 ? extractedImages : parsed.images || [],
-            watermarkedPhotos: Object.keys(watermarkedPhotos).length > 0 ? watermarkedPhotos : parsed.watermarkedPhotos || {},
-            enhancedPhotos: Object.keys(enhancedPhotos).length > 0 ? enhancedPhotos : parsed.enhancedPhotos || {},
-            aiGeneratedOutputs: Object.keys(aiGeneratedOutputs).length > 0 ? aiGeneratedOutputs : parsed.aiGeneratedOutputs || {},
-            aiGeneratedCopy: aiGeneratedCopy || parsed.aiGeneratedCopy || '',
-            propertyData: propertyData || parsed.propertyData || { project_name: projectName },
-          })
-        );
-      } catch {}
+      if (isVisible) {
+        try {
+          const existingRaw = localStorage.getItem('estate_facebook_import_session_v1');
+          const parsed = existingRaw ? JSON.parse(existingRaw) : {};
+          localStorage.setItem(
+            'estate_facebook_import_session_v1',
+            JSON.stringify({
+              ...parsed,
+              url: runFacebookUrl || parsed.url || '',
+              caption: extractedContent || parsed.caption || '',
+              images: extractedImages.length > 0 ? extractedImages : parsed.images || [],
+              watermarkedPhotos: Object.keys(watermarkedPhotos).length > 0 ? watermarkedPhotos : parsed.watermarkedPhotos || {},
+              enhancedPhotos: Object.keys(enhancedPhotos).length > 0 ? enhancedPhotos : parsed.enhancedPhotos || {},
+              aiGeneratedOutputs: Object.keys(aiGeneratedOutputs).length > 0 ? aiGeneratedOutputs : parsed.aiGeneratedOutputs || {},
+              aiGeneratedCopy: aiGeneratedCopy || parsed.aiGeneratedCopy || '',
+              propertyData: propertyData || parsed.propertyData || { project_name: projectName },
+            })
+          );
+        } catch {}
+      }
     } catch (err) {
       console.warn('Failed to persist workflow execution data:', err);
     }
   }, [
-    editingFormat?.id,
-    activeFormatId,
+    format.id,
+    isVisible,
     executionState,
     runFacebookUrl,
     extractedContent,
@@ -2235,6 +1696,18 @@ export const CreateWorkflowView: React.FC = () => {
     activeBatchItemId,
     heroPersistTick,
   ]);
+
+  // Cleanup active run if this session unmounts
+  useEffect(() => {
+    return () => {
+      runIdRef.current += 1;
+      isCancelledRef.current = true;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, []);
 
   // Clear all extracted data and execution results on demand ONLY when user clicks Clear
   const handleClearRunData = () => {
@@ -2256,7 +1729,7 @@ export const CreateWorkflowView: React.FC = () => {
     setBatchItems([]);
     activeBatchItemIdRef.current = null;
     setActiveBatchItemId(null);
-    const clearFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
+    const clearFormatId = format.id;
     clearBatchStateFromIndexedDB(clearFormatId);
     clearWorkflowRunFromIndexedDB(clearFormatId);
     const oldListingCode = workflowContextRef.current?.listingCode || (() => {
@@ -2306,10 +1779,9 @@ export const CreateWorkflowView: React.FC = () => {
         })),
       });
     }
-    const targetClearId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
-    delete cachedWorkflowRunMemory[targetClearId];
+    delete cachedWorkflowRunMemory[clearFormatId];
     try {
-      localStorage.removeItem(getWorkflowRunStorageKey(targetClearId));
+      localStorage.removeItem(getWorkflowRunStorageKey(clearFormatId));
     } catch {}
     try {
       localStorage.removeItem('bolthaven_active_session_listing_code');
@@ -2328,7 +1800,6 @@ export const CreateWorkflowView: React.FC = () => {
         localStorage.removeItem(k);
       }
     }
-    // Also notify Mac companion & Electron Insite to clear cached canvas and generated images
     try {
       (window as any).electronInsiteBridge?.insiteTabsClearOutputs?.().catch?.(() => {});
       fetch('http://127.0.0.1:9224/two-stage-status', { method: 'DELETE' }).catch(() => {});
@@ -2426,249 +1897,27 @@ export const CreateWorkflowView: React.FC = () => {
     }
   };
 
-  // Sync canvas mode with AppLayout on mount and whenever isCanvasOpen changes
-  useEffect(() => {
-    if (isCanvasOpen) {
-      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
-    } else {
-      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
-    }
-  }, [isCanvasOpen]);
-
-  // Restore sidebar and cleanup if component unmounts
-  useEffect(() => {
-    return () => {
-      runIdRef.current += 1;
-      isCancelledRef.current = true;
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
-      }
-      (window as any).__isWorkflowProcessing = false;
-      (window as any).__workflowConfirmLeave = null;
-      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
-    };
-  }, []);
-
-  // Create New Format and open on canvas page immediately
-  const handleCreateNewFormat = () => {
-    const newId = `format-${Date.now()}`;
-    const newFormat: WorkflowFormat = {
-      id: newId,
-      name: `Custom Workflow #${formats.length + 1}`,
-      description: 'Custom Facebook import extraction with dynamic AI prompt generator',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      config: {
-        ...DEFAULT_FB_WORKFLOW_CONFIG,
-        trigger: {
-          ...DEFAULT_FB_WORKFLOW_CONFIG.trigger,
-          enabled: false,
-          x: 80,
-          y: 240,
-        },
-        getContent: { ...DEFAULT_FB_WORKFLOW_CONFIG.getContent, enabled: false },
-        getImages: { ...DEFAULT_FB_WORKFLOW_CONFIG.getImages, enabled: false },
-        destination: { ...DEFAULT_FB_WORKFLOW_CONFIG.destination, enabled: false },
-        destinations: [],
-        outputNode: { ...DEFAULT_FB_WORKFLOW_CONFIG.outputNode, enabled: false },
-        aiBoxes: [],
-        combineBoxes: [],
-        connections: [],
-        panOffset: { x: 0, y: 0 },
-      },
-    };
-
-    const updatedList = [...formats, newFormat];
-    setFormats(updatedList);
-    saveWorkflowFormatsList(updatedList);
-    handleOpenCanvas(newFormat);
-  };
-
-  // Duplicate Format
-  const handleDuplicateFormat = (format: WorkflowFormat, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    const newId = `format-${Date.now()}`;
-    const isolatedConfig = ensureIsolatedWorkflowConfig(format.config, newId);
-    const duplicated: WorkflowFormat = {
-      ...format,
-      id: newId,
-      name: `${format.name} (Copy)`,
-      isPinned: false, // Never pin the copy: place it at the end of the unpinned cards row
-      isDefault: false,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      config: isolatedConfig,
-    };
-
-    const updatedList = [...formats, duplicated];
-    setFormats(updatedList);
-    saveWorkflowFormatsList(updatedList, true);
-  };
-
-  // Toggle Pin Workflow Format (Supports pinning multiple workflows in the first row)
-  const handleTogglePinFormat = (formatId: string, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    setFormats((prev) => {
-      const isCurrentlyPinned = prev.find((f) => f.id === formatId)?.isPinned;
-      const nextPinned = !isCurrentlyPinned;
-      const updated = prev.map((f) => {
-        if (f.id === formatId) {
-          return { ...f, isPinned: nextPinned };
-        }
-        return f; // Preserve other formats' pinned status so multiple workflows can be pinned!
-      });
-      saveWorkflowFormatsList(updated, true);
-      return updated;
-    });
-  };
-
-  // Delete Format (opens custom confirmation modal)
-  const [deleteFormatTarget, setDeleteFormatTarget] = useState<{ id: string; name: string } | null>(null);
-
-  const handleDeleteFormat = (formatId: string, formatName: string, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    setDeleteFormatTarget({ id: formatId, name: formatName });
-  };
-
-  const confirmDeleteFormat = () => {
-    if (!deleteFormatTarget) return;
-    const { id: formatId, name: formatName } = deleteFormatTarget;
-    setDeleteFormatTarget(null);
-
-    const updatedList = formats.filter((f) => f.id !== formatId);
-    setFormats(updatedList);
-    saveWorkflowFormatsList(updatedList, true);
-
-    if (activeFormatId === formatId) {
-      const nextId = updatedList[0]?.id || '';
-      setActiveId(nextId);
-      setActiveWorkflowFormatId(nextId);
-    }
-
-    if (editingFormat?.id === formatId && isCanvasOpen) {
-      handleCloseCanvas();
-      setEditingFormat(updatedList[0] || null);
-    }
-
-    showMacNotification({
-      title: 'Workflow Deleted',
-      message: `"${formatName}" was removed from Workflow Formats.`,
-      type: 'danger',
-    });
-  };
-
-  const [showDeleteAllFormatsModal, setShowDeleteAllFormatsModal] = useState(false);
-
-  // Delete All Formats
-  const handleDeleteAllFormats = () => {
-    if (formats.length === 0) return;
-    setShowDeleteAllFormatsModal(true);
-  };
-
-  const confirmDeleteAllFormats = () => {
-    setShowDeleteAllFormatsModal(false);
-    setFormats([]);
-    saveWorkflowFormatsList([], true);
-    setActiveId('');
-    setActiveWorkflowFormatId('');
-    setEditingFormat(null);
-    try {
-      localStorage.removeItem('ea_workflow_deleted_boxes');
-    } catch {}
-    if (isCanvasOpen) {
-      handleCloseCanvas();
-    }
-  };
-
-  // Restore Default Sample Formats
-  const handleRestoreDefaults = () => {
-    const defaults = restoreDefaultWorkflowFormats();
-    setFormats(defaults);
-    setActiveId(defaults[0]?.id || '');
-    if (editingFormat && !defaults.some((d) => d.id === editingFormat.id)) {
-      setEditingFormat(defaults[0] || null);
-    }
-  };
-
-  // Set as Active Format for Facebook Import
-  const handleSetActiveFormat = (formatId: string, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    setActiveId(formatId);
-    setActiveWorkflowFormatId(formatId);
-  };
-
-  // Switch to Facebook Import using this format
-  const handleUseInFacebookImport = (formatId: string, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    setActiveId(formatId);
-    setActiveWorkflowFormatId(formatId);
-    if (isCanvasOpen) {
-      window.open('/facebook-import', '_blank');
-    } else {
-      navigate('/facebook-import');
-    }
-  };
-
-  // Update canvas config
+  // Update canvas config via Parent Coordinator
   const handleCanvasConfigChange = (newConfig: FacebookWorkflowConfig, targetFormatId?: string) => {
-    const activeTargetId = targetFormatId || editingFormatRef.current?.id;
-    if (!activeTargetId) return;
-
-    setFormats((prevFormats) => {
-      const target = prevFormats.find((f) => f.id === activeTargetId);
-      if (!target) return prevFormats;
-
-      // Push previous config onto undo stack if editing the currently focused format and config changed
-      if (
-        editingFormatRef.current?.id === activeTargetId &&
-        JSON.stringify(target.config) !== JSON.stringify(newConfig)
-      ) {
-        setUndoStack((prev) => [...prev.slice(-30), target.config]);
-      }
-
-      const currentName =
-        editingFormatRef.current?.id === activeTargetId && modalFormatName.trim()
-          ? modalFormatName.trim()
-          : target.name;
-
-      const updated: WorkflowFormat = {
-        ...target,
-        name: currentName,
-        config: newConfig,
-        updatedAt: Date.now(),
-      };
-
-      if (editingFormatRef.current?.id === activeTargetId) {
-        setEditingFormat(updated);
-      }
-
-      const updatedList = prevFormats.map((f) => (f.id === activeTargetId ? updated : f));
-      saveWorkflowFormatsList(updatedList);
-      return updatedList;
-    });
+    const activeTargetId = targetFormatId || format.id;
+    if (JSON.stringify(editingFormatRef.current.config) !== JSON.stringify(newConfig)) {
+      setUndoStack((prev) => [...prev.slice(-30), editingFormatRef.current.config]);
+    }
+    onUpdateFormatConfig(activeTargetId, newConfig, modalFormatName.trim() || undefined);
   };
 
   // Undo last canvas change
   const handleUndo = () => {
-    if (undoStack.length === 0 || !editingFormat) return;
+    if (undoStack.length === 0) return;
     const previousConfig = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, prev.length - 1));
-    const updated: WorkflowFormat = {
-      ...editingFormat,
-      config: previousConfig,
-      updatedAt: Date.now(),
-    };
-    setEditingFormat(updated);
-    const updatedList = formats.map((f) => (f.id === editingFormat.id ? updated : f));
-    setFormats(updatedList);
-    saveWorkflowFormatsList(updatedList);
+    onUpdateFormatConfig(format.id, previousConfig);
   };
 
-  // Keyboard shortcut for Undo (Cmd+Z or Ctrl+Z)
+  // Keyboard shortcut for Undo (Cmd+Z or Ctrl+Z) when THIS canvas is visible
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isCanvasOpen || isEditableEventTarget(e)) return;
+      if (!isVisible || isEditableEventTarget(e)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndo();
@@ -2676,7 +1925,7 @@ export const CreateWorkflowView: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCanvasOpen, undoStack, editingFormat, formats]);
+  }, [isVisible, undoStack, format]);
 
   const executeSingleLineSendBox = async (
     box: any,
@@ -4407,6 +3656,7 @@ export const CreateWorkflowView: React.FC = () => {
               batchTotal: batchItemId ? batchItemsRef.current.length || undefined : undefined,
               queueMode: batchItemId && batchItemsRef.current.length > 1 ? 'enqueue' : 'replace',
               dispatchId: extDispatchId,
+              formatId: editingFormat.id,
             });
             if (batchItemId) emitExtensionQueued(extDispatchId);
             updateBranchNodes([], [], [box.id], `✓ ${(box as any).extensionInternalFillMode === 'auto' ? 'Filled' : 'Opened'} in Internal Browser [${(box as any).extensionBoxId || box.title}]`);
@@ -4448,6 +3698,13 @@ export const CreateWorkflowView: React.FC = () => {
         }
 
         if (isGroupPostBox(box) || isLineQuickShareBox(box) || isFolderImagesBox(box)) {
+          if (isGroupPostBox(box) && (box as any).autoRun === true && (box as any).groupAutoRunOnWorkflow !== false) {
+            window.dispatchEvent(
+              new CustomEvent('bave_run_group_post_box', {
+                detail: { boxId: box.id, formatId: editingFormat.id },
+              })
+            );
+          }
           updateBranchNodes([], [], [box.id], `✓ [${box.title || 'Group Post'}] payload ready`);
           return true;
         }
@@ -4465,7 +3722,8 @@ export const CreateWorkflowView: React.FC = () => {
             primaryCopy || '',
             mpImages,
             projName || '',
-            isMpAutoRun
+            isMpAutoRun,
+            editingFormat.id
           );
           updateBranchNodes(
             [],
@@ -5661,6 +4919,7 @@ export const CreateWorkflowView: React.FC = () => {
               if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
                   detail: {
+                    formatId: editingFormat.id,
                     profileKey: profKey,
                     profileName: profName,
                     groupName,
@@ -5686,6 +4945,7 @@ export const CreateWorkflowView: React.FC = () => {
                 nodeId: tabGroupNodeId,
                 boxId: tabGroupNodeId,
                 boxLabel: connectedTabGroupBox?.title || groupName,
+                canvasId: editingFormat.id,
                 tabUrls: targetUrls,
                 workerCount,
                 images: missingImgs,
@@ -5701,7 +4961,7 @@ export const CreateWorkflowView: React.FC = () => {
                 syncLocalCtxToGlobal();
               }
               if (autoDeleteChat && res?.ok && res?.allTabsClosed && typeof window !== 'undefined') {
-                window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+                window.dispatchEvent(new CustomEvent('bave_close_insite_tabs', { detail: { formatId: editingFormat.id } }));
               }
               if (!res?.ok && !res?.photosMap) {
                 setExecutionState((prev) => ({
@@ -5762,6 +5022,7 @@ export const CreateWorkflowView: React.FC = () => {
               if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
                   detail: {
+                    formatId: editingFormat.id,
                     profileKey: profKey,
                     profileName: profName,
                     groupName,
@@ -5824,6 +5085,7 @@ export const CreateWorkflowView: React.FC = () => {
                 nodeId: tabGroupNodeId,
                 boxId: tabGroupNodeId,
                 boxLabel: connectedTabGroupBox?.title || groupName,
+                canvasId: editingFormat.id,
                 tabUrls: targetUrls,
                 skipTab1: isDirectStagingGroup,
                 condoName: effectiveCondoName,
@@ -5857,7 +5119,7 @@ export const CreateWorkflowView: React.FC = () => {
                 } catch {}
               }
               if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
-                window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+                window.dispatchEvent(new CustomEvent('bave_close_insite_tabs', { detail: { formatId: editingFormat.id } }));
               }
               if (!heroRes?.ok || !heroResultUrl) {
                 setExecutionState((prev) => ({
@@ -6333,7 +5595,7 @@ export const CreateWorkflowView: React.FC = () => {
         ...(editingFormat.config.combineBoxes || []).map((cb: any) => cb.id),
       ].filter(Boolean);
       try {
-        window.dispatchEvent(new CustomEvent('bave_clear_insite_queue', { detail: { boxIds: extBoxIds } }));
+        window.dispatchEvent(new CustomEvent('bave_clear_insite_queue', { detail: { formatId: editingFormat.id, boxIds: extBoxIds } }));
       } catch {}
       await Promise.all(
         extBoxIds.map((bId) =>
@@ -7276,6 +6538,13 @@ export const CreateWorkflowView: React.FC = () => {
         }));
 
         if (isGroupPostBox(nextBox) || isLineQuickShareBox(nextBox) || isFolderImagesBox(nextBox)) {
+          if (isGroupPostBox(nextBox) && (nextBox as any).autoRun === true && (nextBox as any).groupAutoRunOnWorkflow !== false) {
+            window.dispatchEvent(
+              new CustomEvent('bave_run_group_post_box', {
+                detail: { boxId: nextBox.id, formatId: editingFormat.id },
+              })
+            );
+          }
           if (!updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
           safeSetExecutionState(myRunId, (prev) => ({
             ...prev!,
@@ -7299,7 +6568,8 @@ export const CreateWorkflowView: React.FC = () => {
             ctx.primaryCopy || '',
             mpImages,
             ctx.projName || '',
-            isMpAutoRun
+            isMpAutoRun,
+            editingFormat.id
           );
           if (isMpAutoRun && !updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
           safeSetExecutionState(myRunId, (prev) => ({
@@ -7388,6 +6658,7 @@ export const CreateWorkflowView: React.FC = () => {
               batchTotal: contBatchItem ? batchItemsRef.current.length || undefined : undefined,
               queueMode: contBatchItem && batchItemsRef.current.length > 1 ? 'enqueue' : 'replace',
               dispatchId: contBatchItem ? `ext_${nextBox.id}_${contBatchItem.id}` : `ext_${nextBox.id}`,
+              formatId: editingFormat.id,
             });
             if (!updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
             safeSetExecutionState(myRunId, (prev) => ({
@@ -7694,7 +6965,7 @@ export const CreateWorkflowView: React.FC = () => {
         try {
           window.dispatchEvent(
             new CustomEvent('bave_clear_insite_queue', {
-              detail: { boxIds: [(targetBox as any).extensionBoxId, targetBox.id].filter(Boolean) },
+              detail: { formatId: editingFormat.id, boxIds: [(targetBox as any).extensionBoxId, targetBox.id].filter(Boolean) },
             })
           );
         } catch {}
@@ -7725,7 +6996,8 @@ export const CreateWorkflowView: React.FC = () => {
             item.aiGeneratedCopy || '',
             mpImages,
             item.title || '',
-            true
+            true,
+            editingFormat.id
           );
           return;
         }
@@ -7775,6 +7047,7 @@ export const CreateWorkflowView: React.FC = () => {
               batchTotal: runnableItems.length,
               queueMode: runnableItems.length > 1 ? 'enqueue' : 'replace',
               dispatchId: extDispatchId,
+              formatId: editingFormat.id,
             });
             updateBatchItemById(item.id, (prev) => ({
               ...prev,
@@ -7974,6 +7247,7 @@ export const CreateWorkflowView: React.FC = () => {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('bave_open_insite_tabs', {
             detail: {
+              formatId: editingFormat.id,
               profileKey: profKey,
               profileName: profName,
               groupName,
@@ -8036,6 +7310,7 @@ export const CreateWorkflowView: React.FC = () => {
               nodeId: tgId,
               boxId: tgId,
               boxLabel: tgBox.title || groupName,
+              canvasId: editingFormat.id,
               tabUrls: targetUrls,
               skipTab1: isDirect,
               condoName: (tgBox as any).browserCondoName || projectName || '',
@@ -8066,7 +7341,7 @@ export const CreateWorkflowView: React.FC = () => {
               window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName, nodeId: tgId } }));
             }
             if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs', { detail: { formatId: editingFormat.id } }));
             }
             if (!heroRes?.ok || !heroUrl) {
               throw new Error(heroRes?.error || 'Hero image was not downloaded inside Insite Browser');
@@ -8079,6 +7354,7 @@ export const CreateWorkflowView: React.FC = () => {
               nodeId: tgId,
               boxId: tgId,
               boxLabel: tgBox.title || groupName,
+              canvasId: editingFormat.id,
               tabUrls: targetUrls,
               workerCount,
               images: imgs.map((im, i) => ({
@@ -8104,7 +7380,7 @@ export const CreateWorkflowView: React.FC = () => {
               }
             }
             if (autoDeleteChat && enhanceRes?.ok && enhanceRes?.allTabsClosed && typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs'));
+              window.dispatchEvent(new CustomEvent('bave_close_insite_tabs', { detail: { formatId: editingFormat.id } }));
             }
             if (!enhanceRes?.ok) {
               throw new Error(enhanceRes?.error || 'Enhance images could not be downloaded inside Insite Browser');
@@ -8602,19 +7878,11 @@ export const CreateWorkflowView: React.FC = () => {
         (u) => checkSocialPlatform(u) !== 'unknown'
       );
       if (batchUrls.length === 0) return;
-      if (editingFormat) {
-        const updated: WorkflowFormat = {
-          ...editingFormat,
-          name: modalFormatName.trim() || editingFormat.name,
-          description: modalFormatDesc.trim() || editingFormat.description,
-          updatedAt: Date.now(),
-        };
-        const updatedList = formats.map((f) => (f.id === editingFormat.id ? updated : f));
-        setFormats(updatedList);
-        saveWorkflowFormatsList(updatedList);
-        setActiveWorkflowFormatId(editingFormat.id);
-        setActiveId(editingFormat.id);
-      }
+      onActivateFormat(
+        editingFormat.id,
+        modalFormatName.trim() || editingFormat.name,
+        modalFormatDesc.trim() || editingFormat.description || ''
+      );
       setIsRunModalOpen(false);
       await executeBatchWorkflow(batchUrls);
       return;
@@ -8622,25 +7890,16 @@ export const CreateWorkflowView: React.FC = () => {
 
     const url = runFacebookUrl.trim();
     if (!isManual && !url) return;
-    if (editingFormat) {
-      // Ensure current format is saved and set as active format
-      const updated: WorkflowFormat = {
-        ...editingFormat,
-        name: modalFormatName.trim() || editingFormat.name,
-        description: modalFormatDesc.trim() || editingFormat.description,
-        updatedAt: Date.now(),
-      };
-      const updatedList = formats.map((f) => (f.id === editingFormat.id ? updated : f));
-      setFormats(updatedList);
-      saveWorkflowFormatsList(updatedList);
-      setActiveWorkflowFormatId(editingFormat.id);
-      setActiveId(editingFormat.id);
-    }
+    onActivateFormat(
+      editingFormat.id,
+      modalFormatName.trim() || editingFormat.name,
+      modalFormatDesc.trim() || editingFormat.description || ''
+    );
     batchItemsRef.current = [];
     setBatchItems([]);
     activeBatchItemIdRef.current = null;
     setActiveBatchItemId(null);
-    const clearFormatId = editingFormat?.id || activeFormatId || getActiveWorkflowFormatId() || 'default';
+    const clearFormatId = editingFormat.id;
     clearBatchStateFromIndexedDB(clearFormatId);
     clearWorkflowRunFromIndexedDB(clearFormatId);
     setIsRunModalOpen(false);
@@ -8649,129 +7908,28 @@ export const CreateWorkflowView: React.FC = () => {
 
   // Save Format inside Modal
   const handleSaveModalFormat = () => {
-    if (!editingFormat) return;
-    const updated: WorkflowFormat = {
-      ...editingFormat,
-      name: modalFormatName.trim() || 'Untitled Workflow Format',
-      description: modalFormatDesc.trim(),
-      updatedAt: Date.now(),
-    };
-
-    const updatedList = formats.map((f) => (f.id === editingFormat.id ? updated : f));
-    setFormats(updatedList);
-    setEditingFormat(updated);
-    saveWorkflowFormatsList(updatedList, true);
-
+    onSaveFormat(editingFormat, modalFormatName, modalFormatDesc);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
   };
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        flex: isCanvasOpen ? 1 : 'initial',
-        height: isCanvasOpen ? '100vh' : (formats.length === 0 ? 'calc(100vh - 6rem)' : 'auto'),
-        minHeight: isCanvasOpen ? '100vh' : (formats.length === 0 ? '620px' : 'auto'),
-        width: '100%',
-        boxSizing: 'border-box',
-        gap: !isCanvasOpen && formats.length > 0 ? '1.25rem' : 0,
-        paddingBottom: !isCanvasOpen && formats.length > 0 ? '3rem' : 0,
-        overflow: isCanvasOpen ? 'hidden' : 'visible',
-      }}
-    >
-      {/* Portal action buttons into Top Navbar when workflows exist and canvas is not open */}
-      {headerActionEl &&
-        !isCanvasOpen &&
-        formats.length > 0 &&
-        createPortal(
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                borderRadius: '7px',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                color: 'var(--text-primary)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <FiUpload size={13} /> Import Project
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setGroupModalName('');
-                setIsGroupModalOpen(true);
-              }}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                borderRadius: '7px',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                color: 'var(--text-primary)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <FiFolderPlus size={13} /> New Group
-            </button>
-            <button
-              type="button"
-              onClick={handleCreateNewFormat}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                borderRadius: '7px',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
-                backgroundColor: isDark ? '#2D333B' : '#0F172A',
-                color: '#FFFFFF',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <FiPlus size={13} /> New Workflow
-            </button>
-          </div>,
-          headerActionEl
-        )}
-
-
-
-      {/* Conditional: Canvas Full Page View VS Workflow Formats List */}
-      {isCanvasOpen && editingFormat ? (
-        <div
-          style={{
-            flex: 1,
-            width: '100%',
-            height: '100%',
-            minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
-            position: 'relative',
-            overflow: 'hidden',
-          }}
-        >
-          {/* Floating Top-Left Controls: Circular Back Button & Workflow Name Pill */}
+    <>
+      <div
+        aria-hidden={!isVisible}
+        style={{
+          flex: 1,
+          width: '100%',
+          height: '100%',
+          minHeight: 0,
+          display: isVisible ? 'flex' : 'none',
+          flexDirection: 'column',
+          backgroundColor: isDark ? 'var(--bg-main)' : '#F8FAFC',
+          position: 'relative',
+          overflow: 'hidden',
+        }}
+      >
+          {/* Floating Top-Left Controls: Circular Back Button & Canvas Runner List Button */}
           <div
             style={{
               position: 'absolute',
@@ -8787,7 +7945,7 @@ export const CreateWorkflowView: React.FC = () => {
             {/* Back Button (Circle) */}
             <button
               type="button"
-              onClick={handleBackClick}
+              onClick={onBackToList}
               data-tooltip={backShortcutLabel ? `Back to workflows (${backShortcutLabel})` : 'Back to workflows'}
               data-tooltip-position="bottom"
               style={{
@@ -8818,6 +7976,85 @@ export const CreateWorkflowView: React.FC = () => {
               }}
             >
               <FiArrowLeft size={16} />
+            </button>
+
+            {/* Left Canvas List Button (Circle + Live Running Count Badge) */}
+            <button
+              type="button"
+              onClick={onToggleListDrawer}
+              data-tooltip={
+                runningCountBadge > 0
+                  ? `Canvases (${runningCountBadge} running)${canvasListShortcutLabel ? ` (${canvasListShortcutLabel})` : ''}`
+                  : canvasListShortcutLabel
+                  ? `Canvases (${canvasListShortcutLabel})`
+                  : 'Canvases'
+              }
+              data-tooltip-position="bottom"
+              style={{
+                position: 'relative',
+                width: '40px',
+                height: '40px',
+                borderRadius: '50%',
+                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.7)' : 'rgba(241, 245, 249, 0.85)',
+                backdropFilter: 'blur(16px)',
+                WebkitBackdropFilter: 'blur(16px)',
+                border: runningCountBadge > 0
+                  ? '1px solid rgba(16, 185, 129, 0.5)'
+                  : isDark
+                  ? '1px solid rgba(255, 255, 255, 0.12)'
+                  : '1px solid rgba(0, 0, 0, 0.12)',
+                boxShadow: 'none',
+                color: runningCountBadge > 0 ? '#10B981' : 'var(--text-secondary)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = isDark ? 'rgba(51, 65, 85, 0.9)' : 'rgba(226, 232, 240, 0.95)';
+                e.currentTarget.style.borderColor = runningCountBadge > 0
+                  ? 'rgba(16, 185, 129, 0.75)'
+                  : isDark
+                  ? 'rgba(255, 255, 255, 0.22)'
+                  : 'rgba(0, 0, 0, 0.2)';
+                if (runningCountBadge === 0) e.currentTarget.style.color = 'var(--text-primary)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = isDark ? 'rgba(30, 41, 59, 0.7)' : 'rgba(241, 245, 249, 0.85)';
+                e.currentTarget.style.borderColor = runningCountBadge > 0
+                  ? 'rgba(16, 185, 129, 0.5)'
+                  : isDark
+                  ? 'rgba(255, 255, 255, 0.12)'
+                  : '1px solid rgba(0, 0, 0, 0.12)';
+                e.currentTarget.style.color = runningCountBadge > 0 ? '#10B981' : 'var(--text-secondary)';
+              }}
+            >
+              <GoWorkflow size={16} />
+              {runningCountBadge > 0 && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: '-3px',
+                    right: '-3px',
+                    minWidth: '17px',
+                    height: '17px',
+                    padding: '0 4px',
+                    borderRadius: '999px',
+                    backgroundColor: '#10B981',
+                    color: '#FFFFFF',
+                    fontSize: '0.625rem',
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '2px solid var(--bg-main)',
+                    boxSizing: 'border-box',
+                  }}
+                >
+                  {runningCountBadge}
+                </span>
+              )}
             </button>
           </div>
 
@@ -9045,7 +8282,8 @@ export const CreateWorkflowView: React.FC = () => {
           <FacebookWorkflowCanvas
             key={editingFormat.id}
             formatId={editingFormat.id}
-            isFormatActive={activeFormatId === editingFormat.id}
+            isFormatActive={isFormatActive}
+            isCanvasVisible={isVisible}
             ref={canvasRef}
             initialConfig={editingFormat.config}
             onConfigChange={(newCfg) => handleCanvasConfigChange(newCfg, editingFormat.id)}
@@ -9056,9 +8294,9 @@ export const CreateWorkflowView: React.FC = () => {
             onToggleAutoSave={handleToggleAutoSave}
             onUndo={handleUndo}
             canUndo={undoStack.length > 0}
-            onOpenExportBundle={() => setBundleModalState({ open: true, tab: 'export' })}
-            onOpenImportBundle={() => setBundleModalState({ open: true, tab: 'import' })}
-            onUseInFacebookImport={() => handleUseInFacebookImport(editingFormat.id)}
+            onOpenExportBundle={() => onOpenExportBundle(editingFormat, modalFormatName || editingFormat.name)}
+            onOpenImportBundle={() => onOpenImportBundle(editingFormat)}
+            onUseInFacebookImport={() => onUseInFacebookImport(editingFormat.id)}
             isGeneralSettingsOpen={isGeneralSettingsOpen}
             onToggleGeneralSettings={setIsGeneralSettingsOpen}
             formatName={modalFormatName}
@@ -9179,998 +8417,7 @@ export const CreateWorkflowView: React.FC = () => {
             onOpenClearModal={() => setShowClearConfirmModal(true)}
             onClearManualData={handleClearManualData}
           />
-        </div>
-      ) : (
-        <>
-          {/* Page Header: Shown when workflows exist */}
-          {formats.length > 0 && (
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '1rem',
-            paddingBottom: '0.25rem',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <div
-              style={{
-                width: '34px',
-                height: '34px',
-                borderRadius: '8px',
-                backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                color: 'var(--text-secondary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '1rem',
-                flexShrink: 0,
-              }}
-            >
-              <GoWorkflow />
-            </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <h2 style={{ fontSize: '1.125rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
-                  Workflow Formats
-                </h2>
-                <span
-                  style={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                    backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
-                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  {formats.length} {formats.length === 1 ? 'Format' : 'Formats'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* FULL-HEIGHT EMPTY STATE CANVAS: SQUARE BUTTON IN CENTER & SPREAD REDUCED DOTS */}
-      {formats.length === 0 ? (
-        <div
-          style={{
-            position: 'relative',
-            width: '100%',
-            height: '100%',
-            flex: 1,
-            borderRadius: '0.75rem',
-            border: '1px solid var(--border-color)',
-            backgroundColor: 'var(--bg-secondary)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            overflow: 'hidden',
-            boxSizing: 'border-box',
-          }}
-        >
-          {/* Spread Dot Canvas Pattern with Reduced Dot Size */}
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              pointerEvents: 'none',
-              maskImage: 'radial-gradient(ellipse 65% 65% at 50% 50%, black 25%, transparent 95%)',
-              WebkitMaskImage: 'radial-gradient(ellipse 65% 65% at 50% 50%, black 25%, transparent 95%)',
-            }}
-          >
-            <svg width="100%" height="100%">
-              <defs>
-                <pattern id="spread-canvas-dots" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
-                  <circle
-                    cx="12"
-                    cy="12"
-                    r="0.9"
-                    fill={isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.22)'}
-                  />
-                </pattern>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#spread-canvas-dots)" />
-            </svg>
-          </div>
-
-          {/* Square Button in Center with Plus and Small Text Underneath */}
-          <button
-            type="button"
-            onClick={handleCreateNewFormat}
-            style={{
-              position: 'relative',
-              zIndex: 2,
-              background: 'none',
-              border: 'none',
-              padding: 0,
-              margin: 0,
-              cursor: 'pointer',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: '0.625rem',
-              outline: 'none',
-              transition: 'transform 0.15s ease',
-            }}
-            onMouseEnter={(e) => {
-              const box = e.currentTarget.querySelector('.square-step-box') as HTMLElement | null;
-              if (box) {
-                box.style.borderColor = 'var(--accent-primary)';
-                box.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.04)';
-                box.style.color = 'var(--accent-primary)';
-              }
-              e.currentTarget.style.transform = 'translateY(-2px)';
-            }}
-            onMouseLeave={(e) => {
-              const box = e.currentTarget.querySelector('.square-step-box') as HTMLElement | null;
-              if (box) {
-                box.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.3)';
-                box.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
-                box.style.color = 'var(--text-secondary)';
-              }
-              e.currentTarget.style.transform = 'translateY(0)';
-            }}
-          >
-            <div
-              className="square-step-box"
-              style={{
-                width: '64px',
-                height: '64px',
-                borderRadius: '0.75rem',
-                border: isDark ? '2px dashed rgba(255, 255, 255, 0.4)' : '2px dashed rgba(0, 0, 0, 0.3)',
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
-                color: 'var(--text-secondary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'all 0.15s ease',
-                boxSizing: 'border-box',
-              }}
-            >
-              <FiPlus style={{ fontSize: '26px', strokeWidth: 2 }} />
-            </div>
-            <span
-              style={{
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                letterSpacing: '-0.01em',
-              }}
-            >
-              Add first step...
-            </span>
-          </button>
-        </div>
-      ) : (() => {
-        const pinnedFormats = formats.filter((f) => Boolean(f.isPinned));
-        const unpinnedFormats = formats.filter((f) => !f.isPinned);
-
-        const renderFormatCard = (format: WorkflowFormat) => {
-          const isPinned = Boolean(format.isPinned);
-
-          return (
-            <div
-              key={format.id}
-              onClick={() => handleOpenCanvas(format)}
-              style={{
-                backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                borderRadius: '9px',
-                padding: '0.7rem 0.85rem',
-                minHeight: '96px',
-                display: 'flex',
-                flexDirection: 'column',
-                cursor: 'pointer',
-                transition: 'border-color 0.15s ease, background-color 0.15s ease',
-                position: 'relative',
-                zIndex: cardMenuFormatId === format.id ? 60 : undefined,
-                boxShadow: 'none',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = isDark ? '#484F58' : '#CBD5E1';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
-              }}
-            >
-              {/* Card Top: Title & Actions */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', position: 'relative', zIndex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 0 }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    {inlineRenamingId === format.id ? (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-                      >
-                        <input
-                          type="text"
-                          autoFocus
-                          value={inlineRenamingName}
-                          onChange={(e) => setInlineRenamingName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleSaveInlineRename(format.id);
-                            if (e.key === 'Escape') setInlineRenamingId(null);
-                          }}
-                          onBlur={() => handleSaveInlineRename(format.id)}
-                          style={{
-                            fontSize: '0.84375rem',
-                            fontWeight: 500,
-                            color: 'var(--text-primary)',
-                            backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
-                            border: '1px solid #3B82F6',
-                            borderRadius: '4px',
-                            padding: '2px 6px',
-                            width: '100%',
-                            outline: 'none',
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <div
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          setInlineRenamingId(format.id);
-                          setInlineRenamingName(format.name);
-                        }}
-                      >
-                        <h3
-                          title={format.name}
-                          style={{
-                            fontSize: '0.84375rem',
-                            fontWeight: 500,
-                            color: 'var(--text-primary)',
-                            margin: 0,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {format.name}
-                        </h3>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0, position: 'relative' }}>
-                  {/* Three-Dot Vertical Menu Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCardMenuGroupSubmenuId(null);
-                      setCardMenuGroupSubmenuPos(null);
-                      if (cardMenuFormatId === format.id) {
-                        setCardMenuFormatId(null);
-                        setCardMenuPos(null);
-                        return;
-                      }
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const menuWidth = 172;
-                      const estHeight = 250;
-                      const spaceBelow = window.innerHeight - rect.bottom - 12;
-                      const spaceAbove = rect.top - 12;
-                      const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
-                      const left = Math.min(window.innerWidth - menuWidth - 12, Math.max(12, rect.right - menuWidth));
-                      setCardMenuPos(
-                        openUp
-                          ? {
-                              left,
-                              bottom: Math.max(12, window.innerHeight - rect.top + 6),
-                              maxHeight: Math.max(140, spaceAbove),
-                            }
-                          : {
-                              left,
-                              top: Math.max(12, rect.bottom + 6),
-                              maxHeight: Math.max(140, spaceBelow),
-                            }
-                      );
-                      setCardMenuFormatId(format.id);
-                    }}
-                    title="Workflow actions"
-                    style={{
-                      padding: '4px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: 'transparent',
-                      border: 'none',
-                      outline: 'none',
-                      color: cardMenuFormatId === format.id ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      cursor: 'pointer',
-                      transition: 'color 0.15s ease',
-                    }}
-                  >
-                    <FiMoreVertical size={15} />
-                  </button>
-
-                  {cardMenuFormatId === format.id && cardMenuPos && createPortal(
-                    <>
-                      <div
-                        data-workflow-card-menu="true"
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                          position: 'fixed',
-                          left: `${cardMenuPos.left}px`,
-                          ...(cardMenuPos.top !== undefined ? { top: `${cardMenuPos.top}px` } : {}),
-                          ...(cardMenuPos.bottom !== undefined ? { bottom: `${cardMenuPos.bottom}px` } : {}),
-                          minWidth: '166px',
-                          maxHeight: `${cardMenuPos.maxHeight}px`,
-                          overflowY: 'auto',
-                          padding: '4px',
-                          borderRadius: '8px',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          boxShadow: isDark
-                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
-                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
-                          zIndex: 9999,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '2px',
-                        }}
-                      >
-                      <div
-                        style={{
-                          padding: '3px 9px 2px',
-                          fontSize: '0.6875rem',
-                          fontWeight: 600,
-                          color: isDark ? '#8B949E' : '#64748B',
-                        }}
-                      >
-                        Workflow
-                      </div>
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={(e) => {
-                          setCardMenuFormatId(null);
-                          handleTogglePinFormat(format.id, e);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        {isPinned ? <BsPinAngleFill size={12} /> : <BsPinAngle size={12} />}
-                        <span>{isPinned ? 'Unpin' : 'Pin to Top'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={() => {
-                          setCardMenuFormatId(null);
-                          setBundleModalState({ open: true, tab: 'export', targetFormat: format });
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiDownload size={12} />
-                        <span>Export</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={(e) => {
-                          setCardMenuFormatId(null);
-                          handleDuplicateFormat(format, e);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiCopy size={12} />
-                        <span>Duplicate</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={() => {
-                          setCardMenuFormatId(null);
-                          setInlineRenamingId(format.id);
-                          setInlineRenamingName(format.name);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiEdit2 size={12} />
-                        <span>Rename</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (cardMenuGroupSubmenuId === format.id) {
-                            setCardMenuGroupSubmenuId(null);
-                            setCardMenuGroupSubmenuPos(null);
-                            return;
-                          }
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          const submenuWidth = 185;
-                          const estSubHeight = Math.min(340, workflowGroups.length * 32 + (format.groupId ? 32 : 0) + 74);
-                          const spaceRight = window.innerWidth - rect.right - 12;
-                          const left =
-                            spaceRight >= submenuWidth
-                              ? rect.right + 6
-                              : Math.max(12, rect.left - submenuWidth - 6);
-                          const top = Math.max(
-                            12,
-                            Math.min(rect.top - 4, window.innerHeight - estSubHeight - 12)
-                          );
-                          setCardMenuGroupSubmenuPos({
-                            left,
-                            top,
-                            maxHeight: Math.max(140, window.innerHeight - top - 12),
-                          });
-                          setCardMenuGroupSubmenuId(format.id);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor:
-                            cardMenuGroupSubmenuId === format.id
-                              ? (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9')
-                              : 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                          <FiFolder size={12} />
-                          <span>Group</span>
-                        </span>
-                        <FiChevronRight size={13} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
-                      </button>
-
-                      <div
-                        style={{
-                          height: '1px',
-                          margin: '3px 4px',
-                          backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                        }}
-                      />
-
-                      <div
-                        style={{
-                          padding: '2px 9px',
-                          fontSize: '0.6875rem',
-                          fontWeight: 600,
-                          color: isDark ? '#8B949E' : '#64748B',
-                        }}
-                      >
-                        Danger
-                      </div>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item ea-soft-menu-item--danger"
-                        onClick={(e) => {
-                          setCardMenuFormatId(null);
-                          setCardMenuPos(null);
-                          handleDeleteFormat(format.id, format.name, e);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: '#F87171',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiTrash2 size={12} />
-                        <span>Delete</span>
-                      </button>
-                    </div>
-
-                    {cardMenuGroupSubmenuId === format.id && cardMenuGroupSubmenuPos && (
-                      <div
-                        data-workflow-card-menu="true"
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                          position: 'fixed',
-                          left: `${cardMenuGroupSubmenuPos.left}px`,
-                          top: `${cardMenuGroupSubmenuPos.top}px`,
-                          minWidth: '175px',
-                          maxWidth: '220px',
-                          maxHeight: `${cardMenuGroupSubmenuPos.maxHeight}px`,
-                          overflowY: 'auto',
-                          padding: '4px',
-                          borderRadius: '8px',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          boxShadow: isDark
-                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
-                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
-                          zIndex: 10000,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '2px',
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: '3px 9px 2px',
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            color: isDark ? '#8B949E' : '#64748B',
-                          }}
-                        >
-                          Move to Group
-                        </div>
-
-                        {workflowGroups.map((group) => {
-                          const isInGroup = format.groupId === group.id;
-                          return (
-                            <button
-                              key={group.id}
-                              type="button"
-                              className="ea-soft-menu-item"
-                              onClick={() => {
-                                setCardMenuGroupSubmenuId(null);
-                                setCardMenuGroupSubmenuPos(null);
-                                setCardMenuFormatId(null);
-                                setCardMenuPos(null);
-                                handleMoveFormatToGroup(format.id, isInGroup ? undefined : group.id);
-                              }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: '8px',
-                                width: '100%',
-                                padding: '6px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                backgroundColor: isInGroup ? (isDark ? 'rgba(56, 139, 253, 0.12)' : 'rgba(37, 99, 235, 0.08)') : 'transparent',
-                                color: isInGroup ? (isDark ? '#79C0FF' : '#2563EB') : 'var(--text-primary)',
-                                fontSize: '0.75rem',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                <FiFolder size={12} style={{ flexShrink: 0 }} />
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.name}</span>
-                              </span>
-                              {isInGroup && <FiCheck size={12} style={{ flexShrink: 0 }} />}
-                            </button>
-                          );
-                        })}
-
-                        <div
-                          style={{
-                            height: '1px',
-                            margin: '5px 4px',
-                            backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                          }}
-                        />
-
-                        <button
-                          type="button"
-                          className="ea-soft-menu-item"
-                          onClick={() => {
-                            setCardMenuGroupSubmenuId(null);
-                            setCardMenuGroupSubmenuPos(null);
-                            setCardMenuFormatId(null);
-                            setCardMenuPos(null);
-                            setGroupModalName('');
-                            setIsGroupModalOpen(true);
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            width: '100%',
-                            padding: '6px 9px',
-                            borderRadius: '6px',
-                            border: 'none',
-                            backgroundColor: 'transparent',
-                            color: isDark ? '#8B949E' : '#64748B',
-                            fontSize: '0.75rem',
-                            fontWeight: 500,
-                            cursor: 'pointer',
-                            textAlign: 'left',
-                          }}
-                        >
-                          <FiFolderPlus size={12} />
-                          <span>New Group...</span>
-                        </button>
-
-                        {format.groupId && (
-                          <>
-                            <div
-                              style={{
-                                height: '1px',
-                                margin: '7px 4px',
-                                backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                              }}
-                            />
-
-                            <button
-                              type="button"
-                              className="ea-soft-menu-item ea-soft-menu-item--danger"
-                              onClick={() => {
-                                setCardMenuGroupSubmenuId(null);
-                                setCardMenuGroupSubmenuPos(null);
-                                setCardMenuFormatId(null);
-                                setCardMenuPos(null);
-                                handleMoveFormatToGroup(format.id, undefined);
-                              }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                width: '100%',
-                                padding: '6px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                backgroundColor: 'transparent',
-                                color: isDark ? '#F87171' : '#DC2626',
-                                fontSize: '0.75rem',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <FiX size={12} />
-                              <span>Remove from Group</span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    </>,
-                    document.body
-                  )}
-                </div>
-              </div>
-
-              {/* Centered Large Icon Watermark */}
-              <div
-                aria-hidden="true"
-                style={{
-                  flex: 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '0.2rem 0 0.05rem',
-                  pointerEvents: 'none',
-                }}
-              >
-                <GoWorkflow
-                  size={38}
-                  style={{
-                    color: isDark ? '#E6EDF3' : '#334155',
-                    opacity: isDark ? 0.12 : 0.1,
-                  }}
-                />
-              </div>
-            </div>
-          );
-        };
-
-        const validGroupIds = new Set(workflowGroups.map((g) => g.id));
-        const unpinnedUngroupedFormats = unpinnedFormats.filter((f) => !f.groupId || !validGroupIds.has(f.groupId));
-        const hasNamedSectionsAbove = pinnedFormats.length > 0 || workflowGroups.length > 0;
-
-        const renderSectionHeader = (
-          icon: React.ReactNode,
-          title: string,
-          count: number,
-          extra?: React.ReactNode
-        ) => (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '0.75rem',
-              marginBottom: '0.75rem',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
-              <span style={{ color: isDark ? '#8B949E' : '#64748B', display: 'inline-flex', alignItems: 'center' }}>
-                {icon}
-              </span>
-              <h3
-                style={{
-                  margin: 0,
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
-                  color: isDark ? '#E6EDF3' : '#0F172A',
-                  letterSpacing: '-0.01em',
-                }}
-              >
-                {title}
-              </h3>
-              <span
-                style={{
-                  fontSize: '0.6875rem',
-                  fontWeight: 500,
-                  padding: '1px 7px',
-                  borderRadius: '999px',
-                  backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
-                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                  color: isDark ? '#8B949E' : '#64748B',
-                }}
-              >
-                {count}
-              </span>
-            </div>
-            {extra}
-          </div>
-        );
-
-        return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-            {/* Pinned Group */}
-            {pinnedFormats.length > 0 && (
-              <div>
-                {renderSectionHeader(<BsPinAngleFill size={13} />, 'Pinned', pinnedFormats.length)}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
-                    gap: '0.75rem',
-                  }}
-                >
-                  {pinnedFormats.map(renderFormatCard)}
-                </div>
-              </div>
-            )}
-
-            {/* User-Created Groups */}
-            {workflowGroups.map((group) => {
-              const groupFormats = unpinnedFormats.filter((f) => f.groupId === group.id);
-              const isRenamingThisGroup = renamingGroupId === group.id;
-
-              return (
-                <div key={group.id}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '0.75rem',
-                      marginBottom: '0.75rem',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
-                      <span style={{ color: isDark ? '#8B949E' : '#64748B', display: 'inline-flex', alignItems: 'center' }}>
-                        <FiFolder size={14} />
-                      </span>
-                      {isRenamingThisGroup ? (
-                        <input
-                          type="text"
-                          autoFocus
-                          value={renamingGroupName}
-                          onChange={(e) => setRenamingGroupName(e.target.value)}
-                          onBlur={() => handleSaveGroupRename(group.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleSaveGroupRename(group.id);
-                            if (e.key === 'Escape') setRenamingGroupId(null);
-                          }}
-                          style={{
-                            height: '26px',
-                            padding: '0 8px',
-                            borderRadius: '6px',
-                            border: isDark ? '1px solid #388BFD' : '1px solid #2563EB',
-                            backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
-                            color: isDark ? '#E6EDF3' : '#0F172A',
-                            fontSize: '0.8125rem',
-                            fontWeight: 600,
-                            outline: 'none',
-                          }}
-                        />
-                      ) : (
-                        <h3
-                          style={{
-                            margin: 0,
-                            fontSize: '0.8125rem',
-                            fontWeight: 600,
-                            color: isDark ? '#E6EDF3' : '#0F172A',
-                            letterSpacing: '-0.01em',
-                          }}
-                        >
-                          {group.name}
-                        </h3>
-                      )}
-                      <span
-                        style={{
-                          fontSize: '0.6875rem',
-                          fontWeight: 500,
-                          padding: '1px 7px',
-                          borderRadius: '999px',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          color: isDark ? '#8B949E' : '#64748B',
-                        }}
-                      >
-                        {groupFormats.length}
-                      </span>
-                    </div>
-
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRenamingGroupId(group.id);
-                          setRenamingGroupName(group.name);
-                        }}
-                        title="Rename Group"
-                        style={{
-                          width: '26px',
-                          height: '26px',
-                          borderRadius: '6px',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          color: isDark ? '#8B949E' : '#64748B',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <FiEdit2 size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteGroup(group.id)}
-                        title="Delete Group (keeps workflows)"
-                        style={{
-                          width: '26px',
-                          height: '26px',
-                          borderRadius: '6px',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          color: isDark ? '#8B949E' : '#64748B',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <FiTrash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {groupFormats.length > 0 ? (
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
-                        gap: '0.75rem',
-                      }}
-                    >
-                      {groupFormats.map(renderFormatCard)}
-                    </div>
-                  ) : (
-                    <div
-                      style={{
-                        padding: '1rem',
-                        borderRadius: '10px',
-                        border: isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1',
-                        backgroundColor: isDark ? 'rgba(22, 27, 34, 0.5)' : '#F8FAFC',
-                        color: isDark ? '#8B949E' : '#64748B',
-                        fontSize: '0.75rem',
-                      }}
-                    >
-                      No workflows in this group yet. Open any card&apos;s <strong style={{ color: isDark ? '#E6EDF3' : '#0F172A' }}>⋮</strong> menu and choose <strong style={{ color: isDark ? '#E6EDF3' : '#0F172A' }}>Move to Group</strong>.
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {/* Under Row: Remaining Unpinned / Ungrouped Workflows */}
-            {unpinnedUngroupedFormats.length > 0 && (
-              <div>
-                {renderSectionHeader(
-                  <FiLayers size={13} />,
-                  hasNamedSectionsAbove ? 'Other Workflows' : 'All Workflows',
-                  unpinnedUngroupedFormats.length
-                )}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
-                    gap: '0.75rem',
-                  }}
-                >
-                  {unpinnedUngroupedFormats.map(renderFormatCard)}
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
-        </>
-      )}
-
+      </div>
       {/* Run Workflow Facebook Link Prompt Modal */}
       {isRunModalOpen && (
         <Modal
@@ -10405,7 +8652,7 @@ export const CreateWorkflowView: React.FC = () => {
                       type="file"
                       multiple
                       accept="image/*"
-                      id="manual-run-modal-images-input"
+                      id={`manual-run-modal-images-input-${format.id}`}
                       style={{ display: 'none' }}
                       onChange={(e) => {
                         const files = e.target.files;
@@ -10440,7 +8687,7 @@ export const CreateWorkflowView: React.FC = () => {
 
                     {/* Compact Upload Dropzone Header Bar */}
                     <label
-                      htmlFor="manual-run-modal-images-input"
+                      htmlFor={`manual-run-modal-images-input-${format.id}`}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -11077,79 +9324,6 @@ export const CreateWorkflowView: React.FC = () => {
         </Modal>
       )}
 
-      {/* Leave While Processing Confirmation Modal */}
-      {showLeaveConfirmModal && (
-        <Modal
-          isOpen={showLeaveConfirmModal}
-          onClose={handleCancelLeave}
-          title="Workflow In Progress"
-          maxWidth="460px"
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '0.25rem 0' }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.875rem' }}>
-              <div
-                style={{
-                  width: '42px',
-                  height: '42px',
-                  borderRadius: '10px',
-                  backgroundColor: isDark ? 'rgba(234, 179, 8, 0.15)' : 'rgba(245, 158, 11, 0.12)',
-                  color: isDark ? '#FACC15' : '#D97706',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '1.35rem',
-                  flexShrink: 0,
-                  border: isDark ? '1px solid rgba(234, 179, 8, 0.3)' : '1px solid rgba(245, 158, 11, 0.25)',
-                }}
-              >
-                <FiAlertTriangle />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  Leave while processing?
-                </h4>
-                <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  The workflow is currently running and processing listing data. If you leave now, the ongoing process will be cancelled and incomplete results will not be saved.
-                </p>
-              </div>
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                gap: '0.75rem',
-                paddingTop: '0.75rem',
-                borderTop: '1px solid var(--border-color)',
-              }}
-            >
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleCancelLeave}
-                style={{ fontWeight: 600 }}
-              >
-                Stay on Page
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleConfirmLeave}
-                style={{
-                  backgroundColor: '#DC2626',
-                  borderColor: '#DC2626',
-                  color: '#FFFFFF',
-                  fontWeight: 600,
-                }}
-              >
-                Leave & Cancel Process
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
-
       {/* Clear Canvas Data & Results Confirmation Modal */}
       {showClearConfirmModal && (
         <Modal
@@ -11347,6 +9521,2047 @@ export const CreateWorkflowView: React.FC = () => {
           </div>
         </Modal>
       )}
+    </>
+  );
+};
+
+export const CreateWorkflowView: React.FC = () => {
+  const { actualTheme } = useTheme();
+  const isDark = actualTheme === 'dark';
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [formats, setFormats] = useState<WorkflowFormat[]>(() => getSavedWorkflowFormats());
+  const formatsRef = useRef<WorkflowFormat[]>(formats);
+  formatsRef.current = formats;
+  const [activeFormatId, setActiveId] = useState<string>(() => getActiveWorkflowFormatId());
+  const [isCanvasOpen, setIsCanvasOpen] = useState<boolean>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('id') || sp.get('format') || sp.get('canvas') === 'true') return true;
+      return localStorage.getItem('ea_workflow_canvas_open') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [visibleFormatId, setVisibleFormatId] = useState<string | null>(() => {
+    const list = getSavedWorkflowFormats();
+    const sp = new URLSearchParams(window.location.search);
+    const urlId = sp.get('id') || sp.get('format');
+    const id = urlId || getActiveWorkflowFormatId();
+    return (list.find((f) => f.id === id) || list[0])?.id || null;
+  });
+  const editingFormat = useMemo(
+    () => formats.find((f) => f.id === visibleFormatId) || formats[0] || null,
+    [formats, visibleFormatId]
+  );
+  const [mountedSessionIds, setMountedSessionIds] = useState<string[]>(() => {
+    try {
+      const list = getSavedWorkflowFormats();
+      const validSet = new Set(list.map((f) => f.id));
+      let savedOpen: string[] = [];
+      try {
+        const raw = localStorage.getItem('ea_open_workflow_canvas_ids');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            savedOpen = parsed.filter((id): id is string => typeof id === 'string' && validSet.has(id));
+          }
+        }
+      } catch {}
+
+      const sp = new URLSearchParams(window.location.search);
+      const canvasOpenOnInit =
+        Boolean(sp.get('id') || sp.get('format') || sp.get('canvas') === 'true') ||
+        localStorage.getItem('ea_workflow_canvas_open') === 'true';
+      if (!canvasOpenOnInit) return savedOpen;
+      const id = sp.get('id') || sp.get('format') || getActiveWorkflowFormatId();
+      const initial = list.find((f) => f.id === id) || list[0];
+      if (initial?.id && !savedOpen.includes(initial.id)) {
+        return [...savedOpen, initial.id];
+      }
+      return savedOpen;
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('ea_open_workflow_canvas_ids', JSON.stringify(mountedSessionIds));
+    } catch {}
+  }, [mountedSessionIds]);
+  const [sessionStatuses, setSessionStatuses] = useState<Record<string, CanvasSessionStatus>>({});
+  const [isListDrawerOpen, setIsListDrawerOpen] = useState(false);
+  const [runModalRequestIds, setRunModalRequestIds] = useState<Record<string, number>>({});
+  const [stopRequestIds, setStopRequestIds] = useState<Record<string, number>>({});
+
+  const runningFormatIds = useMemo(
+    () => new Set(Object.values(sessionStatuses).filter((s) => s.isRunning).map((s) => s.formatId)),
+    [sessionStatuses]
+  );
+  const anySessionRunning = runningFormatIds.size > 0;
+  const runningCountBadge = runningFormatIds.size;
+
+  const [runShortcutLabel, setRunShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'run_workflow')?.key || 'r')
+  );
+  const [clearShortcutLabel, setClearShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'clear_data')?.key || 'mod+d')
+  );
+  const [resetLayoutShortcutLabel, setResetLayoutShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'reset_layout')?.key || 'mod+l')
+  );
+  const [backShortcutLabel, setBackShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'back_to_workflows')?.key || 'mod+shift+b')
+  );
+  const [canvasListShortcutLabel, setCanvasListShortcutLabel] = useState<string>(() =>
+    formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'toggle_canvas_list')?.key || 'l')
+  );
+  const handleBackClickRef = useRef<() => void>(() => {});
+  const [showLeaveConfirmModal, setShowLeaveConfirmModal] = useState<boolean>(false);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
+  const [deleteFormatTarget, setDeleteFormatTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleteFormatConfirmChecked, setDeleteFormatConfirmChecked] = useState<boolean>(false);
+  const [showDeleteAllFormatsModal, setShowDeleteAllFormatsModal] = useState(false);
+  const [bundleModalState, setBundleModalState] = useState<{
+    open: boolean;
+    tab: 'export' | 'import';
+    targetFormat?: WorkflowFormat | null;
+  }>({ open: false, tab: 'export', targetFormat: null });
+  const [cardMenuFormatId, setCardMenuFormatId] = useState<string | null>(null);
+  const [cardMenuPos, setCardMenuPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  } | null>(null);
+  const [cardMenuGroupSubmenuId, setCardMenuGroupSubmenuId] = useState<string | null>(null);
+  const [cardMenuGroupSubmenuPos, setCardMenuGroupSubmenuPos] = useState<{
+    left: number;
+    top: number;
+    maxHeight: number;
+  } | null>(null);
+  const [workflowGroups, setWorkflowGroups] = useState<WorkflowGroup[]>(() => getSavedWorkflowGroups());
+  const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
+  const [groupModalName, setGroupModalName] = useState('');
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [renamingGroupName, setRenamingGroupName] = useState('');
+  const [inlineRenamingId, setInlineRenamingId] = useState<string | null>(null);
+  const [inlineRenamingName, setInlineRenamingName] = useState<string>('');
+  const [headerTitleEl, setHeaderTitleEl] = useState<HTMLElement | null>(null);
+  const [headerCenterEl, setHeaderCenterEl] = useState<HTMLElement | null>(null);
+  const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const b = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    b?.marketplaceViewClose?.().catch?.(() => {});
+    b?.groupViewClose?.().catch?.(() => {});
+    return () => {
+      const bridgeOnLeave = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+      bridgeOnLeave?.marketplaceViewClose?.().catch?.(() => {});
+      bridgeOnLeave?.groupViewClose?.().catch?.(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncRunKey = (e: Event) => {
+      const detail = (e as CustomEvent<CanvasShortcutItem[]>).detail;
+      const list = Array.isArray(detail) ? detail : loadCanvasShortcuts();
+      const runItem = list.find((s) => s.id === 'run_workflow');
+      setRunShortcutLabel(formatShortcutKey(runItem?.key || 'r'));
+      const clearItem = list.find((s) => s.id === 'clear_data');
+      setClearShortcutLabel(formatShortcutKey(clearItem?.key || 'mod+d'));
+      const resetItem = list.find((s) => s.id === 'reset_layout');
+      setResetLayoutShortcutLabel(formatShortcutKey(resetItem?.key || 'mod+l'));
+      const backItem = list.find((s) => s.id === 'back_to_workflows');
+      setBackShortcutLabel(backItem?.key ? formatShortcutKey(backItem.key) : '');
+      const listItem = list.find((s) => s.id === 'toggle_canvas_list');
+      setCanvasListShortcutLabel(listItem?.key ? formatShortcutKey(listItem.key) : '');
+    };
+    window.addEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e)) return;
+      const shortcutsList = loadCanvasShortcuts();
+      const canvasListItem = shortcutsList.find((s) => s.id === 'toggle_canvas_list');
+      if (matchesShortcutEvent(e, canvasListItem || 'l')) {
+        e.preventDefault();
+        setIsListDrawerOpen((prev) => !prev);
+        return;
+      }
+      const closeAllItem = shortcutsList.find((s) => s.id === 'close_all_panels');
+      if (matchesShortcutEvent(e, closeAllItem || 'mod+shift+x')) {
+        if (isListDrawerOpen) {
+          setIsListDrawerOpen(false);
+          e.preventDefault();
+          return;
+        }
+        if (showLeaveConfirmModal) {
+          setShowLeaveConfirmModal(false);
+          e.preventDefault();
+          return;
+        }
+        if (deleteFormatTarget) {
+          setDeleteFormatTarget(null);
+          e.preventDefault();
+          return;
+        }
+        if (bundleModalState.open) {
+          setBundleModalState((prev) => ({ ...prev, open: false }));
+          e.preventDefault();
+          return;
+        }
+      }
+      const backItem = shortcutsList.find((s) => s.id === 'back_to_workflows');
+      if (isCanvasOpen && matchesShortcutEvent(e, backItem || 'mod+shift+b')) {
+        e.preventDefault();
+        handleBackClickRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener(CANVAS_SHORTCUTS_UPDATED_EVENT, syncRunKey);
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+    };
+  }, [isCanvasOpen, isListDrawerOpen, showLeaveConfirmModal, deleteFormatTarget, bundleModalState.open]);
+
+  const handleCreateGroupNamed = (rawName: string) => {
+    const trimmed = String(rawName || '').trim();
+    if (!trimmed) return undefined;
+    const newGroup: WorkflowGroup = { id: `group-${Date.now()}`, name: trimmed, createdAt: Date.now() };
+    const updated = [...workflowGroups, newGroup];
+    setWorkflowGroups(updated);
+    saveWorkflowGroups(updated);
+    return newGroup;
+  };
+
+  const handleCreateGroup = () => {
+    const trimmed = groupModalName.trim();
+    if (!trimmed) return;
+    handleCreateGroupNamed(trimmed);
+    setGroupModalName('');
+    setIsGroupModalOpen(false);
+  };
+
+  const handleRenameGroupDirect = (groupId: string, name: string) => {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) return;
+    const updated = workflowGroups.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g));
+    setWorkflowGroups(updated);
+    saveWorkflowGroups(updated);
+  };
+
+  const handleSaveGroupRename = (groupId: string) => {
+    const trimmed = renamingGroupName.trim();
+    if (!trimmed) {
+      setRenamingGroupId(null);
+      return;
+    }
+    const updated = workflowGroups.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g));
+    setWorkflowGroups(updated);
+    saveWorkflowGroups(updated);
+    setRenamingGroupId(null);
+  };
+
+  const handleDeleteGroup = (groupId: string) => {
+    const updatedGroups = workflowGroups.filter((g) => g.id !== groupId);
+    setWorkflowGroups(updatedGroups);
+    saveWorkflowGroups(updatedGroups);
+    const updatedFormats = formats.map((f) => (f.groupId === groupId ? { ...f, groupId: undefined } : f));
+    setFormats(updatedFormats);
+    saveWorkflowFormatsList(updatedFormats);
+  };
+
+  const handleMoveFormatToGroup = (formatId: string, groupId?: string) => {
+    const updatedFormats = formats.map((f) => (f.id === formatId ? { ...f, groupId } : f));
+    setFormats(updatedFormats);
+    saveWorkflowFormatsList(updatedFormats);
+  };
+
+  useEffect(() => {
+    if (!cardMenuFormatId) {
+      setCardMenuGroupSubmenuId(null);
+      setCardMenuGroupSubmenuPos(null);
+      return;
+    }
+    const closeMenu = () => {
+      setCardMenuFormatId(null);
+      setCardMenuPos(null);
+      setCardMenuGroupSubmenuId(null);
+      setCardMenuGroupSubmenuPos(null);
+    };
+    const handleScrollClose = (e: Event) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest?.('[data-workflow-card-menu="true"]')) return;
+      closeMenu();
+    };
+    window.addEventListener('click', closeMenu);
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('scroll', handleScrollClose, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('click', closeMenu);
+      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('scroll', handleScrollClose, { capture: true });
+    };
+  }, [cardMenuFormatId]);
+
+  useEffect(() => {
+    setHeaderTitleEl(document.getElementById('header-title-portal'));
+    setHeaderCenterEl(document.getElementById('header-center-portal'));
+    setHeaderActionEl(document.getElementById('header-action-portal'));
+
+    const applyPersistedEnabledToFormats = (list: WorkflowFormat[]): WorkflowFormat[] =>
+      ensureFormatsAreIsolated(list).map((f) =>
+        f && f.config ? { ...f, config: applyPersistedNodeEnabledToConfig(f.config, f.id) } : f
+      );
+
+    const syncFromBackend = () => {
+      fetch('/api/workflow/config')
+        .then((res) => res.json())
+        .then((data) => {
+          if (data && Array.isArray(data.workflow_formats) && data.workflow_formats.length > 0) {
+            try {
+              const localRaw = localStorage.getItem('estate_saved_workflow_formats_v2');
+              if (localRaw) {
+                const localParsed = JSON.parse(localRaw);
+                if (Array.isArray(localParsed)) {
+                  if (localParsed.length > data.workflow_formats.length) {
+                    saveWorkflowFormatsList(localParsed, true);
+                    return;
+                  }
+                  const maxLocalUpdated = Math.max(...localParsed.map((f: any) => f.updatedAt || 0), 0);
+                  if (data.timestamp && maxLocalUpdated > data.timestamp) {
+                    saveWorkflowFormatsList(localParsed, true);
+                    return;
+                  }
+                }
+              }
+            } catch {}
+
+            const syncedFormats = applyPersistedEnabledToFormats(data.workflow_formats);
+            setFormats(syncedFormats);
+            try {
+              localStorage.setItem('estate_saved_workflow_formats_v2', JSON.stringify(syncedFormats));
+            } catch {
+              try {
+                const compact = syncedFormats.map((f) =>
+                  f.config ? { ...f, config: stripLargeBase64FromWorkflowConfig(f.config) } : f
+                );
+                localStorage.setItem('estate_saved_workflow_formats_v2', JSON.stringify(compact));
+              } catch {}
+            }
+          } else if (data && (!data.workflow_formats || data.workflow_formats.length === 0)) {
+            const local = getSavedWorkflowFormats();
+            if (local.length > 0) saveWorkflowFormatsList(local, true);
+          }
+        })
+        .catch(() => {});
+    };
+
+    syncFromBackend();
+    const handleWfSync = () => syncFromBackend();
+    window.addEventListener('ea_workflow_updated', handleWfSync);
+    window.addEventListener('ea_crop_formats_updated', handleWfSync);
+    return () => {
+      window.removeEventListener('ea_workflow_updated', handleWfSync);
+      window.removeEventListener('ea_crop_formats_updated', handleWfSync);
+    };
+  }, []);
+
+  // Global navigation & page unload guards when ANY workflow session is actively executing
+  useEffect(() => {
+    if (!anySessionRunning) {
+      (window as any).__workflowConfirmLeave = null;
+      (window as any).__isWorkflowProcessing = false;
+      return;
+    }
+
+    (window as any).__isWorkflowProcessing = true;
+    (window as any).__workflowConfirmLeave = (targetAction: () => void) => {
+      setPendingLeaveAction(() => targetAction);
+      setShowLeaveConfirmModal(true);
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      (window as any).__workflowConfirmLeave = null;
+      (window as any).__isWorkflowProcessing = false;
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [anySessionRunning]);
+
+  // Synchronize when URL searchParams change
+  useEffect(() => {
+    const urlId = searchParams.get('id') || searchParams.get('format');
+    const canvasFlag = searchParams.get('canvas') === 'true';
+    if (urlId) {
+      const found = formatsRef.current.find((f) => f.id === urlId);
+      if (found) {
+        setVisibleFormatId(found.id);
+        setActiveId(found.id);
+        setActiveWorkflowFormatId(found.id);
+        setMountedSessionIds((prev) => (prev.includes(found.id) ? prev : [...prev, found.id]));
+      }
+      setIsCanvasOpen(true);
+      try {
+        localStorage.setItem('ea_workflow_canvas_open', 'true');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
+    } else if (!canvasFlag) {
+      setIsCanvasOpen(false);
+      try {
+        localStorage.removeItem('ea_workflow_canvas_open');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
+    }
+  }, [searchParams]);
+
+  // Sync canvas mode with AppLayout & tell Electron which canvas owns the visible viewport
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: isCanvasOpen } }));
+    try {
+      const bridge = (window as any).electronInsiteBridge;
+      bridge?.insiteTabsSetFocusCanvas?.(isCanvasOpen && visibleFormatId ? visibleFormatId : '')?.catch?.(() => {});
+    } catch {}
+  }, [isCanvasOpen, visibleFormatId]);
+
+  // Cleanup on route unmount
+  useEffect(() => {
+    return () => {
+      (window as any).__isWorkflowProcessing = false;
+      (window as any).__workflowConfirmLeave = null;
+      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
+    };
+  }, []);
+
+  const ensureSessionMounted = (formatId: string) => {
+    setMountedSessionIds((prev) => (prev.includes(formatId) ? prev : [...prev, formatId]));
+  };
+
+  const handleOpenWorkflowGroup = (groupFormats: WorkflowFormat[]) => {
+    const list = (Array.isArray(groupFormats) ? groupFormats : []).filter(Boolean);
+    if (list.length === 0) return;
+    setMountedSessionIds((prev) => {
+      const next = [...prev];
+      for (const f of list) {
+        if (!next.includes(f.id)) next.push(f.id);
+      }
+      return next;
+    });
+    const target = list[0];
+    setVisibleFormatId(target.id);
+    setActiveId(target.id);
+    setActiveWorkflowFormatId(target.id);
+    setIsCanvasOpen(true);
+    navigate(`/create-workflow?id=${encodeURIComponent(target.id)}`, { replace: false });
+    try {
+      localStorage.setItem('ea_workflow_canvas_open', 'true');
+    } catch {}
+    window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
+  };
+
+  // Switch / Open Canvas (does NOT cancel other running canvases!)
+  const handleOpenCanvas = (format: WorkflowFormat) => {
+    ensureSessionMounted(format.id);
+    setVisibleFormatId(format.id);
+    setActiveId(format.id);
+    setActiveWorkflowFormatId(format.id);
+    setIsCanvasOpen(true);
+    navigate(`/create-workflow?id=${encodeURIComponent(format.id)}`, { replace: false });
+    try {
+      localStorage.setItem('ea_workflow_canvas_open', 'true');
+    } catch {}
+    window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
+  };
+
+  // Return to Workflow Formats grid while keeping all running canvases alive in background
+  const handleCloseCanvas = () => {
+    setIsCanvasOpen(false);
+    try {
+      localStorage.removeItem('ea_workflow_canvas_open');
+    } catch {}
+    window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
+    navigate('/create-workflow', { replace: false });
+  };
+  handleBackClickRef.current = handleCloseCanvas;
+
+  const handleCloseCanvasSession = (formatId: string) => {
+    const remaining = mountedSessionIds.filter((id) => id !== formatId);
+    setMountedSessionIds(remaining);
+    if (visibleFormatId === formatId) {
+      const nextId = remaining[0];
+      const nextFmt = nextId ? formats.find((f) => f.id === nextId) : null;
+      if (nextFmt && isCanvasOpen) {
+        handleOpenCanvas(nextFmt);
+      } else {
+        setVisibleFormatId(nextId || null);
+        if (isCanvasOpen) {
+          handleCloseCanvas();
+        }
+      }
+    }
+  };
+
+  const handleStopCanvasFromDrawer = (formatId: string) => {
+    setStopRequestIds((prev) => ({ ...prev, [formatId]: (prev[formatId] || 0) + 1 }));
+  };
+
+  const handleConfirmLeave = () => {
+    setStopRequestIds((prev) => {
+      const next = { ...prev };
+      runningFormatIds.forEach((fid) => {
+        next[fid] = (next[fid] || 0) + 1;
+      });
+      return next;
+    });
+    (window as any).__isWorkflowProcessing = false;
+    (window as any).__workflowConfirmLeave = null;
+    setShowLeaveConfirmModal(false);
+    stopAutomation().catch((e) => console.warn('Failed to stop automation:', e));
+
+    if (pendingLeaveAction) {
+      const action = pendingLeaveAction;
+      setPendingLeaveAction(null);
+      action();
+    } else {
+      handleCloseCanvas();
+    }
+  };
+
+  const handleCancelLeave = () => {
+    setShowLeaveConfirmModal(false);
+    setPendingLeaveAction(null);
+  };
+
+  const handleSessionStatusChange = (status: CanvasSessionStatus) => {
+    setSessionStatuses((prev) => {
+      const existing = prev[status.formatId];
+      if (
+        existing &&
+        existing.isRunning === status.isRunning &&
+        existing.hasError === status.hasError &&
+        existing.completedCount === status.completedCount &&
+        existing.failedCount === status.failedCount &&
+        existing.totalCount === status.totalCount &&
+        existing.currentStepMessage === status.currentStepMessage
+      ) {
+        return prev;
+      }
+      return { ...prev, [status.formatId]: status };
+    });
+  };
+
+  const handleUpdateFormatConfig = (formatId: string, newConfig: FacebookWorkflowConfig, nameOverride?: string) => {
+    setFormats((prevFormats) => {
+      const updatedList = prevFormats.map((f) =>
+        f.id === formatId
+          ? {
+              ...f,
+              name: nameOverride || f.name,
+              config: newConfig,
+              updatedAt: Date.now(),
+            }
+          : f
+      );
+      saveWorkflowFormatsList(updatedList);
+      return updatedList;
+    });
+  };
+
+  const handleSaveFormatFromSession = (format: WorkflowFormat, name: string, desc: string) => {
+    const updated: WorkflowFormat = {
+      ...format,
+      name: name.trim() || 'Untitled Workflow Format',
+      description: desc.trim(),
+      updatedAt: Date.now(),
+    };
+    setFormats((prevFormats) => {
+      const updatedList = prevFormats.map((f) => (f.id === format.id ? updated : f));
+      saveWorkflowFormatsList(updatedList, true);
+      return updatedList;
+    });
+  };
+
+  const handleActivateFormatFromSession = (formatId: string, name: string, desc: string) => {
+    setFormats((prevFormats) => {
+      const updatedList = prevFormats.map((f) =>
+        f.id === formatId ? { ...f, name: name || f.name, description: desc || f.description, updatedAt: Date.now() } : f
+      );
+      saveWorkflowFormatsList(updatedList);
+      return updatedList;
+    });
+    setActiveWorkflowFormatId(formatId);
+    setActiveId(formatId);
+  };
+
+  const handleSaveInlineRename = (formatId: string) => {
+    const trimmed = inlineRenamingName.trim();
+    if (trimmed) {
+      setFormats((prevFormats) => {
+        const updatedList = prevFormats.map((f) =>
+          f.id === formatId ? { ...f, name: trimmed, updatedAt: Date.now() } : f
+        );
+        saveWorkflowFormatsList(updatedList);
+        return updatedList;
+      });
+    }
+    setInlineRenamingId(null);
+  };
+
+  const handleCreateNewFormat = () => {
+    const newId = `format-${Date.now()}`;
+    const newFormat: WorkflowFormat = {
+      id: newId,
+      name: `Custom Workflow #${formats.length + 1}`,
+      description: 'Custom Facebook import extraction with dynamic AI prompt generator',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      config: {
+        ...DEFAULT_FB_WORKFLOW_CONFIG,
+        trigger: { ...DEFAULT_FB_WORKFLOW_CONFIG.trigger, enabled: false, x: 80, y: 240 },
+        getContent: { ...DEFAULT_FB_WORKFLOW_CONFIG.getContent, enabled: false },
+        getImages: { ...DEFAULT_FB_WORKFLOW_CONFIG.getImages, enabled: false },
+        destination: { ...DEFAULT_FB_WORKFLOW_CONFIG.destination, enabled: false },
+        destinations: [],
+        outputNode: { ...DEFAULT_FB_WORKFLOW_CONFIG.outputNode, enabled: false },
+        aiBoxes: [],
+        combineBoxes: [],
+        connections: [],
+        panOffset: { x: 0, y: 0 },
+      },
+    };
+    const updatedList = [...formats, newFormat];
+    setFormats(updatedList);
+    saveWorkflowFormatsList(updatedList);
+    handleOpenCanvas(newFormat);
+  };
+
+  const handleDuplicateFormat = (format: WorkflowFormat, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const newId = `format-${Date.now()}`;
+    const isolatedConfig = ensureIsolatedWorkflowConfig(format.config, newId);
+    const duplicated: WorkflowFormat = {
+      ...format,
+      id: newId,
+      name: `${format.name} (Copy)`,
+      isPinned: false,
+      isDefault: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      config: isolatedConfig,
+    };
+    const updatedList = [...formats, duplicated];
+    setFormats(updatedList);
+    saveWorkflowFormatsList(updatedList, true);
+  };
+
+  const handleTogglePinFormat = (formatId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setFormats((prev) => {
+      const nextPinned = !prev.find((f) => f.id === formatId)?.isPinned;
+      const updated = prev.map((f) => (f.id === formatId ? { ...f, isPinned: nextPinned } : f));
+      saveWorkflowFormatsList(updated, true);
+      return updated;
+    });
+  };
+
+  const handleDeleteFormat = (formatId: string, formatName: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setDeleteFormatTarget({ id: formatId, name: formatName });
+  };
+
+  const confirmDeleteFormat = () => {
+    if (!deleteFormatTarget) return;
+    const { id: formatId, name: formatName } = deleteFormatTarget;
+    setDeleteFormatTarget(null);
+    setStopRequestIds((prev) => ({ ...prev, [formatId]: (prev[formatId] || 0) + 1 }));
+    setMountedSessionIds((prev) => prev.filter((id) => id !== formatId));
+
+    const updatedList = formats.filter((f) => f.id !== formatId);
+    setFormats(updatedList);
+    saveWorkflowFormatsList(updatedList, true);
+
+    if (activeFormatId === formatId) {
+      const nextId = updatedList[0]?.id || '';
+      setActiveId(nextId);
+      setActiveWorkflowFormatId(nextId);
+    }
+    if (visibleFormatId === formatId) {
+      setVisibleFormatId(updatedList[0]?.id || null);
+      if (isCanvasOpen) handleCloseCanvas();
+    }
+    showMacNotification({
+      title: 'Workflow Deleted',
+      message: `"${formatName}" was removed from Workflow Formats.`,
+      type: 'danger',
+    });
+  };
+
+  const handleDeleteAllFormats = () => {
+    if (formats.length === 0) return;
+    setShowDeleteAllFormatsModal(true);
+  };
+
+  const confirmDeleteAllFormats = () => {
+    setShowDeleteAllFormatsModal(false);
+    setFormats([]);
+    setMountedSessionIds([]);
+    saveWorkflowFormatsList([], true);
+    setActiveId('');
+    setActiveWorkflowFormatId('');
+    setVisibleFormatId(null);
+    try {
+      localStorage.removeItem('ea_workflow_deleted_boxes');
+    } catch {}
+    if (isCanvasOpen) handleCloseCanvas();
+  };
+
+  const handleRestoreDefaults = () => {
+    const defaults = restoreDefaultWorkflowFormats();
+    setFormats(defaults);
+    setActiveId(defaults[0]?.id || '');
+    if (!visibleFormatId || !defaults.some((d) => d.id === visibleFormatId)) {
+      setVisibleFormatId(defaults[0]?.id || null);
+    }
+  };
+
+  const handleSetActiveFormat = (formatId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setActiveId(formatId);
+    setActiveWorkflowFormatId(formatId);
+  };
+
+  const handleUseInFacebookImport = (formatId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setActiveId(formatId);
+    setActiveWorkflowFormatId(formatId);
+    if (isCanvasOpen) {
+      window.open('/facebook-import', '_blank');
+    } else {
+      navigate('/facebook-import');
+    }
+  };
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        flex: isCanvasOpen ? 1 : 'initial',
+        height: isCanvasOpen ? '100vh' : (formats.length === 0 ? 'calc(100vh - 6rem)' : 'auto'),
+        minHeight: isCanvasOpen ? '100vh' : (formats.length === 0 ? '620px' : 'auto'),
+        width: '100%',
+        boxSizing: 'border-box',
+        gap: !isCanvasOpen && formats.length > 0 ? '1.25rem' : 0,
+        paddingBottom: !isCanvasOpen && formats.length > 0 ? '3rem' : 0,
+        overflow: isCanvasOpen ? 'hidden' : 'visible',
+      }}
+    >
+      {/* Portal action buttons into Top Navbar when workflows exist and canvas is not open */}
+      {headerActionEl &&
+        !isCanvasOpen &&
+        formats.length > 0 &&
+        createPortal(
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => setIsListDrawerOpen(true)}
+              style={{
+                height: '32px',
+                padding: '0 12px',
+                borderRadius: '7px',
+                border: runningCountBadge > 0
+                  ? '1px solid rgba(16, 185, 129, 0.45)'
+                  : isDark
+                  ? '1px solid var(--border-color)'
+                  : '1px solid #CBD5E1',
+                backgroundColor: runningCountBadge > 0
+                  ? isDark
+                    ? 'rgba(16, 185, 129, 0.14)'
+                    : 'rgba(16, 185, 129, 0.1)'
+                  : isDark
+                  ? 'var(--bg-surface)'
+                  : '#FFFFFF',
+                color: runningCountBadge > 0 ? '#10B981' : 'var(--text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <FiList size={13} />
+              <span>{runningCountBadge > 0 ? `Running (${runningCountBadge})` : 'Canvas List'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
+              style={{
+                height: '32px',
+                padding: '0 12px',
+                borderRadius: '7px',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                color: 'var(--text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <FiUpload size={13} /> Import Project
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setGroupModalName('');
+                setIsGroupModalOpen(true);
+              }}
+              style={{
+                height: '32px',
+                padding: '0 12px',
+                borderRadius: '7px',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                color: 'var(--text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <FiFolderPlus size={13} /> New Group
+            </button>
+            <button
+              type="button"
+              onClick={handleCreateNewFormat}
+              style={{
+                height: '32px',
+                padding: '0 12px',
+                borderRadius: '7px',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
+                backgroundColor: isDark ? '#2D333B' : '#0F172A',
+                color: '#FFFFFF',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <FiPlus size={13} /> New Workflow
+            </button>
+          </div>,
+          headerActionEl
+        )}
+
+      {/* Active & Background Parallel Canvas Sessions (only the visible canvas mounts DOM/SVG; background runs render null) */}
+      {mountedSessionIds.map((sessId) => {
+        const sessFormat = formats.find((f) => f.id === sessId);
+        if (!sessFormat) return null;
+        const isSessVisible = isCanvasOpen && visibleFormatId === sessFormat.id;
+        const thisRunning = Boolean(sessionStatuses[sessId]?.isRunning);
+        const otherRunningCount = Math.max(0, runningCountBadge - (thisRunning ? 1 : 0));
+        return (
+          <WorkflowCanvasSession
+            key={sessFormat.id}
+            format={sessFormat}
+            isVisible={isSessVisible}
+            isFormatActive={activeFormatId === sessFormat.id}
+            isDark={isDark}
+            otherRunningCount={otherRunningCount}
+            runningCountBadge={runningCountBadge}
+            runShortcutLabel={runShortcutLabel}
+            clearShortcutLabel={clearShortcutLabel}
+            resetLayoutShortcutLabel={resetLayoutShortcutLabel}
+            backShortcutLabel={backShortcutLabel}
+            canvasListShortcutLabel={canvasListShortcutLabel}
+            runModalRequestId={runModalRequestIds[sessFormat.id] || 0}
+            stopRequestId={stopRequestIds[sessFormat.id] || 0}
+            onUpdateFormatConfig={handleUpdateFormatConfig}
+            onSaveFormat={handleSaveFormatFromSession}
+            onActivateFormat={handleActivateFormatFromSession}
+            onStatusChange={handleSessionStatusChange}
+            onBackToList={handleCloseCanvas}
+            onToggleListDrawer={() => setIsListDrawerOpen((prev) => !prev)}
+            onOpenExportBundle={(fmt) => setBundleModalState({ open: true, tab: 'export', targetFormat: fmt })}
+            onOpenImportBundle={() => setBundleModalState({ open: true, tab: 'import', targetFormat: sessFormat })}
+            onUseInFacebookImport={(fid) => handleUseInFacebookImport(fid)}
+          />
+        );
+      })}
+
+      {/* Workflow Formats List View (shown when no canvas is currently in view) */}
+      {(!isCanvasOpen || !editingFormat) && (
+        <>
+          {/* Page Header: Shown when workflows exist */}
+          {formats.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '1rem',
+            paddingBottom: '0.25rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <div
+              style={{
+                width: '34px',
+                height: '34px',
+                borderRadius: '8px',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '1rem',
+                flexShrink: 0,
+              }}
+            >
+              <GoWorkflow />
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <h2 style={{ fontSize: '1.125rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                  Workflow Formats
+                </h2>
+                <span
+                  style={{
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {formats.length} {formats.length === 1 ? 'Format' : 'Formats'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsListDrawerOpen(true)}
+                  title="Open Canvas Runner List"
+                  style={{
+                    height: '26px',
+                    padding: '0 9px',
+                    borderRadius: '999px',
+                    backgroundColor: runningCountBadge > 0
+                      ? 'rgba(16, 185, 129, 0.14)'
+                      : isDark
+                      ? 'var(--bg-surface)'
+                      : '#F1F5F9',
+                    border: runningCountBadge > 0
+                      ? '1px solid rgba(16, 185, 129, 0.4)'
+                      : isDark
+                      ? '1px solid var(--border-color)'
+                      : '1px solid #E2E8F0',
+                    color: runningCountBadge > 0 ? '#10B981' : 'var(--text-secondary)',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                >
+                  <FiList size={12} />
+                  <span>{runningCountBadge > 0 ? `${runningCountBadge} Running` : 'Canvas List'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FULL-HEIGHT EMPTY STATE CANVAS: SQUARE BUTTON IN CENTER & SPREAD REDUCED DOTS */}
+      {formats.length === 0 ? (
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            height: '100%',
+            flex: 1,
+            borderRadius: '0.75rem',
+            border: '1px solid var(--border-color)',
+            backgroundColor: 'var(--bg-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'hidden',
+            boxSizing: 'border-box',
+          }}
+        >
+          {/* Spread Dot Canvas Pattern with Reduced Dot Size */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+              maskImage: 'radial-gradient(ellipse 65% 65% at 50% 50%, black 25%, transparent 95%)',
+              WebkitMaskImage: 'radial-gradient(ellipse 65% 65% at 50% 50%, black 25%, transparent 95%)',
+            }}
+          >
+            <svg width="100%" height="100%">
+              <defs>
+                <pattern id="spread-canvas-dots" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="0.9"
+                    fill={isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.22)'}
+                  />
+                </pattern>
+              </defs>
+              <rect width="100%" height="100%" fill="url(#spread-canvas-dots)" />
+            </svg>
+          </div>
+
+          {/* Square Button in Center with Plus and Small Text Underneath */}
+          <button
+            type="button"
+            onClick={handleCreateNewFormat}
+            style={{
+              position: 'relative',
+              zIndex: 2,
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              margin: 0,
+              cursor: 'pointer',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '0.625rem',
+              outline: 'none',
+              transition: 'transform 0.15s ease',
+            }}
+            onMouseEnter={(e) => {
+              const box = e.currentTarget.querySelector('.square-step-box') as HTMLElement | null;
+              if (box) {
+                box.style.borderColor = 'var(--accent-primary)';
+                box.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.04)';
+                box.style.color = 'var(--accent-primary)';
+              }
+              e.currentTarget.style.transform = 'translateY(-2px)';
+            }}
+            onMouseLeave={(e) => {
+              const box = e.currentTarget.querySelector('.square-step-box') as HTMLElement | null;
+              if (box) {
+                box.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.3)';
+                box.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
+                box.style.color = 'var(--text-secondary)';
+              }
+              e.currentTarget.style.transform = 'translateY(0)';
+            }}
+          >
+            <div
+              className="square-step-box"
+              style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '0.75rem',
+                border: isDark ? '2px dashed rgba(255, 255, 255, 0.4)' : '2px dashed rgba(0, 0, 0, 0.3)',
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.15s ease',
+                boxSizing: 'border-box',
+              }}
+            >
+              <FiPlus style={{ fontSize: '26px', strokeWidth: 2 }} />
+            </div>
+            <span
+              style={{
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                color: 'var(--text-primary)',
+                letterSpacing: '-0.01em',
+              }}
+            >
+              Add first step...
+            </span>
+          </button>
+        </div>
+      ) : (() => {
+        const pinnedFormats = formats.filter((f) => Boolean(f.isPinned));
+        const unpinnedFormats = formats.filter((f) => !f.isPinned);
+
+        const renderFormatCard = (format: WorkflowFormat) => {
+          const isPinned = Boolean(format.isPinned);
+          const cardStatus = sessionStatuses[format.id];
+          const isFormatRunning = Boolean(cardStatus?.isRunning);
+
+          return (
+            <div
+              key={format.id}
+              onClick={() => handleOpenCanvas(format)}
+              style={{
+                backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                border: isFormatRunning
+                  ? '1px solid rgba(16, 185, 129, 0.45)'
+                  : isDark
+                  ? '1px solid var(--border-color)'
+                  : '1px solid #E2E8F0',
+                borderRadius: '9px',
+                padding: '0.7rem 0.85rem',
+                minHeight: '96px',
+                display: 'flex',
+                flexDirection: 'column',
+                cursor: 'pointer',
+                transition: 'border-color 0.15s ease, background-color 0.15s ease',
+                position: 'relative',
+                zIndex: cardMenuFormatId === format.id ? 60 : undefined,
+                boxShadow: 'none',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = isDark ? '#484F58' : '#CBD5E1';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
+              }}
+            >
+              {/* Card Top: Title & Actions */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', position: 'relative', zIndex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    {inlineRenamingId === format.id ? (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          value={inlineRenamingName}
+                          onChange={(e) => setInlineRenamingName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveInlineRename(format.id);
+                            if (e.key === 'Escape') setInlineRenamingId(null);
+                          }}
+                          onBlur={() => handleSaveInlineRename(format.id)}
+                          style={{
+                            fontSize: '0.84375rem',
+                            fontWeight: 500,
+                            color: 'var(--text-primary)',
+                            backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+                            border: '1px solid #3B82F6',
+                            borderRadius: '4px',
+                            padding: '2px 6px',
+                            width: '100%',
+                            outline: 'none',
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setInlineRenamingId(format.id);
+                          setInlineRenamingName(format.name);
+                        }}
+                      >
+                        <h3
+                          title={format.name}
+                          style={{
+                            fontSize: '0.84375rem',
+                            fontWeight: 500,
+                            color: 'var(--text-primary)',
+                            margin: 0,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {format.name}
+                        </h3>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0, position: 'relative' }}>
+                  {isFormatRunning && (
+                    <span
+                      style={{
+                        fontSize: '0.625rem',
+                        fontWeight: 600,
+                        padding: '2px 7px',
+                        borderRadius: '999px',
+                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                        color: '#10B981',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }} />
+                      Running
+                    </span>
+                  )}
+                  {/* Three-Dot Vertical Menu Button */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCardMenuGroupSubmenuId(null);
+                      setCardMenuGroupSubmenuPos(null);
+                      if (cardMenuFormatId === format.id) {
+                        setCardMenuFormatId(null);
+                        setCardMenuPos(null);
+                        return;
+                      }
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const menuWidth = 172;
+                      const estHeight = 250;
+                      const spaceBelow = window.innerHeight - rect.bottom - 12;
+                      const spaceAbove = rect.top - 12;
+                      const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
+                      const left = Math.min(window.innerWidth - menuWidth - 12, Math.max(12, rect.right - menuWidth));
+                      setCardMenuPos(
+                        openUp
+                          ? {
+                              left,
+                              bottom: Math.max(12, window.innerHeight - rect.top + 6),
+                              maxHeight: Math.max(140, spaceAbove),
+                            }
+                          : {
+                              left,
+                              top: Math.max(12, rect.bottom + 6),
+                              maxHeight: Math.max(140, spaceBelow),
+                            }
+                      );
+                      setCardMenuFormatId(format.id);
+                    }}
+                    title="Workflow actions"
+                    style={{
+                      padding: '4px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                      color: cardMenuFormatId === format.id ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      transition: 'color 0.15s ease',
+                    }}
+                  >
+                    <FiMoreVertical size={15} />
+                  </button>
+
+                  {cardMenuFormatId === format.id && cardMenuPos && createPortal(
+                    <>
+                      <div
+                        data-workflow-card-menu="true"
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          position: 'fixed',
+                          left: `${cardMenuPos.left}px`,
+                          ...(cardMenuPos.top !== undefined ? { top: `${cardMenuPos.top}px` } : {}),
+                          ...(cardMenuPos.bottom !== undefined ? { bottom: `${cardMenuPos.bottom}px` } : {}),
+                          minWidth: '166px',
+                          maxHeight: `${cardMenuPos.maxHeight}px`,
+                          overflowY: 'auto',
+                          padding: '4px',
+                          borderRadius: '8px',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          boxShadow: isDark
+                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
+                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
+                          zIndex: 9999,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px',
+                        }}
+                      >
+                      <div
+                        style={{
+                          padding: '3px 9px 2px',
+                          fontSize: '0.6875rem',
+                          fontWeight: 600,
+                          color: isDark ? '#8B949E' : '#64748B',
+                        }}
+                      >
+                        Workflow
+                      </div>
+                      <button
+                        type="button"
+                        className="ea-soft-menu-item"
+                        onClick={(e) => {
+                          setCardMenuFormatId(null);
+                          handleTogglePinFormat(format.id, e);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        {isPinned ? <BsPinAngleFill size={12} /> : <BsPinAngle size={12} />}
+                        <span>{isPinned ? 'Unpin' : 'Pin to Top'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="ea-soft-menu-item"
+                        onClick={() => {
+                          setCardMenuFormatId(null);
+                          setBundleModalState({ open: true, tab: 'export', targetFormat: format });
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <FiDownload size={12} />
+                        <span>Export</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="ea-soft-menu-item"
+                        onClick={(e) => {
+                          setCardMenuFormatId(null);
+                          handleDuplicateFormat(format, e);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <FiCopy size={12} />
+                        <span>Duplicate</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="ea-soft-menu-item"
+                        onClick={() => {
+                          setCardMenuFormatId(null);
+                          setInlineRenamingId(format.id);
+                          setInlineRenamingName(format.name);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <FiEdit2 size={12} />
+                        <span>Rename</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="ea-soft-menu-item"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (cardMenuGroupSubmenuId === format.id) {
+                            setCardMenuGroupSubmenuId(null);
+                            setCardMenuGroupSubmenuPos(null);
+                            return;
+                          }
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const submenuWidth = 185;
+                          const estSubHeight = Math.min(340, workflowGroups.length * 32 + (format.groupId ? 32 : 0) + 74);
+                          const spaceRight = window.innerWidth - rect.right - 12;
+                          const left =
+                            spaceRight >= submenuWidth
+                              ? rect.right + 6
+                              : Math.max(12, rect.left - submenuWidth - 6);
+                          const top = Math.max(
+                            12,
+                            Math.min(rect.top - 4, window.innerHeight - estSubHeight - 12)
+                          );
+                          setCardMenuGroupSubmenuPos({
+                            left,
+                            top,
+                            maxHeight: Math.max(140, window.innerHeight - top - 12),
+                          });
+                          setCardMenuGroupSubmenuId(format.id);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor:
+                            cardMenuGroupSubmenuId === format.id
+                              ? (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9')
+                              : 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                          <FiFolder size={12} />
+                          <span>Group</span>
+                        </span>
+                        <FiChevronRight size={13} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+                      </button>
+
+                      <div
+                        style={{
+                          height: '1px',
+                          margin: '3px 4px',
+                          backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                        }}
+                      />
+
+                      <div
+                        style={{
+                          padding: '2px 9px',
+                          fontSize: '0.6875rem',
+                          fontWeight: 600,
+                          color: isDark ? '#8B949E' : '#64748B',
+                        }}
+                      >
+                        Danger
+                      </div>
+
+                      <button
+                        type="button"
+                        className="ea-soft-menu-item ea-soft-menu-item--danger"
+                        onClick={(e) => {
+                          setCardMenuFormatId(null);
+                          setCardMenuPos(null);
+                          handleDeleteFormat(format.id, format.name, e);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: 'transparent',
+                          color: '#F87171',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <FiTrash2 size={12} />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+
+                    {cardMenuGroupSubmenuId === format.id && cardMenuGroupSubmenuPos && (
+                      <div
+                        data-workflow-card-menu="true"
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          position: 'fixed',
+                          left: `${cardMenuGroupSubmenuPos.left}px`,
+                          top: `${cardMenuGroupSubmenuPos.top}px`,
+                          minWidth: '175px',
+                          maxWidth: '220px',
+                          maxHeight: `${cardMenuGroupSubmenuPos.maxHeight}px`,
+                          overflowY: 'auto',
+                          padding: '4px',
+                          borderRadius: '8px',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          boxShadow: isDark
+                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
+                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
+                          zIndex: 10000,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            padding: '3px 9px 2px',
+                            fontSize: '0.6875rem',
+                            fontWeight: 600,
+                            color: isDark ? '#8B949E' : '#64748B',
+                          }}
+                        >
+                          Move to Group
+                        </div>
+
+                        {workflowGroups.map((group) => {
+                          const isInGroup = format.groupId === group.id;
+                          return (
+                            <button
+                              key={group.id}
+                              type="button"
+                              className="ea-soft-menu-item"
+                              onClick={() => {
+                                setCardMenuGroupSubmenuId(null);
+                                setCardMenuGroupSubmenuPos(null);
+                                setCardMenuFormatId(null);
+                                setCardMenuPos(null);
+                                handleMoveFormatToGroup(format.id, isInGroup ? undefined : group.id);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '8px',
+                                width: '100%',
+                                padding: '6px 9px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: isInGroup ? (isDark ? 'rgba(56, 139, 253, 0.12)' : 'rgba(37, 99, 235, 0.08)') : 'transparent',
+                                color: isInGroup ? (isDark ? '#79C0FF' : '#2563EB') : 'var(--text-primary)',
+                                fontSize: '0.75rem',
+                                fontWeight: 500,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                <FiFolder size={12} style={{ flexShrink: 0 }} />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.name}</span>
+                              </span>
+                              {isInGroup && <FiCheck size={12} style={{ flexShrink: 0 }} />}
+                            </button>
+                          );
+                        })}
+
+                        <div
+                          style={{
+                            height: '1px',
+                            margin: '5px 4px',
+                            backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                          }}
+                        />
+
+                        <button
+                          type="button"
+                          className="ea-soft-menu-item"
+                          onClick={() => {
+                            setCardMenuGroupSubmenuId(null);
+                            setCardMenuGroupSubmenuPos(null);
+                            setCardMenuFormatId(null);
+                            setCardMenuPos(null);
+                            setGroupModalName('');
+                            setIsGroupModalOpen(true);
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            width: '100%',
+                            padding: '6px 9px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            backgroundColor: 'transparent',
+                            color: isDark ? '#8B949E' : '#64748B',
+                            fontSize: '0.75rem',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <FiFolderPlus size={12} />
+                          <span>New Group...</span>
+                        </button>
+
+                        {format.groupId && (
+                          <>
+                            <div
+                              style={{
+                                height: '1px',
+                                margin: '7px 4px',
+                                backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                              }}
+                            />
+
+                            <button
+                              type="button"
+                              className="ea-soft-menu-item ea-soft-menu-item--danger"
+                              onClick={() => {
+                                setCardMenuGroupSubmenuId(null);
+                                setCardMenuGroupSubmenuPos(null);
+                                setCardMenuFormatId(null);
+                                setCardMenuPos(null);
+                                handleMoveFormatToGroup(format.id, undefined);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                width: '100%',
+                                padding: '6px 9px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: 'transparent',
+                                color: isDark ? '#F87171' : '#DC2626',
+                                fontSize: '0.75rem',
+                                fontWeight: 500,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <FiX size={12} />
+                              <span>Remove from Group</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    </>,
+                    document.body
+                  )}
+                </div>
+              </div>
+
+              {/* Centered Large Icon Watermark */}
+              <div
+                aria-hidden="true"
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0.2rem 0 0.05rem',
+                  pointerEvents: 'none',
+                }}
+              >
+                <GoWorkflow
+                  size={38}
+                  style={{
+                    color: isDark ? '#E6EDF3' : '#334155',
+                    opacity: isDark ? 0.12 : 0.1,
+                  }}
+                />
+              </div>
+            </div>
+          );
+        };
+
+        const validGroupIds = new Set(workflowGroups.map((g) => g.id));
+        const unpinnedUngroupedFormats = unpinnedFormats.filter((f) => !f.groupId || !validGroupIds.has(f.groupId));
+        const hasNamedSectionsAbove = pinnedFormats.length > 0 || workflowGroups.length > 0;
+
+        const renderSectionHeader = (
+          icon: React.ReactNode,
+          title: string,
+          count: number,
+          extra?: React.ReactNode
+        ) => (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              marginBottom: '0.75rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+              <span style={{ color: isDark ? '#8B949E' : '#64748B', display: 'inline-flex', alignItems: 'center' }}>
+                {icon}
+              </span>
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  color: isDark ? '#E6EDF3' : '#0F172A',
+                  letterSpacing: '-0.01em',
+                }}
+              >
+                {title}
+              </h3>
+              <span
+                style={{
+                  fontSize: '0.6875rem',
+                  fontWeight: 500,
+                  padding: '1px 7px',
+                  borderRadius: '999px',
+                  backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                  color: isDark ? '#8B949E' : '#64748B',
+                }}
+              >
+                {count}
+              </span>
+            </div>
+            {extra}
+          </div>
+        );
+
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+            {/* Pinned Group */}
+            {pinnedFormats.length > 0 && (
+              <div>
+                {renderSectionHeader(<BsPinAngleFill size={13} />, 'Pinned', pinnedFormats.length)}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                    gap: '0.75rem',
+                  }}
+                >
+                  {pinnedFormats.map(renderFormatCard)}
+                </div>
+              </div>
+            )}
+
+            {/* User-Created Groups */}
+            {workflowGroups.map((group) => {
+              const groupFormats = unpinnedFormats.filter((f) => f.groupId === group.id);
+              const isRenamingThisGroup = renamingGroupId === group.id;
+
+              return (
+                <div key={group.id}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                      marginBottom: '0.75rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                      <span style={{ color: isDark ? '#8B949E' : '#64748B', display: 'inline-flex', alignItems: 'center' }}>
+                        <FiFolder size={14} />
+                      </span>
+                      {isRenamingThisGroup ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renamingGroupName}
+                          onChange={(e) => setRenamingGroupName(e.target.value)}
+                          onBlur={() => handleSaveGroupRename(group.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveGroupRename(group.id);
+                            if (e.key === 'Escape') setRenamingGroupId(null);
+                          }}
+                          style={{
+                            height: '26px',
+                            padding: '0 8px',
+                            borderRadius: '6px',
+                            border: isDark ? '1px solid #388BFD' : '1px solid #2563EB',
+                            backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
+                            color: isDark ? '#E6EDF3' : '#0F172A',
+                            fontSize: '0.8125rem',
+                            fontWeight: 600,
+                            outline: 'none',
+                          }}
+                        />
+                      ) : (
+                        <h3
+                          style={{
+                            margin: 0,
+                            fontSize: '0.8125rem',
+                            fontWeight: 600,
+                            color: isDark ? '#E6EDF3' : '#0F172A',
+                            letterSpacing: '-0.01em',
+                          }}
+                        >
+                          {group.name}
+                        </h3>
+                      )}
+                      <span
+                        style={{
+                          fontSize: '0.6875rem',
+                          fontWeight: 500,
+                          padding: '1px 7px',
+                          borderRadius: '999px',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          color: isDark ? '#8B949E' : '#64748B',
+                        }}
+                      >
+                        {groupFormats.length}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      {groupFormats.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenWorkflowGroup(groupFormats)}
+                          title={`Open all ${groupFormats.length} workflow(s) in ${group.name}`}
+                          style={{
+                            height: '26px',
+                            padding: '0 10px',
+                            borderRadius: '6px',
+                            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                            backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                            color: isDark ? '#E6EDF3' : '#0F172A',
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Open Group
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingGroupId(group.id);
+                          setRenamingGroupName(group.name);
+                        }}
+                        title="Rename Group"
+                        style={{
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '6px',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                          color: isDark ? '#8B949E' : '#64748B',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <FiEdit2 size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteGroup(group.id)}
+                        title="Delete Group (keeps workflows)"
+                        style={{
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '6px',
+                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                          color: isDark ? '#8B949E' : '#64748B',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <FiTrash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {groupFormats.length > 0 ? (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                        gap: '0.75rem',
+                      }}
+                    >
+                      {groupFormats.map(renderFormatCard)}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: '1rem',
+                        borderRadius: '10px',
+                        border: isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1',
+                        backgroundColor: isDark ? 'rgba(22, 27, 34, 0.5)' : '#F8FAFC',
+                        color: isDark ? '#8B949E' : '#64748B',
+                        fontSize: '0.75rem',
+                      }}
+                    >
+                      No workflows in this group yet. Open any card&apos;s <strong style={{ color: isDark ? '#E6EDF3' : '#0F172A' }}>⋮</strong> menu and choose <strong style={{ color: isDark ? '#E6EDF3' : '#0F172A' }}>Move to Group</strong>.
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Under Row: Remaining Unpinned / Ungrouped Workflows */}
+            {unpinnedUngroupedFormats.length > 0 && (
+              <div>
+                {renderSectionHeader(
+                  <FiLayers size={13} />,
+                  hasNamedSectionsAbove ? 'Other Workflows' : 'All Workflows',
+                  unpinnedUngroupedFormats.length
+                )}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                    gap: '0.75rem',
+                  }}
+                >
+                  {unpinnedUngroupedFormats.map(renderFormatCard)}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+        </>
+      )}
+
+      {/* Leave While Processing Confirmation Modal */}
+      {showLeaveConfirmModal && (
+        <Modal
+          isOpen={showLeaveConfirmModal}
+          onClose={handleCancelLeave}
+          title="Workflow In Progress"
+          maxWidth="460px"
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '0.25rem 0' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.875rem' }}>
+              <div
+                style={{
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: '10px',
+                  backgroundColor: isDark ? 'rgba(234, 179, 8, 0.15)' : 'rgba(245, 158, 11, 0.12)',
+                  color: isDark ? '#FACC15' : '#D97706',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '1.35rem',
+                  flexShrink: 0,
+                  border: isDark ? '1px solid rgba(234, 179, 8, 0.3)' : '1px solid rgba(245, 158, 11, 0.25)',
+                }}
+              >
+                <FiAlertTriangle />
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  Leave while processing?
+                </h4>
+                <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  The workflow is currently running and processing listing data. If you leave now, the ongoing process will be cancelled and incomplete results will not be saved.
+                </p>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                gap: '0.75rem',
+                paddingTop: '0.75rem',
+                borderTop: '1px solid var(--border-color)',
+              }}
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleCancelLeave}
+                style={{ fontWeight: 600 }}
+              >
+                Stay on Page
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleConfirmLeave}
+                style={{
+                  backgroundColor: '#DC2626',
+                  borderColor: '#DC2626',
+                  color: '#FFFFFF',
+                  fontWeight: 600,
+                }}
+              >
+                Leave & Cancel Process
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      <WorkflowCanvasListDrawer
+        isOpen={isListDrawerOpen}
+        onClose={() => setIsListDrawerOpen(false)}
+        formats={formats}
+        workflowGroups={workflowGroups}
+        openedFormatIds={mountedSessionIds}
+        visibleFormatId={visibleFormatId}
+        isCanvasOpen={isCanvasOpen}
+        sessionStatuses={sessionStatuses}
+        isDark={isDark}
+        onSelectCanvas={handleOpenCanvas}
+        onCloseCanvasSession={handleCloseCanvasSession}
+        onStopCanvas={handleStopCanvasFromDrawer}
+        onCreateGroup={handleCreateGroupNamed}
+        onRenameGroup={handleRenameGroupDirect}
+        onDeleteGroup={handleDeleteGroup}
+        onMoveFormatToGroup={handleMoveFormatToGroup}
+        onOpenGroup={handleOpenWorkflowGroup}
+      />
 
       <WorkflowBundleModal
         isOpen={bundleModalState.open}
@@ -11354,7 +11569,7 @@ export const CreateWorkflowView: React.FC = () => {
         isDark={isDark}
         workflowName={
           bundleModalState.targetFormat?.name ||
-          (isCanvasOpen ? modalFormatName || editingFormat?.name : '') ||
+          (isCanvasOpen ? editingFormat?.name : '') ||
           'Workflow'
         }
         workflowDescription={
@@ -11370,7 +11585,7 @@ export const CreateWorkflowView: React.FC = () => {
           const targetEdit = bundleModalState.targetFormat || editingFormat;
           if (mode === 'replace' && targetEdit) {
             const isolated = ensureIsolatedWorkflowConfig(importedCfg, targetEdit.id);
-            handleCanvasConfigChange(isolated, targetEdit.id);
+            handleUpdateFormatConfig(targetEdit.id, isolated);
             return;
           }
 
@@ -11398,10 +11613,7 @@ export const CreateWorkflowView: React.FC = () => {
           setFormats(updatedList);
           saveWorkflowFormatsList(updatedList, true);
           if (isCanvasOpen) {
-            setEditingFormat(newFormat);
-            setModalFormatName(newFormat.name);
-            setActiveId(newId);
-            setActiveWorkflowFormatId(newId);
+            handleOpenCanvas(newFormat);
           }
         }}
       />
