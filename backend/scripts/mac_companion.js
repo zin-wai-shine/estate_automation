@@ -274,9 +274,10 @@ function pushPendingCommand(cmd) {
   pendingAutomationCommands.push(cmd);
 }
 
-// 1. Read Chrome profiles directly from macOS Local State
+// 1. Read Chrome profiles directly from macOS Local State (skipping deleted/missing profile dirs)
 function getLocalChromeProfiles() {
-  const localStatePath = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Local State');
+  const chromeDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
+  const localStatePath = path.join(chromeDir, 'Local State');
   if (!fs.existsSync(localStatePath)) {
     return [];
   }
@@ -288,10 +289,19 @@ function getLocalChromeProfiles() {
     const results = [];
 
     for (const [key, val] of Object.entries(infoCache)) {
+      if (!key || !val) continue;
+      if (!fs.existsSync(path.join(chromeDir, key))) continue;
+      const rawName = String(val.name || '').trim();
+      const gaiaName = String(val.gaia_name || '').trim();
+      const email = String(val.user_name || '').trim();
+      const displayName =
+        rawName && !(email && rawName.toLowerCase() === email.toLowerCase() && gaiaName)
+          ? rawName
+          : gaiaName || rawName || key;
       results.push({
         profile_key: key,
-        display_name: val.name || key,
-        email: val.user_name || '',
+        display_name: displayName,
+        email,
         avatar_icon: val.avatar_icon || '',
       });
     }

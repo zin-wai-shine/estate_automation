@@ -15,6 +15,7 @@ export type CanvasShortcutActionId =
   | 'toggle_lock_canvas'
   | 'toggle_lock_boxes'
   | 'toggle_double_click_open'
+  | 'toggle_wire_hover_delete'
   | 'toggle_canvas_list';
 
 export interface CanvasShortcutItem {
@@ -157,6 +158,14 @@ export const DEFAULT_CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
     description: 'Toggle requiring double-click to open node inspector',
     key: 'alt+o',
     defaultKey: 'alt+o',
+    category: 'Canvas',
+  },
+  {
+    id: 'toggle_wire_hover_delete',
+    label: 'Line Hover Delete',
+    description: 'Toggle showing red dashed delete button when hovering connection wires',
+    key: 'alt+x',
+    defaultKey: 'alt+x',
     category: 'Canvas',
   },
   {

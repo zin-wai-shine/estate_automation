@@ -43,8 +43,10 @@ type BrowserGroupItem struct {
 }
 
 type BrowserProfileService struct {
-	db *gorm.DB
-	mu sync.RWMutex
+	db           *gorm.DB
+	mu           sync.RWMutex
+	syncMu       sync.Mutex
+	lastAutoSync time.Time
 }
 
 var (
@@ -246,7 +248,8 @@ func (s *BrowserProfileService) DiscoverLocalChromeProfiles() []models.BrowserPr
 		return profiles
 	}
 
-	localStatePath := filepath.Join(homeDir, "Library", "Application Support", "Google", "Chrome", "Local State")
+	chromeDir := filepath.Join(homeDir, "Library", "Application Support", "Google", "Chrome")
+	localStatePath := filepath.Join(chromeDir, "Local State")
 	data, err := os.ReadFile(localStatePath)
 	if err != nil {
 		return profiles
@@ -269,15 +272,28 @@ func (s *BrowserProfileService) DiscoverLocalChromeProfiles() []models.BrowserPr
 
 	for key, val := range infoCache {
 		info, ok := val.(map[string]interface{})
-		if !ok {
+		if !ok || key == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(chromeDir, key)); err != nil {
 			continue
 		}
 
-		name, _ := info["name"].(string)
-		if name == "" {
-			name = key
-		}
+		rawName, _ := info["name"].(string)
+		gaiaName, _ := info["gaia_name"].(string)
 		email, _ := info["user_name"].(string)
+		rawName = strings.TrimSpace(rawName)
+		gaiaName = strings.TrimSpace(gaiaName)
+		email = strings.TrimSpace(email)
+
+		name := rawName
+		if name == "" || (email != "" && strings.EqualFold(name, email) && gaiaName != "") {
+			if gaiaName != "" {
+				name = gaiaName
+			} else if name == "" {
+				name = key
+			}
+		}
 
 		integrationID := fmt.Sprintf("int-%s-%s", strings.ToLower(strings.ReplaceAll(key, " ", "-")), uuid.New().String()[:8])
 
@@ -297,11 +313,23 @@ func (s *BrowserProfileService) DiscoverLocalChromeProfiles() []models.BrowserPr
 	return profiles
 }
 
-// ListProfiles returns all registered profiles from the database.
-func (s *BrowserProfileService) ListProfiles() ([]models.BrowserProfile, error) {
+func (s *BrowserProfileService) listProfilesFromDB() ([]models.BrowserProfile, error) {
 	var list []models.BrowserProfile
-	err := database.DB.Order("display_name ASC").Find(&list).Error
+	err := database.DB.Order("display_name ASC, id ASC").Find(&list).Error
 	return list, err
+}
+
+// ListProfiles syncs with live Chrome profiles (throttled) and returns deduplicated profiles from the database.
+func (s *BrowserProfileService) ListProfiles() ([]models.BrowserProfile, error) {
+	s.syncMu.Lock()
+	shouldSync := time.Since(s.lastAutoSync) > 5*time.Second
+	s.syncMu.Unlock()
+	if shouldSync {
+		if profiles, _, err := s.SyncDiscoveredProfiles(); err == nil && len(profiles) > 0 {
+			return profiles, nil
+		}
+	}
+	return s.listProfilesFromDB()
 }
 
 // RegisterProfile creates or updates a registered browser profile.
@@ -340,13 +368,18 @@ func (s *BrowserProfileService) RegisterProfile(profileKey, displayName, email s
 	return &newProfile, nil
 }
 
-// SyncDiscoveredProfiles scans the host macOS Chrome Local State and inserts any missing profiles.
+// SyncDiscoveredProfiles scans Chrome Local State / companion, deduplicates, updates names & emails, and prunes deleted profiles.
 func (s *BrowserProfileService) SyncDiscoveredProfiles() ([]models.BrowserProfile, int, error) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.lastAutoSync = time.Now()
+
 	discovered := s.DiscoverLocalChromeProfiles()
 
-	// If running in Docker / no local file found, try asking Mac companion
+	// If running in Docker / no local file found, ask Mac companion (:9224) with short timeout
 	if len(discovered) == 0 {
-		resp, err := gohttp.Get(companionURL() + "/profiles")
+		httpClient := &gohttp.Client{Timeout: 2 * time.Second}
+		resp, err := httpClient.Get(companionURL() + "/profiles")
 		if err == nil && resp.StatusCode == 200 {
 			defer resp.Body.Close()
 			var compData struct {
@@ -359,10 +392,13 @@ func (s *BrowserProfileService) SyncDiscoveredProfiles() ([]models.BrowserProfil
 			}
 			if err := json.NewDecoder(resp.Body).Decode(&compData); err == nil {
 				for _, cp := range compData.Profiles {
+					if strings.TrimSpace(cp.ProfileKey) == "" {
+						continue
+					}
 					discovered = append(discovered, models.BrowserProfile{
-						ProfileKey:  cp.ProfileKey,
-						DisplayName: cp.DisplayName,
-						Email:       cp.Email,
+						ProfileKey:  strings.TrimSpace(cp.ProfileKey),
+						DisplayName: strings.TrimSpace(cp.DisplayName),
+						Email:       strings.TrimSpace(cp.Email),
 						Status:      "connected",
 						LastSeenAt:  time.Now(),
 						AssociatedTabGroups: models.JSONMap{
@@ -375,34 +411,67 @@ func (s *BrowserProfileService) SyncDiscoveredProfiles() ([]models.BrowserProfil
 	}
 
 	addedCount := 0
-	for _, dp := range discovered {
-		var existing models.BrowserProfile
-		err := database.DB.Where("profile_key = ?", dp.ProfileKey).First(&existing).Error
-		if err != nil { // not found -> create
-			if dp.IntegrationID == "" {
-				dp.IntegrationID = fmt.Sprintf("int-%s-%d", strings.ToLower(strings.ReplaceAll(dp.ProfileKey, " ", "-")), time.Now().Unix())
+	if len(discovered) > 0 {
+		discoveredByKey := make(map[string]models.BrowserProfile, len(discovered))
+		for _, dp := range discovered {
+			discoveredByKey[dp.ProfileKey] = dp
+		}
+
+		var existingRows []models.BrowserProfile
+		database.DB.Order("id ASC").Find(&existingRows)
+
+		seenKeys := make(map[string]models.BrowserProfile)
+		for _, row := range existingRows {
+			dp, stillExists := discoveredByKey[row.ProfileKey]
+			if !stillExists {
+				// Chrome profile removed from Local State/disk -> prune stale row
+				database.DB.Delete(&models.BrowserProfile{}, row.ID)
+				continue
 			}
-			if dp.Status == "" {
-				dp.Status = "connected"
+			if _, dup := seenKeys[row.ProfileKey]; dup {
+				// Duplicate DB row for same profile_key -> remove duplicate
+				database.DB.Delete(&models.BrowserProfile{}, row.ID)
+				continue
 			}
-			dp.LastSeenAt = time.Now()
-			if dp.AssociatedTabGroups == nil {
-				dp.AssociatedTabGroups = models.JSONMap{
-					"groups": []string{"Raw", "Market Place", "FB Hero", "Properties"},
+			seenKeys[row.ProfileKey] = row
+
+			updates := map[string]interface{}{}
+			if dp.DisplayName != "" && row.DisplayName != dp.DisplayName {
+				updates["display_name"] = dp.DisplayName
+			}
+			if row.Email != dp.Email {
+				updates["email"] = dp.Email
+			}
+			if row.Status != "connected" {
+				updates["status"] = "connected"
+			}
+			if len(updates) > 0 {
+				updates["last_seen_at"] = time.Now()
+				database.DB.Model(&row).Updates(updates)
+			}
+		}
+
+		for _, dp := range discovered {
+			if _, exists := seenKeys[dp.ProfileKey]; !exists {
+				if dp.IntegrationID == "" {
+					dp.IntegrationID = fmt.Sprintf("int-%s-%s", strings.ToLower(strings.ReplaceAll(dp.ProfileKey, " ", "-")), uuid.New().String()[:8])
 				}
-			}
-			database.DB.Create(&dp)
-			addedCount++
-		} else {
-			// Update display name or email if existing had defaults
-			if existing.Email == "" && dp.Email != "" {
-				existing.Email = dp.Email
-				database.DB.Model(&existing).Update("email", dp.Email)
+				if dp.Status == "" {
+					dp.Status = "connected"
+				}
+				dp.LastSeenAt = time.Now()
+				if dp.AssociatedTabGroups == nil {
+					dp.AssociatedTabGroups = models.JSONMap{
+						"groups": []string{"Raw", "Market Place", "FB Hero", "Properties"},
+					}
+				}
+				database.DB.Create(&dp)
+				addedCount++
 			}
 		}
 	}
 
-	all, err := s.ListProfiles()
+	all, err := s.listProfilesFromDB()
 	return all, addedCount, err
 }
 

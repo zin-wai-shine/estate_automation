@@ -155,7 +155,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     {
       title: 'Automation & AI',
       items: [
-        { id: 'create-workflow', label: 'Create Workflow', icon: <GoWorkflow /> },
+        { id: 'create-workflow', label: 'Workflows', icon: <GoWorkflow /> },
         { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
       ],

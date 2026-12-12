@@ -27,6 +27,7 @@ import { EditableDescriptionBox, resolveEndDescriptionOverride } from './Editabl
 import { Select } from '../../components/ui/Select';
 import {
   fetchBrowserProfiles,
+  formatBrowserProfileOptionLabel,
   type BrowserProfile,
 } from '../browser-processing/browserAutomationService';
 import { fetchGroupLinks, parseMultipleGroupUrls, resolveGroupLinkNames, type GroupLinkItem } from '../../services/urlGroupService';
@@ -994,7 +995,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                   profilesList.length > 0
                     ? profilesList.map((p) => ({
                         value: p.profile_key,
-                        label: `${p.display_name || p.profile_key} (${p.profile_key})${p.email ? ` · ${p.email}` : ''}`,
+                        label: formatBrowserProfileOptionLabel(p),
                       }))
                     : [
                         {

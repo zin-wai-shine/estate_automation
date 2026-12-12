@@ -141,7 +141,7 @@ import { FBHeroSettingsSidebox, extractCleanCondoNameFromAiText } from '../brows
 import { ChromeTabGroupConnectDrawer, type WorkflowImageSource } from '../browser-processing/ChromeTabGroupConnectDrawer';
 import { GoogleSheetSettingsSidebox } from './GoogleSheetSettingsSidebox';
 import { PhotoCropSettingsSidebox } from './PhotoCropSettingsSidebox';
-import { focusBrowserTabGroup, fetchBrowserProfiles, fetchTabGroups, fetchEnhancedDownloadedImages, stopAutomation } from '../browser-processing/browserAutomationService';
+import { focusBrowserTabGroup, fetchBrowserProfiles, formatBrowserProfileOptionLabel, fetchTabGroups, fetchEnhancedDownloadedImages, stopAutomation } from '../browser-processing/browserAutomationService';
 import type { BrowserProfile, BrowserGroupItem } from '../browser-processing/types';
 import { WatermarkNodeModal } from './WatermarkNodeModal';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
@@ -5324,6 +5324,14 @@ export const FacebookWorkflowCanvas = forwardRef<
       return typeof localStorage !== 'undefined' && localStorage.getItem('bolthaven_canvas_double_click_open') === 'true';
     } catch {
       return false;
+    }
+  });
+  const [isWireHoverDeleteEnabled, setIsWireHoverDeleteEnabled] = useState<boolean>(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_canvas_wire_hover_delete') : null;
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
     }
   });
   const [canvasContextMenu, setCanvasContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -14175,6 +14183,23 @@ export const FacebookWorkflowCanvas = forwardRef<
         return;
       }
 
+      const wireHoverDelShortcut = canvasShortcuts.find((s) => s.id === 'toggle_wire_hover_delete');
+      if (wireHoverDelShortcut && matchesShortcutEvent(e, wireHoverDelShortcut)) {
+        e.preventDefault();
+        setIsWireHoverDeleteEnabled((prev) => {
+          const next = !prev;
+          if (!next) {
+            setHoveredWireId(null);
+            setHoveredXId(null);
+          }
+          try {
+            localStorage.setItem('bolthaven_canvas_wire_hover_delete', String(next));
+          } catch {}
+          return next;
+        });
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const allIds = new Set<string>();
@@ -15575,6 +15600,64 @@ export const FacebookWorkflowCanvas = forwardRef<
             <button
               type="button"
               className="ea-soft-menu-item"
+              onClick={() => {
+                const nextWireDel = !isWireHoverDeleteEnabled;
+                setIsWireHoverDeleteEnabled(nextWireDel);
+                if (!nextWireDel) {
+                  setHoveredWireId(null);
+                  setHoveredXId(null);
+                }
+                try {
+                  localStorage.setItem('bolthaven_canvas_wire_hover_delete', String(nextWireDel));
+                } catch {}
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                width: '100%',
+                padding: '7px 10px',
+                borderRadius: '7px',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: isDark ? '#E2E8F0' : '#0F172A',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                <FiScissors size={13} />
+                <span>Line Hover Delete</span>
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                {(() => {
+                  const k = canvasShortcuts.find((s) => s.id === 'toggle_wire_hover_delete')?.key;
+                  return k ? (
+                    <span style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', fontWeight: 600 }}>
+                      {formatShortcutKey(k)}
+                    </span>
+                  ) : null;
+                })()}
+                <span
+                  style={{
+                    fontSize: '0.625rem',
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
+                    color: isDark ? '#CBD5E1' : '#475569',
+                  }}
+                >
+                  {isWireHoverDeleteEnabled ? 'ON' : 'OFF'}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="ea-soft-menu-item"
               disabled={isCanvasLocked}
               onClick={() => {
                 if (isCanvasLocked) return;
@@ -16061,8 +16144,8 @@ export const FacebookWorkflowCanvas = forwardRef<
               const isFastFlow = isRunning && Boolean(executionState?.activeNodeIds?.includes('get-content'));
               const isRunningFlow = isFastFlow;
 
-              const isWireHovered = hoveredWireId === connId;
-              const isXHovered = hoveredXId === connId;
+              const isWireHovered = isWireHoverDeleteEnabled && hoveredWireId === connId;
+              const isXHovered = isWireHoverDeleteEnabled && hoveredXId === connId;
 
               const strokeColor = isXHovered
                 ? '#F85149'
@@ -16077,12 +16160,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                 <g
                   key="wire-trigger-content"
                   className="workflow-wire-group"
-                  onMouseEnter={() => setHoveredWireId(connId)}
+                  onMouseEnter={() => {
+                    if (isWireHoverDeleteEnabled) setHoveredWireId(connId);
+                  }}
                   onMouseLeave={() => {
                     setHoveredWireId(null);
                     setHoveredXId(null);
                   }}
-                  style={{ pointerEvents: 'auto', cursor: 'default' }}
+                  style={{ pointerEvents: isWireHoverDeleteEnabled ? 'auto' : 'none', cursor: 'default' }}
                 >
                   <path
                     d={path}
@@ -16191,8 +16276,8 @@ export const FacebookWorkflowCanvas = forwardRef<
               const isFastFlow = isRunning && Boolean(executionState?.activeNodeIds?.includes('get-images'));
               const isRunningFlow = isFastFlow;
 
-              const isWireHovered = hoveredWireId === connId;
-              const isXHovered = hoveredXId === connId;
+              const isWireHovered = isWireHoverDeleteEnabled && hoveredWireId === connId;
+              const isXHovered = isWireHoverDeleteEnabled && hoveredXId === connId;
 
               const strokeColor = isXHovered
                 ? '#F85149'
@@ -16207,12 +16292,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                 <g
                   key="wire-trigger-images"
                   className="workflow-wire-group"
-                  onMouseEnter={() => setHoveredWireId(connId)}
+                  onMouseEnter={() => {
+                    if (isWireHoverDeleteEnabled) setHoveredWireId(connId);
+                  }}
                   onMouseLeave={() => {
                     setHoveredWireId(null);
                     setHoveredXId(null);
                   }}
-                  style={{ pointerEvents: 'auto', cursor: 'default' }}
+                  style={{ pointerEvents: isWireHoverDeleteEnabled ? 'auto' : 'none', cursor: 'default' }}
                 >
                   <path
                     d={path}
@@ -16458,8 +16545,8 @@ export const FacebookWorkflowCanvas = forwardRef<
               const isExecDone = isConnectedAndEnabled && isExec && toCompleted;
               const isFastFlow = isConnectedAndEnabled && isRunning && toActive;
 
-              const isWireHovered = hoveredWireId === conn.id;
-              const isXHovered = hoveredXId === conn.id;
+              const isWireHovered = isWireHoverDeleteEnabled && hoveredWireId === conn.id;
+              const isXHovered = isWireHoverDeleteEnabled && hoveredXId === conn.id;
               const highlightOwnerId = highlightedLineNodeIds.has(conn.toNodeId)
                 ? conn.toNodeId
                 : highlightedLineNodeIds.has(conn.fromNodeId)
@@ -16497,15 +16584,15 @@ export const FacebookWorkflowCanvas = forwardRef<
                   key={conn.id}
                   className="workflow-wire-group"
                   onMouseEnter={() => {
-                    setHoveredWireId(conn.id);
+                    if (isWireHoverDeleteEnabled) setHoveredWireId(conn.id);
                   }}
                   onMouseLeave={() => {
                     setHoveredWireId(null);
                     setHoveredXId(null);
                   }}
                   style={{
-                    pointerEvents: 'auto',
-                    cursor: 'pointer',
+                    pointerEvents: isWireHoverDeleteEnabled ? 'auto' : 'none',
+                    cursor: isWireHoverDeleteEnabled ? 'pointer' : 'default',
                     opacity: !isConnectedAndEnabled ? 0.35 : 1,
                     transition: 'opacity 0.2s ease',
                   }}
@@ -16516,11 +16603,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                     fill="none"
                     stroke="transparent"
                     strokeWidth="22"
-                    style={{ cursor: 'pointer' }}
+                    style={{ cursor: isWireHoverDeleteEnabled ? 'pointer' : 'default' }}
                     onMouseDown={(e) => {
+                      if (!isWireHoverDeleteEnabled) return;
                       e.stopPropagation();
                     }}
                     onClick={(e) => {
+                      if (!isWireHoverDeleteEnabled) return;
                       e.stopPropagation();
                       handleWireDelete(conn, e);
                     }}
@@ -20939,7 +21028,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         browserProfilesList.length > 0
                                           ? browserProfilesList.map((p) => ({
                                               value: p.profile_key,
-                                              label: `${p.display_name || p.profile_key} (${p.profile_key})${p.email ? ` · ${p.email}` : ''}`,
+                                              label: formatBrowserProfileOptionLabel(p),
                                             }))
                                           : [
                                               {

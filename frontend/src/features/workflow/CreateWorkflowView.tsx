@@ -10295,7 +10295,7 @@ export const CreateWorkflowView: React.FC = () => {
                 gap: '6px',
               }}
             >
-              <FiList size={13} />
+              <GoWorkflow size={13} />
               <span>{runningCountBadge > 0 ? `Running (${runningCountBadge})` : 'Canvas List'}</span>
             </button>
             <button
@@ -10441,13 +10441,17 @@ export const CreateWorkflowView: React.FC = () => {
                 </h2>
                 <span
                   style={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                    backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
+                    height: '26px',
+                    padding: '0 10px',
+                    borderRadius: '6px',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                     border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                    color: 'var(--text-secondary)',
+                    color: isDark ? '#E6EDF3' : '#0F172A',
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                 >
                   {formats.length} {formats.length === 1 ? 'Format' : 'Formats'}
@@ -10458,28 +10462,29 @@ export const CreateWorkflowView: React.FC = () => {
                   title="Open Canvas Runner List"
                   style={{
                     height: '26px',
-                    padding: '0 9px',
-                    borderRadius: '999px',
+                    padding: '0 10px',
+                    borderRadius: '6px',
                     backgroundColor: runningCountBadge > 0
                       ? 'rgba(16, 185, 129, 0.14)'
                       : isDark
                       ? 'var(--bg-surface)'
-                      : '#F1F5F9',
+                      : '#FFFFFF',
                     border: runningCountBadge > 0
                       ? '1px solid rgba(16, 185, 129, 0.4)'
                       : isDark
                       ? '1px solid var(--border-color)'
                       : '1px solid #E2E8F0',
-                    color: runningCountBadge > 0 ? '#10B981' : 'var(--text-secondary)',
-                    fontSize: '0.6875rem',
+                    color: runningCountBadge > 0 ? '#10B981' : (isDark ? '#E6EDF3' : '#0F172A'),
+                    fontSize: '0.72rem',
                     fontWeight: 600,
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                     gap: '5px',
                   }}
                 >
-                  <FiList size={12} />
+                  <GoWorkflow size={12} />
                   <span>{runningCountBadge > 0 ? `${runningCountBadge} Running` : 'Canvas List'}</span>
                 </button>
               </div>

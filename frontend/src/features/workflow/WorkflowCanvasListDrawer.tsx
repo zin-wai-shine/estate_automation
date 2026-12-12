@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FiSearch,
   FiSquare,
@@ -113,7 +114,11 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
   const [renamingGroupName, setRenamingGroupName] = useState('');
   const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null);
-  const [assigningFormatId, setAssigningFormatId] = useState<string | null>(null);
+  const [assignPickerState, setAssignPickerState] = useState<{
+    rowKey: string;
+    formatId: string;
+    top: number;
+  } | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -123,14 +128,14 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
   useEffect(() => {
     if (!isOpen) {
-      setAssigningFormatId(null);
+      setAssignPickerState(null);
       return;
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        if (assigningFormatId) {
-          setAssigningFormatId(null);
+        if (assignPickerState) {
+          setAssignPickerState(null);
         } else if (isCreatingGroup) {
           setIsCreatingGroup(false);
           setNewGroupName('');
@@ -141,9 +146,21 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
         }
       }
     };
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (!assignPickerState) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-assign-group-popover="1"]') || target?.closest('[data-assign-group-trigger="1"]')) {
+        return;
+      }
+      setAssignPickerState(null);
+    };
     window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, onClose, assigningFormatId, isCreatingGroup, renamingGroupId]);
+    window.addEventListener('mousedown', handleOutsideClick, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('mousedown', handleOutsideClick, true);
+    };
+  }, [isOpen, onClose, assignPickerState, isCreatingGroup, renamingGroupId]);
 
   const openedSet = useMemo(() => {
     const set = new Set(openedFormatIds);
@@ -227,7 +244,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
     const isRowOpen = openedSet.has(format.id);
     const rowKey = `${sectionKey}:${format.id}`;
     const isHovered = hoveredRowKey === rowKey;
-    const isAssigning = assigningFormatId === rowKey;
+    const isAssigning = assignPickerState?.rowKey === rowKey;
 
     const iconColor = isRunning
       ? '#10B981'
@@ -349,9 +366,14 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
             {onMoveFormatToGroup && (
               <button
                 type="button"
+                data-assign-group-trigger="1"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setAssigningFormatId((cur) => (cur === rowKey ? null : rowKey));
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  const estTop = Math.max(12, Math.min(window.innerHeight - 260, Math.round(rect.top - 12)));
+                  setAssignPickerState((cur) =>
+                    cur?.rowKey === rowKey ? null : { rowKey, formatId: format.id, top: estTop }
+                  );
                 }}
                 title="Move to workflow group"
                 style={{
@@ -428,113 +450,6 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
             ) : null}
           </div>
         </div>
-
-        {/* Inline Group Assigner Popover */}
-        {isAssigning && onMoveFormatToGroup && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              margin: '3px 0 4px 18px',
-              padding: '5px',
-              borderRadius: '8px',
-              backgroundColor: inputBg,
-              border: `1px solid ${borderStrong}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '2px',
-            }}
-          >
-            <div style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)', padding: '2px 6px' }}>
-              Assign to Workflow Group
-            </div>
-            {workflowGroups.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setAssigningFormatId(null);
-                  setIsCreatingGroup(true);
-                }}
-                style={{
-                  padding: '5px 7px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: 'transparent',
-                  color: '#38BDF8',
-                  fontSize: '0.7rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                }}
-              >
-                <FiPlus size={12} />
-                <span>Create first group...</span>
-              </button>
-            ) : (
-              workflowGroups.map((g) => {
-                const isMember = format.groupId === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => {
-                      onMoveFormatToGroup(format.id, isMember ? undefined : g.id);
-                      setAssigningFormatId(null);
-                    }}
-                    style={{
-                      padding: '5px 7px',
-                      borderRadius: '6px',
-                      border: 'none',
-                      backgroundColor: isMember ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
-                      color: isMember ? '#10B981' : 'var(--text-primary)',
-                      fontSize: '0.72rem',
-                      fontWeight: isMember ? 600 : 500,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      <FiFolder size={11} />
-                      {g.name}
-                    </span>
-                    {isMember && <FiCheck size={12} />}
-                  </button>
-                );
-              })
-            )}
-            {format.groupId && validGroupIds.has(format.groupId) && (
-              <button
-                type="button"
-                onClick={() => {
-                  onMoveFormatToGroup(format.id, undefined);
-                  setAssigningFormatId(null);
-                }}
-                style={{
-                  marginTop: '2px',
-                  padding: '5px 7px',
-                  borderRadius: '6px',
-                  borderTop: `1px solid ${borderCol}`,
-                  borderLeft: 'none',
-                  borderRight: 'none',
-                  borderBottom: 'none',
-                  backgroundColor: 'transparent',
-                  color: '#F87171',
-                  fontSize: '0.6875rem',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                }}
-              >
-                Remove from group
-              </button>
-            )}
-          </div>
-        )}
       </div>
     );
   };
@@ -1026,6 +941,155 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
           )}
         </div>
       </aside>
+
+      {/* Extra Floating Sidebar Box for Assigning to Workflow Group (next to Canvases sidebar, matching exact theme) */}
+      {isOpen && assignPickerState && onMoveFormatToGroup && typeof document !== 'undefined' && (() => {
+        const targetFormat = formats.find((f) => f.id === assignPickerState.formatId);
+        if (!targetFormat) return null;
+        return createPortal(
+          <div
+            data-assign-group-popover="1"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              top: `${assignPickerState.top}px`,
+              left: `${CANVASES_DRAWER_RIGHT_EDGE + 8}px`,
+              width: '232px',
+              maxHeight: '320px',
+              zIndex: 100000,
+              backgroundColor: panelBg,
+              border: `1px solid ${borderCol}`,
+              borderRadius: '12px',
+              boxShadow: isDark
+                ? '0 14px 36px rgba(0, 0, 0, 0.42)'
+                : '0 10px 28px rgba(15, 23, 42, 0.12)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: '10px 12px',
+                borderBottom: `1px solid ${borderCol}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+                  Move to Group
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.66rem',
+                    color: 'var(--text-muted)',
+                    marginTop: '2px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {targetFormat.name}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ padding: '6px', display: 'flex', flexDirection: 'column', gap: '2px', overflowY: 'auto' }}>
+              {workflowGroups.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssignPickerState(null);
+                    setIsCreatingGroup(true);
+                  }}
+                  style={{
+                    padding: '7px 9px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: '#38BDF8',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                  }}
+                >
+                  <FiPlus size={13} />
+                  <span>Create first group...</span>
+                </button>
+              ) : (
+                workflowGroups.map((g) => {
+                  const isMember = targetFormat.groupId === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        onMoveFormatToGroup(targetFormat.id, isMember ? undefined : g.id);
+                        setAssignPickerState(null);
+                      }}
+                      style={{
+                        padding: '7px 9px',
+                        borderRadius: '8px',
+                        border: isMember ? `1px solid ${borderStrong}` : '1px solid transparent',
+                        backgroundColor: isMember ? surfaceBg : 'transparent',
+                        color: isMember ? '#10B981' : 'var(--text-primary)',
+                        fontSize: '0.76rem',
+                        fontWeight: isMember ? 600 : 500,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <FiFolder size={13} style={{ flexShrink: 0 }} />
+                        {g.name}
+                      </span>
+                      {isMember && <FiCheck size={13} style={{ flexShrink: 0 }} />}
+                    </button>
+                  );
+                })
+              )}
+
+              {targetFormat.groupId && validGroupIds.has(targetFormat.groupId) && (
+                <>
+                  <div style={{ height: '1px', backgroundColor: borderCol, margin: '4px 4px 2px' }} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onMoveFormatToGroup(targetFormat.id, undefined);
+                      setAssignPickerState(null);
+                    }}
+                    style={{
+                      padding: '7px 9px',
+                      borderRadius: '8px',
+                      border: '1px solid transparent',
+                      backgroundColor: 'transparent',
+                      color: '#F87171',
+                      fontSize: '0.73rem',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    Remove from group
+                  </button>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
     </>
   );
 };

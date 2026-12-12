@@ -18,6 +18,7 @@ import type { GroupPostSourceOption, OtherConnectedFbAccount } from './GroupPost
 import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import {
   fetchBrowserProfiles,
+  formatBrowserProfileOptionLabel,
   type BrowserProfile,
 } from '../browser-processing/browserAutomationService';
 import {
@@ -770,7 +771,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
               profilesList.length > 0
                 ? profilesList.map((p) => ({
                     value: p.profile_key,
-                    label: `${p.display_name || p.profile_key} (${p.profile_key})${p.email ? ` · ${p.email}` : ''}`,
+                    label: formatBrowserProfileOptionLabel(p),
                   }))
                 : [
                     {

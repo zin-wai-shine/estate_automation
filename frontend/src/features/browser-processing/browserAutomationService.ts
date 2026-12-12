@@ -9,16 +9,47 @@ import type {
 
 const API_BASE = 'http://localhost:8085/api/browser';
 
+const dedupeBrowserProfiles = (list: BrowserProfile[]): BrowserProfile[] => {
+  const byKey = new Map<string, BrowserProfile>();
+  for (const p of Array.isArray(list) ? list : []) {
+    if (!p || !p.profile_key) continue;
+    byKey.set(p.profile_key, p);
+  }
+  return Array.from(byKey.values());
+};
+
+export const formatBrowserProfileOptionLabel = (
+  p: Pick<BrowserProfile, 'profile_key' | 'display_name' | 'email'>
+): string => {
+  const name = String(p.display_name || p.profile_key || '').trim();
+  const email = String(p.email || '').trim();
+  if (email && email.toLowerCase() !== name.toLowerCase()) {
+    return `${name} (${p.profile_key}) · ${email}`;
+  }
+  if (email) {
+    return `${name} (${p.profile_key})`;
+  }
+  return `${name} (${p.profile_key})`;
+};
+
 export const fetchBrowserProfiles = async (): Promise<BrowserProfile[]> => {
   try {
     const res = await fetch(`${API_BASE}/profiles`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    return data.profiles || [];
+    const list = dedupeBrowserProfiles(data.profiles || []);
+    if (list.length > 0) return list;
   } catch (err) {
-    console.error('Failed to fetch browser profiles:', err);
-    return [];
+    console.warn('Backend /profiles unavailable, falling back to companion (:9224):', err);
   }
+  try {
+    const compRes = await fetch('http://127.0.0.1:9224/profiles');
+    if (compRes.ok) {
+      const compData = await compRes.json();
+      return dedupeBrowserProfiles(compData.profiles || []);
+    }
+  } catch (_) {}
+  return [];
 };
 
 export const syncBrowserProfiles = async (): Promise<{ profiles: BrowserProfile[]; addedCount: number }> => {
@@ -27,7 +58,7 @@ export const syncBrowserProfiles = async (): Promise<{ profiles: BrowserProfile[
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return {
-      profiles: data.profiles || [],
+      profiles: dedupeBrowserProfiles(data.profiles || []),
       addedCount: data.added_count || 0,
     };
   } catch (err) {
