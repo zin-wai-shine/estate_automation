@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/chatmodeview.tsx","./src/components/propertycard.tsx","./src/components/propertydetailmodal.tsx","./src/components/savedpropertiesmodal.tsx","./src/components/sitemodeview.tsx"],"version":"5.8.3"}

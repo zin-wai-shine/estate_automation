@@ -17,7 +17,6 @@ import {
   FiSun,
   FiMonitor,
   FiLogOut,
-  FiPlay,
   FiRefreshCw,
   FiRepeat,
   FiZap,
@@ -62,6 +61,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [importStrategy, setImportStrategy] = useState('AUTO_WITH_MANUAL_FALLBACK');
   const [isBrowserModalOpen, setIsBrowserModalOpen] = useState(false);
   const [isFbConnected, setIsFbConnected] = useState<boolean>(false);
+  const [fbSessionLabel, setFbSessionLabel] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [statusType, setStatusType] = useState<'success' | 'warning' | 'info'>('info');
   const [isLoading, setIsLoading] = useState(false);
@@ -86,6 +86,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         if (data.is_connected !== undefined) {
           setIsFbConnected(Boolean(data.is_connected));
         }
+        const label =
+          data.session?.account_display_name ||
+          (data.c_user ? `Facebook #${data.c_user}` : '');
+        if (label) {
+          setFbSessionLabel(label);
+        }
       } catch (e) {
         // Fallback
       }
@@ -100,62 +106,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     { value: 'MANUAL_ONLY', label: 'Manual Fallback Entry', badge: 'Direct Upload', icon: <FiEdit3 style={{ color: '#A855F7' }} /> },
   ];
 
-  const handleFacebookLogin = async () => {
-    setIsLoading(true);
-    setStatusMessage('Initiating Facebook Chromium Browser Session...');
-    try {
-      const extWin = window.open(
-        'https://www.facebook.com/login',
-        'FacebookExternalLogin',
-        'width=1020,height=800,left=200,top=100,menubar=no,status=no,toolbar=no'
-      );
-      if (extWin) {
-        extWin.focus();
-      }
-    } catch (e) {}
-    fetch('http://localhost:8085/api/social/facebook/browser/connect', { method: 'POST' }).catch(() => {});
-    setIsLoading(false);
+  const handleFacebookLogin = () => {
+    setStatusMessage('Opening Chrome Profile Sync setup...');
     if (onNavigateToFacebookLogin) {
       onNavigateToFacebookLogin();
     }
   };
 
-  const handleSwitchAccount = async () => {
-    setIsLoading(true);
-    setStatusMessage('Switching Facebook account...');
-    try {
-      await fetch('http://localhost:8085/api/social/facebook/browser/switch-account', { method: 'POST' }).catch(() => {});
-      setTimeout(() => {
-        setIsFbConnected(false);
-        setIsLoading(false);
-        setStatusMessage('Account switched. Please log in with new Facebook credentials.');
-        setStatusType('warning');
-        setIsBrowserModalOpen(true);
-      }, 800);
-    } catch (e) {
-      setIsLoading(false);
+  const handleSwitchAccount = () => {
+    setStatusMessage('Select a Chrome profile to sync a different Facebook account...');
+    if (onNavigateToFacebookLogin) {
+      onNavigateToFacebookLogin();
     }
   };
 
   const handleTestConnection = async () => {
     setIsLoading(true);
-    setStatusMessage('Testing connection to Facebook API & Playwright Session...');
+    setStatusMessage('Verifying synced Facebook session...');
     try {
-      await fetch('http://localhost:8085/api/social/facebook/browser/test', { method: 'POST' }).catch(() => {});
-      setTimeout(() => {
-        setIsLoading(false);
-        if (isFbConnected) {
-          setStatusMessage('Connection Healthy! Meta API v19.0 & Chromium session responding.');
-          setStatusType('success');
-        } else {
-          setStatusMessage('Connection Alert: Facebook is not logged in. Please click "Login with Facebook".');
-          setStatusType('warning');
-        }
-      }, 800);
+      const res = await fetch('http://localhost:8085/api/social/facebook/browser/test', { method: 'POST' });
+      const data = await res.json().catch(() => null);
+      const connectedNow = Boolean(data?.is_connected ?? isFbConnected);
+      setIsFbConnected(connectedNow);
+      setIsLoading(false);
+      if (connectedNow) {
+        setStatusMessage('Connection Healthy! Synced Facebook Chrome session is active.');
+        setStatusType('success');
+      } else {
+        setStatusMessage('No active Facebook session. Click "Sync Facebook from Chrome" to connect a Chrome profile.');
+        setStatusType('warning');
+      }
     } catch (e) {
       setIsLoading(false);
-      setStatusMessage('Connection test completed.');
-      setStatusType('success');
+      setStatusMessage('Could not verify backend Facebook session.');
+      setStatusType('warning');
     }
   };
 
@@ -166,6 +150,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await fetch('http://localhost:8085/api/social/facebook/browser/disconnect', { method: 'POST' }).catch(() => {});
     } catch (e) {}
     setIsFbConnected(false);
+    setFbSessionLabel('');
     setIsLoading(false);
     setStatusMessage('Facebook account session disconnected.');
     setStatusType('warning');
@@ -468,13 +453,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     Facebook Account & Session Status
                   </h3>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                    Meta Graph API OAuth & Playwright Persistent Session
+                    Chrome Sync Browser & Persistent Facebook Session
                   </span>
                 </div>
               </div>
 
               <Badge variant={isFbConnected ? 'success' : 'warning'} size="md">
-                {isFbConnected ? 'CONNECTED' : 'NOT LOGGED IN'}
+                {isFbConnected ? 'CONNECTED' : 'NOT SYNCED'}
               </Badge>
             </div>
 
@@ -498,13 +483,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <div>
                       <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0 }}>
-                        Estate Automate Official Page
+                        {fbSessionLabel || 'Chrome Synced Facebook Session'}
                       </h4>
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.125rem', display: 'block' }}>
-                        Page ID: 100063948291038 • Profile Session: Persistent Volume
+                        Source: Chrome Sync Browser • Persistent Volume Active
                       </span>
                     </div>
-                    <Badge variant="success" size="sm">Active Token</Badge>
+                    <Badge variant="success" size="sm">Synced Session</Badge>
                   </div>
 
                   <div
@@ -518,12 +503,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <Button
                       variant="primary"
                       size="sm"
-                      leftIcon={<FiFacebook />}
+                      leftIcon={<FiRefreshCw />}
                       onClick={handleFacebookLogin}
                       disabled={isLoading}
                       style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
                     >
-                      Re-Authenticate
+                      Re-Sync Chrome Profile
                     </Button>
                     <Button
                       variant="outline"
@@ -533,7 +518,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       disabled={isLoading}
                       style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
                     >
-                      Switch Account
+                      Switch Profile
                     </Button>
                     <Button
                       variant="outline"
@@ -557,10 +542,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
               ) : (
-                /* Not Logged In View - Simple & Clean */
+                /* Not Synced View */
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                   <p style={{ fontSize: '0.84375rem', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
-                    Connect your Facebook account to enable automated property extractions and Meta page sync.
+                    Select a Google Chrome profile and sync your logged-in Facebook session safely through the Sync Browser companion instead of logging in directly.
                   </p>
 
                   <div
@@ -574,21 +559,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <Button
                       variant="primary"
                       size="sm"
-                      leftIcon={<FiFacebook />}
+                      leftIcon={<FiRefreshCw />}
                       onClick={handleFacebookLogin}
                       disabled={isLoading}
                       style={{ height: '38px', fontSize: '0.8125rem', padding: '0 1.25rem' }}
                     >
-                      Connect Facebook
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<FiPlay />}
-                      onClick={handleFacebookLogin}
-                      style={{ height: '38px', fontSize: '0.8125rem', padding: '0 1.25rem' }}
-                    >
-                      Open Live Login Window
+                      Sync Facebook from Chrome Profile
                     </Button>
                   </div>
                 </div>

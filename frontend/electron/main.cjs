@@ -1156,11 +1156,13 @@ app.whenReady().then(async () => {
         });
       };
 
-      // 1. Open Create Post dialog with retries + trusted CDP mouse clicks until mounted
+      // 1. Open Create Post dialog with retries, auto-scroll reveal + trusted CDP mouse clicks until mounted
       let dialogReady = false;
       const openStart = Date.now();
       let lastClickAttempt = 0;
-      while (Date.now() - openStart < 12000 && !dialogReady) {
+      let scrollAttempts = 0;
+      let lastScrollAt = 0;
+      while (Date.now() - openStart < 15000 && !dialogReady) {
         if (isStale()) return { ok: false, status: 'cancelled' };
         const probe = await wc.executeJavaScript(`
           (() => {
@@ -1177,15 +1179,30 @@ app.whenReady().then(async () => {
             });
             if (dialog) return { dialogOpen: true };
 
+            const triggerPhrases = [
+              'write something',
+              'create a public post',
+              'start a public post',
+              'create a post',
+              'create post',
+              "what's on your mind",
+              'share something',
+              'sell something',
+              'เขียนอะไร',
+              'คุณกำลังคิดอะไรอยู่',
+              'สร้างโพสต์',
+            ];
             const candidates = Array.from(document.querySelectorAll('div[role="button"], button, span'));
             let bestBtn = null;
             for (const el of candidates) {
               const t = (el.textContent || '').trim().toLowerCase();
-              if (t === 'write something...' || t === 'write something' || t.startsWith('write something') || t.includes('create a public post')) {
+              const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+              const matched = triggerPhrases.some((p) => t === p || t.startsWith(p) || aria.includes(p));
+              if (matched) {
                 const btn = el.closest('[role="button"], button') || el;
                 if (isVisible(btn)) {
                   const r = btn.getBoundingClientRect();
-                  if (r.width >= 80 && r.height >= 24) { bestBtn = btn; break; }
+                  if (r.width >= 80 && r.height >= 24 && r.width < 950) { bestBtn = btn; break; }
                 }
               }
             }
@@ -1205,7 +1222,11 @@ app.whenReady().then(async () => {
           dialogReady = true;
           break;
         }
-        if (probe?.foundTrigger && Date.now() - lastClickAttempt >= 1100) {
+        if (!probe?.foundTrigger && scrollAttempts < 3 && Date.now() - lastScrollAt >= 1100) {
+          scrollAttempts += 1;
+          lastScrollAt = Date.now();
+          await wc.executeJavaScript(`window.scrollBy(0, 340);`).catch(() => { });
+        } else if (probe?.foundTrigger && Date.now() - lastClickAttempt >= 1100) {
           lastClickAttempt = Date.now();
           await wc.executeJavaScript(`
             (() => {
@@ -1214,10 +1235,25 @@ app.whenReady().then(async () => {
                 const r = el.getBoundingClientRect();
                 return r.width > 20 && r.height > 16;
               };
+              const triggerPhrases = [
+                'write something',
+                'create a public post',
+                'start a public post',
+                'create a post',
+                'create post',
+                "what's on your mind",
+                'share something',
+                'sell something',
+                'เขียนอะไร',
+                'คุณกำลังคิดอะไรอยู่',
+                'สร้างโพสต์',
+              ];
               const candidates = Array.from(document.querySelectorAll('div[role="button"], button, span'));
               for (const el of candidates) {
                 const t = (el.textContent || '').trim().toLowerCase();
-                if (t === 'write something...' || t === 'write something' || t.startsWith('write something') || t.includes('create a public post')) {
+                const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                const matched = triggerPhrases.some((p) => t === p || t.startsWith(p) || aria.includes(p));
+                if (matched) {
                   const btn = el.closest('[role="button"], button') || el;
                   if (isVisible(btn)) { btn.click(); break; }
                 }
@@ -2625,6 +2661,447 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
+  // ── Published Post / Listing URL Harvester (shared across Meta, TikTok, FB Group, Marketplace) ──
+  const buildPublishUrlDomExtractorJs = (platformHint = '') => `(() => {
+    try {
+      const plat = ${JSON.stringify(String(platformHint || ''))};
+      const curHref = String(window.location.href || '');
+      const cleanPostUrl = (raw) => {
+        if (!raw || typeof raw !== 'string') return '';
+        let u = raw.trim().replace(/\\\\u002F/g, '/').replace(/\\\\\//g, '/');
+        if (u.startsWith('/')) {
+          if (curHref.includes('tiktok.com')) u = 'https://www.tiktok.com' + u;
+          else if (curHref.includes('facebook.com')) u = 'https://www.facebook.com' + u;
+        }
+        if (!/^https?:\\/\\//i.test(u)) return '';
+        const low = u.toLowerCase();
+        if (
+          low.includes('fbcdn.net') ||
+          low.includes('tiktokcdn') ||
+          low.includes('scontent') ||
+          low.includes('/latest/composer') ||
+          low.includes('/marketplace/create') ||
+          low.includes('/tiktokstudio/upload') ||
+          low.includes('/login') ||
+          low.includes('/help')
+        ) {
+          return '';
+        }
+        try {
+          const parsed = new URL(u);
+          if (parsed.hostname.includes('facebook.com')) {
+            const mpMatch = parsed.pathname.match(/^(\\/marketplace\\/item\\/\\d+)/);
+            if (mpMatch) return 'https://www.facebook.com' + mpMatch[1] + '/';
+            const grpMatch = parsed.pathname.match(/^(\\/groups\\/[^/]+\\/(?:posts|permalink)\\/\\d+)/);
+            if (grpMatch) return 'https://www.facebook.com' + grpMatch[1] + '/';
+            if (parsed.pathname === '/permalink.php' && parsed.searchParams.get('story_fbid')) {
+              const sf = parsed.searchParams.get('story_fbid');
+              const pid = parsed.searchParams.get('id') || '';
+              return 'https://www.facebook.com/permalink.php?story_fbid=' + encodeURIComponent(sf) + (pid ? '&id=' + encodeURIComponent(pid) : '');
+            }
+            if (/^\\/[^/]+\\/(?:posts|videos|reel|photos)\\/[^/?#]+/.test(parsed.pathname) || /^\\/(?:reel|watch)\\/\\d+/.test(parsed.pathname)) {
+              return 'https://www.facebook.com' + parsed.pathname.replace(/\\/+$/, '');
+            }
+          }
+          if (parsed.hostname.includes('tiktok.com')) {
+            if (/^\\/@[^/]+\\/(?:video|photo)\\/\\d+/.test(parsed.pathname)) {
+              return 'https://www.tiktok.com' + parsed.pathname;
+            }
+            if (/^(?:vm|vt)\\.tiktok\\.com$/i.test(parsed.hostname) && parsed.pathname.length > 2) {
+              return parsed.origin + parsed.pathname;
+            }
+          }
+        } catch (_) {}
+        return '';
+      };
+
+      // 0. Check already-captured network URL on tracker
+      if (window.__bolthavenPublishTracker && window.__bolthavenPublishTracker.foundUrl) {
+        const netU = cleanPostUrl(window.__bolthavenPublishTracker.foundUrl) || window.__bolthavenPublishTracker.foundUrl;
+        if (netU) return netU;
+      }
+
+      // 1. Direct URL check
+      const direct = cleanPostUrl(curHref);
+      if (direct) return direct;
+
+      // 2. Scan DOM anchors
+      const anchors = Array.from(document.querySelectorAll('a[href]'));
+      for (const a of anchors) {
+        const txt = (a.innerText || a.textContent || a.getAttribute('aria-label') || '').trim().toLowerCase();
+        const cleaned = cleanPostUrl(a.getAttribute('href') || a.href || '');
+        if (!cleaned) continue;
+        if (
+          txt.includes('view post') ||
+          txt.includes('see post') ||
+          txt.includes('view listing') ||
+          txt.includes('ดูโพสต์') ||
+          plat === 'marketplace' ||
+          plat === 'facebook_group' ||
+          plat === 'tiktok' ||
+          plat === 'meta'
+        ) {
+          if (plat === 'marketplace' && !cleaned.includes('/marketplace/item/')) continue;
+          if (plat === 'facebook_group' && !cleaned.includes('/groups/') && !cleaned.includes('permalink.php')) continue;
+          if (plat === 'tiktok' && !cleaned.includes('tiktok.com/')) continue;
+          return cleaned;
+        }
+      }
+
+      // 3. Meta Business Suite selected_post_id / asset_id fallback on Published/Content views
+      if (curHref.includes('business.facebook.com')) {
+        const sp = new URL(curHref);
+        const selId = sp.searchParams.get('selected_post_id') || sp.searchParams.get('post_id') || '';
+        const assetId = sp.searchParams.get('asset_id') || '';
+        if (selId && /^\\d{8,}$/.test(selId)) {
+          return assetId ? ('https://www.facebook.com/' + assetId + '/posts/' + selId) : ('https://www.facebook.com/' + selId);
+        }
+        for (const a of anchors) {
+          const href = String(a.getAttribute('href') || a.href || '');
+          if (href.includes('selected_post_id=') || href.includes('post_id=')) {
+            try {
+              const ap = new URL(href, curHref);
+              const pid = ap.searchParams.get('selected_post_id') || ap.searchParams.get('post_id') || '';
+              const aid = ap.searchParams.get('asset_id') || assetId || '';
+              if (pid && /^\\d{8,}$/.test(pid)) {
+                return aid ? ('https://www.facebook.com/' + aid + '/posts/' + pid) : ('https://www.facebook.com/' + pid);
+              }
+            } catch (_) {}
+          }
+        }
+      }
+
+      // 4. TikTok Studio content row / data-item-id fallback
+      if (curHref.includes('tiktok.com')) {
+        let handle = '';
+        for (const a of anchors) {
+          const hm = String(a.getAttribute('href') || a.href || '').match(/tiktok\\.com\\/@([a-zA-Z0-9._]+)/);
+          if (hm && hm[1]) { handle = hm[1]; break; }
+          const relM = String(a.getAttribute('href') || '').match(/^\\/@([a-zA-Z0-9._]+)/);
+          if (relM && relM[1]) { handle = relM[1]; break; }
+        }
+        const itemEl = document.querySelector('[data-item-id], [data-aweme-id], [data-post-id]');
+        const itemId = itemEl ? (itemEl.getAttribute('data-item-id') || itemEl.getAttribute('data-aweme-id') || itemEl.getAttribute('data-post-id') || '') : '';
+        if (handle && /^\\d{15,}$/.test(itemId)) {
+          return 'https://www.tiktok.com/@' + handle + '/video/' + itemId;
+        }
+      }
+    } catch (_) {}
+    return '';
+  })()`;
+
+  const installPublishUrlHarvesterOnWc = async (wc, metaInfo = {}) => {
+    if (!wc || wc.isDestroyed()) return;
+    if (!wc.__bolthavenPublishUrlHooked) {
+      wc.__bolthavenPublishUrlHooked = true;
+      wc.on('console-message', (_e, _lvl, msg) => {
+        if (!String(msg || '').startsWith('__BOLTHAVEN_INSITE_PUBLISHED_URL__')) return;
+        try {
+          const info = JSON.parse(String(msg).slice('__BOLTHAVEN_INSITE_PUBLISHED_URL__'.length));
+          const publishedUrl = String(info?.publishedUrl || '').trim();
+          if (!publishedUrl) return;
+          wc.__bolthavenLastPublishedUrl = publishedUrl;
+          emitInsiteProgress({
+            kind: 'social_autofill',
+            step: 'published_url',
+            boxId: info.boxId || '',
+            tabId: info.tabId || '',
+            canvasId: info.canvasId || '',
+            batchItemId: info.batchItemId || '',
+            dispatchId: info.dispatchId || '',
+            platform: info.platform || '',
+            publishedUrl,
+            postUrl: publishedUrl,
+            via: info.via || 'network',
+            ...(info.platform === 'marketplace' ? { marketplaceStage: 'published' } : {}),
+            message: 'Published ✓',
+          });
+        } catch (_) {}
+      });
+    }
+
+    const safeMeta = {
+      boxId: String(metaInfo.boxId || ''),
+      tabId: String(metaInfo.tabId || ''),
+      canvasId: String(metaInfo.canvasId || ''),
+      batchItemId: String(metaInfo.batchItemId || ''),
+      dispatchId: String(metaInfo.dispatchId || ''),
+      platform: String(metaInfo.platform || ''),
+    };
+
+    await wc.executeJavaScript(`
+      (() => {
+        if (!window.__bolthavenPublishTracker) {
+          window.__bolthavenPublishTracker = { activeUntil: 0, foundUrl: '', meta: {}, platform: '' };
+        }
+        window.__bolthavenPublishTracker.meta = Object.assign({}, window.__bolthavenPublishTracker.meta || {}, ${JSON.stringify(safeMeta)});
+        if (${JSON.stringify(safeMeta.platform)}) {
+          window.__bolthavenPublishTracker.platform = ${JSON.stringify(safeMeta.platform)};
+        }
+
+        window.__bolthavenBeginPublishCapture = (plat) => {
+          const tr = window.__bolthavenPublishTracker || (window.__bolthavenPublishTracker = { activeUntil: 0, foundUrl: '', meta: {}, platform: '' });
+          tr.activeUntil = Date.now() + 35000;
+          tr.foundUrl = '';
+          if (plat) tr.platform = String(plat);
+        };
+
+        if (window.__bolthavenNetUrlHookInstalled) return;
+        window.__bolthavenNetUrlHookInstalled = true;
+
+        const cleanCandidate = (raw, ctxPageId) => {
+          if (!raw || typeof raw !== 'string') return '';
+          let u = raw.trim().replace(/\\\\u002F/g, '/').replace(/\\\\\//g, '/');
+          if (!/^https?:\\/\\//i.test(u)) return '';
+          const low = u.toLowerCase();
+          if (
+            low.includes('fbcdn.net') ||
+            low.includes('tiktokcdn') ||
+            low.includes('scontent') ||
+            low.includes('/latest/composer') ||
+            low.includes('/marketplace/create') ||
+            low.includes('/tiktokstudio/upload') ||
+            low.includes('/login') ||
+            low.includes('/help')
+          ) return '';
+          try {
+            const p = new URL(u);
+            if (p.hostname.includes('facebook.com')) {
+              const mp = p.pathname.match(/^(\\/marketplace\\/item\\/\\d+)/);
+              if (mp) return 'https://www.facebook.com' + mp[1] + '/';
+              const grp = p.pathname.match(/^(\\/groups\\/[^/]+\\/(?:posts|permalink)\\/\\d+)/);
+              if (grp) return 'https://www.facebook.com' + grp[1] + '/';
+              if (p.pathname === '/permalink.php' && p.searchParams.get('story_fbid')) {
+                const sf = p.searchParams.get('story_fbid');
+                const pid = p.searchParams.get('id') || ctxPageId || '';
+                return 'https://www.facebook.com/permalink.php?story_fbid=' + encodeURIComponent(sf) + (pid ? '&id=' + encodeURIComponent(pid) : '');
+              }
+              if (/^\\/[^/]+\\/(?:posts|videos|reel|photos)\\/[^/?#]+/.test(p.pathname) || /^\\/(?:reel|watch)\\/\\d+/.test(p.pathname)) {
+                return 'https://www.facebook.com' + p.pathname.replace(/\\/+$/, '');
+              }
+            }
+            if (p.hostname.includes('tiktok.com')) {
+              if (/^\\/@[^/]+\\/(?:video|photo)\\/\\d+/.test(p.pathname)) return 'https://www.tiktok.com' + p.pathname;
+              if (/^(?:vm|vt)\\.tiktok\\.com$/i.test(p.hostname) && p.pathname.length > 2) return p.origin + p.pathname;
+            }
+          } catch (_) {}
+          return '';
+        };
+
+        const getTikTokHandle = () => {
+          const links = document.querySelectorAll('a[href*="/@"]');
+          for (const a of links) {
+            const m = String(a.getAttribute('href') || a.href || '').match(/\\/@([a-zA-Z0-9._]+)/);
+            if (m && m[1]) return m[1];
+          }
+          return '';
+        };
+
+        const scanJsonForPublishedUrl = (rawText, reqUrl) => {
+          const tr = window.__bolthavenPublishTracker;
+          if (!tr || Date.now() > tr.activeUntil || tr.foundUrl) return '';
+          if (!rawText || typeof rawText !== 'string' || rawText.length < 16 || rawText.length > 1500000) return '';
+          const reqLow = String(reqUrl || '').toLowerCase();
+          const isRelevantEndpoint =
+            reqLow.includes('graphql') ||
+            reqLow.includes('tiktok') ||
+            reqLow.includes('/api/') ||
+            reqLow.includes('/aweme/') ||
+            reqLow.includes('/post') ||
+            reqLow.includes('composer') ||
+            reqLow.includes('publish');
+          if (!isRelevantEndpoint) return '';
+
+          const trimmed = rawText.replace(/^for\\s*\\(\\s*;\\s*;\\s*\\);\\s*/, '').trim();
+          const lines = trimmed.split(/\\r?\\n/).slice(0, 12);
+          const plat = tr.platform || (String(window.location.href || '').includes('tiktok.com') ? 'tiktok' : 'meta');
+          let ttHandle = plat === 'tiktok' ? getTikTokHandle() : '';
+          let ttIsPhoto = false;
+          let ttItemId = '';
+          let fbPageId = '';
+          let fbStoryId = '';
+          let mpListingId = '';
+          let isPublishPayload = /story_create|composer_story|publish_post|PublishedPost|MarketplaceCreateListing|listing_create|aweme_id|item_id|share_url|permalink_url/i.test(trimmed);
+
+          const visit = (node, depth, insidePublishBranch) => {
+            if (!node || depth > 7) return '';
+            if (typeof node === 'string') {
+              if (node.startsWith('http')) {
+                const c = cleanCandidate(node, fbPageId);
+                if (c) return c;
+              }
+              return '';
+            }
+            if (Array.isArray(node)) {
+              for (let i = 0; i < Math.min(node.length, 40); i++) {
+                const found = visit(node[i], depth + 1, insidePublishBranch);
+                if (found) return found;
+              }
+              return '';
+            }
+            if (typeof node === 'object') {
+              const keys = Object.keys(node);
+              let branchPub = insidePublishBranch;
+              if (keys.some((k) => /story_create|composer_story_create|marketplace_listing_create|publish/i.test(k))) {
+                branchPub = true;
+              }
+              if (typeof node.unique_id === 'string' && !ttHandle) ttHandle = node.unique_id;
+              if (typeof node.uniqueId === 'string' && !ttHandle) ttHandle = node.uniqueId;
+              if (node.image_post_info || node.imagePostInfo) ttIsPhoto = true;
+              if (typeof node.page_id === 'string' || typeof node.page_id === 'number') fbPageId = String(node.page_id);
+              if (typeof node.actor_id === 'string' || typeof node.actor_id === 'number') fbPageId = String(node.actor_id);
+
+              for (const k of ['permalink_url', 'permalink', 'share_url', 'post_url', 'story_url', 'url']) {
+                if (typeof node[k] === 'string') {
+                  const c = cleanCandidate(node[k], fbPageId);
+                  if (c) return c;
+                }
+              }
+
+              if ((branchPub || isPublishPayload) && plat === 'marketplace') {
+                for (const k of ['marketplace_listing_id', 'listing_id', 'commerce_listing_id', 'id']) {
+                  const v = String(node[k] || '');
+                  if (/^\\d{8,20}$/.test(v) && (k !== 'id' || branchPub)) {
+                    mpListingId = v;
+                  }
+                }
+              }
+              if ((branchPub || isPublishPayload) && (plat === 'meta' || plat === 'facebook_group')) {
+                for (const k of ['legacy_story_id', 'post_id', 'story_fbid', 'published_post_id']) {
+                  const v = String(node[k] || '');
+                  if (v && !fbStoryId) fbStoryId = v;
+                }
+              }
+              if ((branchPub || isPublishPayload) && plat === 'tiktok') {
+                for (const k of ['item_id', 'aweme_id', 'itemId', 'awemeId']) {
+                  const v = String(node[k] || '');
+                  if (/^\\d{15,22}$/.test(v) && !ttItemId) ttItemId = v;
+                }
+              }
+
+              for (let i = 0; i < Math.min(keys.length, 40); i++) {
+                const found = visit(node[keys[i]], depth + 1, branchPub);
+                if (found) return found;
+              }
+            }
+            return '';
+          };
+
+          for (const line of lines) {
+            const s = line.trim();
+            if (!s || (s[0] !== '{' && s[0] !== '[')) continue;
+            try {
+              const parsed = JSON.parse(s);
+              const found = visit(parsed, 0, false);
+              if (found) return found;
+            } catch (_) {}
+          }
+
+          if (mpListingId) return 'https://www.facebook.com/marketplace/item/' + mpListingId + '/';
+          if (ttItemId && ttHandle) {
+            return 'https://www.tiktok.com/@' + ttHandle + '/' + (ttIsPhoto ? 'photo' : 'video') + '/' + ttItemId;
+          }
+          if (fbStoryId) {
+            if (fbStoryId.includes('_')) {
+              const parts = fbStoryId.split('_');
+              if (parts.length === 2 && /^\\d+$/.test(parts[0]) && parts[1]) {
+                return 'https://www.facebook.com/' + parts[0] + '/posts/' + parts[1];
+              }
+            }
+            if (/^\\d{8,}$/.test(fbStoryId) && fbPageId) {
+              return 'https://www.facebook.com/' + fbPageId + '/posts/' + fbStoryId;
+            }
+            if (/^pfbid[a-zA-Z0-9]+$/.test(fbStoryId)) {
+              return fbPageId
+                ? ('https://www.facebook.com/' + fbPageId + '/posts/' + fbStoryId)
+                : ('https://www.facebook.com/' + fbStoryId);
+            }
+          }
+          return '';
+        };
+
+        const reportFound = (foundUrl, via) => {
+          const tr = window.__bolthavenPublishTracker;
+          if (!tr || !foundUrl || tr.foundUrl) return;
+          tr.foundUrl = foundUrl;
+          console.log('__BOLTHAVEN_INSITE_PUBLISHED_URL__' + JSON.stringify(Object.assign({}, tr.meta || {}, { publishedUrl: foundUrl, via })));
+        };
+
+        try {
+          const origFetch = window.fetch;
+          if (typeof origFetch === 'function') {
+            window.fetch = function(...args) {
+              const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+              return origFetch.apply(this, args).then((res) => {
+                try {
+                  const tr = window.__bolthavenPublishTracker;
+                  if (tr && Date.now() <= tr.activeUntil && !tr.foundUrl && res && typeof res.clone === 'function') {
+                    res.clone().text().then((txt) => {
+                      const u = scanJsonForPublishedUrl(txt, reqUrl);
+                      if (u) reportFound(u, 'fetch');
+                    }).catch(() => {});
+                  }
+                } catch (_) {}
+                return res;
+              });
+            };
+          }
+        } catch (_) {}
+
+        try {
+          const origOpen = XMLHttpRequest.prototype.open;
+          const origSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function(_m, url, ...rest) {
+            this.__bolthavenReqUrl = String(url || '');
+            return origOpen.apply(this, [_m, url, ...rest]);
+          };
+          XMLHttpRequest.prototype.send = function(...args) {
+            if (!this.__bolthavenXhrHooked) {
+              this.__bolthavenXhrHooked = true;
+              this.addEventListener('load', () => {
+                try {
+                  const tr = window.__bolthavenPublishTracker;
+                  if (tr && Date.now() <= tr.activeUntil && !tr.foundUrl && (!this.responseType || this.responseType === 'text')) {
+                    const u = scanJsonForPublishedUrl(this.responseText || '', this.__bolthavenReqUrl || '');
+                    if (u) reportFound(u, 'xhr');
+                  }
+                } catch (_) {}
+              });
+            }
+            return origSend.apply(this, args);
+          };
+        } catch (_) {}
+      })()
+    `).catch(() => { });
+  };
+
+  const beginPublishUrlCaptureOnWc = async (wc, metaInfo = {}) => {
+    if (!wc || wc.isDestroyed()) return;
+    wc.__bolthavenLastPublishedUrl = '';
+    await installPublishUrlHarvesterOnWc(wc, metaInfo);
+    await wc.executeJavaScript(
+      `window.__bolthavenBeginPublishCapture && window.__bolthavenBeginPublishCapture(${JSON.stringify(String(metaInfo.platform || ''))})`
+    ).catch(() => { });
+  };
+
+  const waitAndHarvestPublishedUrl = async (wc, platformHint = '', timeoutMs = 3500) => {
+    if (!wc || wc.isDestroyed()) return '';
+    if (wc.__bolthavenLastPublishedUrl) return wc.__bolthavenLastPublishedUrl;
+    const deadline = Date.now() + Math.max(400, Number(timeoutMs) || 3500);
+    const domJs = buildPublishUrlDomExtractorJs(platformHint);
+    while (Date.now() < deadline) {
+      if (wc.isDestroyed()) break;
+      if (wc.__bolthavenLastPublishedUrl) return wc.__bolthavenLastPublishedUrl;
+      const domUrl = await wc.executeJavaScript(domJs).catch(() => '');
+      if (domUrl && typeof domUrl === 'string') {
+        wc.__bolthavenLastPublishedUrl = domUrl;
+        return domUrl;
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    return wc.__bolthavenLastPublishedUrl || '';
+  };
+
   const runMarketplaceAutofillOnEntry = async (targetEntry, payload = {}, opts = {}) => {
     if (!targetEntry || !targetEntry.view || targetEntry.view.webContents.isDestroyed()) {
       return { ok: false, status: 'error', error: 'Native Marketplace browser view is not open.' };
@@ -3369,11 +3846,29 @@ app.whenReady().then(async () => {
             })()
           `).catch(() => ({ found: false }));
           if (pubBtn?.found) {
+            await beginPublishUrlCaptureOnWc(wc, {
+              boxId: targetEntry.boxId || '',
+              tabId: targetEntry.id || '',
+              canvasId: targetEntry.canvasId || '',
+              platform: 'marketplace',
+            });
             await dispatchTrustedClick(pubBtn.x, pubBtn.y).catch(() => { });
             clickedPublish = true;
             await humanDelay(1800, 2500);
           }
         }
+      }
+
+      let marketplacePublishedUrl = '';
+      if (clickedPublish) {
+        marketplacePublishedUrl = await waitAndHarvestPublishedUrl(wc, 'marketplace', 4200);
+      } else if (clickedNext && isInsiteTab) {
+        await installPublishUrlHarvesterOnWc(wc, {
+          boxId: targetEntry.boxId || '',
+          tabId: targetEntry.id || '',
+          canvasId: targetEntry.canvasId || '',
+          platform: 'marketplace',
+        });
       }
 
       if (debuggerAttachedByUs && !wc.isDestroyed() && wc.debugger.isAttached()) {
@@ -3398,6 +3893,7 @@ app.whenReady().then(async () => {
           boxId: targetEntry.boxId || '',
           canvasId: targetEntry.canvasId || '',
           attachedCount: attachedPhotos,
+          ...(marketplacePublishedUrl ? { publishedUrl: marketplacePublishedUrl, postUrl: marketplacePublishedUrl } : {}),
           message: targetEntry.statusMessage,
         });
       }
@@ -3409,6 +3905,7 @@ app.whenReady().then(async () => {
         attachedCount: attachedPhotos,
         clickedNext,
         clickedPublish,
+        ...(marketplacePublishedUrl ? { publishedUrl: marketplacePublishedUrl } : {}),
       };
     } catch (err) {
       targetEntry.status = 'error';
@@ -6947,26 +7444,54 @@ app.whenReady().then(async () => {
           })()
         `).catch(() => { });
 
-      // Mirror Chrome Extension publish-click + return-to-composer tracking
+      // Mirror Chrome Extension publish-click + return-to-composer tracking + Published URL capture
       const armInsitePublishWatcher = async (composerReturnUrl, effPlat) => {
         try {
           if (!targetWc || targetWc.isDestroyed()) return;
+          await installPublishUrlHarvesterOnWc(targetWc, {
+            boxId: String(boxId || ''),
+            tabId: String(existingTab?.id || ''),
+            canvasId: String(resolvedCanvasId || ''),
+            batchItemId: String(batchItemId || ''),
+            dispatchId: String(dispatchId || ''),
+            platform: String(effPlat || ''),
+          });
           if (!targetWc.__bolthavenPublishHooked) {
             targetWc.__bolthavenPublishHooked = true;
             targetWc.on('console-message', (_e, _lvl, msg) => {
               if (!String(msg || '').startsWith('__BOLTHAVEN_INSITE_PUBLISHED__')) return;
               try {
                 const info = JSON.parse(String(msg).slice('__BOLTHAVEN_INSITE_PUBLISHED__'.length));
-                emitInsiteProgress({
-                  kind: 'social_autofill',
-                  step: 'published',
-                  boxId: info.boxId || '',
-                  batchItemId: info.batchItemId || '',
-                  dispatchId: info.dispatchId || '',
-                  via: info.via || 'publish_click',
-                  platform: info.platform || '',
-                  message: `Published ✓ (${info.via || 'post'})`,
-                });
+                const immediateUrl = String(targetWc.__bolthavenLastPublishedUrl || '').trim();
+                if (!info.forceReturn) {
+                  emitInsiteProgress({
+                    kind: 'social_autofill',
+                    step: 'published',
+                    boxId: info.boxId || '',
+                    tabId: info.tabId || '',
+                    canvasId: info.canvasId || '',
+                    batchItemId: info.batchItemId || '',
+                    dispatchId: info.dispatchId || '',
+                    via: info.via || 'publish_click',
+                    platform: info.platform || '',
+                    ...(immediateUrl ? { publishedUrl: immediateUrl, postUrl: immediateUrl } : {}),
+                    message: `Published ✓ (${info.via || 'post'})`,
+                  });
+                } else {
+                  emitInsiteProgress({
+                    kind: 'social_autofill',
+                    step: 'published',
+                    boxId: info.boxId || '',
+                    tabId: info.tabId || '',
+                    canvasId: info.canvasId || '',
+                    batchItemId: info.batchItemId || '',
+                    dispatchId: info.dispatchId || '',
+                    via: info.via || 'meta_confirmed',
+                    platform: info.platform || '',
+                    ...(immediateUrl ? { publishedUrl: immediateUrl, postUrl: immediateUrl } : {}),
+                    message: `Published ✓ (${info.via || 'post'})`,
+                  });
+                }
                 if (info.dispatchId || (info.boxId && info.batchItemId)) {
                   fetch('http://127.0.0.1:9224/dispatch-post/ack', {
                     method: 'POST',
@@ -6979,22 +7504,47 @@ app.whenReady().then(async () => {
                     }),
                   }).catch(() => { });
                 }
-                if (info.returnUrl && info.platform === 'meta' && !info.keepOpenOnPublish) {
-                  if (targetWc.__bolthavenReturnTimer) {
-                    clearTimeout(targetWc.__bolthavenReturnTimer);
+
+                // Wait briefly for network/DOM published post URL BEFORE returning to Meta composer
+                (async () => {
+                  let capturedUrl = String(targetWc.__bolthavenLastPublishedUrl || '').trim();
+                  if (!capturedUrl && !targetWc.isDestroyed()) {
+                    const waitMs = info.forceReturn ? 3200 : 4200;
+                    capturedUrl = await waitAndHarvestPublishedUrl(targetWc, info.platform || '', waitMs);
                   }
-                  targetWc.__bolthavenReturnTimer = setTimeout(() => {
-                    targetWc.__bolthavenReturnTimer = null;
-                    try {
-                      if (!targetWc.isDestroyed()) {
-                        const curU = targetWc.getURL() || '';
-                        if (info.forceReturn || (curU.includes('business.facebook.com') && !curU.includes('/latest/composer'))) {
-                          targetWc.loadURL(info.returnUrl).catch(() => { });
+                  if (capturedUrl) {
+                    emitInsiteProgress({
+                      kind: 'social_autofill',
+                      step: 'published_url',
+                      boxId: info.boxId || '',
+                      tabId: info.tabId || '',
+                      canvasId: info.canvasId || '',
+                      batchItemId: info.batchItemId || '',
+                      dispatchId: info.dispatchId || '',
+                      platform: info.platform || '',
+                      publishedUrl: capturedUrl,
+                      postUrl: capturedUrl,
+                      via: info.via || 'post',
+                      message: `Published ✓ (${info.via || 'post'})`,
+                    });
+                  }
+                  if (info.returnUrl && info.platform === 'meta' && !info.keepOpenOnPublish && info.forceReturn) {
+                    if (targetWc.__bolthavenReturnTimer) {
+                      clearTimeout(targetWc.__bolthavenReturnTimer);
+                    }
+                    targetWc.__bolthavenReturnTimer = setTimeout(() => {
+                      targetWc.__bolthavenReturnTimer = null;
+                      try {
+                        if (!targetWc.isDestroyed()) {
+                          const curU = targetWc.getURL() || '';
+                          if (info.forceReturn || (curU.includes('business.facebook.com') && !curU.includes('/latest/composer'))) {
+                            targetWc.loadURL(info.returnUrl).catch(() => { });
+                          }
                         }
-                      }
-                    } catch (_) { }
-                  }, 1400);
-                }
+                      } catch (_) { }
+                    }, 900);
+                  }
+                })();
               } catch (_) { }
             });
           }
@@ -7003,6 +7553,8 @@ app.whenReady().then(async () => {
             (() => {
               window.__bolthavenInsiteActiveMeta = ${JSON.stringify({
             boxId: String(boxId || ''),
+            tabId: String(existingTab?.id || ''),
+            canvasId: String(resolvedCanvasId || ''),
             batchItemId: String(batchItemId || ''),
             dispatchId: String(dispatchId || ''),
             platform: String(effPlat || ''),
@@ -7030,6 +7582,9 @@ app.whenReady().then(async () => {
                 const lbl = matchPublishBtn(evt.target);
                 if (!lbl) return;
                 window.__bolthavenInsiteActiveMeta = null;
+                if (window.__bolthavenBeginPublishCapture) {
+                  window.__bolthavenBeginPublishCapture(active.platform);
+                }
                 console.log('__BOLTHAVEN_INSITE_PUBLISHED__' + JSON.stringify({ ...active, via: 'publish_click:' + lbl }));
                 if (window.location.hostname.includes('business.facebook.com') && active.returnUrl) {
                   let done = false;
@@ -7127,6 +7682,14 @@ app.whenReady().then(async () => {
             message: `Clicking ${pubBtn.label}...`,
           });
 
+          await beginPublishUrlCaptureOnWc(targetWc, {
+            boxId: String(boxId || ''),
+            tabId: String(existingTab?.id || ''),
+            canvasId: String(resolvedCanvasId || ''),
+            batchItemId: String(batchItemId || ''),
+            dispatchId: String(dispatchId || ''),
+            platform: String(effPlat || ''),
+          });
           const preClickUrl = targetWc.getURL() || '';
           await cdpClick(pubBtn.x, pubBtn.y);
           await showInPageToast(`Auto-clicked "${pubBtn.label}" — publishing...`, true);
@@ -7171,6 +7734,9 @@ app.whenReady().then(async () => {
             await delayMs(400);
           }
 
+          // Harvest published post URL BEFORE detaching/closing tab
+          const harvestedUrl = await waitAndHarvestPublishedUrl(targetWc, effPlat, 3200);
+
           if (dispatchId || (boxId && batchItemId)) {
             await fetch('http://127.0.0.1:9224/dispatch-post/ack', {
               method: 'POST',
@@ -7211,12 +7777,13 @@ app.whenReady().then(async () => {
             canvasId: resolvedCanvasId,
             batchItemId,
             dispatchId,
+            ...(harvestedUrl ? { publishedUrl: harvestedUrl, postUrl: harvestedUrl } : {}),
             via: `auto_publish:${pubBtn.label}`,
             message: keepOpenOnPublish
               ? (confirmed ? 'Published ✓ — loading next post...' : 'Publish triggered — loading next post...')
               : (confirmed ? 'Published ✓ — tab closed' : 'Publish triggered — tab closed'),
           });
-          return true;
+          return { ok: true, publishedUrl: harvestedUrl || '' };
         } catch (pubErr) {
           console.warn('[INSITE AUTO PUBLISH ERR]', pubErr?.message || pubErr);
           return false;
@@ -7629,8 +8196,17 @@ app.whenReady().then(async () => {
             message: msgMeta,
           });
           if (autoPublish) {
-            const autoDone = await performAutoPublishAndClose('meta');
-            return { ok: true, platform: 'meta', attachedCount, textFilled, published: autoDone, autoClosed: autoDone };
+            const autoRes = await performAutoPublishAndClose('meta');
+            const autoDone = Boolean(autoRes);
+            return {
+              ok: true,
+              platform: 'meta',
+              attachedCount,
+              textFilled,
+              published: autoDone,
+              autoClosed: autoDone,
+              ...(autoRes?.publishedUrl ? { publishedUrl: autoRes.publishedUrl } : {}),
+            };
           }
           await armInsitePublishWatcher(activeUrl || resolvedUrl, 'meta');
         } else {
@@ -7942,8 +8518,18 @@ app.whenReady().then(async () => {
             message: msgTik,
           });
           if (autoPublish) {
-            const autoDone = await performAutoPublishAndClose('tiktok');
-            return { ok: true, platform: 'tiktok', attachedCount, titleFilled, descFilled, published: autoDone, autoClosed: autoDone };
+            const autoRes = await performAutoPublishAndClose('tiktok');
+            const autoDone = Boolean(autoRes);
+            return {
+              ok: true,
+              platform: 'tiktok',
+              attachedCount,
+              titleFilled,
+              descFilled,
+              published: autoDone,
+              autoClosed: autoDone,
+              ...(autoRes?.publishedUrl ? { publishedUrl: autoRes.publishedUrl } : {}),
+            };
           }
           await armInsitePublishWatcher(activeUrl || resolvedUrl, 'tiktok');
         } else {
@@ -8062,8 +8648,17 @@ app.whenReady().then(async () => {
           message: msgFb,
         });
         if (autoPublish) {
-          const autoDone = await performAutoPublishAndClose('facebook_group');
-          return { ok: true, platform: 'facebook_group', attachedCount: fbImgsOk, textFilled: fbTextOk, published: autoDone, autoClosed: autoDone };
+          const autoRes = await performAutoPublishAndClose('facebook_group');
+          const autoDone = Boolean(autoRes);
+          return {
+            ok: true,
+            platform: 'facebook_group',
+            attachedCount: fbImgsOk,
+            textFilled: fbTextOk,
+            published: autoDone,
+            autoClosed: autoDone,
+            ...(autoRes?.publishedUrl ? { publishedUrl: autoRes.publishedUrl } : {}),
+          };
         }
         await armInsitePublishWatcher(activeUrl || resolvedUrl, 'facebook_group');
       } else {
@@ -8302,6 +8897,12 @@ app.whenReady().then(async () => {
     }
     const wc = targetTab.view.webContents;
     try {
+      await beginPublishUrlCaptureOnWc(wc, {
+        boxId: targetTab.boxId || cleanBoxId,
+        tabId: targetTab.id,
+        canvasId: targetTab.canvasId || resolvedCanvasId,
+        platform: 'marketplace',
+      });
       const res = await wc.executeJavaScript(`
         (() => {
           const btns = Array.from(document.querySelectorAll('[aria-label="Publish"], [aria-label="Next"], div[role="button"], button'));
@@ -8318,6 +8919,7 @@ app.whenReady().then(async () => {
         })()
       `);
       if (res?.ok) {
+        const publishedUrl = await waitAndHarvestPublishedUrl(wc, 'marketplace', 4200);
         targetTab.status = 'done';
         targetTab.statusMessage = 'Published listing ✓';
         emitInsiteProgress({
@@ -8328,9 +8930,11 @@ app.whenReady().then(async () => {
           tabId: targetTab.id,
           boxId: targetTab.boxId || cleanBoxId,
           canvasId: targetTab.canvasId || resolvedCanvasId,
+          ...(publishedUrl ? { publishedUrl, postUrl: publishedUrl } : {}),
           message: targetTab.statusMessage,
         });
         emitInsiteTabsState();
+        if (publishedUrl) res.publishedUrl = publishedUrl;
       }
       return res;
     } catch (err) {

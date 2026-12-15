@@ -242,37 +242,50 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 	workerHost := getBrowserWorkerHost()
 	statusURL := fmt.Sprintf("http://%s:9223/status", workerHost)
 
+	var dbSession models.BrowserSession
+	hasDBSession := false
+	if database.DB != nil {
+		if err := database.DB.Where("user_id = ?", 1).First(&dbSession).Error; err == nil {
+			hasDBSession = true
+		}
+	}
+
 	client := &http.Client{Timeout: 4 * time.Second}
 	resp, err := client.Get(statusURL)
 	if err == nil && resp.StatusCode == 200 {
+		defer resp.Body.Close()
 		var statusRes struct {
 			SessionState string `json:"session_state"`
 			IsConnected  bool   `json:"is_connected"`
+			CUser        string `json:"c_user"`
 			LockActive   bool   `json:"lock_active"`
 		}
 		if jsonErr := json.NewDecoder(resp.Body).Decode(&statusRes); jsonErr == nil {
 			if statusRes.IsConnected {
 				currentSessionState = models.SessionConnected
+			} else if statusRes.SessionState != "" {
+				currentSessionState = models.SessionStatus(statusRes.SessionState)
 			}
-			return c.Status(http.StatusOK).JSON(fiber.Map{
+			out := fiber.Map{
 				"status":        "success",
 				"is_connected":  statusRes.IsConnected,
 				"session_state": statusRes.SessionState,
+				"c_user":        statusRes.CUser,
 				"lock_active":   statusRes.LockActive,
-			})
+			}
+			if hasDBSession {
+				out["session"] = dbSession
+			}
+			return c.Status(http.StatusOK).JSON(out)
 		}
 	}
 
-	var session models.BrowserSession
-	if database.DB != nil {
-		err := database.DB.Where("user_id = ?", 1).First(&session).Error
-		if err == nil {
-			return c.Status(http.StatusOK).JSON(fiber.Map{
-				"status":       "success",
-				"is_connected": session.SessionStatus == models.SessionConnected,
-				"session":      session,
-			})
-		}
+	if hasDBSession {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":       "success",
+			"is_connected": dbSession.SessionStatus == models.SessionConnected,
+			"session":      dbSession,
+		})
 	}
 
 	return c.Status(http.StatusOK).JSON(fiber.Map{
@@ -449,15 +462,30 @@ func GetBrowserWorkerHealth(c *fiber.Ctx) error {
 	})
 }
 
-// ImportSocialBrowserCookies imports authenticated Facebook cookies from the built-in Electron login window into the Playwright browser worker
+// ImportSocialBrowserCookies imports authenticated Facebook cookies from a Chrome Sync profile or Electron window into the Playwright browser worker
 func ImportSocialBrowserCookies(c *fiber.Ctx) error {
 	ensureBrowserWorkerRunning()
 	workerHost := getBrowserWorkerHost()
 	importURL := fmt.Sprintf("http://%s:9223/import-cookies", workerHost)
 
-	bodyBytes := c.Body()
+	var reqMeta struct {
+		Cookies            []json.RawMessage `json:"cookies"`
+		ProfileKey         string            `json:"profile_key"`
+		ProfileName        string            `json:"profile_name"`
+		Email              string            `json:"email"`
+		AccountDisplayName string            `json:"account_display_name"`
+	}
+	_ = json.Unmarshal(c.Body(), &reqMeta)
+
+	forwardPayload, _ := json.Marshal(fiber.Map{
+		"cookies": reqMeta.Cookies,
+	})
+	if len(reqMeta.Cookies) == 0 {
+		forwardPayload = c.Body()
+	}
+
 	client := &http.Client{Timeout: 12 * time.Second}
-	resp, err := client.Post(importURL, "application/json", bytes.NewReader(bodyBytes))
+	resp, err := client.Post(importURL, "application/json", bytes.NewReader(forwardPayload))
 	if err != nil {
 		return c.Status(http.StatusBadGateway).JSON(fiber.Map{
 			"status":  "error",
@@ -467,10 +495,12 @@ func ImportSocialBrowserCookies(c *fiber.Ctx) error {
 	defer resp.Body.Close()
 
 	var workerRes struct {
-		Success     bool   `json:"success"`
-		IsConnected bool   `json:"is_connected"`
-		State       string `json:"state"`
-		Error       string `json:"error"`
+		Success       bool   `json:"success"`
+		IsConnected   bool   `json:"is_connected"`
+		CUser         string `json:"c_user"`
+		State         string `json:"state"`
+		ImportedCount int    `json:"imported_count"`
+		Error         string `json:"error"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&workerRes); err != nil || !workerRes.Success {
 		errMsg := workerRes.Error
@@ -483,32 +513,64 @@ func ImportSocialBrowserCookies(c *fiber.Ctx) error {
 		})
 	}
 
+	profileKey := strings.TrimSpace(reqMeta.ProfileKey)
+	profileName := strings.TrimSpace(reqMeta.ProfileName)
+	displayName := strings.TrimSpace(reqMeta.AccountDisplayName)
+	if displayName == "" {
+		if profileName != "" && profileKey != "" {
+			displayName = fmt.Sprintf("%s (%s)", profileName, profileKey)
+		} else if profileName != "" {
+			displayName = profileName
+		} else if profileKey != "" {
+			displayName = profileKey
+		} else {
+			displayName = "Facebook Connected Session"
+		}
+		if workerRes.CUser != "" {
+			displayName = fmt.Sprintf("%s · FB #%s", displayName, workerRes.CUser)
+		}
+	}
+	profileIdent := "/data/browser-profiles/facebook/1"
+	if profileKey != "" {
+		profileIdent = fmt.Sprintf("chrome_sync:%s", profileKey)
+	}
+
+	var savedSession models.BrowserSession
 	if workerRes.IsConnected {
 		currentSessionState = models.SessionConnected
 		if database.DB != nil {
 			now := time.Now()
-			var session models.BrowserSession
-			if err := database.DB.Where("user_id = ?", 1).First(&session).Error; err == nil {
-				session.SessionStatus = models.SessionConnected
-				session.LastConnectedAt = &now
-				database.DB.Save(&session)
+			if err := database.DB.Where("user_id = ?", 1).First(&savedSession).Error; err == nil {
+				savedSession.Provider = "CHROME_PROFILE_SYNC"
+				savedSession.AccountDisplayName = displayName
+				savedSession.ProfileIdentifier = profileIdent
+				savedSession.SessionStatus = models.SessionConnected
+				savedSession.LastConnectedAt = &now
+				savedSession.LastVerifiedAt = &now
+				database.DB.Save(&savedSession)
 			} else {
-				session = models.BrowserSession{
+				savedSession = models.BrowserSession{
 					UserID:             1,
-					Provider:           "PLAYWRIGHT_CHROMIUM",
-					AccountDisplayName: "Facebook Connected Session",
+					Provider:           "CHROME_PROFILE_SYNC",
+					AccountDisplayName: displayName,
 					SessionStatus:      models.SessionConnected,
-					ProfileIdentifier:  "/data/browser-profiles/facebook/1",
+					ProfileIdentifier:  profileIdent,
 					LastConnectedAt:    &now,
+					LastVerifiedAt:     &now,
 				}
-				database.DB.Create(&session)
+				database.DB.Create(&savedSession)
 			}
 		}
+	} else {
+		currentSessionState = models.SessionLoginRequired
 	}
 
 	return c.Status(http.StatusOK).JSON(fiber.Map{
-		"status":        "success",
-		"is_connected":  workerRes.IsConnected,
-		"session_state": currentSessionState,
+		"status":         "success",
+		"is_connected":   workerRes.IsConnected,
+		"c_user":         workerRes.CUser,
+		"imported_count": workerRes.ImportedCount,
+		"session_state":  currentSessionState,
+		"session":        savedSession,
 	})
 }

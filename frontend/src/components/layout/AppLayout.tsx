@@ -21,6 +21,7 @@ import {
   FiSearch,
   FiCompass,
   FiSliders,
+  FiHome,
 } from 'react-icons/fi';
 import { getRemainingPostsCount, subscribeRemainingPosts } from '../../features/remaining-posts/remainingPostsStorage';
 
@@ -156,6 +157,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       title: 'Automation & AI',
       items: [
         { id: 'create-workflow', label: 'Workflows', icon: <GoWorkflow /> },
+        { id: 'portal-properties', label: 'Properties List', icon: <FiHome /> },
         { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
       ],

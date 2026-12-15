@@ -30,6 +30,7 @@ const CreateWorkflowView = lazyNamed(() => import('./features/workflow/CreateWor
 const PostHistoryView = lazyNamed(() => import('./features/autopost/PostHistoryView'), 'PostHistoryView');
 const AuthManagerView = lazyNamed(() => import('./features/autopost/AuthManagerView'), 'AuthManagerView');
 const WatermarkView = lazyNamed(() => import('./features/watermark/WatermarkView'), 'WatermarkView');
+const PropertiesListView = lazyNamed(() => import('./features/portal-properties/PropertiesListView'), 'PropertiesListView');
 
 const initialProperties: Property[] = [
   {
@@ -254,6 +255,7 @@ const MainApp: React.FC = () => {
             <Route path="/auth-manager" element={<AuthManagerView />} />
             <Route path="/facebook-tokens" element={<AuthManagerView />} />
             <Route path="/create-workflow" element={<CreateWorkflowView />} />
+            <Route path="/portal-properties" element={<PropertiesListView />} />
             <Route path="/inbox" element={<PropertyInboxView properties={properties} onProcessProperty={(id) => handleProcessBatch([id])} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
             <Route path="/prompts" element={<PromptTemplatesView />} />
             <Route path="/testing" element={<TestingView />} />

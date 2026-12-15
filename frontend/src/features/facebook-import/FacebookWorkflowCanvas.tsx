@@ -75,6 +75,7 @@ import {
   FiSettings,
   FiTag,
   FiHash,
+  FiHome,
 } from 'react-icons/fi';
 import JSZip from 'jszip';
 import { FaFacebook, FaFacebookF, FaInstagram, FaTiktok, FaChrome, FaKeyboard } from 'react-icons/fa';
@@ -93,11 +94,15 @@ import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
-import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, findConnectedParentModelOverrideBox, resolveBoxModelSelection, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isMarketplaceBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS, getActiveTextAIModelGroups, getActiveDefaultCopywriterModel, isRunwareTextModelId } from './aiModelUtils';
+import { getAIModelDisplayName, isImageAIBox, isImageModel, isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isAIBoxConnected, isTextFormatAIBox, isTextAIBox, findConnectedParentModelOverrideBox, resolveBoxModelSelection, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isInsiteExternalBrowserChildBox, isInsiteExternalBrowserBox, isGroupPostBox, isMarketplaceBox, isPropertyListBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, AI_ENGINE_MODEL_GROUPS, CONTENT_AI_MODEL_OPTIONS, getActiveTextAIModelGroups, getActiveDefaultCopywriterModel, isRunwareTextModelId } from './aiModelUtils';
 import { InsiteBrowserCanvasBox } from './InsiteBrowserCanvasBox';
 import { InsiteMultiTabOverlay, type InsiteMultiTabSessionState } from './InsiteMultiTabOverlay';
 import { GroupPostSettingsPanel, GroupPostPayloadPanel, resolveGroupPostPayload, computeGroupPostRunKey, getMemorizedPostedGroups, saveMemorizedPostedGroups } from './GroupPostSidebox';
 import { MarketplaceSettingsSidebox, MarketplacePayloadPanel, resolveMarketplacePayload } from './MarketplaceSidebox';
+import { PropertyListSettingsSidebox, PropertyListSidebox } from './PropertyListSidebox';
+import { GetImageCropOverlay } from './GetImageCropOverlay';
+import { PublishedPostUrlCard } from './PublishedPostUrlCard';
+import type { RemovedGetImageEntry } from '../workflow/batchTypes';
 import { LineQuickShareSettingsPanel, LineQuickSharePayloadPanel } from './LineQuickShareSidebox';
 import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import { GroupFloatingBrowserOverlay, type GroupFloatingBrowserState, type GroupBoxRunJob } from './GroupFloatingBrowserOverlay';
@@ -456,6 +461,9 @@ export interface DynamicAIBoxConfig {
   lineAutoSend?: boolean;
   lineCustomText?: string;
   lineExtraImages?: Array<{ url: string; label?: string }>;
+  publishedPostUrl?: string;
+  publishedPostAt?: string;
+  publishedPostUrls?: Array<{ url: string; at: string; label?: string }>;
 }
 
 export interface WorkflowWireConnection {
@@ -3961,8 +3969,11 @@ export interface FacebookWorkflowCanvasProps {
     status?: string;
   }>;
   watermarkedPhotos?: Record<number, string>;
+  onWatermarkedPhotosChange?: (photos: Record<number, string> | ((prev: Record<number, string>) => Record<number, string>)) => void;
   enhancedPhotos?: Record<number, string>;
   onEnhancedPhotosChange?: (photos: Record<number, string> | ((prev: Record<number, string>) => Record<number, string>)) => void;
+  removedImages?: RemovedGetImageEntry[];
+  onRemovedImagesChange?: (items: RemovedGetImageEntry[] | ((prev: RemovedGetImageEntry[]) => RemovedGetImageEntry[])) => void;
   aiGeneratedOutputs?: Record<string, string>;
   aiGeneratedCopy?: string;
   projectName?: string;
@@ -4183,8 +4194,11 @@ export const FacebookWorkflowCanvas = forwardRef<
     rawContent,
     images = [],
     watermarkedPhotos = {},
+    onWatermarkedPhotosChange,
     enhancedPhotos = {},
     onEnhancedPhotosChange,
+    removedImages: propRemovedImages,
+    onRemovedImagesChange,
     aiGeneratedOutputs = {},
     aiGeneratedCopy = '',
     projectName: _projectName = '',
@@ -4434,6 +4448,18 @@ export const FacebookWorkflowCanvas = forwardRef<
     return {};
   });
 
+  const [localRemovedImages, setLocalRemovedImages] = useState<RemovedGetImageEntry[]>([]);
+  const effectiveRemovedImages = propRemovedImages !== undefined ? propRemovedImages : localRemovedImages;
+  const updateRemovedImages = (
+    updater: RemovedGetImageEntry[] | ((prev: RemovedGetImageEntry[]) => RemovedGetImageEntry[])
+  ) => {
+    if (onRemovedImagesChange) {
+      onRemovedImagesChange(updater);
+    } else {
+      setLocalRemovedImages(updater);
+    }
+  };
+
   const persistCompanionEnhancedMap = (next: Record<number, string>) => {
     try {
       const codeKey = executionState?.listingCode || previewSampleCode || 'current';
@@ -4456,6 +4482,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       setLocallyCompletedNodeIds([]);
       setLocallyRunningNodeIds([]);
       setCompanionEnhancedMap({});
+      updateRemovedImages([]);
       setCombineMediaAssets([]);
       setCombineCropSlices([]);
       if (config.aiBoxes && config.aiBoxes.length > 0) {
@@ -4579,9 +4606,36 @@ export const FacebookWorkflowCanvas = forwardRef<
     };
   }, [executionState?.propertyId, images?.length, executionState?.listingCode, previewSampleCode, locallyRunningNodeIds.length, executionState?.isRunning, enhancedOrderKey]);
 
+  const isManualTrigger = config.trigger?.sourceMode === 'manual';
+  const isContentManual = config.getContent?.mode === 'manual' || (isManualTrigger && config.getContent?.mode !== 'extracted');
+
+  const effectiveImages: any[] = useMemo(() => {
+    if (isManualTrigger && config.trigger?.manualImages && config.trigger.manualImages.length > 0) {
+      return config.trigger.manualImages.map((img: any, idx: number) => ({
+        index: idx,
+        facebook_photo_id: `manual-photo-${idx + 1}`,
+        source_url: img.url,
+        stored_url: img.url,
+        filename: img.filename || `Photo #${idx + 1}`,
+        status: 'verified',
+      }));
+    }
+    return images || [];
+  }, [isManualTrigger, config.trigger?.manualImages, images]);
+
   const allEnhancedPhotos = useMemo(() => {
-    return { ...normalizeEnhancedEntryMap(enhancedPhotos || {}), ...companionEnhancedMap };
-  }, [enhancedPhotos, companionEnhancedMap]);
+    const merged = { ...normalizeEnhancedEntryMap(enhancedPhotos || {}), ...companionEnhancedMap };
+    if (effectiveRemovedImages.length === 0) return merged;
+    if (effectiveImages.length === 0) return {};
+    const clipped: Record<number, string> = {};
+    for (const [k, v] of Object.entries(merged)) {
+      const idx = Number(k);
+      if (Number.isFinite(idx) && idx >= 0 && idx < effectiveImages.length) {
+        clipped[idx] = v;
+      }
+    }
+    return clipped;
+  }, [enhancedPhotos, companionEnhancedMap, effectiveImages.length, effectiveRemovedImages.length]);
 
   const memoizedFormattedEnhancedImages = useMemo(() => {
     return Object.entries(allEnhancedPhotos || {}).map(([k, url], i) => ({
@@ -4773,9 +4827,6 @@ export const FacebookWorkflowCanvas = forwardRef<
     return `http://localhost:8085${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
   };
 
-  const isManualTrigger = config.trigger?.sourceMode === 'manual';
-  const isContentManual = config.getContent?.mode === 'manual' || (isManualTrigger && config.getContent?.mode !== 'extracted');
-
   const effectiveRawContent = useMemo(() => {
     if (config.getContent?.mode === 'manual' && config.getContent?.manualContent !== undefined) {
       return config.getContent.manualContent;
@@ -4788,20 +4839,6 @@ export const FacebookWorkflowCanvas = forwardRef<
     }
     return config.getContent?.manualContent || rawContent || (config.trigger?.manualContent || '');
   }, [config.getContent?.mode, config.getContent?.manualContent, isManualTrigger, config.trigger?.manualContent, rawContent]);
-
-  const effectiveImages: any[] = useMemo(() => {
-    if (isManualTrigger && config.trigger?.manualImages && config.trigger.manualImages.length > 0) {
-      return config.trigger.manualImages.map((img: any, idx: number) => ({
-        index: idx,
-        facebook_photo_id: `manual-photo-${idx + 1}`,
-        source_url: img.url,
-        stored_url: img.url,
-        filename: img.filename || `Photo #${idx + 1}`,
-        status: 'verified',
-      }));
-    }
-    return images || [];
-  }, [isManualTrigger, config.trigger?.manualImages, images]);
 
   const getNodeExecutionStatus = (nodeId: string): 'idle' | 'running' | 'success' | 'error' => {
     if (!isNodeEffectivelyEnabled(nodeId)) {
@@ -6099,7 +6136,8 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [browserTabGroupsList, setBrowserTabGroupsList] = useState<BrowserGroupItem[]>([]);
   const [extInternalBusyId, setExtInternalBusyId] = useState<string | null>(null);
   const [extInternalSyncStatus, setExtInternalSyncStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
-  const [extInternalFillStatus, setExtInternalFillStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [extInternalFillStatus, setExtInternalFillStatus] = useState<Record<string, { ok: boolean; msg: string; publishedUrl?: string }>>({});
+  const recordPublishedPostUrlRef = useRef<((nodeId: string, rawUrl: string, label?: string) => void) | null>(null);
 
   useEffect(() => {
     fetchBrowserProfiles().then((res) => {
@@ -6259,6 +6297,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   const [lightboxGalleryType, setLightboxGalleryType] = useState<'raw' | 'compiled' | 'custom'>('compiled');
   const [customLightboxGallery, setCustomLightboxGallery] = useState<{ finalUrl: string; originalUrl?: string; isWatermarked?: boolean; isEnhanced?: boolean; label?: string }[] | null>(null);
   const [lightboxCompareMode, setLightboxCompareMode] = useState<'single' | 'split'>('single');
+  const [lightboxCropMode, setLightboxCropMode] = useState<boolean>(false);
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [lightboxPan, setLightboxPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDraggingLightbox, setIsDraggingLightbox] = useState<boolean>(false);
@@ -7231,6 +7270,124 @@ export const FacebookWorkflowCanvas = forwardRef<
     });
   }, [effectiveImages]);
 
+  const shiftPhotoMapOnRemove = (
+    map: Record<number, string> | undefined,
+    removedIdx: number
+  ): Record<number, string> => {
+    const next: Record<number, string> = {};
+    for (const [k, v] of Object.entries(map || {})) {
+      const idx = Number(k);
+      if (!Number.isFinite(idx) || !v) continue;
+      if (idx < removedIdx) next[idx] = v;
+      else if (idx > removedIdx) next[idx - 1] = v;
+    }
+    return next;
+  };
+
+  const shiftPhotoMapOnRestore = (
+    map: Record<number, string> | undefined,
+    insertIdx: number,
+    restoredUrl?: string
+  ): Record<number, string> => {
+    const next: Record<number, string> = {};
+    for (const [k, v] of Object.entries(map || {})) {
+      const idx = Number(k);
+      if (!Number.isFinite(idx) || !v) continue;
+      next[idx >= insertIdx ? idx + 1 : idx] = v;
+    }
+    if (restoredUrl) next[insertIdx] = restoredUrl;
+    return next;
+  };
+
+  const getRemovedPreviewUrl = (img: any): string => {
+    if (!img) return '';
+    let u = normalizeMediaUrl(img.stored_url || img.source_url || img.url || img.finalUrl);
+    if (!u && img.source_url) {
+      u =
+        img.source_url.includes('fbcdn.net') || img.source_url.includes('scontent')
+          ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
+          : img.source_url;
+    }
+    return u || img.finalUrl || img.stored_url || img.source_url || img.url || '';
+  };
+
+  const handleRemoveGetImage = (removeIdx: number) => {
+    if (!onReorderImages) return;
+    if (removeIdx < 0 || removeIdx >= rawExtractedImages.length) return;
+    const removedImg = rawExtractedImages[removeIdx];
+    const wmUrl = watermarkedPhotos?.[removeIdx];
+    const enhUrl = (allEnhancedPhotos as any)?.[removeIdx];
+
+    updateRemovedImages((prev) => [
+      {
+        image: removedImg,
+        originalIndex: removeIdx,
+        removedAt: Date.now(),
+        ...(wmUrl ? { watermarkedUrl: wmUrl } : {}),
+        ...(enhUrl ? { enhancedUrl: enhUrl } : {}),
+      },
+      ...prev,
+    ]);
+
+    const nextActive = rawExtractedImages.filter((_, idx) => idx !== removeIdx);
+    onReorderImages(nextActive);
+
+    if (onWatermarkedPhotosChange) {
+      onWatermarkedPhotosChange((prev) => shiftPhotoMapOnRemove(prev, removeIdx));
+    }
+    setCompanionEnhancedMap((prev) => {
+      const nextComp = shiftPhotoMapOnRemove(prev, removeIdx);
+      persistCompanionEnhancedMap(nextComp);
+      return nextComp;
+    });
+  };
+
+  const handleRestoreGetImage = (entryIdx: number) => {
+    if (!onReorderImages) return;
+    const entry = effectiveRemovedImages[entryIdx];
+    if (!entry || !entry.image) return;
+
+    const insertIdx = Math.max(0, Math.min(Number(entry.originalIndex ?? rawExtractedImages.length), rawExtractedImages.length));
+    const nextActive = [...rawExtractedImages];
+    nextActive.splice(insertIdx, 0, entry.image);
+    onReorderImages(nextActive);
+
+    updateRemovedImages((prev) => prev.filter((_, idx) => idx !== entryIdx));
+
+    if (onWatermarkedPhotosChange) {
+      onWatermarkedPhotosChange((prev) => shiftPhotoMapOnRestore(prev, insertIdx, entry.watermarkedUrl));
+    }
+    setCompanionEnhancedMap((prev) => {
+      const nextComp = shiftPhotoMapOnRestore(prev, insertIdx, entry.enhancedUrl);
+      persistCompanionEnhancedMap(nextComp);
+      return nextComp;
+    });
+  };
+
+  const handleRestoreAllGetImages = () => {
+    if (!onReorderImages || effectiveRemovedImages.length === 0) return;
+    const sorted = [...effectiveRemovedImages].sort((a, b) => (a.originalIndex ?? 0) - (b.originalIndex ?? 0));
+    let nextActive = [...rawExtractedImages];
+    let nextWm = { ...(watermarkedPhotos || {}) };
+    let nextComp = { ...companionEnhancedMap };
+
+    for (const entry of sorted) {
+      if (!entry?.image) continue;
+      const insertIdx = Math.max(0, Math.min(Number(entry.originalIndex ?? nextActive.length), nextActive.length));
+      nextActive.splice(insertIdx, 0, entry.image);
+      nextWm = shiftPhotoMapOnRestore(nextWm, insertIdx, entry.watermarkedUrl);
+      nextComp = shiftPhotoMapOnRestore(nextComp, insertIdx, entry.enhancedUrl);
+    }
+
+    onReorderImages(nextActive);
+    updateRemovedImages([]);
+    if (onWatermarkedPhotosChange) {
+      onWatermarkedPhotosChange(nextWm);
+    }
+    setCompanionEnhancedMap(nextComp);
+    persistCompanionEnhancedMap(nextComp);
+  };
+
   const compiledImages: CompiledImageItem[] = useMemo(() => {
     const list: CompiledImageItem[] = [];
 
@@ -7274,7 +7431,8 @@ export const FacebookWorkflowCanvas = forwardRef<
   }, [effectiveImages, watermarkedPhotos, allEnhancedPhotos, combineCropSlices]);
 
   const computedWorkflowImageNodes = useMemo<WorkflowImageSource[]>(() => {
-    const formattedPropertyImages = (effectiveImages && effectiveImages.length > 0 ? effectiveImages : images || []).map((img: any, i: number) => ({
+    const sourcePropertyImages = effectiveRemovedImages.length > 0 ? (effectiveImages || []) : (effectiveImages && effectiveImages.length > 0 ? effectiveImages : images || []);
+    const formattedPropertyImages = sourcePropertyImages.map((img: any, i: number) => ({
       url: typeof img === 'string' ? img : (img?.url || img?.source_url || img?.stored_url || img?.src || ''),
       index: typeof img?.index === 'number' ? img.index + 1 : i + 1,
       filename: img?.filename || `Photo #${i + 1}`,
@@ -7499,6 +7657,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       setLightboxImageIndex(foundIdx >= 0 ? foundIdx : 0);
     }
     setZoomScale(1);
+    setLightboxCropMode(false);
   };
 
   const handleDownloadImage = async (imgUrl: string, index?: number, e?: React.MouseEvent) => {
@@ -7869,6 +8028,10 @@ export const FacebookWorkflowCanvas = forwardRef<
         keepOpenOnPublish: Boolean(opts?.hasNextAfter || item.keepOpenOnPublish),
       });
       if (targetNodeId) {
+        const resPubUrl = String((res as any)?.publishedUrl || '').trim();
+        if (resPubUrl) {
+          recordPublishedPostUrlRef.current?.(targetNodeId, resPubUrl, item.batchItemId || '');
+        }
         setExtInternalFillStatus((prev) => ({
           ...prev,
           [targetNodeId]: res?.ok
@@ -7879,6 +8042,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   : isAutoFill
                     ? `Filled in Internal Browser (${res?.attachedCount ?? (item.imageUrls?.length || 0)} photos) ✓`
                     : 'Opened in Internal Browser — click Fill when ready',
+                ...(resPubUrl ? { publishedUrl: resPubUrl } : prev[targetNodeId]?.publishedUrl ? { publishedUrl: prev[targetNodeId].publishedUrl } : {}),
               }
             : { ok: false, msg: res?.error || 'Could not fill page' },
         }));
@@ -8154,9 +8318,13 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (p?.message) setInsiteLiveStatusMsg(String(p.message));
       if (p?.kind === 'social_autofill' && p?.boxId) {
         const targetNodeId = configAiBoxesRef.current.find((b) => (b as any).extensionBoxId === p.boxId || b.id === p.boxId)?.id || String(p.boxId);
+        const capturedPubUrl = String(p?.publishedUrl || p?.postUrl || '').trim();
         if (p?.platform === 'marketplace') {
+          if (capturedPubUrl) {
+            recordPublishedPostUrlRef.current?.(targetNodeId, capturedPubUrl, p?.batchItemId || '');
+          }
           if (p?.message) {
-            const isCompletedStage = p?.step === 'filled' || p?.step === 'published';
+            const isCompletedStage = p?.step === 'filled' || p?.step === 'published' || p?.step === 'published_url';
             handleUpdateAIBoxRef.current?.(targetNodeId, {
               marketplaceLastStatus: String(p.message),
               ...(isCompletedStage ? { marketplaceLastRunAt: new Date().toISOString() } : {}),
@@ -8173,12 +8341,27 @@ export const FacebookWorkflowCanvas = forwardRef<
         } else if (p?.step === 'filled') {
           setExtInternalFillStatus((prev) => ({
             ...prev,
-            [targetNodeId]: { ok: true, msg: `${String(p.message || 'Filled')} ✓` },
+            [targetNodeId]: {
+              ok: true,
+              msg: `${String(p.message || 'Filled')} ✓`,
+              ...(prev[targetNodeId]?.publishedUrl ? { publishedUrl: prev[targetNodeId].publishedUrl } : {}),
+            },
           }));
+        } else if (p?.step === 'published_url') {
+          if (capturedPubUrl) {
+            recordPublishedPostUrlRef.current?.(targetNodeId, capturedPubUrl, p?.batchItemId || '');
+          }
         } else if (p?.step === 'published') {
+          if (capturedPubUrl) {
+            recordPublishedPostUrlRef.current?.(targetNodeId, capturedPubUrl, p?.batchItemId || '');
+          }
           setExtInternalFillStatus((prev) => ({
             ...prev,
-            [targetNodeId]: { ok: true, msg: `${String(p.message || 'Published')} ✓` },
+            [targetNodeId]: {
+              ok: true,
+              msg: `${String(p.message || 'Published')} ✓`,
+              ...(capturedPubUrl ? { publishedUrl: capturedPubUrl } : prev[targetNodeId]?.publishedUrl ? { publishedUrl: prev[targetNodeId].publishedUrl } : {}),
+            },
           }));
 
           // Auto-advance Internal Browser queue to the next queued post after publish
@@ -8523,6 +8706,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (
         isGroupPostBox(b) ||
         isMarketplaceBox(b) ||
+        isPropertyListBox(b) ||
         isExtensionAutofillBox(b) ||
         isLineSendBox(b) ||
         isLineQuickShareBox(b) ||
@@ -8864,6 +9048,10 @@ export const FacebookWorkflowCanvas = forwardRef<
           autoPublish: Boolean((targetBox as any).extensionInternalAutoPublish),
           reuseCurrentTab: true,
         });
+        const resPubUrl = String((res as any)?.publishedUrl || '').trim();
+        if (resPubUrl) {
+          recordPublishedPostUrlRef.current?.(targetBox.id, resPubUrl);
+        }
         setExtInternalFillStatus((prev) => ({
           ...prev,
           [targetBox.id]: res?.ok
@@ -8872,6 +9060,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 msg: res?.published
                   ? 'Published & closed Internal Browser ✓'
                   : `Filled in Internal Browser (${res?.attachedCount ?? resolvedImgUrls.length} photos) ✓`,
+                ...(resPubUrl ? { publishedUrl: resPubUrl } : prev[targetBox.id]?.publishedUrl ? { publishedUrl: prev[targetBox.id].publishedUrl } : {}),
               }
             : { ok: false, msg: res?.error || 'Could not fill page' },
         }));
@@ -9062,6 +9251,10 @@ export const FacebookWorkflowCanvas = forwardRef<
       }
 
       if (res?.ok) {
+        const resPubUrl = String((res as any)?.publishedUrl || '').trim();
+        if (resPubUrl) {
+          recordPublishedPostUrlRef.current?.(targetBox.id, resPubUrl);
+        }
         const msg =
           res.status === 'published'
             ? `Published Marketplace listing (${res.attachedCount || 0} photos) ✓`
@@ -9094,6 +9287,30 @@ export const FacebookWorkflowCanvas = forwardRef<
   const configAiBoxesRef = useRef(config.aiBoxes);
   configAiBoxesRef.current = config.aiBoxes;
   const handleUpdateAIBoxRef = useRef<((id: string, partial: Partial<DynamicAIBoxConfig>) => void) | null>(null);
+  recordPublishedPostUrlRef.current = (nodeId: string, rawUrl: string, label?: string) => {
+    const cleanUrl = String(rawUrl || '').trim();
+    if (!nodeId || !cleanUrl) return;
+    const nowIso = new Date().toISOString();
+    setExtInternalFillStatus((prev) => ({
+      ...prev,
+      [nodeId]: {
+        ok: prev[nodeId]?.ok ?? true,
+        msg: prev[nodeId]?.msg || 'Published ✓',
+        publishedUrl: cleanUrl,
+      },
+    }));
+    const existingBox = configAiBoxesRef.current.find((b) => b.id === nodeId);
+    const prevList = Array.isArray(existingBox?.publishedPostUrls) ? existingBox.publishedPostUrls : [];
+    const nextList = [
+      { url: cleanUrl, at: nowIso, ...(label ? { label } : {}) },
+      ...prevList.filter((item) => item && item.url !== cleanUrl),
+    ].slice(0, 10);
+    handleUpdateAIBoxRef.current?.(nodeId, {
+      publishedPostUrl: cleanUrl,
+      publishedPostAt: nowIso,
+      publishedPostUrls: nextList,
+    });
+  };
 
   useEffect(() => {
     const onRunMarketplaceEvent = (e: any) => {
@@ -9511,6 +9728,10 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (lightboxImageIndex !== null) {
           e.stopImmediatePropagation();
           e.stopPropagation();
+          if (lightboxCropMode) {
+            setLightboxCropMode(false);
+            return;
+          }
           setLightboxImageIndex(null);
           setCustomLightboxGallery(null);
           return;
@@ -9885,8 +10106,8 @@ export const FacebookWorkflowCanvas = forwardRef<
     const fromBox = config.aiBoxes.find((b) => b.id === fromId);
     const toBox = config.aiBoxes.find((b) => b.id === toId);
 
-    // Extension Autofill, LINE Send, Group Post & LINE Share Boxes are terminal hubs: nothing connects out of them
-    if (fromBox && (isExtensionAutofillBox(fromBox) || isLineSendBox(fromBox) || isGroupPostBox(fromBox) || isMarketplaceBox(fromBox) || isLineQuickShareBox(fromBox))) {
+    // Extension Autofill, LINE Send, Group Post, Marketplace, Properties List & LINE Share Boxes are terminal hubs: nothing connects out of them
+    if (fromBox && (isExtensionAutofillBox(fromBox) || isLineSendBox(fromBox) || isGroupPostBox(fromBox) || isMarketplaceBox(fromBox) || isPropertyListBox(fromBox) || isLineQuickShareBox(fromBox))) {
       return false;
     }
     if (toBox && isLineQuickShareBox(toBox)) {
@@ -9898,6 +10119,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isLineSendBox(fromBox) ||
         isGroupPostBox(fromBox) ||
         isMarketplaceBox(fromBox) ||
+        isPropertyListBox(fromBox) ||
         isLineQuickShareBox(fromBox) ||
         isGoogleSheetBox(fromBox) ||
         isN8NAIBox(fromBox) ||
@@ -9922,7 +10144,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isImageAIBox(fromBox, config.connections)
       );
     }
-    if (toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox))) {
+    if (toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isPropertyListBox(toBox))) {
       return true;
     }
 
@@ -9942,6 +10164,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         isLineSendBox(toBox) ||
         isLineQuickShareBox(toBox) ||
         isMarketplaceBox(toBox) ||
+        isPropertyListBox(toBox) ||
         isExternalBrowserAIBox(toBox) ||
         isChromeTabGroupAIBox(toBox) ||
         isInsiteTabGroupBox(toBox) ||
@@ -9980,7 +10203,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         isExtensionAutofillBox(toBox) ||
         isLineSendBox(toBox) ||
         isLineQuickShareBox(toBox) ||
-        isMarketplaceBox(toBox)
+        isMarketplaceBox(toBox) ||
+        isPropertyListBox(toBox)
       );
     }
 
@@ -10028,7 +10252,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     // Source is a Combine Box: can connect to destinations, another Combine Box, External Browser, Insite External Browser, Group Post, Marketplace, or LINE Share
     if (isSourceCombine) {
-      if (toBox && (isExternalBrowserAIBox(toBox) || isInsiteExternalBrowserMainBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isLineQuickShareBox(toBox))) return true;
+      if (toBox && (isExternalBrowserAIBox(toBox) || isInsiteExternalBrowserMainBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isPropertyListBox(toBox) || isLineQuickShareBox(toBox))) return true;
       const activeDests = getNormalizedDestinations(config).filter((d) => d.enabled !== false);
       if (toId === 'destination' || toId.startsWith('dest-')) return activeDests.length > 0;
       if (isTargetCombine && toId !== fromId) return true;
@@ -10053,7 +10277,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (!toId.startsWith('ai-box-')) return false;
       const targetBox = config.aiBoxes.find((b) => b.id === toId);
       if (!targetBox) return false;
-      if (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
+      if (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox) || isPropertyListBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
         return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
       }
       // Cannot connect if already connected to get-images
@@ -10069,7 +10293,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (!toId.startsWith('ai-box-')) return false;
       const targetBox = config.aiBoxes.find((b) => b.id === toId);
       if (!targetBox) return false;
-      if (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
+      if (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox) || isPropertyListBox(targetBox) || isExtensionAutofillBox(targetBox) || isLineSendBox(targetBox) || isLineQuickShareBox(targetBox)) {
         return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
       }
       // Cannot connect if connected to get-content
@@ -10090,7 +10314,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (toId === 'output' || toId === 'destination' || toId.startsWith('dest-') || isTargetCombine) {
         return true;
       }
-      if (targetBox && (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox)) && fromId !== toId) {
+      if (targetBox && (isGroupPostBox(targetBox) || isMarketplaceBox(targetBox) || isPropertyListBox(targetBox)) && fromId !== toId) {
         return !conns.some((c) => c.fromNodeId === fromId && c.toNodeId === toId);
       }
 
@@ -10192,7 +10416,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     let updatedBoxes = config.aiBoxes;
     if (sourceId === 'get-content') {
       updatedBoxes = config.aiBoxes.map((b) => {
-        if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isGroupPostBox(b) && !isMarketplaceBox(b) && !isLineQuickShareBox(b)) {
+        if (b.id === destId && !isFolderImagesBox(b) && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isGroupPostBox(b) && !isMarketplaceBox(b) && !isPropertyListBox(b) && !isLineQuickShareBox(b)) {
           const isImg = isImageModel(b.model, b.provider) || b.processType === 'image_enhance';
           return {
             ...b,
@@ -10205,7 +10429,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       });
     } else if (sourceId === 'get-images') {
       updatedBoxes = config.aiBoxes.map((b) => {
-        if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b) && !isGroupPostBox(b) && !isMarketplaceBox(b) && !isLineQuickShareBox(b)) {
+        if (b.id === destId && !isExtensionAutofillBox(b) && !isLineSendBox(b) && !isFolderImagesBox(b) && !isGroupPostBox(b) && !isMarketplaceBox(b) && !isPropertyListBox(b) && !isLineQuickShareBox(b)) {
           return {
             ...b,
             processType: 'image_enhance',
@@ -12165,6 +12389,52 @@ export const FacebookWorkflowCanvas = forwardRef<
     return newId;
   };
 
+  // Add Properties List Receiver node (stores AI-extracted fields & connected images to Portal Inventory)
+  const handleAddPropertyListNodeConnectedFrom = (fromNodeId?: string): string => {
+    const plBoxes = config.aiBoxes.filter((b) => isPropertyListBox(b));
+    const idx = plBoxes.length + 1;
+    const newId = `ai-box-property-list-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const coords = getSmartNextNodeCoords(fromNodeId, config);
+    const def = getActiveDefaultCopywriterModel();
+
+    const newBox: DynamicAIBoxConfig = {
+      id: newId,
+      title: idx > 1 ? `Properties List #${idx}` : 'Properties List',
+      subtitle: 'Save to Portal',
+      processType: 'property_list_save',
+      provider: (def.provider || 'google_ai') as any,
+      model: def.model || 'gemini-flash-latest',
+      templateId: 'property-list-save',
+      templateText: '',
+      customPrompt: '',
+      enabled: true,
+      autoRun: true,
+      propertyAutoSaveOnRun: true,
+      propertySaveStatus: 'published',
+      propertyListAiModel: def.model || 'gemini-flash-latest',
+      propertyListAiProvider: def.provider || 'google_ai',
+      x: coords.x,
+      y: coords.y,
+    } as any;
+
+    const nextConns = [...(config.connections || [])];
+    if (fromNodeId) {
+      nextConns.push({
+        id: `wire-${fromNodeId}-${newId}-${Date.now()}`,
+        fromNodeId,
+        toNodeId: newId,
+      });
+    }
+
+    updateConfig({
+      ...config,
+      aiBoxes: [...config.aiBoxes, newBox],
+      connections: nextConns,
+    });
+    setSelectedBoxId(newId);
+    return newId;
+  };
+
   // Resolve unique joined upstream text & image sources for terminal delivery boxes (Group Post, Marketplace, LINE Share)
   const resolveTerminalJoinedSources = (boxId: string) => {
     const normImg = (im: any): string => {
@@ -12950,6 +13220,7 @@ export const FacebookWorkflowCanvas = forwardRef<
   const getAIBoxIdPrefix = (box: DynamicAIBoxConfig): string => {
     if (isGroupPostBox(box)) return 'ai-box-group-post';
     if (isMarketplaceBox(box)) return 'ai-box-marketplace';
+    if (isPropertyListBox(box)) return 'ai-box-property-list';
     if (isInsiteExternalBrowserMainBox(box)) return 'ai-box-insite-main';
     if (isInsiteProfileBox(box)) return 'ai-box-insite-profile';
     if (isInsiteTabGroupBox(box)) return 'ai-box-insite-tabgroup';
@@ -13228,6 +13499,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     if (isChromeTabGroupAIBox(b) || isInsiteTabGroupBox(b)) return <FiLayers style={{ fontSize: `${size}px`, color: isInsiteTabGroupBox(b) ? '#F97316' : '#06B6D4' }} />;
     if (isGroupPostBox(b)) return <FaFacebook style={{ fontSize: `${size}px`, color: '#1877F2' }} />;
     if (isMarketplaceBox(b)) return <FiTag style={{ fontSize: `${size}px`, color: '#1877F2' }} />;
+    if (isPropertyListBox(b)) return <FiHome style={{ fontSize: `${size}px`, color: '#10B981' }} />;
     if (isInsiteExternalBrowserBox(b)) return <FaChrome style={{ fontSize: `${size}px`, color: '#F97316' }} />;
     if (isExternalBrowserAIBox(b) || b.processType === 'chrome_profile') return <FiMonitor style={{ fontSize: `${size}px`, color: '#06B6D4' }} />;
     const isWatermark = isWatermarkAIBox(b);
@@ -13871,6 +14143,10 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (lightboxImageIndex !== null) {
           e.preventDefault();
           e.stopImmediatePropagation();
+          if (lightboxCropMode) {
+            setLightboxCropMode(false);
+            return;
+          }
           setLightboxImageIndex(null);
           return;
         }
@@ -14012,6 +14288,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             isExtensionAutofillBox(modalBox) ||
             isGroupPostBox(modalBox) ||
             isMarketplaceBox(modalBox) ||
+            isPropertyListBox(modalBox) ||
             isLineSendBox(modalBox) ||
             isLineQuickShareBox(modalBox) ||
             isFolderImagesBox(modalBox) ||
@@ -15045,7 +15322,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       setViewingPromptTemplate(null);
       setShowPhotoCropSettingsSidebox(false);
       const clickedAiBox = node.type === 'ai-box' ? config.aiBoxes.find((b) => b.id === node.boxId) : undefined;
-      setShowFBHeroSettingsSidebox(Boolean(clickedAiBox && (isLineQuickShareBox(clickedAiBox) || isMarketplaceBox(clickedAiBox))));
+      setShowFBHeroSettingsSidebox(Boolean(clickedAiBox && (isLineQuickShareBox(clickedAiBox) || isMarketplaceBox(clickedAiBox) || isPropertyListBox(clickedAiBox))));
       setShowCombineMediaSidebox(false);
       setShowGoogleSheetSettingsSidebox(false);
       setActiveModalNode(node);
@@ -16423,7 +16700,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
               // 1. Format presets are vertically attached above AI Model only;
               // Never render outgoing wires from format presets to combine boxes, output, or destinations!
-              const isToExtensionAutofill = Boolean(toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isLineQuickShareBox(toBox)));
+              const isToExtensionAutofill = Boolean(toBox && (isExtensionAutofillBox(toBox) || isLineSendBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isPropertyListBox(toBox) || isLineQuickShareBox(toBox)));
               const isToFolderImages = Boolean(toBox && isFolderImagesBox(toBox));
               const isToEnhance = Boolean(toBox && isEnhanceAIBox(toBox, config.connections) && !isCollectImagesBox(toBox));
               const hasCentralTextAI = config.aiBoxes.some((b) => isTextAIBox(b, config.connections) && !isTextFormatAIBox(b));
@@ -16500,7 +16777,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
               const isTopDotDataWire =
                 (conn.fromNodeId === 'get-content' || conn.fromNodeId === 'get-images') &&
-                Boolean(toBox && (isExtensionAutofillBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isLineQuickShareBox(toBox)));
+                Boolean(toBox && (isExtensionAutofillBox(toBox) || isGroupPostBox(toBox) || isMarketplaceBox(toBox) || isPropertyListBox(toBox) || isLineQuickShareBox(toBox)));
               if (isTopDotDataWire) {
                 const srcNode = conn.fromNodeId === 'get-content' ? config.getContent : config.getImages;
                 fromPos = { x: srcNode.x + HALF_CIRCLE, y: srcNode.y };
@@ -17096,7 +17373,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   (config.connections || []).some(
                     (c) =>
                       c.fromNodeId === 'get-content' &&
-                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isMarketplaceBox(b) || isLineQuickShareBox(b)))
+                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isMarketplaceBox(b) || isPropertyListBox(b) || isLineQuickShareBox(b)))
                   )) && (
                   <div
                     title="Drag to bring Get Content data into Extension Autofill"
@@ -17338,7 +17615,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   (config.connections || []).some(
                     (c) =>
                       c.fromNodeId === 'get-images' &&
-                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isMarketplaceBox(b) || isLineQuickShareBox(b)))
+                      config.aiBoxes.some((b) => b.id === c.toNodeId && (isExtensionAutofillBox(b) || isGroupPostBox(b) || isMarketplaceBox(b) || isPropertyListBox(b) || isLineQuickShareBox(b)))
                   )) && (
                   <div
                     title="Drag to bring Get Images data into Extension Autofill"
@@ -17459,7 +17736,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                       }}
                     >
                       {imagesStatus === 'success'
-                        ? (effectiveImages && effectiveImages.length > 0 ? `✓ ${effectiveImages.length} Photos` : '✓ Photos Ready')
+                        ? effectiveImages && effectiveImages.length > 0
+                          ? effectiveRemovedImages.length > 0
+                            ? `✓ ${effectiveImages.length} Photos (${effectiveRemovedImages.length} removed)`
+                            : `✓ ${effectiveImages.length} Photos`
+                          : effectiveRemovedImages.length > 0
+                            ? `0 Active (${effectiveRemovedImages.length} removed)`
+                            : '✓ Photos Ready'
                         : isImagesReceptive
                           ? 'Connect Back Here'
                           : config.getImages.enabled
@@ -17516,10 +17799,11 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isLineSend = isLineSendBox(box);
             const isGroupPost = isGroupPostBox(box);
             const isMarketplace = isMarketplaceBox(box);
+            const isPropertyList = isPropertyListBox(box);
             const isLineQuickShare = isLineQuickShareBox(box);
-            const isImageNode = !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare && (isImageAIBox(box, config.connections) || isWatermark);
-            const isGoogle = !isImageNode && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
-            const isLaoZhang = !isImageNode && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare && box.provider === 'laozhang_ai';
+            const isImageNode = !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isPropertyList && !isLineQuickShare && (isImageAIBox(box, config.connections) || isWatermark);
+            const isGoogle = !isImageNode && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isPropertyList && !isLineQuickShare && (box.provider === 'google_ai' || isImageModel(box.model, box.provider) || (!box.provider && !box.model?.startsWith('runware:')));
+            const isLaoZhang = !isImageNode && !isLineSend && !isGroupPost && !isMarketplace && !isPropertyList && !isLineQuickShare && box.provider === 'laozhang_ai';
             const isRunware = isImageNode && !isWatermark;
             const themeColor = PRIMARY_NODE_COLOR;
             const isBoxReceptive = Boolean(
@@ -17537,7 +17821,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     ? RECEPTIVE_COLOR
                     : (isDark ? 'var(--border-color)' : '#D0D7DE');
             const strokeDasharray = !isEffectiveEnabled ? '5, 4' : 'none';
-            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isLineQuickShare;
+            const isEnhance = (isEnhanceAIBox(box) || isImageAIBox(box, config.connections) || isExternalBrowserAIBox(box)) && !isWatermark && !isExtensionAutofill && !isLineSend && !isGroupPost && !isMarketplace && !isPropertyList && !isLineQuickShare;
             const isBoxInputConnected = (config.connections || []).some((c) => c.toNodeId === box.id);
             const isBoxOutputConnected = (config.connections || []).some((c) => c.fromNodeId === box.id);
             const boxHasReceiver = isEffectiveEnabled && (
@@ -17632,7 +17916,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isThisTextFormatBelow = parentTextAIBox ? (box.y ?? 0) >= (parentTextAIBox.y ?? 0) : false;
             const isWideNode = isExternalBrowser || isInsiteMain || isTextAI || isCropStudio;
             const isChildCircleNode = isInsiteTabGroup || isChromeTabGroup || isTextFormat || isAttachedCropFormat;
-            const isEndReceiverNode = !isChildCircleNode && (isExtensionAutofill || isLineSend || isGroupPost || isMarketplace || isLineQuickShare);
+            const isEndReceiverNode = !isChildCircleNode && (isExtensionAutofill || isLineSend || isGroupPost || isMarketplace || isPropertyList || isLineQuickShare);
             const nodeWidth = isWideNode ? 216 : CIRCLE_SIZE;
 
             return (
@@ -17664,7 +17948,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     title: box.title || 'AI Box',
                     box,
                     canRun: Boolean(onRunFromStep) || isGroupPostBox(box) || isMarketplaceBox(box),
-                    canConnectNext: !isGroupPostBox(box) && !isMarketplaceBox(box) && !isLineQuickShareBox(box),
+                    canConnectNext: !isGroupPostBox(box) && !isMarketplaceBox(box) && !isPropertyListBox(box) && !isLineQuickShareBox(box),
                     canDelete: true,
                     canRevertRow: Boolean(isThisSheetCompleted),
                   });
@@ -18007,6 +18291,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     <FaFacebook style={{ fontSize: '28px', color: isEffectiveEnabled ? '#1877F2' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isMarketplaceBox(box) ? (
                     <FiTag style={{ fontSize: '28px', color: isEffectiveEnabled ? '#1877F2' : '#8B949E', transition: 'color 0.2s ease' }} />
+                  ) : isPropertyListBox(box) ? (
+                    <FiHome style={{ fontSize: '28px', color: isEffectiveEnabled ? '#10B981' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isExtensionAutofillBox(box) ? (
                     <FiSend style={{ fontSize: '28px', color: isEffectiveEnabled ? '#3B82F6' : '#8B949E', transition: 'color 0.2s ease' }} />
                   ) : isLineSendBox(box) || isLineQuickShareBox(box) ? (
@@ -18280,6 +18566,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     ? 'FB Groups'
                                     : isMarketplaceBox(box)
                                       ? ((box as any).autoRun === false || (box as any).marketplaceAutoRunOnWorkflow === false ? 'Marketplace · Manual' : 'FB Marketplace')
+                                    : isPropertyListBox(box)
+                                      ? ((box as any).propertyLastSavedId ? `Saved #${(box as any).propertyLastSavedId}` : ((box as any).propertySaveStatus === 'draft' ? 'Properties · Draft' : 'Properties · Live'))
                                     : isLineQuickShareBox(box)
                                       ? 'LINE · Quick Share'
                                       : isTextAIBox(box, config.connections)
@@ -19647,6 +19935,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 !isInsiteTabGroupBox(b) &&
                 !isGroupPostBox(b) &&
                 !isMarketplaceBox(b) &&
+                !isPropertyListBox(b) &&
                 !isGoogleSheetBox(b) &&
                 (b.processType === 'text_ai' || isTextAIBox(b, config.connections) || b.title?.toLowerCase().includes('prompt') || b.title?.toLowerCase().includes('condo') || b.templateId || b.templateText)
             )
@@ -20379,6 +20668,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                       onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                       onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                       onRunMarketplace={(autoFill) => handleStartMarketplaceRun(currentModalAIBox, autoFill)}
+                    />
+                  )}
+
+                  {/* 1a-pl. Properties List Settings Panel */}
+                  {showFBHeroSettingsSidebox && currentModalAIBox && isPropertyListBox(currentModalAIBox) && (
+                    <PropertyListSettingsSidebox
+                      key={currentModalAIBox.id}
+                      box={currentModalAIBox}
+                      isDark={isDark}
+                      joinedSources={resolveTerminalJoinedSources(currentModalAIBox.id)}
+                      onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                      onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                     />
                   )}
 
@@ -21410,7 +21711,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                   )}
 
                   {/* 1b. FB Hero / Browser Settings (never for dedicated Chrome/Insite Profile nodes) */}
-                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserChildBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isInsiteExternalBrowserMainBox(currentModalAIBox) && !isInsiteTabGroupBox(currentModalAIBox)) && (
+                  {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserChildBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isInsiteExternalBrowserMainBox(currentModalAIBox) && !isInsiteTabGroupBox(currentModalAIBox)) && (
                     <FBHeroSettingsSidebox
                       embedded
                       key={currentModalAIBox.id}
@@ -23125,6 +23426,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {isAIBox && currentModalAIBox && (() => {
                       if (isGroupPostBox(currentModalAIBox)) return <FaFacebook size={18} color="#1877F2" />;
                       if (isMarketplaceBox(currentModalAIBox)) return <FiTag size={18} color="#1877F2" />;
+                      if (isPropertyListBox(currentModalAIBox)) return <FiHome size={18} color="#10B981" />;
                       if (isInsiteExternalBrowserBox(currentModalAIBox)) return <FaChrome size={18} color="#F97316" />;
                       if (isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox)) return <SiLine size={18} color="#06C755" />;
                       if (isGoogleSheetBox(currentModalAIBox)) return <SiGooglesheets size={18} color="#0F9D58" />;
@@ -23247,8 +23549,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {/* Extension Autofill / LINE Send / LINE Share / Folder Images / Marketplace Sidebar Toggle */}
-                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isGroupPostBox(currentModalAIBox) || isMarketplaceBox(currentModalAIBox) || isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
+                  {/* Extension Autofill / LINE Send / LINE Share / Folder Images / Marketplace / Properties List Sidebar Toggle */}
+                  {isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isGroupPostBox(currentModalAIBox) || isMarketplaceBox(currentModalAIBox) || isPropertyListBox(currentModalAIBox) || isLineSendBox(currentModalAIBox) || isLineQuickShareBox(currentModalAIBox) || isFolderImagesBox(currentModalAIBox)) && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -23260,6 +23562,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                       title={
                         isMarketplaceBox(currentModalAIBox)
                           ? 'Marketplace Account, URL & Listing Settings'
+                          : isPropertyListBox(currentModalAIBox)
+                          ? 'Properties List Settings'
                           : isLineQuickShareBox(currentModalAIBox)
                           ? 'LINE Share Source & Send Settings'
                           : isLineSendBox(currentModalAIBox)
@@ -23271,6 +23575,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                       aria-label={
                         isMarketplaceBox(currentModalAIBox)
                           ? 'Marketplace Account, URL & Listing Settings'
+                          : isPropertyListBox(currentModalAIBox)
+                          ? 'Properties List Settings'
                           : isLineQuickShareBox(currentModalAIBox)
                           ? 'LINE Share Source & Send Settings'
                           : isLineSendBox(currentModalAIBox)
@@ -23347,7 +23653,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     </button>
                   )}
 
-                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && (
+                  {isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && (
                     isChromeTabGroupAIBox(currentModalAIBox) ||
                     isExternalBrowserAIBox(currentModalAIBox) ||
                     isInsiteExternalBrowserMainBox(currentModalAIBox) ||
@@ -24837,6 +25143,20 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   ● Downloading...
                                 </span>
                               ) : null}
+                              {effectiveRemovedImages.length > 0 && (
+                                <span
+                                  style={{
+                                    fontSize: '0.625rem',
+                                    fontWeight: 600,
+                                    color: isDark ? '#A1A1AA' : '#475569',
+                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+                                    padding: '1px 6px',
+                                    borderRadius: '6px',
+                                  }}
+                                >
+                                  {effectiveRemovedImages.length} removed
+                                </span>
+                              )}
                             </div>
                             {rawExtractedImages.length > 0 && (
                               <span
@@ -24978,19 +25298,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     <button
                                       type="button"
                                       draggable={false}
-                                      title={`Remove photo #${i + 1}`}
-                                      aria-label={`Remove photo #${i + 1}`}
+                                      title={`Crop & cut new photo from #${i + 1}`}
+                                      aria-label={`Crop photo #${i + 1}`}
                                       onMouseDown={(e) => e.stopPropagation()}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         e.preventDefault();
-                                        const next = rawExtractedImages.filter((_, idx) => idx !== i);
-                                        onReorderImages(next);
+                                        handleOpenLightbox(i, 'raw');
+                                        setLightboxCropMode(true);
                                       }}
                                       style={{
                                         position: 'absolute',
                                         top: '4px',
-                                        right: '4px',
+                                        left: '4px',
                                         width: '20px',
                                         height: '20px',
                                         borderRadius: '999px',
@@ -25007,16 +25327,61 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         zIndex: 2,
                                       }}
                                       onMouseEnter={(e) => {
-                                        e.currentTarget.style.backgroundColor = '#EF4444';
-                                        e.currentTarget.style.borderColor = '#FCA5A5';
+                                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.92)';
+                                        e.currentTarget.style.color = '#111113';
+                                        e.currentTarget.style.borderColor = '#FFFFFF';
                                       }}
                                       onMouseLeave={(e) => {
                                         e.currentTarget.style.backgroundColor = 'rgba(15, 23, 42, 0.75)';
+                                        e.currentTarget.style.color = '#FFFFFF';
                                         e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.25)';
                                       }}
                                     >
-                                      <FiX size={11} />
+                                      <FiScissors size={10} />
                                     </button>
+                                  )}
+                                  {onReorderImages && (
+                                      <button
+                                        type="button"
+                                        draggable={false}
+                                        title={`Remove photo #${i + 1} (won't pass to next nodes)`}
+                                        aria-label={`Remove photo #${i + 1}`}
+                                        onMouseDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          e.preventDefault();
+                                          handleRemoveGetImage(i);
+                                        }}
+                                        style={{
+                                          position: 'absolute',
+                                          top: '4px',
+                                          right: '4px',
+                                          width: '20px',
+                                          height: '20px',
+                                          borderRadius: '999px',
+                                          border: '1px solid rgba(255, 255, 255, 0.25)',
+                                          backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                                          backdropFilter: 'blur(4px)',
+                                          color: '#FFFFFF',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          padding: 0,
+                                          cursor: 'pointer',
+                                          transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                                          zIndex: 2,
+                                        }}
+                                        onMouseEnter={(e) => {
+                                          e.currentTarget.style.backgroundColor = '#EF4444';
+                                          e.currentTarget.style.borderColor = '#FCA5A5';
+                                        }}
+                                        onMouseLeave={(e) => {
+                                          e.currentTarget.style.backgroundColor = 'rgba(15, 23, 42, 0.75)';
+                                          e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.25)';
+                                        }}
+                                      >
+                                        <FiX size={11} />
+                                      </button>
                                   )}
                                 </div>
                               </div>
@@ -25026,12 +25391,204 @@ export const FacebookWorkflowCanvas = forwardRef<
                           <div style={{ padding: '24px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                             Downloading high-resolution photos...
                           </div>
+                        ) : effectiveRemovedImages.length > 0 ? (
+                          <div style={{ padding: '22px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            All photos removed — none will be passed to connected nodes. Restore any photo below.
+                          </div>
                         ) : (
                           <div style={{ padding: '24px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                             Run the workflow with a post link to view extracted photos here.
                           </div>
                         )}
                       </div>
+
+                      {effectiveRemovedImages.length > 0 && (
+                        <div
+                          style={{
+                            borderRadius: '10px',
+                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : '#F8FAFC',
+                            overflow: 'hidden',
+                            display: 'flex',
+                            flexDirection: 'column',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              padding: '9px 12px',
+                              borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(15, 23, 42, 0.06)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span
+                                  style={{
+                                    fontSize: '0.78125rem',
+                                    fontWeight: 600,
+                                    color: 'var(--text-primary)',
+                                  }}
+                                >
+                                  Removed Images
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '0.625rem',
+                                    fontWeight: 600,
+                                    color: isDark ? '#A1A1AA' : '#475569',
+                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+                                    padding: '1px 6px',
+                                    borderRadius: '6px',
+                                  }}
+                                >
+                                  {effectiveRemovedImages.length}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                                Excluded from downstream connected nodes
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleRestoreAllGetImages}
+                              style={{
+                                height: '26px',
+                                padding: '0 10px',
+                                borderRadius: '6px',
+                                border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid #CBD5E1',
+                                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
+                                color: isDark ? '#F4F4F5' : '#0F172A',
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <FiRotateCcw size={11} />
+                              <span>Restore All</span>
+                            </button>
+                          </div>
+
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(3, 1fr)',
+                              gridAutoRows: 'max-content',
+                              gap: '8px',
+                              maxHeight: '220px',
+                              overflowY: 'auto',
+                              padding: '10px',
+                            }}
+                          >
+                            {effectiveRemovedImages.map((entry, idx) => {
+                              const thumbUrl = getRemovedPreviewUrl(entry.image);
+                              return (
+                                <div
+                                  key={`removed-${entry.removedAt}-${idx}`}
+                                  style={{
+                                    position: 'relative',
+                                    width: '100%',
+                                    paddingTop: '100%',
+                                    borderRadius: '6px',
+                                    overflow: 'hidden',
+                                    backgroundColor: isDark ? '#181A1D' : '#E2E8F0',
+                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
+                                  }}
+                                >
+                                  <div style={{ position: 'absolute', inset: 0 }}>
+                                    <LazyImage
+                                      src={thumbUrl}
+                                      fallbackSrc={
+                                        entry.image?.source_url &&
+                                        !entry.image.source_url.startsWith('data:') &&
+                                        !entry.image.source_url.startsWith('blob:')
+                                          ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(entry.image.source_url)}`
+                                          : undefined
+                                      }
+                                      alt={`Removed #${entry.originalIndex + 1}`}
+                                      referrerPolicy="no-referrer"
+                                      crossOrigin={
+                                        thumbUrl.startsWith('data:') || thumbUrl.startsWith('blob:')
+                                          ? undefined
+                                          : 'anonymous'
+                                      }
+                                      style={{
+                                        width: '100%',
+                                        height: '100%',
+                                        objectFit: 'cover',
+                                        display: 'block',
+                                        opacity: 0.62,
+                                        filter: 'grayscale(25%)',
+                                      }}
+                                    />
+                                    <div
+                                      style={{
+                                        position: 'absolute',
+                                        bottom: '4px',
+                                        left: '4px',
+                                        fontSize: '0.5625rem',
+                                        fontWeight: 600,
+                                        padding: '1px 5px',
+                                        borderRadius: '4px',
+                                        backgroundColor: 'rgba(0, 0, 0, 0.72)',
+                                        color: '#D4D4D8',
+                                        lineHeight: 1.3,
+                                      }}
+                                    >
+                                      Was #{(entry.originalIndex ?? idx) + 1}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      title={`Restore photo #${(entry.originalIndex ?? idx) + 1}`}
+                                      aria-label={`Restore photo #${(entry.originalIndex ?? idx) + 1}`}
+                                      onClick={() => handleRestoreGetImage(idx)}
+                                      style={{
+                                        position: 'absolute',
+                                        top: '4px',
+                                        right: '4px',
+                                        height: '22px',
+                                        padding: '0 7px',
+                                        borderRadius: '999px',
+                                        border: '1px solid rgba(255, 255, 255, 0.28)',
+                                        backgroundColor: 'rgba(17, 17, 19, 0.85)',
+                                        backdropFilter: 'blur(4px)',
+                                        color: '#FFFFFF',
+                                        fontSize: '0.625rem',
+                                        fontWeight: 600,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        cursor: 'pointer',
+                                        zIndex: 2,
+                                      }}
+                                      onMouseEnter={(e) => {
+                                        e.currentTarget.style.backgroundColor = '#FFFFFF';
+                                        e.currentTarget.style.color = '#111113';
+                                        e.currentTarget.style.borderColor = '#FFFFFF';
+                                      }}
+                                      onMouseLeave={(e) => {
+                                        e.currentTarget.style.backgroundColor = 'rgba(17, 17, 19, 0.85)';
+                                        e.currentTarget.style.color = '#FFFFFF';
+                                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.28)';
+                                      }}
+                                    >
+                                      <FiRotateCcw size={10} />
+                                      <span>Restore</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
                         When enabled, the entire gallery of photos attached to the Facebook post is retrieved in high quality and sent to active photo formats and destinations.
@@ -26476,6 +27033,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                       isExtensionAutofillBox(currentModalAIBox) ||
                       isGroupPostBox(currentModalAIBox) ||
                       isMarketplaceBox(currentModalAIBox) ||
+                      isPropertyListBox(currentModalAIBox) ||
                       isInsiteExternalBrowserBox(currentModalAIBox) ||
                       isLineSendBox(currentModalAIBox) ||
                       isLineQuickShareBox(currentModalAIBox) ||
@@ -27759,6 +28317,20 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         {extInternalFillStatus[currentModalAIBox.id].msg}
                                       </div>
                                     )}
+                                    <PublishedPostUrlCard
+                                      url={String(
+                                        extInternalFillStatus[currentModalAIBox.id]?.publishedUrl ||
+                                          (currentModalAIBox as any).publishedPostUrl ||
+                                          ''
+                                      )}
+                                      history={
+                                        Array.isArray((currentModalAIBox as any).publishedPostUrls)
+                                          ? (currentModalAIBox as any).publishedPostUrls
+                                          : []
+                                      }
+                                      title="Published Post URL"
+                                      isDark={isDark}
+                                    />
                                   </div>
                                 ) : (
                                   (!Boolean((currentModalAIBox as any).extensionAutoSync) ||
@@ -29112,6 +29684,15 @@ export const FacebookWorkflowCanvas = forwardRef<
                         onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                         onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                         onRunMarketplace={(autoFill) => handleStartMarketplaceRun(currentModalAIBox, autoFill)}
+                      />
+                    ) : isPropertyListBox(currentModalAIBox) ? (
+                      <PropertyListSidebox
+                        key={currentModalAIBox.id}
+                        box={currentModalAIBox}
+                        isDark={isDark}
+                        joinedSources={resolveTerminalJoinedSources(currentModalAIBox.id)}
+                        onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
+                        onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                       />
                     ) : isLineQuickShareBox(currentModalAIBox) ? (
                       <LineQuickSharePayloadPanel
@@ -30694,7 +31275,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               </div>
 
               {/* Bottom Pinned Footer: Render when node has a Run button (direct or via ExternalBrowserSidebar portal) */}
-              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
+              {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
                 <div
                   id="workflow-sidebar-pinned-footer"
                   style={{
@@ -32359,7 +32940,8 @@ export const FacebookWorkflowCanvas = forwardRef<
               ? _projectName
               : '';
 
-          const formattedPropertyImages = (effectiveImages && effectiveImages.length > 0 ? effectiveImages : images || []).map((img: any, i: number) => ({
+          const sourcePropertyImages = effectiveRemovedImages.length > 0 ? (effectiveImages || []) : (effectiveImages && effectiveImages.length > 0 ? effectiveImages : images || []);
+          const formattedPropertyImages = sourcePropertyImages.map((img: any, i: number) => ({
             url: typeof img === 'string' ? img : (img?.url || img?.source_url || img?.stored_url || img?.src || ''),
             index: typeof img?.index === 'number' ? img.index + 1 : i + 1,
             filename: img?.filename || `Photo #${i + 1}`,
@@ -33554,17 +34136,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             const isExtBrowser = isExternalBrowserAIBox(box);
             const isExtAutofill = isExtensionAutofillBox(box);
             const isMp = isMarketplaceBox(box);
+            const isPl = isPropertyListBox(box);
             const isGp = isGroupPostBox(box);
             const isLine = isLineSendBox(box);
-            const isEnh = isEnhanceAIBox(box, config.connections || []) && !isExtBrowser && !isExtAutofill && !isLine && !isMp && !isGp;
+            const isEnh = isEnhanceAIBox(box, config.connections || []) && !isExtBrowser && !isExtAutofill && !isLine && !isMp && !isPl && !isGp;
             const isTxtAI = isTextAIBox(box, config.connections);
             const isTxtFmt = isTextFormatAIBox(box);
             pushValidCandidate({
               id: box.id,
               title: box.title || 'AI Processor',
-              subtitle: isMp ? 'Facebook Marketplace Listing' : isGp ? 'Facebook Group Post' : isLine ? 'LINE Messaging API Push' : isExtAutofill ? 'Meta & TikTok Extension' : isExtBrowser ? 'Chrome / ChatGPT auto' : isCrop ? 'Format & watermark' : isEnh ? 'Photo enhancement' : isTxtAI ? 'AI Engine (Text Model)' : isTxtFmt ? 'Text Format Preset' : 'Text / copywriting',
-              icon: isMp ? FiTag : isGp ? FaFacebook : isLine ? SiLine : isExtAutofill ? FiSend : isExtBrowser ? FiMonitor : isCrop ? FiScissors : isEnh ? FiCpu : isTxtFmt ? FiFileText : FiCpu,
-              color: isMp ? '#1877F2' : isGp ? '#1877F2' : isLine ? '#06C755' : isExtAutofill ? '#3B82F6' : isExtBrowser ? '#06B6D4' : isCrop ? '#8B5CF6' : isEnh ? '#EC4899' : isTxtFmt ? '#6366F1' : '#3B82F6',
+              subtitle: isPl ? 'Save to Properties List' : isMp ? 'Facebook Marketplace Listing' : isGp ? 'Facebook Group Post' : isLine ? 'LINE Messaging API Push' : isExtAutofill ? 'Meta & TikTok Extension' : isExtBrowser ? 'Chrome / ChatGPT auto' : isCrop ? 'Format & watermark' : isEnh ? 'Photo enhancement' : isTxtAI ? 'AI Engine (Text Model)' : isTxtFmt ? 'Text Format Preset' : 'Text / copywriting',
+              icon: isPl ? FiHome : isMp ? FiTag : isGp ? FaFacebook : isLine ? SiLine : isExtAutofill ? FiSend : isExtBrowser ? FiMonitor : isCrop ? FiScissors : isEnh ? FiCpu : isTxtFmt ? FiFileText : FiCpu,
+              color: isPl ? '#10B981' : isMp ? '#1877F2' : isGp ? '#1877F2' : isLine ? '#06C755' : isExtAutofill ? '#3B82F6' : isExtBrowser ? '#06B6D4' : isCrop ? '#8B5CF6' : isEnh ? '#EC4899' : isTxtFmt ? '#6366F1' : '#3B82F6',
             });
           }
         });
@@ -34583,6 +35166,61 @@ export const FacebookWorkflowCanvas = forwardRef<
                       </div>
                       <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                         Auto-fill Home for sale or rent in Marketplace (Isolated FB Login)
+                      </div>
+                    </div>
+                    <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
+                  </button>
+
+                  {/* Properties List Receiver Node */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPlId = handleAddPropertyListNodeConnectedFrom(fromNodeId);
+                      setConnectDrawerNode(null);
+                      setActiveModalNode({ type: 'ai-box', boxId: newPlId });
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.55rem 0.65rem',
+                      borderRadius: '7px',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                      backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'all 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = '#10B981';
+                      e.currentTarget.style.backgroundColor = isDark ? '#0D261D' : '#ECFDF5';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
+                      e.currentTarget.style.backgroundColor = isDark ? '#25282B' : '#F8FAFC';
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '6px',
+                        backgroundColor: '#10B981',
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <FiHome size={14} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.71875rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
+                        + Properties List
+                      </div>
+                      <div style={{ fontSize: '0.5625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                        Extract structured fields with AI & save listing + photos
                       </div>
                     </div>
                     <FiArrowRight size={13} style={{ color: isDark ? '#8B949E' : '#94A3B8' }} />
@@ -37616,6 +38254,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               batchTotalCount > 1 &&
               !(ctxBox && isGroupPostBox(ctxBox)) &&
               !(ctxBox && isMarketplaceBox(ctxBox)) &&
+              !(ctxBox && isPropertyListBox(ctxBox)) &&
               !(ctxBox && isLineQuickShareBox(ctxBox));
 
             if (showMultiBatchChoice) {
@@ -38594,6 +39233,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               if (isDraggingLightbox) return;
               setLightboxImageIndex(null);
               setCustomLightboxGallery(null);
+              setLightboxCropMode(false);
               setZoomScale(1);
               setLightboxPan({ x: 0, y: 0 });
             }}
@@ -38743,6 +39383,7 @@ export const FacebookWorkflowCanvas = forwardRef<
               onClick={() => {
                 setLightboxImageIndex(null);
                 setCustomLightboxGallery(null);
+                setLightboxCropMode(false);
               }}
               aria-label="Close preview"
               title="Close (ESC)"
@@ -39114,6 +39755,79 @@ export const FacebookWorkflowCanvas = forwardRef<
                   <FiZoomIn style={{ fontSize: '15px' }} />
                 </button>
 
+                {/* Crop & Extract New Photo (Get Images Raw Gallery) */}
+                {lightboxGalleryType === 'raw' && onReorderImages && (
+                  <>
+                    <div style={{ width: '1px', height: '18px', backgroundColor: 'rgba(255, 255, 255, 0.15)', margin: '0 4px' }} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setZoomScale(1);
+                        setLightboxPan({ x: 0, y: 0 });
+                        setLightboxCropMode(true);
+                      }}
+                      title="Crop & cut new photo (keeps original)"
+                      aria-label="Crop photo"
+                      style={{
+                        height: '30px',
+                        padding: '0 10px',
+                        borderRadius: '16px',
+                        backgroundColor: 'transparent',
+                        border: 'none',
+                        color: '#FFFFFF',
+                        fontSize: '0.75rem',
+                        fontWeight: 500,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '5px',
+                        cursor: 'pointer',
+                        transition: 'background-color 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.12)'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                    >
+                      <FiScissors style={{ fontSize: '14px' }} />
+                      <span>Crop</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextTotal = rawExtractedImages.length - 1;
+                        handleRemoveGetImage(activeIdx);
+                        if (nextTotal <= 0) {
+                          setLightboxOpen(false);
+                        } else if (activeIdx >= nextTotal) {
+                          setLightboxIndex(nextTotal - 1);
+                        }
+                      }}
+                      title="Remove photo (move to Removed Images)"
+                      aria-label="Remove photo"
+                      style={{
+                        height: '30px',
+                        padding: '0 10px',
+                        borderRadius: '16px',
+                        backgroundColor: 'transparent',
+                        border: 'none',
+                        color: '#FFFFFF',
+                        fontSize: '0.75rem',
+                        fontWeight: 500,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '5px',
+                        cursor: 'pointer',
+                        transition: 'background-color 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.12)'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                    >
+                      <FiTrash2 style={{ fontSize: '13px' }} />
+                      <span>Remove</span>
+                    </button>
+                  </>
+                )}
+
                 {/* Divider */}
                 <div style={{ width: '1px', height: '18px', backgroundColor: 'rgba(255, 255, 255, 0.15)', margin: '0 4px' }} />
 
@@ -39143,6 +39857,38 @@ export const FacebookWorkflowCanvas = forwardRef<
                 </button>
               </div>
             </div>
+
+            {/* Interactive Crop & Extract Overlay for Get Images */}
+            {lightboxCropMode && lightboxGalleryType === 'raw' && onReorderImages && (
+              <GetImageCropOverlay
+                imageUrl={activeImgUrl}
+                sourceUrl={(activeImg as any)?.source_url}
+                imageIndex={activeIdx}
+                onCancel={() => setLightboxCropMode(false)}
+                onSaveCroppedCopy={({ url, storedUrl, width, height }) => {
+                  const newIndex = rawExtractedImages.length + 1;
+                  const newItem = {
+                    index: newIndex,
+                    facebook_photo_id: `crop-photo-${Date.now()}`,
+                    source_url: url,
+                    stored_url: storedUrl || url,
+                    finalUrl: url,
+                    width,
+                    height,
+                    status: 'verified',
+                    filename: `cropped-${activeIdx + 1}-${newIndex}.jpg`,
+                  };
+                  const updatedList = [...rawExtractedImages, newItem];
+                  onReorderImages(updatedList);
+                  setLightboxCropMode(false);
+                  setZoomScale(1);
+                  setLightboxPan({ x: 0, y: 0 });
+                  setLightboxImageIndex(updatedList.length - 1);
+                  setLightboxToast(`Added cropped photo #${newIndex} (original #${activeIdx + 1} kept)`);
+                  setTimeout(() => setLightboxToast(null), 2600);
+                }}
+              />
+            )}
 
             {/* Right-Click Browser-Style Image Context Menu */}
             {lightboxContextMenu && (
@@ -39800,6 +40546,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             icon: <FiTag size={14} />,
             onSelect: () => {
               const newId = handleAddMarketplaceNodeConnectedFrom();
+              setSelectedBoxId(newId);
+            },
+          },
+          {
+            id: 'properties-list-save',
+            title: '+ Properties List',
+            subtitle: 'Extract text with AI & save structured property + images to Properties List',
+            accent: '#10B981',
+            iconBg: '#10B981',
+            icon: <FiHome size={14} />,
+            onSelect: () => {
+              const newId = handleAddPropertyListNodeConnectedFrom();
               setSelectedBoxId(newId);
             },
           },

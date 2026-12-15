@@ -11,6 +11,7 @@ import {
   FiShield,
   FiTag,
 } from 'react-icons/fi';
+import { PublishedPostUrlCard } from './PublishedPostUrlCard';
 import { HiSparkles } from 'react-icons/hi2';
 import { Select } from '../../components/ui/Select';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
@@ -1373,6 +1374,13 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
           </div>
         );
       })()}
+
+      <PublishedPostUrlCard
+        url={String(box.publishedPostUrl || '')}
+        history={Array.isArray(box.publishedPostUrls) ? box.publishedPostUrls : []}
+        title="Published Listing URL"
+        isDark={isDark}
+      />
 
       {/* Action Buttons */}
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

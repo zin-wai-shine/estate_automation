@@ -45,13 +45,19 @@ import {
   type WorkflowFormat,
   type WorkflowGroup,
 } from './workflowFormats';
-import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, findConnectedParentModelOverrideBox, resolveBoxModelSelection, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isGroupPostBox, isMarketplaceBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
+import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, findConnectedParentModelOverrideBox, resolveBoxModelSelection, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isGroupPostBox, isMarketplaceBox, isPropertyListBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
 import type { GroupPostSourceOption } from '../facebook-import/GroupPostSidebox';
 import {
   extractMarketplaceFieldsWithAI,
   resolveMarketplaceFieldSourceText,
   resolveMarketplacePayload,
 } from '../facebook-import/MarketplaceSidebox';
+import { resolvePropertyListPayload } from '../facebook-import/PropertyListSidebox';
+import {
+  createPortalProperty,
+  extractPortalPropertyWithAI,
+  resolveAIProviderForPortal,
+} from '../portal-properties/portalPropertyService';
 import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
 import { resolveEndDescriptionOverride } from '../facebook-import/EditableDescriptionBox';
 import { resolveLinePayloadForBox } from '../facebook-import/lineSendUtils';
@@ -75,6 +81,7 @@ import {
   loadWorkflowRunFromIndexedDB,
   clearWorkflowRunFromIndexedDB,
   type BatchLinkItem,
+  type RemovedGetImageEntry,
 } from './batchTypes';
 import {
   FiPlus,
@@ -362,6 +369,79 @@ async function runMarketplaceBoxStep(
   );
 
   return aiExtractedFields || {};
+}
+
+async function runPropertyListBoxStep(
+  box: any,
+  cfg: any,
+  outMap: Record<string, any>,
+  rawCaption: string,
+  primaryCopy: string,
+  plImages: string[],
+  projName: string,
+  sourceUrl: string,
+  autoSave: boolean,
+  formatId?: string
+): Promise<any> {
+  const joinedSources = buildMarketplaceJoinedSources(
+    box,
+    cfg,
+    outMap,
+    primaryCopy || rawCaption || '',
+    plImages
+  );
+  const { combinedText, images } = resolvePropertyListPayload(box, joinedSources);
+  const chosenModel = String(box.propertyListAiModel || box.model || '').trim();
+  const chosenProvider = String(box.propertyListAiProvider || box.provider || '').trim();
+  const resolvedAi = resolveAIProviderForPortal(chosenModel, chosenProvider);
+
+  let extracted: any = null;
+  if (combinedText.trim()) {
+    extracted = await extractPortalPropertyWithAI({
+      rawText: combinedText,
+      model: resolvedAi.model,
+      provider: resolvedAi.provider,
+    }).catch(() => null);
+  }
+
+  if (!autoSave) {
+    return extracted;
+  }
+
+  const saved = await createPortalProperty({
+    title: String(box.propertyTitle || extracted?.title || projName || 'Bangkok Residential Property').trim(),
+    condo_name: String(box.propertyCondoName || extracted?.condo_name || projName || '').trim(),
+    listing_type: (box.propertyListingType === 'sale' ? 'sale' : extracted?.listing_type || 'rent') as 'rent' | 'sale',
+    property_type: (box.propertyType || extracted?.property_type || 'condo') as any,
+    price: Number(box.propertyPrice || extracted?.price || 0),
+    bedrooms: Number(box.propertyBedrooms ?? extracted?.bedrooms ?? 1),
+    bathrooms: Number(box.propertyBathrooms || extracted?.bathrooms || 1),
+    size_sqm: Number(box.propertySqm || extracted?.size_sqm || 0),
+    floor: String(box.propertyFloor || extracted?.floor || ''),
+    district: String(box.propertyDistrict || extracted?.district || ''),
+    bts_mrt: String(box.propertyBtsMrt || extracted?.bts_mrt || ''),
+    pet_friendly: Boolean(box.propertyPetFriendly || extracted?.pet_friendly),
+    highlights: String(box.propertyHighlights || '').trim()
+      ? String(box.propertyHighlights).split(',').map((s) => s.trim()).filter(Boolean)
+      : Array.isArray(extracted?.highlights)
+        ? extracted.highlights
+        : [],
+    description: String(box.propertyDescription || extracted?.description || combinedText).trim(),
+    ai_summary: String(box.propertyAISummary || extracted?.ai_summary || '').trim(),
+    images,
+    contact_line: String(box.propertyContactLine || ''),
+    contact_phone: String(box.propertyContactPhone || ''),
+    source_canvas_id: formatId || '',
+    source_box_id: box.id,
+    source_url: sourceUrl || '',
+    ai_model_used: resolvedAi.model,
+    status: box.propertySaveStatus === 'draft' ? 'draft' : 'published',
+  });
+
+  try {
+    window.dispatchEvent(new CustomEvent('bave_portal_property_saved', { detail: saved }));
+  } catch {}
+  return saved;
 }
 
 async function dispatchInternalSocialAutofill(
@@ -1091,6 +1171,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     }
     return [];
   });
+  const [removedExtractedImages, setRemovedExtractedImages] = useState<RemovedGetImageEntry[]>(() => {
+    const saved = getSavedWorkflowRunData(format.id);
+    return Array.isArray((saved as any)?.removedExtractedImages) ? (saved as any).removedExtractedImages : [];
+  });
   const [watermarkedPhotos, setWatermarkedPhotos] = useState<Record<number, string>>(() => {
     const saved = getSavedWorkflowRunData(format.id);
     return saved?.watermarkedPhotos || {};
@@ -1280,6 +1364,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     setRunFacebookUrl(item.url || '');
     setExtractedContent(item.rawCaption || '');
     setExtractedImages(Array.isArray(item.extractedImages) ? item.extractedImages : []);
+    setRemovedExtractedImages(Array.isArray(item.removedExtractedImages) ? item.removedExtractedImages : []);
     setPropertyData(item.propertyData || null);
     setProjectName(item.projectName || '');
     setAiGeneratedOutputs(item.aiGeneratedOutputs || {});
@@ -1308,6 +1393,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         ...prev,
         rawCaption: extractedContent,
         extractedImages,
+        removedExtractedImages,
         propertyData,
         projectName,
         aiGeneratedOutputs,
@@ -1566,6 +1652,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           return prevHasLarge ? prev : idbRun.extractedImages;
         });
       }
+      if (Array.isArray((idbRun as any).removedExtractedImages) && (idbRun as any).removedExtractedImages.length > 0) {
+        setRemovedExtractedImages((prev) => (prev.length > 0 ? prev : (idbRun as any).removedExtractedImages));
+      }
       if (idbRun.watermarkedPhotos && Object.keys(idbRun.watermarkedPhotos).length > 0) {
         setWatermarkedPhotos((prev) => ({ ...idbRun.watermarkedPhotos, ...prev }));
       }
@@ -1634,6 +1723,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         runFacebookUrl: runFacebookUrl || '',
         extractedContent,
         extractedImages,
+        removedExtractedImages,
         watermarkedPhotos,
         enhancedPhotos,
         heroImagesMap: heroSnapshot,
@@ -1686,6 +1776,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     runFacebookUrl,
     extractedContent,
     extractedImages,
+    removedExtractedImages,
     watermarkedPhotos,
     enhancedPhotos,
     aiGeneratedOutputs,
@@ -1718,6 +1809,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     setRunFacebookUrl('');
     setExtractedContent('');
     setExtractedImages([]);
+    setRemovedExtractedImages([]);
     setWatermarkedPhotos({});
     setEnhancedPhotos({});
     setAiGeneratedOutputs({});
@@ -1845,6 +1937,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
       }
     } else if (type === 'images') {
       setExtractedImages([]);
+      setRemovedExtractedImages([]);
       setWatermarkedPhotos({});
       setEnhancedPhotos({});
       if (workflowContextRef.current) {
@@ -2803,8 +2896,11 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     };
     const emitImages = (val: any[]) => {
       itemMirror.extractedImages = val;
-      if (batchItemId) commitBatchPatch({ extractedImages: val });
-      if (isActiveView()) setExtractedImages(val);
+      if (batchItemId) commitBatchPatch({ extractedImages: val, removedExtractedImages: [] });
+      if (isActiveView()) {
+        setExtractedImages(val);
+        setRemovedExtractedImages([]);
+      }
     };
     const emitProjName = (val: string) => {
       itemMirror.projectName = val;
@@ -3471,6 +3567,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         const isN8N = isN8NAIBox(box);
         const isExtensionAutofill = isExtensionAutofillBox(box);
         const isMarketplace = isMarketplaceBox(box);
+        const isPropertyList = isPropertyListBox(box);
         const isGoogleSheet = isGoogleSheetBox(box);
         const isExternalBrowser = isExternalBrowserAIBox(box);
         const isInsiteBrowser = isInsiteExternalBrowserMainBox(box);
@@ -3732,6 +3829,34 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             isMpAutoRun
               ? `🏷️ AI filled fields & opening FB Marketplace [${box.title || 'FB Marketplace'}]...`
               : `⏸️ [${box.title || 'FB Marketplace'}] AI filled fields · Auto-Run is Off (Manual click).`
+          );
+          return true;
+        }
+
+        if (isPropertyList) {
+          const isPlAutoSave = (box as any).autoRun !== false && (box as any).propertyAutoSaveOnRun !== false;
+          const plImages = imageList
+            .map((img: any, idx: number) => localWatermarkedMap[idx] || img.stored_url || img.source_url)
+            .filter(Boolean);
+          const savedProp = await runPropertyListBoxStep(
+            box,
+            cfg,
+            generatedOutputsMap,
+            rawCaption || '',
+            primaryCopy || '',
+            plImages,
+            projName || '',
+            targetUrl || '',
+            isPlAutoSave,
+            editingFormat.id
+          );
+          updateBranchNodes(
+            [],
+            [],
+            isPlAutoSave ? [box.id] : [],
+            isPlAutoSave
+              ? `Saved "${savedProp?.title || 'Property'}" to Properties List`
+              : `[${box.title || 'Properties List'}] AI extracted fields (Auto-Save Off)`
           );
           return true;
         }
@@ -6520,6 +6645,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         const isTextFormat = isTextFormatAIBox(nextBox);
         const isExtensionAutofill = isExtensionAutofillBox(nextBox);
         const isMarketplace = isMarketplaceBox(nextBox);
+        const isPropertyList = isPropertyListBox(nextBox);
 
         safeSetExecutionState(myRunId, (prev) => ({
           ...prev!,
@@ -6579,6 +6705,35 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             currentStepMessage: isMpAutoRun
               ? `🏷️ AI filled fields & opening FB Marketplace [${nextBox.title || 'FB Marketplace'}]...`
               : `⏸️ [${nextBox.title || 'FB Marketplace'}] AI filled fields · Auto-Run is Off (Manual click).`,
+          }));
+          continue;
+        }
+
+        if (isPropertyList) {
+          const isPlAutoSave = (nextBox as any).autoRun !== false && (nextBox as any).propertyAutoSaveOnRun !== false;
+          const plImages = (ctx.imageList || [])
+            .map((img: any, idx: number) => ctx.localWatermarkedMap?.[idx] || img.stored_url || img.source_url)
+            .filter(Boolean);
+          const savedProp = await runPropertyListBoxStep(
+            nextBox,
+            cfg,
+            ctx.generatedOutputsMap || {},
+            ctx.rawCaption || '',
+            ctx.primaryCopy || '',
+            plImages,
+            ctx.projName || '',
+            '',
+            isPlAutoSave,
+            editingFormat.id
+          );
+          if (isPlAutoSave && !updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
+          safeSetExecutionState(myRunId, (prev) => ({
+            ...prev!,
+            completedNodeIds: [...updatedCompleted],
+            activeNodeIds: [],
+            currentStepMessage: isPlAutoSave
+              ? `Saved "${savedProp?.title || 'Property'}" to Properties List`
+              : `[${nextBox.title || 'Properties List'}] AI extracted fields (Auto-Save Off)`,
           }));
           continue;
         }
@@ -6959,7 +7114,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
       let doneCount = 0;
       let errCount = 0;
       let cursor = 0;
-      const isOrderedBox = Boolean(targetBox && (isGoogleSheetBox(targetBox) || isLineSendBox(targetBox) || isExtensionAutofillBox(targetBox) || isMarketplaceBox(targetBox)));
+      const isOrderedBox = Boolean(targetBox && (isGoogleSheetBox(targetBox) || isLineSendBox(targetBox) || isExtensionAutofillBox(targetBox) || isMarketplaceBox(targetBox) || isPropertyListBox(targetBox)));
       const concurrency = isOrderedBox ? 1 : Math.min(4, runnableItems.length);
       if (targetBox && isExtensionAutofillBox(targetBox) && (targetBox as any).extensionBrowserMode === 'internal' && runnableItems.length > 1) {
         try {
@@ -6996,6 +7151,25 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             item.aiGeneratedCopy || '',
             mpImages,
             item.title || '',
+            true,
+            editingFormat.id
+          );
+          return;
+        }
+
+        if (isPropertyListBox(targetBox)) {
+          const plImages = (item.extractedImages || [])
+            .map((img: any, idx: number) => item.watermarkedPhotos?.[idx] || img.stored_url || img.source_url)
+            .filter(Boolean);
+          await runPropertyListBoxStep(
+            targetBox,
+            cfg,
+            item.aiGeneratedOutputs || {},
+            item.rawCaption || '',
+            item.aiGeneratedCopy || '',
+            plImages,
+            item.title || '',
+            item.url || '',
             true,
             editingFormat.id
           );
@@ -8340,7 +8514,11 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 ...img,
                 index: idx + 1,
               }));
-              if (editingFormat.config.trigger.sourceMode === 'manual' && editingFormat.config.trigger.manualImages?.length) {
+              if (
+                extractedImages.length === 0 &&
+                editingFormat.config.trigger.sourceMode === 'manual' &&
+                editingFormat.config.trigger.manualImages?.length
+              ) {
                 const reorderedManual = normalized.map((img, idx) => ({
                   url: img.stored_url || img.source_url,
                   filename: (img as any).filename || `Photo #${idx + 1}`,
@@ -8352,7 +8530,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     manualImages: reorderedManual,
                   },
                 }, editingFormat.id);
-              } else if (extractedImages.length > 0) {
+              } else {
                 setExtractedImages(normalized);
                 if (workflowContextRef.current) {
                   workflowContextRef.current.imageList = normalized;
@@ -8367,9 +8545,49 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               }
             }}
             watermarkedPhotos={watermarkedPhotos}
+            onWatermarkedPhotosChange={(updater) => {
+              setWatermarkedPhotos((prev) => {
+                const next = typeof updater === 'function' ? updater(prev) : updater;
+                if (workflowContextRef.current) {
+                  workflowContextRef.current.localWatermarkedMap = next;
+                }
+                if (activeBatchItemIdRef.current) {
+                  updateBatchItemById(activeBatchItemIdRef.current, (b) => ({
+                    ...b,
+                    watermarkedPhotos: next,
+                    updatedAt: Date.now(),
+                  }));
+                }
+                return next;
+              });
+            }}
             enhancedPhotos={enhancedPhotos}
             onEnhancedPhotosChange={(updater) => {
-              setEnhancedPhotos((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+              setEnhancedPhotos((prev) => {
+                const next = typeof updater === 'function' ? updater(prev) : updater;
+                if (activeBatchItemIdRef.current) {
+                  updateBatchItemById(activeBatchItemIdRef.current, (b) => ({
+                    ...b,
+                    enhancedPhotos: next,
+                    updatedAt: Date.now(),
+                  }));
+                }
+                return next;
+              });
+            }}
+            removedImages={removedExtractedImages}
+            onRemovedImagesChange={(updater) => {
+              setRemovedExtractedImages((prev) => {
+                const next = typeof updater === 'function' ? updater(prev) : updater;
+                if (activeBatchItemIdRef.current) {
+                  updateBatchItemById(activeBatchItemIdRef.current, (b) => ({
+                    ...b,
+                    removedExtractedImages: next,
+                    updatedAt: Date.now(),
+                  }));
+                }
+                return next;
+              });
             }}
             aiGeneratedOutputs={aiGeneratedOutputs}
             aiGeneratedCopy={aiGeneratedCopy}

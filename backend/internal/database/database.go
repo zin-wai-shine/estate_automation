@@ -95,6 +95,10 @@ func ConnectDB() *gorm.DB {
 		// LINE Messaging API Integration Tables
 		&models.LineProfile{},
 		&models.LineSendLog{},
+		// Isolated Public Property Portal Tables
+		&models.PortalProperty{},
+		&models.PortalInquiry{},
+		&models.PortalSearchConfig{},
 	)
 	if err != nil {
 		log.Fatalf("Failed to auto-migrate models: %v", err)

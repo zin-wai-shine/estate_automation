@@ -4207,13 +4207,21 @@ const server = http.createServer(async (req, res) => {
   if (url === '/status') {
     (async () => {
       let isConnected = sessionState === 'CONNECTED';
+      let cUser = '';
       if (currentBrowserContext) {
         try {
           const cookies = await currentBrowserContext.cookies().catch(() => []);
-          const hasAuthCookie = cookies.some((c) => c.name === 'c_user' || c.name === 'xs');
-          if (hasAuthCookie) {
+          const cUserCookie = cookies.find((c) => c.name === 'c_user' && c.value);
+          const xsCookie = cookies.find((c) => c.name === 'xs' && c.value);
+          if (cUserCookie && xsCookie) {
             sessionState = 'CONNECTED';
             isConnected = true;
+            cUser = String(cUserCookie.value);
+          } else {
+            isConnected = false;
+            if (sessionState === 'CONNECTED') {
+              sessionState = 'LOGIN_REQUIRED';
+            }
           }
         } catch (e) {}
       }
@@ -4222,6 +4230,7 @@ const server = http.createServer(async (req, res) => {
         JSON.stringify({
           session_state: sessionState,
           is_connected: isConnected,
+          c_user: cUser,
           lock_active: activeLock,
         })
       );
@@ -4249,28 +4258,44 @@ const server = http.createServer(async (req, res) => {
           res.end(JSON.stringify({ success: false, error: 'Browser context unavailable' }));
           return;
         }
+        const mapSameSite = (raw) => {
+          const s = String(raw || '').toLowerCase().trim();
+          if (s === 'no_restriction' || s === 'none') return 'None';
+          if (s === 'strict') return 'Strict';
+          return 'Lax';
+        };
         const normalized = cookies
           .filter((c) => c && c.name && c.value !== undefined)
-          .map((c) => ({
-            name: String(c.name),
-            value: String(c.value),
-            domain: c.domain || '.facebook.com',
-            path: c.path || '/',
-            secure: c.secure !== undefined ? Boolean(c.secure) : true,
-            httpOnly: Boolean(c.httpOnly),
-            sameSite: ['Strict', 'Lax', 'None'].includes(c.sameSite) ? c.sameSite : 'Lax',
-          }));
+          .map((c) => {
+            const sameSite = mapSameSite(c.sameSite);
+            const item = {
+              name: String(c.name),
+              value: String(c.value),
+              domain: c.domain || '.facebook.com',
+              path: c.path || '/',
+              secure: sameSite === 'None' ? true : (c.secure !== undefined ? Boolean(c.secure) : true),
+              httpOnly: Boolean(c.httpOnly),
+              sameSite,
+            };
+            const exp = Number(c.expirationDate ?? c.expires);
+            if (Number.isFinite(exp) && exp > 0) {
+              item.expires = exp;
+            }
+            return item;
+          });
+        await currentBrowserContext.clearCookies().catch(() => {});
         await currentBrowserContext.addCookies(normalized);
         const savedCookies = await currentBrowserContext.cookies().catch(() => []);
-        const hasAuthCookie = savedCookies.some((c) => c.name === 'c_user' || c.name === 'xs');
-        if (hasAuthCookie) {
-          sessionState = 'CONNECTED';
-        }
+        const cUserCookie = savedCookies.find((c) => c.name === 'c_user' && c.value);
+        const xsCookie = savedCookies.find((c) => c.name === 'xs' && c.value);
+        const hasAuthCookie = Boolean(cUserCookie && xsCookie);
+        sessionState = hasAuthCookie ? 'CONNECTED' : 'LOGIN_REQUIRED';
         res.writeHead(200);
         res.end(
           JSON.stringify({
             success: true,
             is_connected: hasAuthCookie,
+            c_user: cUserCookie ? String(cUserCookie.value) : '',
             state: sessionState,
             imported_count: normalized.length,
           })
@@ -4286,6 +4311,7 @@ const server = http.createServer(async (req, res) => {
   if (url === '/disconnect' && req.method === 'POST') {
     if (currentBrowserContext) {
       try {
+        await currentBrowserContext.clearCookies().catch(() => {});
         await currentBrowserContext.close();
       } catch (e) {}
       currentBrowserContext = null;

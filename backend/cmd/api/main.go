@@ -338,6 +338,26 @@ func main() {
 	finderApi.Post("/test-sample", handlers.LoadSampleFinderPosts)
 	finderApi.Post("/telegram/test", handlers.TestTelegramNotification)
 
+	// Desktop Properties List & Canvas Receiver Routes (Isolated Portal Inventory)
+	portalAdmin := app.Group("/api/portal-properties")
+	portalAdmin.Get("/", handlers.ListPortalProperties)
+	portalAdmin.Post("/", handlers.CreatePortalProperty)
+	portalAdmin.Post("/extract", handlers.ExtractPortalPropertyDetails)
+	portalAdmin.Get("/ai-settings", handlers.GetPortalAISettings)
+	portalAdmin.Post("/ai-settings", handlers.UpdatePortalAISettings)
+	portalAdmin.Get("/inquiries", handlers.ListPortalInquiries)
+	portalAdmin.Patch("/inquiries/:id", handlers.UpdatePortalInquiryStatus)
+	portalAdmin.Patch("/:id", handlers.UpdatePortalProperty)
+	portalAdmin.Delete("/:id", handlers.DeletePortalProperty)
+
+	// Public Property Search Portal Routes (Chat Mode & Site Mode)
+	publicAPI := app.Group("/api/public")
+	publicAPI.Get("/properties", handlers.PublicListProperties)
+	publicAPI.Get("/properties/:slug", handlers.PublicGetProperty)
+	publicAPI.Get("/ai-model", handlers.PublicGetSearchModel)
+	publicAPI.Post("/chat-search", handlers.PublicChatSearch)
+	publicAPI.Post("/inquiries", handlers.PublicCreateInquiry)
+
 	// Protected Auth Routes
 	authProtected := auth.Group("", middleware.Protected())
 	authProtected.Get("/me", handlers.GetMe)

@@ -3,6 +3,14 @@ import type { LinePushResult } from '../../services/lineService';
 export type BatchItemStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 export type BatchExtensionStatus = 'idle' | 'queued' | 'done';
 
+export interface RemovedGetImageEntry {
+  image: any;
+  originalIndex: number;
+  removedAt: number;
+  watermarkedUrl?: string;
+  enhancedUrl?: string;
+}
+
 export interface BatchLinkItem {
   id: string;
   index: number;
@@ -15,6 +23,7 @@ export interface BatchLinkItem {
   projectName?: string;
   rawCaption: string;
   extractedImages: any[];
+  removedExtractedImages?: RemovedGetImageEntry[];
   propertyData: any;
   aiGeneratedOutputs: Record<string, string>;
   aiGeneratedCopy: string;
