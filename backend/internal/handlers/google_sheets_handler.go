@@ -47,6 +47,7 @@ func LoadGoogleSheetHeaders(c *fiber.Ctx) error {
 		"spreadsheet_id":    meta.SpreadsheetID,
 		"spreadsheet_title": meta.SpreadsheetTitle,
 		"sheet_name":        meta.SheetName,
+		"sheet_id":          meta.SheetID,
 		"headers":           meta.Headers,
 		"row_count":         meta.RowCount,
 		"column_count":      meta.ColumnCount,
@@ -117,6 +118,24 @@ type PrepareGoogleSheetDataRequest struct {
 	SourceFrom         string   `json:"source_from,omitempty"`
 }
 
+func applySourceFromHeader(headers []string, mapped map[string]interface{}, rowValues []interface{}, sourceFrom string) {
+	sourceFromVal := strings.TrimSpace(sourceFrom)
+	if sourceFromVal == "" {
+		sourceFromVal = "Facebook"
+	}
+	for i, h := range headers {
+		cleanH := strings.ToLower(strings.TrimSpace(h))
+		if cleanH == "from" || cleanH == "source" || cleanH == "lead from" {
+			if mapped != nil {
+				mapped[h] = sourceFromVal
+			}
+			if i < len(rowValues) {
+				rowValues[i] = sourceFromVal
+			}
+		}
+	}
+}
+
 // PrepareGoogleSheetData - POST /api/google-sheets/prepare-data
 func PrepareGoogleSheetData(c *fiber.Ctx) error {
 	var req PrepareGoogleSheetDataRequest
@@ -168,6 +187,7 @@ func PrepareGoogleSheetData(c *fiber.Ctx) error {
 			"error":   err.Error(),
 		})
 	}
+	applySourceFromHeader(req.Headers, mapped, rowValues, req.SourceFrom)
 
 	return c.JSON(fiber.Map{
 		"success":     true,
@@ -258,33 +278,23 @@ func ExecuteGoogleSheetSync(c *fiber.Ctx) error {
 	}
 
 	headers := req.Headers
-	sheetName := req.SheetName
+	sheetName := strings.TrimSpace(req.SheetName)
 
-	// If URL has a gid parameter, automatically resolve the sheet tab name from that tab
-	targetGID := services.ExtractSheetGID(urlOrID)
-	if targetGID >= 0 {
-		meta, err := sheetsService.LoadHeaders(c.Context(), urlOrID, "", req.CredentialsJSON)
-		if err == nil && meta != nil && meta.SheetName != "" {
-			sheetName = meta.SheetName
-			if len(headers) == 0 {
-				headers = meta.Headers
-			}
-		}
-	}
-
-	// If headers not supplied, fetch dynamically from sheet
-	if len(headers) == 0 {
-		meta, err := sheetsService.LoadHeaders(c.Context(), urlOrID, sheetName, req.CredentialsJSON)
-		if err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"success": false,
-				"error":   "Failed to load headers from sheet: " + err.Error(),
-			})
-		}
-		headers = meta.Headers
-		if sheetName == "" {
+	// Always load live Row 1 headers for the resolved sheet tab (prioritizing explicit sheetName, then URL gid)
+	// so newly added columns (e.g. "From", "Pet Allowed") are never dropped by stale cached headers.
+	meta, metaErr := sheetsService.LoadHeaders(c.Context(), urlOrID, sheetName, req.CredentialsJSON)
+	if metaErr == nil && meta != nil {
+		if strings.TrimSpace(meta.SheetName) != "" {
 			sheetName = meta.SheetName
 		}
+		if len(meta.Headers) > 0 {
+			headers = meta.Headers
+		}
+	} else if len(headers) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   "Failed to load headers from sheet: " + metaErr.Error(),
+		})
 	}
 
 	if len(headers) == 0 {
@@ -331,20 +341,7 @@ func ExecuteGoogleSheetSync(c *fiber.Ctx) error {
 		})
 	}
 
-	sourceFromVal := strings.TrimSpace(req.SourceFrom)
-	if sourceFromVal == "" {
-		sourceFromVal = "Facebook"
-	}
-	for i, h := range headers {
-		if strings.EqualFold(strings.TrimSpace(h), "from") {
-			if mapped != nil {
-				mapped[h] = sourceFromVal
-			}
-			if i < len(rowValues) {
-				rowValues[i] = sourceFromVal
-			}
-		}
-	}
+	applySourceFromHeader(headers, mapped, rowValues, req.SourceFrom)
 
 	// Append Row to Google Sheet
 	appendRes, err := sheetsService.AppendRow(c.Context(), urlOrID, sheetName, rowValues, req.CredentialsJSON)

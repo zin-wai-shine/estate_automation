@@ -26,8 +26,12 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('group-view:open', payload),
   groupViewSetBounds: (bounds) =>
     ipcRenderer.invoke('group-view:set-bounds', bounds),
-  groupViewSetVisible: (visible, canvasId) =>
-    ipcRenderer.invoke('group-view:set-visible', { visible, canvasId }),
+  groupViewSetVisible: (visible, canvasId, windowId) =>
+    ipcRenderer.invoke('group-view:set-visible', { visible, canvasId, ...(windowId ? { windowId } : {}) }),
+  groupViewUpdateWindow: (payload) =>
+    ipcRenderer.invoke('group-view:update-window', payload || {}),
+  groupViewCaptureSnapshot: (payload) =>
+    ipcRenderer.invoke('group-view:capture-snapshot', payload || {}),
   groupViewSwitchTab: (payload) =>
     ipcRenderer.invoke('group-view:switch-tab', payload),
   groupViewCloseTab: (payload) =>
@@ -56,12 +60,35 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.on('group-view:state', handler);
     return () => ipcRenderer.removeListener('group-view:state', handler);
   },
+  onGroupViewWindowFocused: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('group-view:window-focused', handler);
+    return () => ipcRenderer.removeListener('group-view:window-focused', handler);
+  },
+  syncGroupMemberCounts: (payload) =>
+    ipcRenderer.invoke('group-links:sync-member-counts', payload),
+  stopGroupMemberSync: () =>
+    ipcRenderer.invoke('group-links:stop-member-sync'),
+  onGroupMemberSyncProgress: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('group-links:member-sync-progress', handler);
+    return () => ipcRenderer.removeListener('group-links:member-sync-progress', handler);
+  },
+  onGroupMemberCountUpdated: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('group-links:member-count-updated', handler);
+    return () => ipcRenderer.removeListener('group-links:member-count-updated', handler);
+  },
 
   // ── Isolated Facebook Marketplace Per-Node Login & Step-by-Step Browser Runner ──
   marketplaceOpenLogin: (boxId) =>
     ipcRenderer.invoke('marketplace-post:open-login', { boxId }),
   marketplaceGetStatus: (boxId, profileKey) =>
     ipcRenderer.invoke('marketplace-post:get-status', { boxId, profileKey }),
+  marketplaceGetPages: (payload) =>
+    ipcRenderer.invoke('marketplace-post:get-pages', payload),
+  marketplaceSwitchIdentity: (payload) =>
+    ipcRenderer.invoke('marketplace-post:switch-identity', payload),
   marketplaceGetCookies: (boxId) =>
     ipcRenderer.invoke('marketplace-post:get-cookies', { boxId }),
   marketplaceSetCookies: (boxId, cookies) =>

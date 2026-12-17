@@ -8514,13 +8514,12 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 ...img,
                 index: idx + 1,
               }));
-              if (
-                extractedImages.length === 0 &&
+              const hasManualGallery =
                 editingFormat.config.trigger.sourceMode === 'manual' &&
-                editingFormat.config.trigger.manualImages?.length
-              ) {
+                Boolean(editingFormat.config.trigger.manualImages?.length);
+              if (hasManualGallery) {
                 const reorderedManual = normalized.map((img, idx) => ({
-                  url: img.stored_url || img.source_url,
+                  url: img.stored_url || img.source_url || img.finalUrl || '',
                   filename: (img as any).filename || `Photo #${idx + 1}`,
                 }));
                 handleCanvasConfigChange({
@@ -8530,7 +8529,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     manualImages: reorderedManual,
                   },
                 }, editingFormat.id);
-              } else {
+              }
+              if (!hasManualGallery || extractedImages.length > 0) {
                 setExtractedImages(normalized);
                 if (workflowContextRef.current) {
                   workflowContextRef.current.imageList = normalized;

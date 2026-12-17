@@ -14,6 +14,8 @@ import {
   FiExternalLink,
   FiUsers,
   FiCheckCircle,
+  FiRefreshCw,
+  FiSquare,
 } from 'react-icons/fi';
 import {
   fetchGroupLinks,
@@ -22,12 +24,19 @@ import {
   updateGroupLink,
   deleteGroupLink,
   bulkDeleteGroupLinks,
-  clearAllGroupLinks,
+  reorderGroupLinks,
   parseMultipleGroupUrls,
   splitAllGroupUrlsRaw,
   extractGroupLinkIdentity,
+  formatGroupMemberCount,
   type GroupLinkItem,
+  type GroupLinkReorderMode,
 } from '../../services/urlGroupService';
+import {
+  fetchBrowserProfiles,
+  formatBrowserProfileOptionLabel,
+  type BrowserProfile,
+} from '../browser-processing/browserAutomationService';
 
 interface GroupLinksManagerProps {
   onCountChange?: (count: number) => void;
@@ -60,6 +69,8 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   const [selectionResetKey, setSelectionResetKey] = useState(0);
   const [notification, setNotification] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [serialOrderMode, setSerialOrderMode] = useState<string>('saved');
+  const [isReorderingSerial, setIsReorderingSerial] = useState(false);
 
   // Add modal state
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -78,6 +89,19 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   const [editUrl, setEditUrl] = useState('');
   const [editErrorAlert, setEditErrorAlert] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
+
+  // Member count sync state
+  const [profilesList, setProfilesList] = useState<BrowserProfile[]>([]);
+  const [syncProfileKey, setSyncProfileKey] = useState('');
+  const [isSyncingMembers, setIsSyncingMembers] = useState(false);
+  const [memberSyncProgress, setMemberSyncProgress] = useState<{
+    status: string;
+    current: number;
+    total: number;
+    updated: number;
+    currentUrl?: string;
+    error?: string;
+  } | null>(null);
 
   const notify = (msg: string) => {
     setNotification(msg);
@@ -99,6 +123,45 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
 
   useEffect(() => {
     loadLinks();
+    fetchBrowserProfiles()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setProfilesList(list);
+          setSyncProfileKey((prev) => prev || list[0].profile_key);
+        }
+      })
+      .catch(() => {});
+
+    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    const unsubUpdated = bridge?.onGroupMemberCountUpdated?.((payload: any) => {
+      const updatedRows: GroupLinkItem[] = Array.isArray(payload?.data) ? payload.data : [];
+      if (updatedRows.length > 0) {
+        const byId = new Map(updatedRows.map((u) => [u.id, u]));
+        setLinks((prev) => prev.map((row) => byId.get(row.id) || row));
+      } else {
+        loadLinks();
+      }
+    });
+    const unsubProgress = bridge?.onGroupMemberSyncProgress?.((prog: any) => {
+      if (!prog) return;
+      setMemberSyncProgress(prog);
+      if (prog.status === 'done' || prog.status === 'stopped' || prog.status === 'error') {
+        setIsSyncingMembers(false);
+        if (prog.status === 'done') {
+          notify(`Synced member counts (${prog.updated || 0} updated).`);
+          loadLinks();
+        } else if (prog.status === 'stopped') {
+          notify(`Member sync stopped (${prog.updated || 0} updated).`);
+          loadLinks();
+        } else if (prog.error) {
+          notify(prog.error);
+        }
+      }
+    });
+    return () => {
+      unsubUpdated?.();
+      unsubProgress?.();
+    };
   }, []);
 
   const categoryOptions = useMemo(() => {
@@ -359,27 +422,6 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
     });
   };
 
-  const handleClearAll = () => {
-    if (links.length === 0) return;
-    setPendingConfirmAction({
-      title: 'Delete All Group Links',
-      message: `Are you sure you want to delete ALL ${links.length} saved Facebook group link(s)?`,
-      confirmLabel: 'Confirm Delete All',
-      onConfirm: async () => {
-        try {
-          await clearAllGroupLinks();
-          setLinks([]);
-          onCountChange?.(0);
-          setSelectedIds([]);
-          setSelectionResetKey((k) => k + 1);
-          notify('Cleared all saved group links.');
-        } catch (err: any) {
-          alert(err?.message || 'Failed to clear group links');
-        }
-      },
-    });
-  };
-
   const handleCopyOne = async (item: GroupLinkItem) => {
     try {
       await navigator.clipboard.writeText(item.url);
@@ -400,18 +442,116 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
     } catch {}
   };
 
+  const handleSerialOrderChange = async (nextMode: string) => {
+    if (!nextMode || nextMode === 'saved' || isReorderingSerial) return;
+    setSerialOrderMode(nextMode);
+    setIsReorderingSerial(true);
+    try {
+      const reordered = await reorderGroupLinks({ mode: nextMode as GroupLinkReorderMode });
+      setLinks(reordered);
+      onCountChange?.(reordered.length);
+      const labelMap: Record<string, string> = {
+        members_desc: 'Members: Largest to Lowest',
+        members_asc: 'Members: Lowest to Largest',
+        name_asc: 'Group Name: A to Z',
+        created_asc: 'Added Order: Oldest first',
+      };
+      notify(`Updated Serial order (${labelMap[nextMode] || nextMode}) — synced to Canvas too.`);
+    } catch (err: any) {
+      notify(err?.message || 'Failed to update serial order');
+    } finally {
+      setIsReorderingSerial(false);
+    }
+  };
+
+  const serialIndexById = useMemo(() => {
+    const map = new Map<number, number>();
+    links.forEach((item, idx) => map.set(item.id, idx + 1));
+    return map;
+  }, [links]);
+
+  const missingMemberCountUrls = useMemo(
+    () =>
+      categoryFilteredLinks
+        .filter((l) => !formatGroupMemberCount(l.member_count, l.member_count_num))
+        .map((l) => l.url),
+    [categoryFilteredLinks]
+  );
+
+  const handleSyncMembers = async () => {
+    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    if (!bridge?.syncGroupMemberCounts) {
+      notify(
+        bridge?.isElectron
+          ? 'Please quit (Cmd+Q) and reopen Desktop app to enable Member Count Sync.'
+          : 'Desktop app required to sync Facebook group member counts.'
+      );
+      return;
+    }
+
+    const targetUrls =
+      selectedIds.length > 0
+        ? links.filter((l) => selectedIds.includes(l.id)).map((l) => l.url)
+        : missingMemberCountUrls.length > 0
+        ? missingMemberCountUrls
+        : categoryFilteredLinks.map((l) => l.url);
+
+    if (targetUrls.length === 0) {
+      notify('No group links to sync.');
+      return;
+    }
+
+    const matchedProf = profilesList.find((p) => p.profile_key === syncProfileKey);
+    setIsSyncingMembers(true);
+    setMemberSyncProgress({
+      status: 'running',
+      current: 0,
+      total: targetUrls.length,
+      updated: 0,
+      currentUrl: '',
+    });
+
+    try {
+      const res = await bridge.syncGroupMemberCounts({
+        urls: targetUrls,
+        profileKey: syncProfileKey || profilesList[0]?.profile_key || '',
+        profileName: matchedProf?.display_name || syncProfileKey || '',
+      });
+      if (!res?.ok && res?.error) {
+        setIsSyncingMembers(false);
+        setMemberSyncProgress(null);
+        notify(res.error);
+      }
+    } catch (err: any) {
+      setIsSyncingMembers(false);
+      setMemberSyncProgress(null);
+      notify(err?.message || 'Failed to sync member counts');
+    }
+  };
+
+  const handleStopSyncMembers = async () => {
+    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    try {
+      await bridge?.stopGroupMemberSync?.();
+    } catch {}
+    setIsSyncingMembers(false);
+  };
+
   const columns = useMemo<ColumnDef<GroupLinkItem, any>[]>(
     () => [
       {
         id: 'serial',
         header: 'Serial',
-        accessorFn: (_row, index) => index + 1,
+        accessorFn: (row) => serialIndexById.get(row.id) || 0,
         meta: { width: '74px', nowrap: true },
-        cell: ({ row }) => (
-          <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--accent-primary)', fontFamily: 'monospace' }}>
-            {String(row.index + 1).padStart(2, '0')}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const serial = serialIndexById.get(row.original.id) ?? row.index + 1;
+          return (
+            <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--accent-primary)', fontFamily: 'monospace' }}>
+              {String(serial).padStart(2, '0')}
+            </span>
+          );
+        },
       },
       {
         accessorKey: 'name',
@@ -438,6 +578,54 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
                 {item.category || 'General'}
               </span>
             </div>
+          );
+        },
+      },
+      {
+        id: 'member_count',
+        header: 'Members',
+        accessorFn: (row) => Number(row.member_count_num || 0),
+        meta: { width: '115px', align: 'center', nowrap: true },
+        cell: ({ row }) => {
+          const item = row.original;
+          const display = formatGroupMemberCount(item.member_count, item.member_count_num);
+          if (!display) {
+            return (
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', opacity: 0.65 }}>
+                —
+              </span>
+            );
+          }
+          const exactNum = Number(item.member_count_num || 0);
+          const updatedAt = item.member_count_updated_at
+            ? formatDate(item.member_count_updated_at).formatted
+            : '';
+          const tip = [
+            exactNum > 0 ? `${exactNum.toLocaleString()} members` : display,
+            updatedAt ? `Updated ${updatedAt}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <span
+              title={tip}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.3rem',
+                padding: '0.16rem 0.52rem',
+                borderRadius: '999px',
+                border: '1px solid var(--border-color)',
+                backgroundColor: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              <FiUsers size={11} style={{ color: 'var(--text-muted)' }} />
+              {display}
+            </span>
           );
         },
       },
@@ -565,7 +753,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
         },
       },
     ],
-    [copiedId]
+    [copiedId, serialIndexById]
   );
 
   return (
@@ -590,6 +778,47 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
         </div>
       )}
 
+      {isSyncingMembers && memberSyncProgress && (
+        <div
+          style={{
+            padding: '0.68rem 0.95rem',
+            borderRadius: '0.5rem',
+            backgroundColor: 'var(--bg-secondary)',
+            border: '1px solid var(--border-color)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+              <FiRefreshCw size={13} className="spin" />
+              <span>
+                Syncing Group Members ({memberSyncProgress.current || 0}/{memberSyncProgress.total || 0})
+              </span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>
+                · {memberSyncProgress.updated || 0} updated
+              </span>
+            </div>
+            {memberSyncProgress.currentUrl && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {memberSyncProgress.currentUrl}
+              </div>
+            )}
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<FiSquare size={11} />}
+            onClick={handleStopSyncMembers}
+            style={{ height: '30px', fontSize: '0.75rem', color: '#EF4444', borderColor: 'rgba(239,68,68,0.35)' }}
+          >
+            Stop
+          </Button>
+        </div>
+      )}
+
       <DataTable
         data={categoryFilteredLinks}
         columns={columns}
@@ -606,19 +835,98 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
         pageSizeOptions={[10, 25, 50, 100]}
         toolbarLeft={
           links.length > 0 ? (
-            <Select
-              options={categoryOptions}
-              value={selectedCategory}
-              onChange={setSelectedCategory}
-              width="200px"
-              height="34px"
-              isSearchable={categoryOptions.length > 6}
-              placeholder="All Categories"
-            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <Select
+                options={categoryOptions}
+                value={selectedCategory}
+                onChange={setSelectedCategory}
+                width="195px"
+                height="34px"
+                isSearchable={categoryOptions.length > 6}
+                placeholder="All Categories"
+              />
+              <Select
+                options={[
+                  { value: 'saved', label: 'Serial: Current Order' },
+                  { value: 'members_desc', label: 'Serial: Largest → Lowest' },
+                  { value: 'members_asc', label: 'Serial: Lowest → Largest' },
+                  { value: 'name_asc', label: 'Serial: Name (A → Z)' },
+                  { value: 'created_asc', label: 'Serial: Added Order' },
+                ]}
+                value={serialOrderMode}
+                onChange={handleSerialOrderChange}
+                isDisabled={isReorderingSerial}
+                width="205px"
+                height="34px"
+                placeholder="Adjust Serial..."
+              />
+            </div>
           ) : null
         }
         toolbarRight={
           <>
+            {links.length > 0 && profilesList.length > 0 && (
+              <Select
+                options={profilesList.map((p) => ({
+                  value: p.profile_key,
+                  label: formatBrowserProfileOptionLabel(p),
+                }))}
+                value={syncProfileKey || profilesList[0]?.profile_key || ''}
+                onChange={setSyncProfileKey}
+                width="195px"
+                height="34px"
+                isSearchable={profilesList.length > 6}
+                placeholder="Browser profile..."
+              />
+            )}
+            {links.length > 0 && (
+              isSyncingMembers ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<FiSquare size={12} />}
+                  onClick={handleStopSyncMembers}
+                  onMouseDown={(e) => e.preventDefault()}
+                  style={{
+                    height: '34px',
+                    fontSize: '0.78125rem',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: '#EF4444',
+                    borderColor: 'rgba(239,68,68,0.35)',
+                    outline: 'none',
+                    boxShadow: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Stop Sync
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<FiRefreshCw />}
+                  onClick={handleSyncMembers}
+                  onMouseDown={(e) => e.preventDefault()}
+                  style={{
+                    height: '34px',
+                    fontSize: '0.78125rem',
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-color)',
+                    outline: 'none',
+                    boxShadow: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {selectedIds.length > 0
+                    ? `Sync Members (${selectedIds.length})`
+                    : missingMemberCountUrls.length > 0
+                    ? `Sync Members (${missingMemberCountUrls.length})`
+                    : 'Refresh Members'}
+                </Button>
+              )
+            )}
             {selectedIds.length > 0 && (
               <>
                 <Button
@@ -642,26 +950,15 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
               </>
             )}
             {links.length > 0 && selectedIds.length === 0 && (
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  leftIcon={<FiCopy />}
-                  onClick={handleCopySelected}
-                  style={{ height: '34px', fontSize: '0.78125rem' }}
-                >
-                  Copy All
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  leftIcon={<FiTrash2 />}
-                  onClick={handleClearAll}
-                  style={{ height: '34px', fontSize: '0.78125rem', color: 'var(--text-muted)' }}
-                >
-                  Clear All
-                </Button>
-              </>
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<FiCopy />}
+                onClick={handleCopySelected}
+                style={{ height: '34px', fontSize: '0.78125rem' }}
+              >
+                Copy All
+              </Button>
             )}
             <Button
               variant="primary"

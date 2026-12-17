@@ -130,7 +130,7 @@ export const Select: React.FC<SelectProps> = ({
       ...provided,
       height: '100%',
       padding: '0 0.25rem 0 0.625rem',
-      display: 'flex',
+      display: isSearchable ? 'grid' : 'flex',
       alignItems: 'center',
       overflow: 'hidden',
       flexWrap: 'nowrap',
@@ -212,7 +212,7 @@ export const Select: React.FC<SelectProps> = ({
     menuList: (provided) => ({
       ...provided,
       padding: '0.25rem',
-      maxHeight: '240px',
+      maxHeight: '300px',
     }),
     option: (provided, state) => ({
       ...provided,

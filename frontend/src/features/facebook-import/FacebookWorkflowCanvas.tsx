@@ -274,36 +274,63 @@ export function generateUniqueListingCode(pattern: string = 'AAA-######-AA'): st
   return result;
 }
 
+let memoryCachedPromptTemplates: CanvasPromptOption[] | null = null;
+
+export const normalizePromptTemplateOptions = (
+  parsed: any[],
+  persistToStorage: boolean = false
+): CanvasPromptOption[] => {
+  if (!Array.isArray(parsed) || parsed.length === 0) return [];
+  const templates: CanvasPromptOption[] = parsed
+    .filter((item: any) => item && (item.templateText || item.name))
+    .map((item: any) => {
+      let cat = item.category || 'GENERAL';
+      if ((cat === 'IMAGE_ENHANCE' || cat === 'ENHANCE_IMAGE') && item.name && /hero/i.test(item.name)) {
+        cat = 'GENERATE_IMAGE';
+      }
+      return {
+        id: String(item.id),
+        name: item.name || 'Untitled Prompt',
+        category: cat,
+        templateText: item.templateText || '',
+        model: item.model,
+      };
+    });
+  if (
+    templates.length > 0 &&
+    !templates.some((t: any) => t.id === 'sheets-dynamic-ai' || /google sheet/i.test(t.name))
+  ) {
+    templates.unshift({
+      id: 'sheets-dynamic-ai',
+      name: 'Google Sheet Dynamic Column & URL Extractor',
+      category: 'GOOGLE_SHEET',
+      templateText: DEFAULT_GOOGLE_SHEET_PROMPT,
+      model: undefined,
+    });
+  }
+  if (templates.length > 0) {
+    memoryCachedPromptTemplates = templates;
+    if (persistToStorage) {
+      try {
+        localStorage.setItem('estate_prompt_templates', JSON.stringify(parsed));
+      } catch {
+        // Ignore QuotaExceededError — in-memory cache still holds full authoritative list
+      }
+    }
+  }
+  return templates;
+};
+
 export const loadAvailablePromptTemplates = (): CanvasPromptOption[] => {
+  if (memoryCachedPromptTemplates && memoryCachedPromptTemplates.length > 0) {
+    return memoryCachedPromptTemplates;
+  }
   try {
     const raw = localStorage.getItem('estate_prompt_templates');
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const templates = parsed
-          .filter((item: any) => item && (item.templateText || item.name))
-          .map((item: any) => {
-            let cat = item.category || 'GENERAL';
-            if ((cat === 'IMAGE_ENHANCE' || cat === 'ENHANCE_IMAGE') && item.name && /hero/i.test(item.name)) {
-              cat = 'GENERATE_IMAGE';
-            }
-            return {
-              id: String(item.id),
-              name: item.name || 'Untitled Prompt',
-              category: cat,
-              templateText: item.templateText || '',
-              model: item.model,
-            };
-          });
-        if (!templates.some((t: any) => t.id === 'sheets-dynamic-ai' || /google sheet/i.test(t.name))) {
-          templates.unshift({
-            id: 'sheets-dynamic-ai',
-            name: 'Google Sheet Dynamic Column & URL Extractor',
-            category: 'GOOGLE_SHEET',
-            templateText: DEFAULT_GOOGLE_SHEET_PROMPT,
-            model: undefined,
-          });
-        }
+      const templates = normalizePromptTemplateOptions(parsed, false);
+      if (templates.length > 0) {
         return templates;
       }
     }
@@ -6183,11 +6210,21 @@ export const FacebookWorkflowCanvas = forwardRef<
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Failed to load sheet headers');
       }
+      const resolvedSheetName = data.sheet_name || box.googleSheetName || '';
+      let nextUrl = targetUrl;
+      if (data.sheet_id !== undefined && data.sheet_id !== null && String(data.sheet_id) !== '' && box.googleSheetName?.trim()) {
+        const cleanSid = String(data.sheet_id);
+        if (/[?&#]gid=\d+/i.test(nextUrl)) {
+          nextUrl = nextUrl.replace(/gid=\d+/gi, `gid=${cleanSid}`);
+        } else {
+          nextUrl = `${nextUrl.replace(/#.*$/, '')}${nextUrl.includes('?') ? '&' : '?'}gid=${cleanSid}#gid=${cleanSid}`;
+        }
+      }
       handleUpdateAIBox(box.id, {
         googleSheetHeaders: data.headers || [],
         googleSpreadsheetId: data.spreadsheet_id || box.googleSpreadsheetId,
-        googleSheetName: data.sheet_name || box.googleSheetName,
-        googleSpreadsheetUrl: targetUrl,
+        googleSheetName: resolvedSheetName,
+        googleSpreadsheetUrl: nextUrl,
       });
       setSheetHeaderSuccess(`Loaded ${data.headers?.length || 0} columns from "${data.sheet_name || 'Sheet1'}"!`);
     } catch (err: any) {
@@ -6198,14 +6235,25 @@ export const FacebookWorkflowCanvas = forwardRef<
   };
 
   const handleSheetUrlChange = (box: DynamicAIBoxConfig, newUrl: string, delay = 750) => {
-    handleUpdateAIBox(box.id, { googleSpreadsheetUrl: newUrl });
     const trimmed = (newUrl || '').trim();
+    const urlHasGid = /[?&#]gid=\d+/i.test(trimmed);
+    handleUpdateAIBox(box.id, {
+      googleSpreadsheetUrl: newUrl,
+      ...(urlHasGid ? { googleSheetName: '' } : {}),
+    });
     if (!trimmed || trimmed.length < 15) return;
     if (googleSheetAutoLoadTimerRef.current) {
       clearTimeout(googleSheetAutoLoadTimerRef.current);
     }
     googleSheetAutoLoadTimerRef.current = setTimeout(() => {
-      handleLoadGoogleSheetHeaders({ ...box, googleSpreadsheetUrl: trimmed }, trimmed);
+      handleLoadGoogleSheetHeaders(
+        {
+          ...box,
+          googleSpreadsheetUrl: trimmed,
+          ...(urlHasGid ? { googleSheetName: '' } : {}),
+        },
+        trimmed
+      );
     }, delay);
   };
 
@@ -6255,6 +6303,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           code_format: box.codeFormat || config.codeFormat || 'AAA-######-AA',
           auto_generate_code: box.autoGenerateCode !== undefined ? box.autoGenerateCode : (config.autoGenerateCode !== undefined ? config.autoGenerateCode : true),
           listing_code: box.useGeneratedCode !== false ? generateUniqueListingCode(box.codeFormat || config.codeFormat || 'AAA-######-AA') : '',
+          source_from: (config.getContent?.sourceFrom || '').trim() || 'Facebook',
         }),
       });
       let data: any = null;
@@ -6268,8 +6317,11 @@ export const FacebookWorkflowCanvas = forwardRef<
         throw new Error(data.error || 'Failed to prepare or append row');
       }
       setSheetTestResult(data.mapped_data || data);
-      if (data.headers && (!box.googleSheetHeaders || box.googleSheetHeaders.length === 0)) {
-        handleUpdateAIBox(box.id, { googleSheetHeaders: data.headers });
+      if (Array.isArray(data.headers) && data.headers.length > 0) {
+        handleUpdateAIBox(box.id, {
+          googleSheetHeaders: data.headers,
+          ...(data.sheet_name ? { googleSheetName: data.sheet_name } : {}),
+        });
       }
       setSheetHeaderSuccess(`Successfully appended test row to sheet!`);
     } catch (err: any) {
@@ -7931,10 +7983,41 @@ export const FacebookWorkflowCanvas = forwardRef<
   // Floating Live Browser Process Viewer (for Extract Link / Trigger node)
   const [showLiveBrowserBox, setShowLiveBrowserBox] = useState(false);
   const [liveBrowserBoxPos, setLiveBrowserBoxPos] = useState<{ x: number; y: number }>({ x: 64, y: 76 });
-  const [groupFloatingBrowser, setGroupFloatingBrowser] = useState<GroupFloatingBrowserState | null>(null);
+  const [groupFloatingBrowsers, setGroupFloatingBrowsers] = useState<GroupFloatingBrowserState[]>([]);
+  const groupBrowserZSeqRef = useRef<number>(9910);
+  const [groupWindowRects, setGroupWindowRects] = useState<
+    Record<string, { x: number; y: number; width: number; height: number }>
+  >({});
+
+  const bringGroupWindowToFront = (windowId: string) => {
+    if (!windowId) return;
+    const nextZ = ++groupBrowserZSeqRef.current;
+    setGroupFloatingBrowsers((prev) => {
+      const target = prev.find((w) => (w.windowId || w.boxId) === windowId);
+      if (!target) return prev;
+      const maxZ = prev.reduce((m, w) => Math.max(m, w.zIndex || 9900), 0);
+      if (target.zIndex === maxZ && prev.filter((w) => (w.zIndex || 9900) === maxZ).length === 1) {
+        return prev;
+      }
+      return prev.map((w) => ((w.windowId || w.boxId) === windowId ? { ...w, zIndex: nextZ } : w));
+    });
+  };
+
+  useEffect(() => {
+    const unsub = (window as any)?.electronInsiteBridge?.onGroupViewWindowFocused?.((info: any) => {
+      if (info?.canvasId && formatId && String(info.canvasId) !== String(formatId)) return;
+      if (info?.windowId) {
+        bringGroupWindowToFront(String(info.windowId));
+      }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [formatId]);
   const [insiteMultiTabSession, setInsiteMultiTabSession] = useState<InsiteMultiTabSessionState | null>(null);
   const insiteMultiTabSessionRef = useRef<InsiteMultiTabSessionState | null>(null);
   insiteMultiTabSessionRef.current = insiteMultiTabSession;
+  const insiteMinimizedRef = useRef<boolean>(false);
   const [insiteLiveStatusMsg, setInsiteLiveStatusMsg] = useState<string>('');
   const [socialQueueByBox, setSocialQueueByBox] = useState<
     Record<string, { items: any[]; activeIndex: number }>
@@ -8098,7 +8181,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         managedByCaller: true,
         tabUrls: [nextItem.targetUrl || prev?.tabUrls?.[0] || 'https://business.facebook.com/latest/composer'],
         workerCount: 1,
-        minimized: false,
+        minimized: Boolean(insiteMinimizedRef.current || prev?.minimized),
         socialAutofill: nextItem,
         socialAutofillByBox: nextMap,
         updateNonce: Date.now(),
@@ -8114,6 +8197,9 @@ export const FacebookWorkflowCanvas = forwardRef<
 
   const mergeInsiteMultiTabSession = (detail: InsiteMultiTabSessionState) => {
     if (!detail || !detail.profileKey) return;
+    if (detail.forceExpand) {
+      insiteMinimizedRef.current = false;
+    }
     setInsiteMultiTabSession((prev) => {
       const boxId = String(detail.socialAutofill?.boxId || detail.boxId || '');
       const nextMap = {
@@ -8128,6 +8214,9 @@ export const FacebookWorkflowCanvas = forwardRef<
             }
           : {}),
       };
+      const resolvedMinimized = detail.forceExpand
+        ? false
+        : Boolean(insiteMinimizedRef.current || prev?.minimized || detail.minimized === true);
       return {
         profileKey: String(detail.profileKey),
         profileName: String(detail.profileName || detail.profileKey),
@@ -8137,7 +8226,8 @@ export const FacebookWorkflowCanvas = forwardRef<
         managedByCaller: detail.managedByCaller,
         tabUrls: Array.isArray(detail.tabUrls) && detail.tabUrls.length > 0 ? detail.tabUrls : ['https://chatgpt.com/'],
         workerCount: detail.workerCount ? Number(detail.workerCount) : undefined,
-        minimized: detail.minimized !== undefined ? Boolean(detail.minimized) : prev?.minimized,
+        minimized: resolvedMinimized,
+        forceExpand: detail.forceExpand ? true : undefined,
         socialAutofill: detail.socialAutofill || prev?.socialAutofill || null,
         socialAutofillByBox: nextMap,
         updateNonce: Date.now(),
@@ -8296,6 +8386,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       Object.values(publishAdvanceTimersRef.current).forEach((t) => clearTimeout(t));
       publishAdvanceTimersRef.current = {};
       publishWaitKeyRef.current = {};
+      insiteMinimizedRef.current = false;
       setInsiteMultiTabSession(null);
       setInsiteLiveStatusMsg('');
     };
@@ -8445,6 +8536,7 @@ export const FacebookWorkflowCanvas = forwardRef<
           (entry) => entry && entry.activeIndex + 1 < entry.items.length
         );
         if (!hasMoreQueued) {
+          insiteMinimizedRef.current = false;
           setInsiteMultiTabSession(null);
           setInsiteLiveStatusMsg('');
         }
@@ -8497,6 +8589,8 @@ export const FacebookWorkflowCanvas = forwardRef<
       boxId: targetBox.id,
       title: targetBox.title || 'Group Post',
       accountLabel,
+      profileKey: String(targetBox.groupProfileKey || ''),
+      profileName: String(targetBox.groupProfileName || ''),
       postAsType,
       pageId,
       pageName,
@@ -8543,46 +8637,97 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     if (bridge?.groupViewOpen) {
       const first = builtList[0];
-      setGroupFloatingBrowser((prev) => {
-        const existingJobs = Array.isArray(prev?.jobs)
-          ? prev.jobs
-          : prev?.runQueue && prev.boxId
-          ? [
-              {
-                boxId: prev.boxId,
-                title: prev.title || 'Group Post',
-                accountLabel: prev.accountLabel,
-                postAsType: prev.postAsType || prev.runQueue.postAsType || 'account',
-                pageId: prev.pageId || prev.runQueue.pageId || '',
-                pageName: prev.pageName || prev.runQueue.pageName || '',
-                urls: prev.runQueue.urls,
-                description: prev.runQueue.description,
-                imageUrls: prev.runQueue.imageUrls,
-                autoPublish: prev.runQueue.autoPublish,
-                nonce: 1,
-                onAutoPublishChange: prev.runQueue.onAutoPublishChange,
-                onResultsChange: prev.runQueue.onResultsChange,
-              } as GroupBoxRunJob,
-            ]
-          : [];
+      const nextZ = ++groupBrowserZSeqRef.current;
+      setGroupFloatingBrowsers((prev) => {
+        if (builtList.length === 1) {
+          const targetJob = first.job;
+          const existingIdx = prev.findIndex(
+            (w) =>
+              w.boxId === targetJob.boxId &&
+              (!Array.isArray(w.jobs) || w.jobs.length <= 1)
+          );
+          if (existingIdx >= 0) {
+            return prev.map((w, idx) =>
+              idx === existingIdx
+                ? {
+                    ...w,
+                    zIndex: nextZ,
+                    title: targetJob.title,
+                    accountLabel: targetJob.accountLabel,
+                    profileKey: targetJob.profileKey,
+                    profileName: targetJob.profileName,
+                    postAsType: first.postAsType,
+                    pageId: first.pageId,
+                    pageName: first.pageName,
+                    jobs: [targetJob],
+                  }
+                : w
+            );
+          }
+          const cascadeIdx = prev.length % 5;
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+          const baseW = Math.min(1060, Math.max(560, vw - 140));
+          const baseH = Math.min(760, Math.max(420, vh - 120));
+          const baseX = Math.max(24, Math.round((vw - baseW) / 2) - 48);
+          const baseY = Math.max(24, Math.round((vh - baseH) / 2) - 24);
+          return [
+            ...prev,
+            {
+              windowId: `gbw_${targetJob.boxId}_${Date.now().toString(36)}`,
+              zIndex: nextZ,
+              initialPos: {
+                x: Math.max(16, baseX + cascadeIdx * 42),
+                y: Math.max(16, baseY + cascadeIdx * 34),
+              },
+              boxId: targetJob.boxId,
+              url: first.targetUrls[0],
+              title: targetJob.title,
+              accountLabel: targetJob.accountLabel,
+              profileKey: targetJob.profileKey,
+              profileName: targetJob.profileName,
+              postAsType: first.postAsType,
+              pageId: first.pageId,
+              pageName: first.pageName,
+              jobs: [targetJob],
+            },
+          ];
+        }
 
-        const incomingMap = new Map<string, GroupBoxRunJob>();
-        for (const item of builtList) incomingMap.set(item.job.boxId, item.job);
-        const mergedJobs: GroupBoxRunJob[] = [
-          ...existingJobs.filter((j) => !incomingMap.has(j.boxId)),
-          ...builtList.map((b) => b.job),
+        // Combined multi-box run ("Run All N FB Groups Together"): merge into existing multi-box window or spawn one shared window
+        const multiIdx = prev.findIndex((w) => Array.isArray(w.jobs) && w.jobs.length > 1);
+        if (multiIdx >= 0) {
+          const existing = prev[multiIdx];
+          const incomingMap = new Map<string, GroupBoxRunJob>();
+          for (const item of builtList) incomingMap.set(item.job.boxId, item.job);
+          const mergedJobs: GroupBoxRunJob[] = [
+            ...(existing.jobs || []).filter((j) => !incomingMap.has(j.boxId)),
+            ...builtList.map((b) => b.job),
+          ];
+          return prev.map((w, idx) =>
+            idx === multiIdx
+              ? { ...w, zIndex: nextZ, jobs: mergedJobs }
+              : w
+          );
+        }
+
+        const cascadeIdx = prev.length % 5;
+        return [
+          ...prev,
+          {
+            windowId: `gbw_multi_${Date.now().toString(36)}`,
+            zIndex: nextZ,
+            initialPos: prev.length > 0 ? { x: 40 + cascadeIdx * 42, y: 64 + cascadeIdx * 34 } : undefined,
+            boxId: first.job.boxId,
+            url: first.targetUrls[0],
+            title: first.job.title,
+            accountLabel: first.job.accountLabel,
+            postAsType: first.postAsType,
+            pageId: first.pageId,
+            pageName: first.pageName,
+            jobs: builtList.map((b) => b.job),
+          },
         ];
-
-        return {
-          boxId: prev?.boxId || first.job.boxId,
-          url: prev?.url || first.targetUrls[0],
-          title: prev?.title || first.job.title,
-          accountLabel: prev?.accountLabel || first.job.accountLabel,
-          postAsType: prev?.postAsType || first.postAsType,
-          pageId: prev?.pageId || first.pageId,
-          pageName: prev?.pageName || first.pageName,
-          jobs: mergedJobs,
-        };
       });
     } else {
       // Non-Electron web browser: launch serial Playwright runner on mac_companion (:9224) for each box
@@ -8996,7 +9141,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         groupName: 'social-autofill',
         tabUrls: [targetUrl],
         workerCount: 1,
-        minimized: false,
+        minimized: Boolean(insiteMinimizedRef.current),
         socialAutofill: socialPayload,
       });
 
@@ -9141,6 +9286,11 @@ export const FacebookWorkflowCanvas = forwardRef<
       syncedProfileKey ||
       'FB Account';
     const resolvedProfKey = syncedProfileKey || `mp_${effectiveBox.id}`;
+    const isGroupDestination = /facebook\.com\/groups\//i.test(targetUrl);
+    const postAsType: 'account' | 'page' =
+      isGroupDestination && effectiveBox.marketplacePostAsType === 'page' ? 'page' : 'account';
+    const pageId = postAsType === 'page' ? String(effectiveBox.marketplacePageId || '').trim() : '';
+    const pageName = postAsType === 'page' ? String(effectiveBox.marketplacePageName || '').trim() : '';
     const mpPayload = {
       listingType: payload.listingType,
       propertyType: payload.propertyType,
@@ -9155,6 +9305,9 @@ export const FacebookWorkflowCanvas = forwardRef<
       autoPublish: Boolean(effectiveBox.marketplaceAutoPublish),
       safeMode: effectiveBox.marketplaceSafeMode !== false,
       safetyPace: (effectiveBox.marketplaceSafetyPace === 'slow' ? 'slow' : 'safe') as 'safe' | 'slow',
+      postAsType,
+      pageId,
+      pageName,
     };
 
     const bridge = (window as any).electronInsiteBridge;
@@ -9177,7 +9330,7 @@ export const FacebookWorkflowCanvas = forwardRef<
       groupName: 'social-autofill',
       tabUrls: [targetUrl],
       workerCount: 1,
-      minimized: false,
+      minimized: Boolean(insiteMinimizedRef.current),
       socialAutofill: socialPayload,
     });
 
@@ -9210,7 +9363,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         groupName: 'social-autofill',
         tabUrls: [targetUrl],
         workerCount: 1,
-        minimized: false,
+        minimized: Boolean(insiteMinimizedRef.current),
         socialAutofill: {
           ...socialPayload,
           cookies: profileCookies,
@@ -9238,6 +9391,9 @@ export const FacebookWorkflowCanvas = forwardRef<
         cookies: profileCookies.length > 0 ? profileCookies : undefined,
         autoFill,
         fillOnly: false,
+        postAsType,
+        pageId,
+        pageName,
         marketplacePayload: mpPayload,
       });
 
@@ -9809,17 +9965,68 @@ export const FacebookWorkflowCanvas = forwardRef<
     }
   }, [activeModalNode, connectDrawerNode]);
 
-  // Available prompt templates from library (synced with PromptTemplatesView)
+  // Available prompt templates from library (synced with PromptTemplatesView + backend)
   const [availablePrompts, setAvailablePrompts] = useState<CanvasPromptOption[]>(() => loadAvailablePromptTemplates());
 
   useEffect(() => {
-    const syncPrompts = () => {
+    let cancelled = false;
+    const applyRawTemplates = (rawList: any[]) => {
+      const normalized = normalizePromptTemplateOptions(rawList, true);
+      if (normalized.length > 0) {
+        setAvailablePrompts(normalized);
+      }
+    };
+
+    const syncFromLocal = (e?: Event) => {
+      const custom = e as CustomEvent<any[]>;
+      if (custom?.detail && Array.isArray(custom.detail) && custom.detail.length > 0) {
+        applyRawTemplates(custom.detail);
+        return;
+      }
       setAvailablePrompts(loadAvailablePromptTemplates());
     };
-    syncPrompts();
-    window.addEventListener('storage', syncPrompts);
-    return () => window.removeEventListener('storage', syncPrompts);
+
+    const syncFromServer = async () => {
+      syncFromLocal();
+      try {
+        const res = await fetch('/api/prompt-templates');
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => null);
+        if (!cancelled && data && Array.isArray(data.templates) && data.templates.length > 0) {
+          applyRawTemplates(data.templates);
+        }
+      } catch {}
+    };
+
+    void syncFromServer();
+    window.addEventListener('storage', syncFromLocal);
+    window.addEventListener('ea_prompt_templates_updated', syncFromLocal);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('storage', syncFromLocal);
+      window.removeEventListener('ea_prompt_templates_updated', syncFromLocal);
+    };
   }, []);
+
+  // Re-sync templates whenever user switches back to canvas or opens node settings
+  useEffect(() => {
+    if (!isCanvasVisible && !activeModalNode) return;
+    setAvailablePrompts(loadAvailablePromptTemplates());
+    let cancelled = false;
+    fetch('/api/prompt-templates')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.templates) || data.templates.length === 0) return;
+        const normalized = normalizePromptTemplateOptions(data.templates, true);
+        if (normalized.length > 0) {
+          setAvailablePrompts(normalized);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isCanvasVisible, activeModalNode?.nodeId]);
 
   // Saved Crop Studio Formats (synced with Crop & Cut Studio)
   const [savedCropFormatsList, setSavedCropFormatsList] = useState<CropStudioFormat[]>(() => getSavedCropFormats());
@@ -12656,14 +12863,22 @@ export const FacebookWorkflowCanvas = forwardRef<
             ? `FB · ${parentBox.groupFbUserId}`
             : 'Isolated FB';
     const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
-    if (groupFloatingBrowser && bridge?.groupViewOpen) {
+    const existingWin = groupFloatingBrowsers.find(
+      (w) => w.boxId === groupPostBoxId || w.jobs?.some((j) => j.boxId === groupPostBoxId)
+    );
+    if (existingWin && bridge?.groupViewOpen) {
+      const targetWid = existingWin.windowId || groupPostBoxId;
+      bringGroupWindowToFront(targetWid);
       bridge.groupViewOpen({
         newTab: true,
         activate: true,
+        windowId: targetWid,
         canvasId: formatId || undefined,
         boxId: groupPostBoxId,
         boxTitle: parentBox?.title || 'Group Post',
         accountLabel,
+        profileKey: String(parentBox?.groupProfileKey || ''),
+        profileName: String(parentBox?.groupProfileName || ''),
         groupTitle: label || 'Facebook Group',
         url,
         postAsType,
@@ -12672,14 +12887,26 @@ export const FacebookWorkflowCanvas = forwardRef<
       }).catch?.(() => {});
       return;
     }
-    setGroupFloatingBrowser({
-      boxId: groupPostBoxId,
-      url,
-      title: label || 'Facebook Group',
-      accountLabel,
-      postAsType,
-      pageId,
-      pageName,
+    const nextZ = ++groupBrowserZSeqRef.current;
+    setGroupFloatingBrowsers((prev) => {
+      const cascadeIdx = prev.length % 5;
+      return [
+        ...prev,
+        {
+          windowId: `gbw_${groupPostBoxId}_${Date.now().toString(36)}`,
+          zIndex: nextZ,
+          initialPos: prev.length > 0 ? { x: 40 + cascadeIdx * 42, y: 64 + cascadeIdx * 34 } : undefined,
+          boxId: groupPostBoxId,
+          url,
+          title: label || 'Facebook Group',
+          accountLabel,
+          profileKey: String(parentBox?.groupProfileKey || ''),
+          profileName: String(parentBox?.groupProfileName || ''),
+          postAsType,
+          pageId,
+          pageName,
+        },
+      ];
     });
   };
 
@@ -14608,6 +14835,28 @@ export const FacebookWorkflowCanvas = forwardRef<
       return b;
     });
     updateConfig({ ...currentCfg, aiBoxes: newBoxes });
+  };
+
+  const handleUnselectGroupUrlsFromBoxes = (sourceBoxIds: string[], urlsToRemove: string[]) => {
+    const normRemoveKey = (u: string) => {
+      const raw = String(u || '').trim();
+      const m = raw.match(/facebook\.com\/groups\/([^/?#]+)/i);
+      return m && m[1] ? `fb_group:${m[1].toLowerCase()}` : raw.replace(/\/+$/, '').toLowerCase();
+    };
+    const removeSet = new Set(urlsToRemove.map(normRemoveKey).filter(Boolean));
+    if (removeSet.size === 0 || sourceBoxIds.length === 0) return;
+    const targetSet = new Set(sourceBoxIds);
+    const currentCfg = latestConfigRef.current || config;
+    updateConfig({
+      ...currentCfg,
+      aiBoxes: (currentCfg.aiBoxes || []).map((b: any) => {
+        if (!targetSet.has(b.id) || !Array.isArray(b.groupUrls)) return b;
+        return {
+          ...b,
+          groupUrls: b.groupUrls.filter((u: string) => !removeSet.has(normRemoveKey(u))),
+        };
+      }),
+    });
   };
 
   // Update AI Box Details
@@ -20641,6 +20890,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                           accountName: String(b.groupFbAccountName || ''),
                           pages: Array.isArray(b.groupFbPages) ? b.groupFbPages : [],
                         }))}
+                      otherGroupPostBoxes={config.aiBoxes
+                        .filter((b: any) => isGroupPostBox(b) && b.id !== currentModalAIBox.id)
+                        .map((b: any) => ({
+                          boxId: b.id,
+                          boxTitle: String(b.title || 'Group Post'),
+                          groupUrls: Array.isArray(b.groupUrls) ? b.groupUrls : [],
+                        }))}
+                      onUnselectFromOtherBoxes={handleUnselectGroupUrlsFromBoxes}
                       onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                       onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                       onOpenGroupInCanvas={(url, title) => handleOpenGroupBrowserBoxOnCanvas(currentModalAIBox.id, url, title)}
@@ -21484,6 +21741,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         tabUrls: [targetUrl],
                                         workerCount: 1,
                                         minimized: false,
+                                        forceExpand: true,
                                         socialAutofill: {
                                           boxId: (currentModalAIBox as any).extensionBoxId || currentModalAIBox.id,
                                           boxLabel: currentModalAIBox.title || 'Internal Autofill',
@@ -21866,6 +22124,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             ) : null}
                           </div>
                           <Select
+                            isSearchable
                             options={[
                               ...availablePrompts.map((p) => ({
                                 value: String(p.id),
@@ -22878,6 +23137,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                               {promptSourceMode === 'template' ? (
                                 <Select
+                                  isSearchable
                                   width="100%"
                                   height="36px"
                                   value={currentModalAIBox.templateId || 'custom'}
@@ -25263,13 +25523,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                   <LazyImage
                                     src={img.finalUrl}
                                     fallbackSrc={
-                                      img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:')
-                                        ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
-                                        : undefined
+                                      img.stored_url && String(img.stored_url).startsWith('/storage')
+                                        ? String(img.stored_url)
+                                        : img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:')
+                                          ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
+                                          : undefined
                                     }
                                     alt={`Photo ${i + 1}`}
                                     referrerPolicy="no-referrer"
-                                    crossOrigin={img.finalUrl?.startsWith('data:') || img.finalUrl?.startsWith('blob:') ? undefined : 'anonymous'}
                                     style={{
                                       width: '100%',
                                       height: '100%',
@@ -25506,19 +25767,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     <LazyImage
                                       src={thumbUrl}
                                       fallbackSrc={
-                                        entry.image?.source_url &&
-                                        !entry.image.source_url.startsWith('data:') &&
-                                        !entry.image.source_url.startsWith('blob:')
-                                          ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(entry.image.source_url)}`
-                                          : undefined
+                                        entry.image?.stored_url && String(entry.image.stored_url).startsWith('/storage')
+                                          ? String(entry.image.stored_url)
+                                          : entry.image?.source_url &&
+                                            !entry.image.source_url.startsWith('data:') &&
+                                            !entry.image.source_url.startsWith('blob:')
+                                            ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(entry.image.source_url)}`
+                                            : undefined
                                       }
                                       alt={`Removed #${entry.originalIndex + 1}`}
                                       referrerPolicy="no-referrer"
-                                      crossOrigin={
-                                        thumbUrl.startsWith('data:') || thumbUrl.startsWith('blob:')
-                                          ? undefined
-                                          : 'anonymous'
-                                      }
                                       style={{
                                         width: '100%',
                                         height: '100%',
@@ -28883,6 +29141,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             ) : null}
                           </div>
                           <Select
+                            isSearchable
                             value={String(currentModalAIBox.templateId || '')}
                             onChange={(val) => {
                               if (val === 'custom') {
@@ -29651,6 +29910,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                           accountName: String(b.groupFbAccountName || ''),
                           pages: Array.isArray(b.groupFbPages) ? b.groupFbPages : [],
                         }))}
+                      otherGroupPostBoxes={config.aiBoxes
+                        .filter((b: any) => isGroupPostBox(b) && b.id !== currentModalAIBox.id)
+                        .map((b: any) => ({
+                          boxId: b.id,
+                          boxTitle: String(b.title || 'Group Post'),
+                          groupUrls: Array.isArray(b.groupUrls) ? b.groupUrls : [],
+                        }))}
+                      onUnselectFromOtherBoxes={handleUnselectGroupUrlsFromBoxes}
                       onUpdateBox={(patch) => handleUpdateAIBox(currentModalAIBox.id, patch)}
                         onRunGroupPost={() => handleStartGroupPostRun(currentModalAIBox)}
                         onRunAllGroupPosts={() => handleRunAllGroupPostBoxes()}
@@ -39201,9 +39468,10 @@ export const FacebookWorkflowCanvas = forwardRef<
       {/* Lightbox Image Preview Modal - Exact Match to Second Image */}
       {lightboxImageIndex !== null && (() => {
         const activeGallery = customLightboxGallery || (lightboxGalleryType === 'raw' ? rawExtractedImages : compiledImages);
-        if (!activeGallery || activeGallery.length === 0 || !activeGallery[lightboxImageIndex]) return null;
-        const activeIdx = lightboxImageIndex;
+        if (!activeGallery || activeGallery.length === 0) return null;
+        const activeIdx = Math.max(0, Math.min(lightboxImageIndex, activeGallery.length - 1));
         const activeImg = activeGallery[activeIdx];
+        if (!activeImg) return null;
         const activeImgUrl = activeImg.finalUrl;
         const totalImages = activeGallery.length;
 
@@ -39796,9 +40064,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                         const nextTotal = rawExtractedImages.length - 1;
                         handleRemoveGetImage(activeIdx);
                         if (nextTotal <= 0) {
-                          setLightboxOpen(false);
+                          setLightboxImageIndex(null);
+                          setLightboxCropMode(false);
                         } else if (activeIdx >= nextTotal) {
-                          setLightboxIndex(nextTotal - 1);
+                          setLightboxImageIndex(nextTotal - 1);
                         }
                       }}
                       title="Remove photo (move to Removed Images)"
@@ -39879,6 +40148,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                     filename: `cropped-${activeIdx + 1}-${newIndex}.jpg`,
                   };
                   const updatedList = [...rawExtractedImages, newItem];
+                  if (isManualTrigger && config.trigger?.manualImages && config.trigger.manualImages.length > 0) {
+                    const updatedManual = updatedList.map((img: any, idx: number) => ({
+                      url: img.stored_url || img.source_url || img.finalUrl || '',
+                      filename: img.filename || `Photo #${idx + 1}`,
+                    }));
+                    updateConfig({
+                      ...config,
+                      trigger: {
+                        ...config.trigger,
+                        manualImages: updatedManual,
+                      },
+                    });
+                  }
                   onReorderImages(updatedList);
                   setLightboxCropMode(false);
                   setZoomScale(1);
@@ -40903,15 +41185,71 @@ export const FacebookWorkflowCanvas = forwardRef<
         );
       })()}
 
-      {groupFloatingBrowser && (
-        <GroupFloatingBrowserOverlay
-          session={groupFloatingBrowser}
-          isDark={isDark}
-          formatId={formatId}
-          isCanvasVisible={isCanvasVisible}
-          onClose={() => setGroupFloatingBrowser(null)}
-        />
-      )}
+      {groupFloatingBrowsers.length > 0 && (() => {
+        const maxZ = groupFloatingBrowsers.reduce((m, w) => Math.max(m, w.zIndex || 9900), 0);
+        return groupFloatingBrowsers.map((win, idx) => {
+          const wid = win.windowId || win.boxId || `gbw_${idx}`;
+          const myZ = win.zIndex || 9900 + idx;
+          const myRect = groupWindowRects[wid];
+          const isOccluded = Boolean(
+            myRect &&
+              groupFloatingBrowsers.some((other, oIdx) => {
+                const otherWid = other.windowId || other.boxId || `gbw_${oIdx}`;
+                const otherZ = other.zIndex || 9900 + oIdx;
+                if (otherWid === wid || otherZ <= myZ) return false;
+                const otherRect = groupWindowRects[otherWid];
+                if (!otherRect) return true;
+                const vpTop = myRect.y + 112;
+                const vpBottom = myRect.y + myRect.height - 16;
+                return (
+                  otherRect.x < myRect.x + myRect.width - 2 &&
+                  otherRect.x + otherRect.width > myRect.x + 2 &&
+                  otherRect.y < vpBottom &&
+                  otherRect.y + otherRect.height > vpTop
+                );
+              })
+          );
+          return (
+            <GroupFloatingBrowserOverlay
+              key={wid}
+              session={win}
+              isDark={isDark}
+              formatId={formatId}
+              isCanvasVisible={isCanvasVisible}
+              zIndex={myZ}
+              isFocused={myZ === maxZ}
+              isOccluded={isOccluded}
+              onFocus={() => bringGroupWindowToFront(wid)}
+              onRectChange={(reportedWid, nextRect) => {
+                setGroupWindowRects((prev) => {
+                  const cur = prev[reportedWid];
+                  if (
+                    cur &&
+                    cur.x === nextRect.x &&
+                    cur.y === nextRect.y &&
+                    cur.width === nextRect.width &&
+                    cur.height === nextRect.height
+                  ) {
+                    return prev;
+                  }
+                  return { ...prev, [reportedWid]: nextRect };
+                });
+              }}
+              onClose={() => {
+                setGroupFloatingBrowsers((prev) =>
+                  prev.filter((w, wIdx) => (w.windowId || w.boxId || `gbw_${wIdx}`) !== wid)
+                );
+                setGroupWindowRects((prev) => {
+                  if (!prev[wid]) return prev;
+                  const copy = { ...prev };
+                  delete copy[wid];
+                  return copy;
+                });
+              }}
+            />
+          );
+        });
+      })()}
 
       {insiteMultiTabSession && (
         <InsiteMultiTabOverlay
@@ -40924,10 +41262,17 @@ export const FacebookWorkflowCanvas = forwardRef<
           onAdvanceSocialQueue={(boxKey) => {
             void advanceSocialQueueForBox(boxKey);
           }}
+          onMinimizedChange={(nextMin) => {
+            insiteMinimizedRef.current = nextMin;
+            setInsiteMultiTabSession((prev) =>
+              prev ? { ...prev, minimized: nextMin, forceExpand: nextMin ? undefined : prev.forceExpand } : prev
+            );
+          }}
           onClose={() => {
             Object.values(publishAdvanceTimersRef.current).forEach((t) => clearTimeout(t));
             publishAdvanceTimersRef.current = {};
             publishWaitKeyRef.current = {};
+            insiteMinimizedRef.current = false;
             setInsiteMultiTabSession(null);
             setInsiteLiveStatusMsg('');
           }}

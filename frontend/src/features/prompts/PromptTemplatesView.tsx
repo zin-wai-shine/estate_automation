@@ -130,6 +130,7 @@ export const PromptTemplatesView: React.FC = () => {
       .then((data) => {
         if (data && Array.isArray(data.templates) && data.templates.length > 0) {
           setPrompts(data.templates);
+          window.dispatchEvent(new CustomEvent('ea_prompt_templates_updated', { detail: data.templates }));
           try {
             localStorage.setItem('estate_prompt_templates', JSON.stringify(data.templates));
           } catch (e) {}

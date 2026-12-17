@@ -15,10 +15,14 @@ type UrlGroup struct {
 
 // GroupLink represents an individual saved social/Facebook group destination URL for General URL CRUD & Group Post selection
 type GroupLink struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	Name      string    `gorm:"type:varchar(255)" json:"name"`
-	Category  string    `gorm:"type:varchar(120);index;default:'General'" json:"category"`
-	URL       string    `gorm:"type:text;not null" json:"url"`
-	CreatedAt time.Time `gorm:"index" json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID                   uint       `gorm:"primaryKey" json:"id"`
+	Name                 string     `gorm:"type:varchar(255)" json:"name"`
+	Category             string     `gorm:"type:varchar(120);index;default:'General'" json:"category"`
+	URL                  string     `gorm:"type:text;not null" json:"url"`
+	SortOrder            int        `gorm:"index;default:0" json:"sort_order"`
+	MemberCount          string     `gorm:"type:varchar(64);default:''" json:"member_count"`
+	MemberCountNum       int64      `gorm:"index;default:0" json:"member_count_num"`
+	MemberCountUpdatedAt *time.Time `json:"member_count_updated_at"`
+	CreatedAt            time.Time  `gorm:"index" json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }

@@ -188,6 +188,8 @@ func main() {
 	groupLinks.Get("/", handlers.GetGroupLinks)
 	groupLinks.Post("/", handlers.CreateGroupLinks)
 	groupLinks.Post("/resolve-names", handlers.ResolveGroupLinkNames)
+	groupLinks.Post("/member-counts", handlers.UpdateGroupLinkMemberCounts)
+	groupLinks.Post("/reorder", handlers.ReorderGroupLinks)
 	groupLinks.Post("/bulk-delete", handlers.BulkDeleteGroupLinks)
 	groupLinks.Put("/:id", handlers.UpdateGroupLink)
 	groupLinks.Delete("/:id", handlers.DeleteGroupLink)

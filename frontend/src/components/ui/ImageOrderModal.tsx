@@ -85,7 +85,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '840px',
+          maxWidth: '760px',
           maxHeight: '88vh',
           backgroundColor: isDark ? '#181A1D' : '#FFFFFF',
           borderRadius: '12px',
@@ -135,7 +135,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
           </button>
         </div>
 
-        {/* Scrollable 4-col Draggable Grid (prevents row squishing on 20+ photos) */}
+        {/* Scrollable 5-col Draggable Grid (prevents row squishing on 20+ photos) */}
         <div
           style={{
             flex: 1,
@@ -143,10 +143,10 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
             padding: '16px 18px',
             overflowY: 'auto',
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
             gridAutoRows: 'max-content',
             alignContent: 'start',
-            gap: '12px',
+            gap: '10px',
           }}
         >
           {draft.map((img, idx) => (
@@ -179,7 +179,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
                 opacity: dragIdx === idx ? 0.6 : 1,
               }}
             >
-              <div style={{ width: '100%', aspectRatio: '4 / 3', position: 'relative', backgroundColor: '#181A1D', overflow: 'hidden' }}>
+              <div style={{ width: '100%', height: '148px', position: 'relative', backgroundColor: '#181A1D', overflow: 'hidden' }}>
                 <LazyImage
                   src={img.url}
                   fallbackSrc={img.fallbackUrl}

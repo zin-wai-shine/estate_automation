@@ -5,17 +5,19 @@ import {
   FiArrowUp,
   FiCheckCircle,
   FiExternalLink,
+  FiFlag,
   FiPlay,
   FiRefreshCw,
   FiSend,
   FiShield,
   FiTag,
+  FiUser,
 } from 'react-icons/fi';
 import { PublishedPostUrlCard } from './PublishedPostUrlCard';
 import { HiSparkles } from 'react-icons/hi2';
 import { Select } from '../../components/ui/Select';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
-import type { GroupPostSourceOption, OtherConnectedFbAccount } from './GroupPostSidebox';
+import type { FbManagedPage, GroupPostSourceOption, OtherConnectedFbAccount } from './GroupPostSidebox';
 import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import {
   fetchBrowserProfiles,
@@ -411,11 +413,21 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
   );
   const [isAiFilling, setIsAiFilling] = useState(false);
   const [aiFillMsg, setAiFillMsg] = useState('');
+  const [isLoadingPages, setIsLoadingPages] = useState(false);
+  const [identityMsg, setIdentityMsg] = useState('');
+  const [isManualPageOpen, setIsManualPageOpen] = useState(false);
+  const [manualPageName, setManualPageName] = useState('');
+  const [manualPageIdOrUrl, setManualPageIdOrUrl] = useState('');
 
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const isEnabled = box.enabled !== false;
   const isAutoRun = box.autoRun !== false && box.marketplaceAutoRunOnWorkflow !== false;
   const targetUrl = String(box.marketplaceUrl || 'https://www.facebook.com/marketplace');
+  const isGroupUrl = /facebook\.com\/groups\//i.test(targetUrl);
+  const postAsType: 'account' | 'page' = box.marketplacePostAsType === 'page' ? 'page' : 'account';
+  const selectedPageId = String(box.marketplacePageId || '');
+  const selectedPageName = String(box.marketplacePageName || '');
+  const managedPages: FbManagedPage[] = Array.isArray(box.marketplacePages) ? box.marketplacePages : [];
   const autoNext = box.marketplaceAutoNext !== false;
   const autoPublish = Boolean(box.marketplaceAutoPublish);
   const autoExtract = box.marketplaceAutoExtract !== false;
@@ -521,6 +533,136 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
   const activeProfileName = String(
     box.marketplaceProfileName || matchedProfile?.display_name || activeProfileKey
   );
+
+  const handleFetchManagedPages = async (silent = false) => {
+    if (isLoadingPages) return;
+    if (!bridge?.marketplaceGetPages) {
+      if (!silent) setIdentityMsg('Restart Desktop app to load Page discovery bridge.');
+      return;
+    }
+    setIsLoadingPages(true);
+    if (!silent) setIdentityMsg('Checking managed Facebook Pages with permission...');
+    try {
+      const res = await bridge.marketplaceGetPages({
+        boxId: box.id,
+        profileKey: activeProfileKey,
+        profileName: activeProfileName,
+      });
+      if (res?.ok) {
+        const fetched: FbManagedPage[] = Array.isArray(res.pages) ? res.pages : [];
+        const patch: Record<string, any> = {
+          marketplacePages: fetched,
+        };
+        if (res.accountName) patch.marketplaceFbAccountName = String(res.accountName);
+        if (fetched.length > 0 && !selectedPageName && !selectedPageId && postAsType === 'page') {
+          patch.marketplacePageId = fetched[0].id || '';
+          patch.marketplacePageName = fetched[0].name;
+          patch.marketplacePageUrl = fetched[0].url || '';
+        }
+        onUpdateBox(patch);
+        if (!silent) {
+          setIdentityMsg(
+            fetched.length > 0
+              ? `Loaded ${fetched.length} managed Page${fetched.length === 1 ? '' : 's'}.`
+              : 'No managed Pages detected automatically — you can add a Page manually below.'
+          );
+        }
+      } else if (!silent) {
+        setIdentityMsg(res?.error || 'Could not load Pages — click Sync Session first.');
+      }
+    } catch (e: any) {
+      if (!silent) setIdentityMsg(e?.message || 'Failed to load Pages');
+    } finally {
+      setIsLoadingPages(false);
+    }
+  };
+
+  const handleSelectPostAsType = async (nextType: 'account' | 'page') => {
+    onUpdateBox({ marketplacePostAsType: nextType });
+    setIdentityMsg('');
+    try {
+      if (bridge?.marketplaceSwitchIdentity) {
+        await bridge.marketplaceSwitchIdentity({
+          boxId: box.id,
+          profileKey: activeProfileKey,
+          postAsType: nextType,
+          pageId: nextType === 'page' ? selectedPageId : '',
+          pageName: nextType === 'page' ? selectedPageName : '',
+        });
+      }
+    } catch (_) {}
+    if (nextType === 'page' && managedPages.length === 0) {
+      handleFetchManagedPages();
+    }
+  };
+
+  const handleSelectManagedPage = async (pageKey: string) => {
+    const found = managedPages.find((p) => (p.id || p.name) === pageKey);
+    if (!found) return;
+    onUpdateBox({
+      marketplacePostAsType: 'page',
+      marketplacePageId: found.id || '',
+      marketplacePageName: found.name,
+      marketplacePageUrl: found.url || '',
+    });
+    setIdentityMsg(`Posting identity set to Page: ${found.name}`);
+    try {
+      if (bridge?.marketplaceSwitchIdentity) {
+        await bridge.marketplaceSwitchIdentity({
+          boxId: box.id,
+          profileKey: activeProfileKey,
+          postAsType: 'page',
+          pageId: found.id || '',
+          pageName: found.name,
+        });
+      }
+    } catch (_) {}
+  };
+
+  const handleAddManualPage = async () => {
+    const rawName = manualPageName.trim();
+    const rawIdOrUrl = manualPageIdOrUrl.trim();
+    if (!rawName && !rawIdOrUrl) return;
+    let extractedId = '';
+    let pageUrl = '';
+    if (/^\d{6,22}$/.test(rawIdOrUrl)) {
+      extractedId = rawIdOrUrl;
+      pageUrl = `https://www.facebook.com/profile.php?id=${extractedId}`;
+    } else if (rawIdOrUrl) {
+      pageUrl = rawIdOrUrl.startsWith('http') ? rawIdOrUrl : `https://www.facebook.com/${rawIdOrUrl.replace(/^\/+/, '')}`;
+      const m = pageUrl.match(/[?&]id=(\d{6,22})|\/(\d{6,22})(?:\/|$|\?)/);
+      if (m) extractedId = m[1] || m[2] || '';
+    }
+    const newPage: FbManagedPage = {
+      id: extractedId || rawName,
+      name: rawName || `Page ${extractedId}`,
+      url: pageUrl,
+      source: 'manual',
+    };
+    const nextPages = [...managedPages.filter((p) => (p.id || p.name) !== (newPage.id || newPage.name)), newPage];
+    onUpdateBox({
+      marketplacePages: nextPages,
+      marketplacePostAsType: 'page',
+      marketplacePageId: newPage.id,
+      marketplacePageName: newPage.name,
+      marketplacePageUrl: newPage.url || '',
+    });
+    setManualPageName('');
+    setManualPageIdOrUrl('');
+    setIsManualPageOpen(false);
+    setIdentityMsg(`Added & assigned Page: ${newPage.name}`);
+    try {
+      if (bridge?.marketplaceSwitchIdentity && /^\d{6,22}$/.test(newPage.id)) {
+        await bridge.marketplaceSwitchIdentity({
+          boxId: box.id,
+          profileKey: activeProfileKey,
+          postAsType: 'page',
+          pageId: newPage.id,
+          pageName: newPage.name,
+        });
+      }
+    } catch (_) {}
+  };
 
   const checkSyncedFbAuth = async (profKey: string, profName: string) => {
     if (!bridge?.marketplaceGetStatus) return;
@@ -865,21 +1007,251 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
         )}
       </div>
 
-      {/* Marketplace URL */}
+      {/* Marketplace / Buy & Sell Group URL */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
-          Marketplace URL
-        </label>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
+            Marketplace / Group URL
+          </label>
+          {isGroupUrl && (
+            <span
+              style={{
+                fontSize: '0.625rem',
+                fontWeight: 600,
+                padding: '1px 6px',
+                borderRadius: '4px',
+                backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : '#DBEAFE',
+                color: isDark ? '#93C5FD' : '#1D4ED8',
+              }}
+            >
+              Buy &amp; Sell Group Flow
+            </span>
+          )}
+        </div>
         <input
           type="text"
           value={targetUrl}
           onChange={(e) => onUpdateBox({ marketplaceUrl: e.target.value })}
-          placeholder="https://www.facebook.com/marketplace"
+          placeholder="https://www.facebook.com/marketplace or .../groups/..."
           style={inputStyle}
         />
         <span style={{ fontSize: '0.65rem', color: textMuted }}>
-          Opens this URL (e.g. marketplace or /marketplace/create/rental) and runs the step-by-step listing flow.
+          {isGroupUrl
+            ? 'Runs Group Buy & Sell flow: Sell Something -> Property for sale or rent -> fills photos and fields step by step.'
+            : 'Opens this URL (Marketplace, /marketplace/create/rental, or a Buy & Sell Group URL) and runs the step-by-step listing flow.'}
         </span>
+
+        {/* Group Buy & Sell Identity Selector: Post as Direct Account or Managed Facebook Page */}
+        {isGroupUrl && (
+          <div
+            style={{
+              marginTop: '0.35rem',
+              paddingTop: '0.7rem',
+              borderTop: `1px solid ${borderCol}`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.6rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+              <span style={{ fontSize: '0.72rem', fontWeight: 600, color: textMuted }}>
+                Post As Identity
+              </span>
+              <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#60A5FA' }}>
+                {postAsType === 'page'
+                  ? (selectedPageName ? `Page · ${selectedPageName}` : 'Select a Page')
+                  : `Direct · ${activeProfileName}`}
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '4px',
+                padding: '3px',
+                borderRadius: '8px',
+                backgroundColor: isDark ? '#141619' : '#E2E8F0',
+                border: `1px solid ${borderCol}`,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => handleSelectPostAsType('account')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.35rem',
+                  height: '30px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: postAsType === 'account'
+                    ? (isDark ? 'var(--accent-primary)' : '#FFFFFF')
+                    : 'transparent',
+                  color: postAsType === 'account'
+                    ? (isDark ? '#FFFFFF' : 'var(--accent-primary)')
+                    : textMuted,
+                  fontSize: '0.71875rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  boxShadow: postAsType === 'account' ? '0 1px 3px rgba(0,0,0,0.2)' : 'none',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <FiUser size={11} />
+                <span>Direct Account</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPostAsType('page')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.35rem',
+                  height: '30px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: postAsType === 'page'
+                    ? (isDark ? 'var(--accent-primary)' : '#FFFFFF')
+                    : 'transparent',
+                  color: postAsType === 'page'
+                    ? (isDark ? '#FFFFFF' : 'var(--accent-primary)')
+                    : textMuted,
+                  fontSize: '0.71875rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  boxShadow: postAsType === 'page' ? '0 1px 3px rgba(0,0,0,0.2)' : 'none',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <FiFlag size={11} />
+                <span>Select Page {managedPages.length > 0 ? `(${managedPages.length})` : ''}</span>
+              </button>
+            </div>
+
+            {postAsType === 'page' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Select
+                      options={managedPages.map((p) => ({
+                        value: p.id || p.name,
+                        label: p.id && p.id !== p.name ? `${p.name} (${p.id})` : p.name,
+                      }))}
+                      value={selectedPageId || selectedPageName}
+                      onChange={handleSelectManagedPage}
+                      placeholder={isLoadingPages ? 'Loading Pages...' : managedPages.length === 0 ? 'Click refresh or add Page' : 'Choose managed Page...'}
+                      height="34px"
+                      isSearchable={managedPages.length > 5}
+                      isDisabled={isLoadingPages}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleFetchManagedPages(false)}
+                    disabled={isLoadingPages}
+                    title="Fetch Facebook Pages this account can manage"
+                    style={{
+                      height: '34px',
+                      width: '34px',
+                      borderRadius: '7px',
+                      border: `1px solid ${borderCol}`,
+                      backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
+                      color: textMuted,
+                      cursor: isLoadingPages ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      opacity: isLoadingPages ? 0.6 : 1,
+                    }}
+                  >
+                    <FiRefreshCw size={13} className={isLoadingPages ? 'animate-spin' : ''} />
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <button
+                    type="button"
+                    onClick={() => setIsManualPageOpen((v) => !v)}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: '2px 0',
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      color: '#60A5FA',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {isManualPageOpen ? 'Hide Manual Page Input' : '+ Add Page Manually (Name / ID)'}
+                  </button>
+                </div>
+
+                {isManualPageOpen && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', padding: '0.6rem', borderRadius: '8px', backgroundColor: isDark ? '#141619' : '#F8FAFC', border: `1px solid ${borderCol}` }}>
+                    <input
+                      type="text"
+                      value={manualPageName}
+                      onChange={(e) => setManualPageName(e.target.value)}
+                      placeholder="Page Name (exact match on Facebook)"
+                      style={{
+                        height: '32px',
+                        padding: '0 0.6rem',
+                        borderRadius: '6px',
+                        border: `1px solid ${borderCol}`,
+                        backgroundColor: isDark ? '#1B1E22' : '#FFFFFF',
+                        color: textPrimary,
+                        fontSize: '0.75rem',
+                        outline: 'none',
+                      }}
+                    />
+                    <div style={{ display: 'flex', gap: '0.4rem' }}>
+                      <input
+                        type="text"
+                        value={manualPageIdOrUrl}
+                        onChange={(e) => setManualPageIdOrUrl(e.target.value)}
+                        placeholder="Optional Page ID or URL"
+                        style={{
+                          flex: 1,
+                          height: '32px',
+                          padding: '0 0.6rem',
+                          borderRadius: '6px',
+                          border: `1px solid ${borderCol}`,
+                          backgroundColor: isDark ? '#1B1E22' : '#FFFFFF',
+                          color: textPrimary,
+                          fontSize: '0.75rem',
+                          outline: 'none',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddManualPage}
+                        style={{
+                          height: '32px',
+                          padding: '0 0.75rem',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: 'var(--accent-primary)',
+                          color: '#FFFFFF',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Use Page
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {identityMsg && <div style={{ fontSize: '0.6875rem', color: '#60A5FA' }}>{identityMsg}</div>}
+          </div>
+        )}
       </div>
 
       {/* Marketplace Listing Form Configuration */}
@@ -1242,13 +1614,15 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
           <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>Listing Details Preview</span>
           <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: (box.marketplaceProfileKey || box.marketplaceFbConnected) ? '#38BDF8' : '#F59E0B' }}>
-            {box.marketplaceProfileName
-              ? `Chrome · ${box.marketplaceProfileName}`
-              : box.marketplaceProfileKey
-                ? `Chrome · ${box.marketplaceProfileKey}`
-                : box.marketplaceFbConnected
-                  ? `FB · ${box.marketplaceFbAccountName || box.marketplaceFbUserId || 'Connected'}`
-                  : 'Select & Sync Profile'}
+            {/facebook\.com\/groups\//i.test(String(box.marketplaceUrl || '')) && box.marketplacePostAsType === 'page' && box.marketplacePageName
+              ? `Page · ${box.marketplacePageName}`
+              : box.marketplaceProfileName
+                ? `Chrome · ${box.marketplaceProfileName}`
+                : box.marketplaceProfileKey
+                  ? `Chrome · ${box.marketplaceProfileKey}`
+                  : box.marketplaceFbConnected
+                    ? `FB · ${box.marketplaceFbAccountName || box.marketplaceFbUserId || 'Connected'}`
+                    : 'Select & Sync Profile'}
           </span>
         </div>
         {[

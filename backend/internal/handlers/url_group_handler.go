@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -177,6 +178,21 @@ type UpdateGroupLinkRequest struct {
 
 type BulkDeleteGroupLinksRequest struct {
 	IDs []uint `json:"ids"`
+}
+
+type GroupLinkMemberCountEntry struct {
+	URL            string `json:"url"`
+	MemberCount    string `json:"member_count"`
+	MemberCountNum int64  `json:"member_count_num"`
+	GroupName      string `json:"group_name,omitempty"`
+}
+
+type UpdateGroupLinkMemberCountsRequest struct {
+	Items          []GroupLinkMemberCountEntry `json:"items"`
+	URL            string                      `json:"url"`
+	MemberCount    string                      `json:"member_count"`
+	MemberCountNum int64                       `json:"member_count_num"`
+	GroupName      string                      `json:"group_name,omitempty"`
 }
 
 var gluedHTTPRe = regexp.MustCompile(`([^\s])(https?://)`)
@@ -405,10 +421,12 @@ func resolveAndBackfillPlaceholderGroupLinks(links []models.GroupLink) []models.
 	return links
 }
 
+const groupLinksOrderClause = "CASE WHEN sort_order > 0 THEN 0 ELSE 1 END asc, sort_order asc, id asc"
+
 // GetGroupLinks handles GET /api/group-links
 func GetGroupLinks(c *fiber.Ctx) error {
 	var links []models.GroupLink
-	if err := database.DB.Order("id asc").Find(&links).Error; err != nil {
+	if err := database.DB.Order(groupLinksOrderClause).Find(&links).Error; err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
 			"status": "error",
 			"error":  "Failed to load saved group links",
@@ -580,6 +598,12 @@ func CreateGroupLinks(c *fiber.Ctx) error {
 
 	var created []models.GroupLink
 	skipped := 0
+	maxSortOrder := 0
+	for _, ex := range existing {
+		if ex.SortOrder > maxSortOrder {
+			maxSortOrder = ex.SortOrder
+		}
+	}
 	now := time.Now()
 	for idx, u := range parsed {
 		_, canonKey := extractGroupCanonicalKey(u)
@@ -600,10 +624,15 @@ func CreateGroupLinks(c *fiber.Ctx) error {
 		} else {
 			rowName = deriveGroupName(u, customName, len(existing)+len(created)+idx)
 		}
+		sortOrder := 0
+		if maxSortOrder > 0 {
+			sortOrder = maxSortOrder + len(created) + 1
+		}
 		item := models.GroupLink{
 			Name:      rowName,
 			Category:  category,
 			URL:       u,
+			SortOrder: sortOrder,
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
@@ -613,7 +642,7 @@ func CreateGroupLinks(c *fiber.Ctx) error {
 	}
 
 	var all []models.GroupLink
-	database.DB.Order("id asc").Find(&all)
+	database.DB.Order(groupLinksOrderClause).Find(&all)
 
 	return c.Status(http.StatusCreated).JSON(fiber.Map{
 		"status":  "success",
@@ -737,6 +766,241 @@ func BulkDeleteGroupLinks(c *fiber.Ctx) error {
 
 	return c.Status(http.StatusOK).JSON(fiber.Map{
 		"status": "success",
+	})
+}
+
+func formatMemberCountDisplay(num int64) string {
+	if num <= 0 {
+		return ""
+	}
+	if num >= 1000000 {
+		val := float64(num) / 1000000.0
+		if num >= 10000000 || val == float64(int64(val)) {
+			return fmt.Sprintf("%dM", int64(val+0.5))
+		}
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", val), ".0") + "M"
+	}
+	if num >= 1000 {
+		val := float64(num) / 1000.0
+		if num >= 100000 || val == float64(int64(val)) {
+			return fmt.Sprintf("%dK", int64(val+0.5))
+		}
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", val), ".0") + "K"
+	}
+	return strconv.FormatInt(num, 10)
+}
+
+// UpdateGroupLinkMemberCounts handles POST /api/group-links/member-counts
+func UpdateGroupLinkMemberCounts(c *fiber.Ctx) error {
+	var req UpdateGroupLinkMemberCountsRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"status": "error",
+			"error":  "Invalid request body",
+		})
+	}
+
+	entries := req.Items
+	if len(entries) == 0 && strings.TrimSpace(req.URL) != "" {
+		entries = []GroupLinkMemberCountEntry{
+			{
+				URL:            req.URL,
+				MemberCount:    req.MemberCount,
+				MemberCountNum: req.MemberCountNum,
+				GroupName:      req.GroupName,
+			},
+		}
+	}
+	if len(entries) == 0 {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"status": "error",
+			"error":  "No member count entries provided",
+		})
+	}
+
+	var existing []models.GroupLink
+	if err := database.DB.Order("id asc").Find(&existing).Error; err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
+			"status": "error",
+			"error":  "Failed to load saved group links",
+		})
+	}
+
+	byKey := make(map[string][]*models.GroupLink, len(existing))
+	for i := range existing {
+		if _, key := extractGroupCanonicalKey(existing[i].URL); key != "" {
+			byKey[key] = append(byKey[key], &existing[i])
+		}
+	}
+
+	now := time.Now()
+	updated := 0
+	var updatedItems []models.GroupLink
+	for _, entry := range entries {
+		_, key := extractGroupCanonicalKey(entry.URL)
+		if key == "" {
+			continue
+		}
+		targets := byKey[key]
+		if len(targets) == 0 {
+			continue
+		}
+
+		label := strings.TrimSpace(entry.MemberCount)
+		num := entry.MemberCountNum
+		if label == "" && num > 0 {
+			label = formatMemberCountDisplay(num)
+		}
+		if label == "" && num <= 0 {
+			continue
+		}
+
+		cleanName := cleanResolvedGroupTitle(entry.GroupName)
+		for _, item := range targets {
+			updates := map[string]interface{}{
+				"member_count":            label,
+				"member_count_num":        num,
+				"member_count_updated_at": &now,
+				"updated_at":              now,
+			}
+			item.MemberCount = label
+			item.MemberCountNum = num
+			item.MemberCountUpdatedAt = &now
+			item.UpdatedAt = now
+			if cleanName != "" && isPlaceholderGroupName(item.Name) {
+				updates["name"] = cleanName
+				item.Name = cleanName
+			}
+			if err := database.DB.Model(&models.GroupLink{}).Where("id = ?", item.ID).Updates(updates).Error; err == nil {
+				updated++
+				updatedItems = append(updatedItems, *item)
+			}
+		}
+	}
+
+	return c.Status(http.StatusOK).JSON(fiber.Map{
+		"status":  "success",
+		"updated": updated,
+		"data":    updatedItems,
+	})
+}
+
+type ReorderGroupLinksRequest struct {
+	Mode string `json:"mode"`
+	IDs  []uint `json:"ids"`
+}
+
+// ReorderGroupLinks handles POST /api/group-links/reorder
+func ReorderGroupLinks(c *fiber.Ctx) error {
+	var req ReorderGroupLinksRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"status": "error",
+			"error":  "Invalid request body",
+		})
+	}
+
+	var links []models.GroupLink
+	if err := database.DB.Order(groupLinksOrderClause).Find(&links).Error; err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
+			"status": "error",
+			"error":  "Failed to load saved group links",
+		})
+	}
+	if len(links) == 0 {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status": "success",
+			"data":   links,
+		})
+	}
+
+	mode := strings.TrimSpace(strings.ToLower(req.Mode))
+	if len(req.IDs) > 0 {
+		byID := make(map[uint]models.GroupLink, len(links))
+		for _, item := range links {
+			byID[item.ID] = item
+		}
+		seen := make(map[uint]bool, len(links))
+		ordered := make([]models.GroupLink, 0, len(links))
+		for _, id := range req.IDs {
+			if item, ok := byID[id]; ok && !seen[id] {
+				seen[id] = true
+				ordered = append(ordered, item)
+			}
+		}
+		for _, item := range links {
+			if !seen[item.ID] {
+				ordered = append(ordered, item)
+			}
+		}
+		links = ordered
+	} else {
+		switch mode {
+		case "members_desc":
+			sort.SliceStable(links, func(i, j int) bool {
+				if links[i].MemberCountNum != links[j].MemberCountNum {
+					return links[i].MemberCountNum > links[j].MemberCountNum
+				}
+				return links[i].ID < links[j].ID
+			})
+		case "members_asc":
+			sort.SliceStable(links, func(i, j int) bool {
+				ai, aj := links[i].MemberCountNum, links[j].MemberCountNum
+				if (ai > 0) != (aj > 0) {
+					return ai > 0
+				}
+				if ai != aj {
+					return ai < aj
+				}
+				return links[i].ID < links[j].ID
+			})
+		case "name_asc":
+			sort.SliceStable(links, func(i, j int) bool {
+				ni := strings.ToLower(strings.TrimSpace(links[i].Name))
+				nj := strings.ToLower(strings.TrimSpace(links[j].Name))
+				if ni != nj {
+					return ni < nj
+				}
+				return links[i].ID < links[j].ID
+			})
+		case "created_asc", "default", "":
+			sort.SliceStable(links, func(i, j int) bool {
+				return links[i].ID < links[j].ID
+			})
+		default:
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+				"status": "error",
+				"error":  "Unsupported reorder mode",
+			})
+		}
+	}
+
+	tx := database.DB.Begin()
+	for idx := range links {
+		nextOrder := idx + 1
+		if links[idx].SortOrder != nextOrder {
+			if err := tx.Model(&models.GroupLink{}).
+				Where("id = ?", links[idx].ID).
+				Update("sort_order", nextOrder).Error; err != nil {
+				tx.Rollback()
+				return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
+					"status": "error",
+					"error":  "Failed to save group order",
+				})
+			}
+			links[idx].SortOrder = nextOrder
+		}
+	}
+	if err := tx.Commit().Error; err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
+			"status": "error",
+			"error":  "Failed to commit group order",
+		})
+	}
+
+	return c.Status(http.StatusOK).JSON(fiber.Map{
+		"status": "success",
+		"data":   links,
 	})
 }
 

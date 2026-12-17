@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   FiArrowLeft,
   FiArrowRight,
@@ -87,6 +88,7 @@ export interface InsiteMultiTabSessionState {
   tabUrls: string[];
   workerCount?: number;
   minimized?: boolean;
+  forceExpand?: boolean;
   socialAutofill?: InsiteSocialAutofillPayload | null;
   socialAutofillByBox?: Record<string, InsiteSocialAutofillPayload>;
   updateNonce?: number;
@@ -102,6 +104,7 @@ interface InsiteMultiTabOverlayProps {
   statusMessage?: string;
   socialQueueByBox?: Record<string, { items: InsiteSocialAutofillPayload[]; activeIndex: number }>;
   onAdvanceSocialQueue?: (boxKey: string) => void;
+  onMinimizedChange?: (minimized: boolean) => void;
   onClose: () => void;
 }
 
@@ -113,6 +116,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   statusMessage = '',
   socialQueueByBox,
   onAdvanceSocialQueue,
+  onMinimizedChange,
   onClose,
 }) => {
   const getInitialBounds = () => {
@@ -133,6 +137,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const [size, setSize] = useState({ width: initialBounds.width, height: initialBounds.height });
   const [isMaximized, setIsMaximized] = useState(false);
   const [isMinimized, setIsMinimized] = useState(Boolean(session.minimized));
+  const isMinimizedRef = useRef<boolean>(Boolean(session.minimized));
+  isMinimizedRef.current = isMinimized;
   const savedBoundsRef = useRef(initialBounds);
 
   const [tabs, setTabs] = useState<InsiteTabInfo[]>([]);
@@ -146,6 +152,12 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const [socialFillBusyByBox, setSocialFillBusyByBox] = useState<Record<string, boolean>>({});
   const [socialBatchCursorByBox, setSocialBatchCursorByBox] = useState<Record<string, number>>({});
   const [marketplaceStageByBox, setMarketplaceStageByBox] = useState<Record<string, 'idle' | 'filled' | 'ready_publish' | 'published' | 'error'>>({});
+  const [isMinHovered, setIsMinHovered] = useState(false);
+  const [isCollapsingToMin, setIsCollapsingToMin] = useState(false);
+  const [openAnimKey, setOpenAnimKey] = useState(0);
+  const revealTimerRef = useRef<any>(null);
+  const collapseTimerRef = useRef<any>(null);
+  const isOpeningTransitionRef = useRef(false);
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const urlFocusedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -207,9 +219,13 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
 
   // Open/attach tabs pool whenever session params change (never closes sibling profiles/boxes)
   useEffect(() => {
-    if (session.minimized !== undefined) {
-      setIsMinimized(Boolean(session.minimized));
-    }
+    const nextMin = session.forceExpand
+      ? false
+      : session.minimized !== undefined
+        ? Boolean(session.minimized)
+        : isMinimizedRef.current;
+    isMinimizedRef.current = nextMin;
+    setIsMinimized(nextMin);
     if (!hasNative) return;
     let cancelled = false;
     (async () => {
@@ -233,7 +249,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             ),
             bounds: getClippedNativeLayout(pos, size).bounds,
             visible: isCanvasVisibleRef.current
-              ? (!Boolean(session.minimized) && !getClippedNativeLayout(pos, size).hiddenByDrawer)
+              ? (!nextMin && !getClippedNativeLayout(pos, size).hiddenByDrawer)
               : visibleInsiteOverlayIds.size > 0,
           });
         }
@@ -244,10 +260,15 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           }
           if (isCanvasVisibleRef.current) {
             const clippedLayout = getClippedNativeLayout(pos, size);
-            const nextVis = !Boolean(session.minimized) && !clippedLayout.hiddenByDrawer;
+            const curMin = isMinimizedRef.current;
+            const nextVis = !curMin && !clippedLayout.hiddenByDrawer;
             if (lastSentVisRef.current !== nextVis) {
               lastSentVisRef.current = nextVis;
-              await bridge?.insiteTabsSetVisible?.(nextVis, formatId || undefined).catch?.(() => {});
+              await bridge?.insiteTabsSetVisible?.({
+                visible: nextVis,
+                minimized: curMin,
+                ...(formatId ? { canvasId: formatId } : {}),
+              }).catch?.(() => {});
             }
             if (nextVis) {
               const b = clippedLayout.bounds;
@@ -333,10 +354,6 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     if (!hasNative) return;
     const clippedLayout = getClippedNativeLayout(pos, size, canvasesDrawerOpen);
     const nextVis = !isMinimized && !clippedLayout.hiddenByDrawer;
-    if (lastSentVisRef.current !== nextVis) {
-      lastSentVisRef.current = nextVis;
-      bridge.insiteTabsSetVisible?.(nextVis, formatId || undefined).catch?.(() => {});
-    }
     if (nextVis) {
       const b = clippedLayout.bounds;
       const bKey = `${b.x},${b.y},${b.width},${b.height}`;
@@ -344,6 +361,15 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         lastSentBoundsKeyRef.current = bKey;
         bridge.insiteTabsSetBounds?.({ ...b, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
       }
+    }
+    if (nextVis && isOpeningTransitionRef.current) return;
+    if (lastSentVisRef.current !== nextVis) {
+      lastSentVisRef.current = nextVis;
+      bridge.insiteTabsSetVisible?.({
+        visible: nextVis,
+        minimized: isMinimized,
+        ...(formatId ? { canvasId: formatId } : {}),
+      }).catch?.(() => {});
     }
   }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative, syncBanner, canvasesDrawerOpen, isCanvasVisible]);
 
@@ -547,238 +573,212 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     }
   };
 
+  const handleSetMinimized = (nextMin: boolean) => {
+    if (revealTimerRef.current) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    if (collapseTimerRef.current) {
+      clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
+
+    if (nextMin) {
+      isOpeningTransitionRef.current = false;
+      isMinimizedRef.current = true;
+      onMinimizedChange?.(true);
+      if (hasNative) {
+        lastSentVisRef.current = false;
+        bridge.insiteTabsSetVisible?.({
+          visible: false,
+          minimized: true,
+          ...(formatId ? { canvasId: formatId } : {}),
+        }).catch?.(() => {});
+      }
+      setIsCollapsingToMin(true);
+      collapseTimerRef.current = setTimeout(() => {
+        collapseTimerRef.current = null;
+        if (!mountedRef.current) return;
+        setIsCollapsingToMin(false);
+        setIsMinimized(true);
+      }, 145);
+      return;
+    }
+
+    setIsCollapsingToMin(false);
+    isOpeningTransitionRef.current = true;
+    isMinimizedRef.current = false;
+    setOpenAnimKey((k) => k + 1);
+    setIsMinimized(false);
+    onMinimizedChange?.(false);
+
+    if (hasNative) {
+      const clippedLayout = getClippedNativeLayout(pos, size, canvasesDrawerOpen);
+      const b = clippedLayout.bounds;
+      const bKey = `${b.x},${b.y},${b.width},${b.height}`;
+      lastSentBoundsKeyRef.current = bKey;
+      bridge.insiteTabsSetBounds?.({ ...b, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+
+      const shouldShow = isCanvasVisibleRef.current && !clippedLayout.hiddenByDrawer;
+      revealTimerRef.current = setTimeout(() => {
+        revealTimerRef.current = null;
+        isOpeningTransitionRef.current = false;
+        if (!mountedRef.current || isMinimizedRef.current) return;
+        lastSentVisRef.current = shouldShow;
+        bridge.insiteTabsSetVisible?.({
+          visible: shouldShow,
+          minimized: false,
+          ...(formatId ? { canvasId: formatId } : {}),
+        }).catch?.(() => {});
+      }, 190);
+    } else {
+      isOpeningTransitionRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+      if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current);
+    };
+  }, []);
+
   if (isMinimized) {
     const anyTabActive = runningTabCount > 0;
-    const activeStatusText = activeTab?.statusMessage || statusMessage || notice || `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} ready`;
+    const totalCount = Math.max(1, tabs.length);
+    const activeStatusText = activeTab?.statusMessage || statusMessage || notice || `${totalCount} ${totalCount === 1 ? 'tab' : 'tabs'} ready`;
+    const statusTooltip = anyTabActive
+      ? `${activeProfileName} · ${runningTabCount} working (${totalCount} ${totalCount === 1 ? 'tab' : 'tabs'}) — ${activeStatusText}`
+      : `${activeProfileName} · ${totalCount} ${totalCount === 1 ? 'tab' : 'tabs'} — Click to open browser`;
+    const badgeBg = anyTabActive ? '#2563EB' : doneTabCount > 0 ? '#059669' : isDark ? '#3F3F46' : '#475569';
+
     return (
-      <div
+      <motion.div
+        initial={{ opacity: 0, scale: 0.72 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
+        onMouseEnter={() => setIsMinHovered(true)}
+        onMouseLeave={() => setIsMinHovered(false)}
         style={{
           position: 'fixed',
-          left: '50%',
-          bottom: '18px',
-          transform: 'translateX(-50%)',
+          left: canvasesDrawerOpen ? '276px' : '18px',
+          bottom: '50px',
           zIndex: 9999,
           display: isCanvasVisible ? 'inline-flex' : 'none',
           alignItems: 'center',
-          gap: '0.6rem',
-          padding: '0.42rem 0.48rem 0.42rem 0.62rem',
-          borderRadius: '999px',
-          backgroundColor: isDark ? 'rgba(18, 22, 29, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-          border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-          boxShadow: isDark
-            ? '0 14px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset'
-            : '0 12px 32px rgba(15, 23, 42, 0.14)',
-          backdropFilter: 'blur(18px)',
-          color: textPrimary,
-          maxWidth: 'calc(100vw - 32px)',
+          justifyContent: 'center',
           userSelect: 'none',
+          transition: 'left 0.18s ease',
         }}
       >
-        <div
+        <button
+          type="button"
+          onClick={() => handleSetMinimized(false)}
+          title={statusTooltip}
           style={{
             position: 'relative',
-            width: '28px',
-            height: '28px',
-            borderRadius: '999px',
-            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : '#F1F5F9',
-            border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0'}`,
+            width: '44px',
+            height: '44px',
+            borderRadius: '50%',
+            border: `1px solid ${
+              anyTabActive
+                ? 'rgba(56, 189, 248, 0.45)'
+                : isDark
+                  ? 'rgba(255, 255, 255, 0.14)'
+                  : '#CBD5E1'
+            }`,
+            backgroundColor: isDark ? 'rgba(20, 24, 31, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+            boxShadow: isDark
+              ? '0 10px 26px rgba(0, 0, 0, 0.5)'
+              : '0 8px 22px rgba(15, 23, 42, 0.14)',
+            backdropFilter: 'blur(16px)',
+            color: textPrimary,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            flexShrink: 0,
+            cursor: 'pointer',
+            padding: 0,
+            transform: isMinHovered ? 'scale(1.05)' : 'scale(1)',
+            transition: 'transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease',
           }}
         >
-          <FiGlobe size={13} style={{ color: isDark ? '#CBD5E1' : '#334155' }} />
+          <FiGlobe size={18} style={{ color: anyTabActive ? '#38BDF8' : isDark ? '#E4E4E7' : '#334155' }} />
+
           <span
             style={{
               position: 'absolute',
-              right: '-1px',
-              bottom: '-1px',
-              width: '8px',
-              height: '8px',
-              borderRadius: '50%',
-              backgroundColor: anyTabActive ? '#38BDF8' : '#10B981',
-              border: `2px solid ${isDark ? '#12161D' : '#FFFFFF'}`,
-            }}
-          />
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <span
-              style={{
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: textPrimary,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {uniqueProfileNames.length > 1
-                ? `${uniqueProfileNames.length} Profiles · ${tabs.length} Tabs`
-                : activeProfileName}
-            </span>
-            {runningTabCount > 0 ? (
-              <span
-                style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 600,
-                  padding: '1px 6px',
-                  borderRadius: '999px',
-                  backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#E0F2FE',
-                  color: isDark ? '#7DD3FC' : '#0369A1',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {runningTabCount} working
-              </span>
-            ) : doneTabCount > 0 && tabs.length > 1 ? (
-              <span
-                style={{
-                  fontSize: '0.625rem',
-                  fontWeight: 600,
-                  padding: '1px 6px',
-                  borderRadius: '999px',
-                  backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#DCFCE7',
-                  color: isDark ? '#6EE7B7' : '#15803D',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {doneTabCount}/{tabs.length} done
-              </span>
-            ) : null}
-          </div>
-
-          {tabs.length > 1 ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginTop: '3px', overflowX: 'auto', maxWidth: '420px' }}>
-              {tabs.map((t) => {
-                const isAct = t.id === activeTab?.id;
-                const dotColor =
-                  t.status === 'done'
-                    ? '#10B981'
-                    : t.status === 'error'
-                      ? '#EF4444'
-                      : t.isLoading || t.status === 'running'
-                        ? '#38BDF8'
-                        : '#64748B';
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      bridge?.insiteTabsSwitch?.(t.id);
-                      setIsMinimized(false);
-                    }}
-                    title={`${t.profileName || activeProfileName} · ${t.boxLabel || t.title}\n${t.statusMessage || t.url}`}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.28rem',
-                      height: '18px',
-                      padding: '0 0.45rem',
-                      borderRadius: '999px',
-                      border: `1px solid ${isAct ? (isDark ? 'rgba(255,255,255,0.2)' : '#CBD5E1') : (isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0')}`,
-                      backgroundColor: isAct ? (isDark ? 'rgba(255,255,255,0.1)' : '#F1F5F9') : 'transparent',
-                      color: isAct ? textPrimary : textMuted,
-                      fontSize: '0.625rem',
-                      fontWeight: 500,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: dotColor, flexShrink: 0 }} />
-                    <span>{t.boxLabel || t.profileName || t.title}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <span
-              style={{
-                fontSize: '0.6875rem',
-                color: textMuted,
-                maxWidth: '240px',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {activeStatusText}
-            </span>
-          )}
-        </div>
-
-        <div
-          style={{
-            width: '1px',
-            height: '20px',
-            backgroundColor: borderCol,
-            flexShrink: 0,
-          }}
-        />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={() => setIsMinimized(false)}
-            style={{
-              height: '28px',
-              padding: '0 0.8rem',
+              top: '-5px',
+              right: '-5px',
+              minWidth: '20px',
+              height: '20px',
+              padding: totalCount >= 10 ? '0 5px' : '0',
               borderRadius: '999px',
-              border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1'}`,
-              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F8FAFC',
-              color: textPrimary,
-              fontSize: '0.71875rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'background-color 0.15s ease, border-color 0.15s ease',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.14)' : '#F1F5F9';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#F8FAFC';
+              backgroundColor: badgeBg,
+              border: `1.5px solid ${isDark ? '#0D1017' : '#FFFFFF'}`,
+              color: '#FFFFFF',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              fontVariantNumeric: 'tabular-nums',
+              lineHeight: 1,
+              letterSpacing: '-0.01em',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxSizing: 'border-box',
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.35)',
             }}
           >
-            Show Browser
-          </button>
+            {totalCount}
+          </span>
+        </button>
+
+        {isMinHovered && (
           <button
             type="button"
             onClick={handleCloseAll}
             title="Close Insite Browser"
             style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: '999px',
-              border: 'none',
-              backgroundColor: 'transparent',
+              position: 'absolute',
+              top: '-5px',
+              left: '-5px',
+              width: '18px',
+              height: '18px',
+              borderRadius: '50%',
+              border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.18)' : '#CBD5E1'}`,
+              backgroundColor: isDark ? '#1F242D' : '#FFFFFF',
               color: textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
-              transition: 'background-color 0.15s ease, color 0.15s ease',
+              padding: 0,
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = hoverBg;
-              e.currentTarget.style.color = textPrimary;
+              e.currentTarget.style.color = '#F87171';
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'transparent';
               e.currentTarget.style.color = textMuted;
             }}
           >
-            <FiX size={13} />
+            <FiX size={10} />
           </button>
-        </div>
-      </div>
+        )}
+      </motion.div>
     );
   }
 
   return (
-    <div
+    <motion.div
+      key={`insite-shell-${openAnimKey}`}
+      initial={openAnimKey > 0 ? { opacity: 0, scale: 0.9, x: -36, y: 40 } : false}
+      animate={
+        isCollapsingToMin
+          ? { opacity: 0, scale: 0.88, x: -36, y: 40 }
+          : { opacity: 1, scale: 1, x: 0, y: 0 }
+      }
+      transition={{ duration: isCollapsingToMin ? 0.14 : 0.21, ease: [0.16, 1, 0.3, 1] }}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={{
@@ -795,6 +795,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         overflow: 'hidden',
         display: isCanvasVisible ? 'flex' : 'none',
         flexDirection: 'column',
+        transformOrigin: 'bottom left',
+        pointerEvents: isCollapsingToMin ? 'none' : 'auto',
       }}
     >
       {/* Row 1: Clean Attached-Tab Strip */}
@@ -971,7 +973,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         >
           <button
             type="button"
-            onClick={() => setIsMinimized(true)}
+            onClick={() => handleSetMinimized(true)}
             title="Minimize to Background"
             style={{
               width: '26px',
@@ -1741,6 +1743,6 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         message="Clear cookies & login session for this Insite Profile?"
         confirmLabel="Confirm Clear Session"
       />
-    </div>
+    </motion.div>
   );
 };

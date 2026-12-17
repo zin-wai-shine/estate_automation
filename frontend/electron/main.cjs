@@ -356,9 +356,11 @@ app.whenReady().then(async () => {
 
   // ── Native GPU-Accelerated Multi-Tab Embedded WebContentsViews for In-Site Group Browser ──
   const groupSession = {
-    tabs: [], // { id, canvasId, boxId, boxTitle, accountLabel, partition, postAsType, pageId, pageName, url, groupTitle, status, statusMessage, attachedCount, fillToken, view, closed }
+    tabs: [], // { id, windowId, canvasId, boxId, boxTitle, accountLabel, partition, postAsType, pageId, pageName, url, groupTitle, status, statusMessage, attachedCount, fillToken, view, closed }
     activeTabId: '',
     activeTabIdByCanvas: {}, // canvasId -> tabId
+    activeTabIdByWindow: {}, // scopeKey(windowId||canvasId) -> tabId
+    windows: {}, // scopeKey -> { windowId, canvasId, bounds, visible, occluded, zIndex }
     bounds: { x: 80, y: 120, width: 1000, height: 640 },
     boundsByCanvas: {}, // canvasId -> bounds
     visible: false,
@@ -369,8 +371,33 @@ app.whenReady().then(async () => {
   const groupImageMaterializeCache = new Map(); // cacheKey -> { expiresAt, paths }
   const groupImageMaterializeInFlight = new Map(); // cacheKey -> Promise<string[]>
 
+  const getGroupWindowScopeKey = (windowId = '', canvasId = '') => {
+    const cleanWid = String(windowId || '').trim();
+    if (cleanWid) return cleanWid;
+    const cleanCid = String(canvasId || '').trim();
+    return cleanCid ? `canvas:${cleanCid}` : 'default';
+  };
+
+  const ensureGroupWindowMeta = (windowId = '', canvasId = '') => {
+    const key = getGroupWindowScopeKey(windowId, canvasId);
+    if (!groupSession.windows[key]) {
+      groupSession.windows[key] = {
+        windowId: String(windowId || '').trim(),
+        canvasId: String(canvasId || '').trim(),
+        bounds: (canvasId && groupSession.boundsByCanvas[canvasId]) || { ...groupSession.bounds },
+        visible: true,
+        occluded: false,
+        zIndex: 120,
+      };
+    } else if (canvasId && !groupSession.windows[key].canvasId) {
+      groupSession.windows[key].canvasId = String(canvasId).trim();
+    }
+    return { key, meta: groupSession.windows[key] };
+  };
+
   const serializeGroupTab = (t) => ({
     id: t.id,
+    windowId: t.windowId || '',
     canvasId: t.canvasId || '',
     boxId: t.boxId || '',
     boxTitle: t.boxTitle || '',
@@ -390,20 +417,219 @@ app.whenReady().then(async () => {
         tabs: alive.map(serializeGroupTab),
         activeTabId: groupSession.activeTabId || '',
         activeTabIdByCanvas: { ...(groupSession.activeTabIdByCanvas || {}) },
+        activeTabIdByWindow: { ...(groupSession.activeTabIdByWindow || {}) },
         visible: Boolean(groupSession.visible),
         visibleCanvasId: groupSession.visibleCanvasId || '',
       });
     } catch (_) { }
   };
 
-  const resolveTargetGroupTab = ({ tabId = '', canvasId = '', boxId = '' } = {}) => {
+  const EXTRACT_FB_GROUP_MEMBER_INFO_SCRIPT = `
+    (() => {
+      try {
+        const path = String(location.pathname || '');
+        const hasLoginForm = Boolean(document.querySelector('input[name="email"]') && document.querySelector('input[name="pass"]'));
+        if (path.startsWith('/login') || (hasLoginForm && !document.querySelector('[role="main"] h1'))) {
+          return { memberCount: '', memberCountNum: 0, groupName: '', needsLogin: true };
+        }
+        const mmMap = { '၀':'0','၁':'1','၂':'2','၃':'3','၄':'4','၅':'5','၆':'6','၇':'7','၈':'8','၉':'9' };
+        const normDigits = (s) => String(s || '').replace(/[၀-၉]/g, (d) => mmMap[d] || d);
+        const formatCompact = (num) => {
+          if (!Number.isFinite(num) || num <= 0) return '';
+          if (num >= 1000000000) return (num / 1000000000).toFixed(num >= 10000000000 ? 0 : 1).replace(/\\.0$/, '') + 'B';
+          if (num >= 1000000) return (num / 1000000).toFixed(num >= 10000000 ? 0 : 1).replace(/\\.0$/, '') + 'M';
+          if (num >= 1000) return (num / 1000).toFixed(num >= 100000 ? 0 : 1).replace(/\\.0$/, '') + 'K';
+          return String(Math.round(num));
+        };
+        const parseCountTuple = (rawNumStr, rawSuffix) => {
+          const clean = normDigits(rawNumStr).replace(/,/g, '').trim();
+          const base = parseFloat(clean);
+          if (!Number.isFinite(base) || base <= 0) return null;
+          const suf = String(rawSuffix || '').trim().toUpperCase();
+          let mult = 1;
+          if (suf === 'K' || suf === 'พัน') mult = 1000;
+          else if (suf === 'หมื่น') mult = 10000;
+          else if (suf === 'แสน') mult = 100000;
+          else if (suf === 'M' || suf === 'ล้าน') mult = 1000000;
+          else if (suf === 'B') mult = 1000000000;
+          const num = Math.round(base * mult);
+          if (!Number.isFinite(num) || num <= 0) return null;
+          return { memberCount: formatCompact(num), memberCountNum: num };
+        };
+        const extractFromText = (txt) => {
+          const s = normDigits(txt).replace(/\\s+/g, ' ').trim();
+          if (!s) return null;
+          let m = s.match(/([\\d,.]+)\\s*([KMB])?\\s+(?:total\\s+)?members?\\b/i);
+          if (m) return parseCountTuple(m[1], m[2]);
+          m = s.match(/สมาชิก(?:ทั้งหมด)?\\s*([\\d,.]+)\\s*(พัน|หมื่น|แสน|ล้าน|[KMB])?/i);
+          if (m) return parseCountTuple(m[1], m[2]);
+          m = s.match(/([\\d,.]+)\\s*(พัน|หมื่น|แสน|ล้าน|[KMB])?\\s*(?:คน\\s*)?สมาชิก/i);
+          if (m) return parseCountTuple(m[1], m[2]);
+          m = s.match(/(?:အဖွဲ့ဝင်(?:ဦးရေ)?)\\s*[:：]?\\s*([\\d,.]+)\\s*([KMB])?/i);
+          if (m) return parseCountTuple(m[1], m[2]);
+          return null;
+        };
+
+        const mainRoot = document.querySelector('[role="main"]') || document.body;
+        const h1List = Array.from((mainRoot || document).querySelectorAll('h1'));
+        let primaryH1 = h1List.find((el) => {
+          const r = el.getBoundingClientRect();
+          const t = (el.textContent || '').trim();
+          return r.width > 40 && r.height > 10 && t.length > 1 && !/^facebook$/i.test(t) && !/^notifications?$/i.test(t);
+        });
+        let groupName = primaryH1 ? (primaryH1.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+        if (!groupName) {
+          groupName = String(document.title || '').replace(/\\s*[|·•-]\\s*Facebook\\s*$/i, '').replace(/^\\(\\d+\\)\\s*/, '').trim();
+        }
+        if (/^(facebook|log\\s*in|notifications?)$/i.test(groupName)) groupName = '';
+
+        // 1. DOM header candidates: members link or header container near primary H1
+        const candidateTexts = [];
+        if (mainRoot) {
+          const memberLinks = Array.from(mainRoot.querySelectorAll('a[href*="/members"]'));
+          for (const a of memberLinks) {
+            const r = a.getBoundingClientRect();
+            if (r.top >= -100 && r.top <= 900 && (a.textContent || '').trim()) {
+              candidateTexts.push(a.textContent || '');
+            }
+          }
+          if (primaryH1) {
+            let p = primaryH1.parentElement;
+            for (let depth = 0; depth < 5 && p && p !== mainRoot; depth += 1) {
+              candidateTexts.push(p.innerText || p.textContent || '');
+              p = p.parentElement;
+            }
+          }
+          const headerNodes = Array.from(mainRoot.querySelectorAll('span, div, a')).slice(0, 140);
+          for (const node of headerNodes) {
+            const t = (node.textContent || '').trim();
+            if (!t || t.length > 140) continue;
+            if (/member|สมาชิก|အဖွဲ့ဝင်/i.test(t)) {
+              const r = node.getBoundingClientRect();
+              if (r.top >= -100 && r.top <= 950) candidateTexts.push(t);
+            }
+          }
+        }
+        for (const txt of candidateTexts) {
+          const parsed = extractFromText(txt);
+          if (parsed && parsed.memberCountNum > 0) {
+            return { ...parsed, groupName, needsLogin: false };
+          }
+        }
+
+        // 2. Fallback: embedded Facebook Relay JSON payloads
+        const jsonScripts = Array.from(document.querySelectorAll('script[type="application/json"], script:not([src])'));
+        for (const sc of jsonScripts) {
+          const raw = sc.textContent || '';
+          if (!raw || raw.length < 40) continue;
+          if (!raw.includes('group_member_profiles') && !raw.includes('member_count')) continue;
+          const m1 = raw.match(/"group_member_profiles"\\s*:\\s*\\{\\s*"count"\\s*:\\s*(\\d+)/);
+          if (m1) {
+            const num = parseInt(m1[1], 10);
+            if (num > 0) return { memberCount: formatCompact(num), memberCountNum: num, groupName, needsLogin: false };
+          }
+          const m2 = raw.match(/"member_count"\\s*:\\s*(\\d+)/);
+          if (m2) {
+            const num = parseInt(m2[1], 10);
+            if (num > 0) return { memberCount: formatCompact(num), memberCountNum: num, groupName, needsLogin: false };
+          }
+        }
+        return { memberCount: '', memberCountNum: 0, groupName, needsLogin: false };
+      } catch (_) {
+        return { memberCount: '', memberCountNum: 0, groupName: '', needsLogin: false };
+      }
+    })()
+  `;
+
+  const extractGroupMemberInfo = async (wc) => {
+    if (!wc || wc.isDestroyed()) return null;
+    try {
+      return await wc.executeJavaScript(EXTRACT_FB_GROUP_MEMBER_INFO_SCRIPT);
+    } catch (_) {
+      return null;
+    }
+  };
+
+  const lastSavedMemberCaptureAt = new Map();
+  const saveGroupMemberCountToBackend = async ({ url, memberCount, memberCountNum, groupName = '' }) => {
+    const cleanUrl = String(url || '').trim();
+    const num = Number(memberCountNum || 0);
+    const label = String(memberCount || '').trim();
+    if (!cleanUrl || (!label && num <= 0)) return { ok: false, updated: 0 };
+    try {
+      const res = await fetch('http://127.0.0.1:8085/api/group-links/member-counts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: cleanUrl,
+          member_count: label,
+          member_count_num: num,
+          group_name: String(groupName || '').trim(),
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+      const json = await res.json().catch(() => null);
+      const updated = Number(json?.updated || 0);
+      if (updated > 0 && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('group-links:member-count-updated', {
+          url: cleanUrl,
+          memberCount: label,
+          memberCountNum: num,
+          groupName: String(groupName || '').trim(),
+          data: Array.isArray(json?.data) ? json.data : [],
+        });
+      }
+      return { ok: Boolean(json?.status === 'success'), updated, data: json?.data || [] };
+    } catch (_) {
+      return { ok: false, updated: 0 };
+    }
+  };
+
+  const schedulePassiveGroupMemberCapture = (wc, rawUrl = '', delayMs = 1400) => {
+    if (!wc || wc.isDestroyed()) return;
+    const candidateUrl = String(rawUrl || (wc.isDestroyed() ? '' : wc.getURL()) || '').trim();
+    if (!/facebook\.com\/groups\/[^/?#]+/i.test(candidateUrl)) return;
+    const key = candidateUrl.split('?')[0].replace(/\/+$/, '').toLowerCase();
+    const prevAt = Number(lastSavedMemberCaptureAt.get(key) || 0);
+    if (Date.now() - prevAt < 15000) return;
+    setTimeout(async () => {
+      try {
+        if (!wc || wc.isDestroyed()) return;
+        const liveUrl = String(wc.getURL() || candidateUrl).trim();
+        if (!/facebook\.com\/groups\/[^/?#]+/i.test(liveUrl)) return;
+        const info = await extractGroupMemberInfo(wc);
+        if (info && !info.needsLogin && Number(info.memberCountNum || 0) > 0) {
+          lastSavedMemberCaptureAt.set(key, Date.now());
+          await saveGroupMemberCountToBackend({
+            url: liveUrl,
+            memberCount: info.memberCount,
+            memberCountNum: info.memberCountNum,
+            groupName: info.groupName || '',
+          });
+        }
+      } catch (_) { }
+    }, delayMs);
+  };
+
+  const resolveTargetGroupTab = ({ tabId = '', windowId = '', canvasId = '', boxId = '' } = {}) => {
     const cleanTabId = String(tabId || '').trim();
+    const cleanWid = String(windowId || '').trim();
     const cleanCid = String(canvasId || '').trim();
     const cleanBox = String(boxId || '').trim();
     const alive = groupSession.tabs.filter((t) => !t.closed && t.view && !t.view.webContents.isDestroyed());
     if (cleanTabId) {
       const exact = alive.find((t) => t.id === cleanTabId);
       if (exact) return exact;
+    }
+    if (cleanWid) {
+      const winKey = getGroupWindowScopeKey(cleanWid, cleanCid);
+      const byWinActive = groupSession.activeTabIdByWindow[winKey];
+      if (byWinActive) {
+        const hit = alive.find((t) => t.id === byWinActive);
+        if (hit) return hit;
+      }
+      const byWid = alive.find((t) => t.windowId === cleanWid);
+      if (byWid) return byWid;
     }
     if (cleanCid && groupSession.activeTabIdByCanvas[cleanCid]) {
       const byCanvasActive = alive.find((t) => t.id === groupSession.activeTabIdByCanvas[cleanCid]);
@@ -427,37 +653,127 @@ app.whenReady().then(async () => {
   const layoutGroupActiveTab = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const focusCid = String(groupSession.rendererFocusCanvasId || groupSession.visibleCanvasId || '').trim();
-    const activeForFocus =
-      (focusCid && groupSession.activeTabIdByCanvas[focusCid]) ||
-      groupSession.activeTabId ||
-      '';
     const children = mainWindow.contentView.children || [];
+
+    // Group alive tabs by window scopeKey so multiple non-occluded floating windows can show side-by-side cleanly
+    const visibleItems = [];
+    const shownTabIds = new Set();
+
+    const scopeKeysWithTabs = new Set();
     for (const t of groupSession.tabs) {
       if (t.closed || !t.view || t.view.webContents.isDestroyed()) continue;
+      scopeKeysWithTabs.add(getGroupWindowScopeKey(t.windowId, t.canvasId));
+    }
+
+    for (const scopeKey of scopeKeysWithTabs) {
+      const winMeta = groupSession.windows[scopeKey] || null;
+      const scopeTabs = groupSession.tabs.filter(
+        (t) => !t.closed && t.view && !t.view.webContents.isDestroyed() && getGroupWindowScopeKey(t.windowId, t.canvasId) === scopeKey
+      );
+      if (scopeTabs.length === 0) continue;
+
+      const tabCid = String(winMeta?.canvasId || scopeTabs[0]?.canvasId || '').trim();
       const belongsToVisibleCanvas =
-        (!focusCid || !t.canvasId || t.canvasId === focusCid) &&
-        (!groupSession.rendererFocusCanvasId || !t.canvasId || t.canvasId === groupSession.rendererFocusCanvasId);
-      const shouldShow = Boolean(groupSession.visible && belongsToVisibleCanvas && t.id === activeForFocus);
+        (!focusCid || !tabCid || tabCid === focusCid) &&
+        (!groupSession.rendererFocusCanvasId || !tabCid || tabCid === groupSession.rendererFocusCanvasId);
+
+      const isWinVisible = winMeta ? Boolean(winMeta.visible) : Boolean(groupSession.visible);
+      const isOccluded = Boolean(winMeta?.occluded);
+      if (!groupSession.visible || !belongsToVisibleCanvas || !isWinVisible || isOccluded) continue;
+
+      const preferredActiveId =
+        groupSession.activeTabIdByWindow[scopeKey] ||
+        (tabCid && !winMeta?.windowId ? groupSession.activeTabIdByCanvas[tabCid] : '') ||
+        groupSession.activeTabId ||
+        '';
+      const activeTab = scopeTabs.find((t) => t.id === preferredActiveId) || scopeTabs[0];
+      if (!activeTab) continue;
+
+      const b = winMeta?.bounds || (tabCid && groupSession.boundsByCanvas[tabCid]) || groupSession.bounds || { x: 80, y: 120, width: 1000, height: 640 };
+      visibleItems.push({
+        tab: activeTab,
+        bounds: b,
+        zIndex: Number(winMeta?.zIndex || 120),
+      });
+      shownTabIds.add(activeTab.id);
+    }
+
+    // Keep active occluded tabs compositing at a 2x2 corner anchor inside mainWindow so Chromium's Viz/RAF/CDP
+    // and live capturePage keep running at full speed in the background without covering front windows!
+    const winContentB = mainWindow.getContentBounds();
+    const contentW = Math.max(800, Number(winContentB?.width || 1280));
+    const contentH = Math.max(600, Number(winContentB?.height || 800));
+
+    for (const t of groupSession.tabs) {
+      if (t.closed || !t.view || t.view.webContents.isDestroyed()) continue;
+      if (shownTabIds.has(t.id)) continue;
       try {
-        if (shouldShow) {
+        const scopeKey = getGroupWindowScopeKey(t.windowId, t.canvasId);
+        const winMeta = groupSession.windows[scopeKey];
+        const tabCid = String(winMeta?.canvasId || t.canvasId || '').trim();
+        const belongsToVisibleCanvas =
+          (!focusCid || !tabCid || tabCid === focusCid) &&
+          (!groupSession.rendererFocusCanvasId || !tabCid || tabCid === groupSession.rendererFocusCanvasId);
+        const preferredActiveId =
+          groupSession.activeTabIdByWindow[scopeKey] ||
+          (tabCid && !winMeta?.windowId ? groupSession.activeTabIdByCanvas[tabCid] : '') ||
+          groupSession.activeTabId ||
+          '';
+        const isOccludedActiveTab =
+          Boolean(groupSession.visible) &&
+          belongsToVisibleCanvas &&
+          Boolean(winMeta?.visible ?? true) &&
+          Boolean(winMeta?.occluded) &&
+          t.id === preferredActiveId;
+        const isBackgroundRunningTab =
+          (t.status === 'opening' || t.status === 'filling' || t.status === 'auto_posting') &&
+          t.id === preferredActiveId;
+        const keepCompositingHidden = isOccludedActiveTab || isBackgroundRunningTab;
+
+        const b = winMeta?.bounds || (t.canvasId && groupSession.boundsByCanvas[t.canvasId]) || groupSession.bounds || { width: 1000, height: 640 };
+        if (keepCompositingHidden) {
           if (!children.includes(t.view)) {
             mainWindow.contentView.addChildView(t.view);
             t.view.__eaAttached = true;
           }
-          const b = (t.canvasId && groupSession.boundsByCanvas[t.canvasId]) || groupSession.bounds || { x: 80, y: 120, width: 1000, height: 640 };
           t.view.setVisible(true);
           t.view.setBounds({
-            x: Math.round(b.x || 0),
-            y: Math.round(b.y || 0),
-            width: Math.max(200, Math.round(b.width || 800)),
-            height: Math.max(160, Math.round(b.height || 520)),
+            x: Math.max(0, contentW - 2),
+            y: Math.max(0, contentH - 2),
+            width: Math.max(820, Math.round(b.width || 1000)),
+            height: Math.max(540, Math.round(b.height || 640)),
           });
-        } else {
-          if (children.includes(t.view)) {
-            t.view.setVisible(false);
-            t.view.setBounds({ x: -10000, y: -10000, width: 200, height: 160 });
-          }
+        } else if (children.includes(t.view)) {
+          t.view.setVisible(false);
+          t.view.setBounds({
+            x: -10000,
+            y: -10000,
+            width: Math.max(820, Math.round(b.width || 1000)),
+            height: Math.max(540, Math.round(b.height || 640)),
+          });
         }
+      } catch (_) { }
+    }
+
+    // Add/update visible views sorted by ascending zIndex so highest-z focused window always stacks on top
+    visibleItems.sort((a, b) => a.zIndex - b.zIndex);
+    for (const item of visibleItems) {
+      const { tab: t, bounds: b } = item;
+      const curChildren = mainWindow.contentView.children || [];
+      try {
+        if (!curChildren.includes(t.view)) {
+          mainWindow.contentView.addChildView(t.view);
+        }
+      } catch (_) { }
+      try {
+        t.view.__eaAttached = true;
+        t.view.setVisible(true);
+        t.view.setBounds({
+          x: Math.round(b.x || 0),
+          y: Math.round(b.y || 0),
+          width: Math.max(200, Math.round(b.width || 800)),
+          height: Math.max(160, Math.round(b.height || 520)),
+        });
       } catch (_) { }
     }
   };
@@ -495,6 +811,12 @@ app.whenReady().then(async () => {
     } catch (_) { }
 
     const cid = closingTab.canvasId || '';
+    const winKey = getGroupWindowScopeKey(closingTab.windowId, cid);
+    if (groupSession.activeTabIdByWindow[winKey] === tabId) {
+      const replacement = groupSession.tabs.find((t) => !t.closed && getGroupWindowScopeKey(t.windowId, t.canvasId) === winKey);
+      if (replacement) groupSession.activeTabIdByWindow[winKey] = replacement.id;
+      else delete groupSession.activeTabIdByWindow[winKey];
+    }
     if (cid && groupSession.activeTabIdByCanvas[cid] === tabId) {
       const replacement = groupSession.tabs.find((t) => !t.closed && t.canvasId === cid);
       if (replacement) groupSession.activeTabIdByCanvas[cid] = replacement.id;
@@ -517,11 +839,18 @@ app.whenReady().then(async () => {
     return true;
   };
 
-  const closeActiveGroupView = (targetCanvasId = '') => {
+  const closeActiveGroupView = (targetCanvasId = '', targetWindowId = '') => {
+    const cleanWid = String(targetWindowId || '').trim();
     const cleanCid = String(targetCanvasId || '').trim();
-    const toClose = groupSession.tabs.filter((t) => !cleanCid || !t.canvasId || t.canvasId === cleanCid);
+    const toClose = cleanWid
+      ? groupSession.tabs.filter((t) => t.windowId === cleanWid)
+      : groupSession.tabs.filter((t) => !cleanCid || !t.canvasId || t.canvasId === cleanCid);
     if (toClose.length === 0) {
-      if (!cleanCid || groupSession.visibleCanvasId === cleanCid) {
+      if (cleanWid) {
+        const winKey = getGroupWindowScopeKey(cleanWid, cleanCid);
+        delete groupSession.activeTabIdByWindow[winKey];
+        delete groupSession.windows[winKey];
+      } else if (!cleanCid || groupSession.visibleCanvasId === cleanCid) {
         groupSession.visible = false;
         groupSession.visibleCanvasId = '';
       }
@@ -542,9 +871,35 @@ app.whenReady().then(async () => {
         safeCloseWebContentsView(closingTab.view);
       } catch (_) { }
     }
-    if (cleanCid) {
+    if (cleanWid) {
+      const closedIds = new Set(toClose.map((t) => t.id));
+      const winKey = getGroupWindowScopeKey(cleanWid, cleanCid);
+      groupSession.tabs = groupSession.tabs.filter((t) => t.windowId !== cleanWid);
+      delete groupSession.activeTabIdByWindow[winKey];
+      delete groupSession.windows[winKey];
+      if (cleanCid && closedIds.has(groupSession.activeTabIdByCanvas[cleanCid])) {
+        const rep = groupSession.tabs.find((t) => t.canvasId === cleanCid);
+        if (rep) groupSession.activeTabIdByCanvas[cleanCid] = rep.id;
+        else delete groupSession.activeTabIdByCanvas[cleanCid];
+      }
+      if (!groupSession.tabs.some((t) => !t.closed && (!cleanCid || t.canvasId === cleanCid))) {
+        if (!cleanCid || groupSession.visibleCanvasId === cleanCid) {
+          groupSession.visible = false;
+          groupSession.visibleCanvasId = '';
+        }
+      }
+      if (!groupSession.tabs.some((t) => t.id === groupSession.activeTabId)) {
+        groupSession.activeTabId = groupSession.tabs[0]?.id || '';
+      }
+    } else if (cleanCid) {
       groupSession.tabs = groupSession.tabs.filter((t) => t.canvasId && t.canvasId !== cleanCid);
       delete groupSession.activeTabIdByCanvas[cleanCid];
+      for (const [wk, wm] of Object.entries(groupSession.windows)) {
+        if (!wm.canvasId || wm.canvasId === cleanCid) {
+          delete groupSession.windows[wk];
+          delete groupSession.activeTabIdByWindow[wk];
+        }
+      }
       if (groupSession.visibleCanvasId === cleanCid) {
         groupSession.visibleCanvasId = '';
         groupSession.visible = false;
@@ -556,6 +911,8 @@ app.whenReady().then(async () => {
       groupSession.tabs = [];
       groupSession.activeTabId = '';
       groupSession.activeTabIdByCanvas = {};
+      groupSession.activeTabIdByWindow = {};
+      groupSession.windows = {};
       groupSession.visible = false;
       groupSession.visibleCanvasId = '';
     }
@@ -570,6 +927,7 @@ app.whenReady().then(async () => {
       tabs: alive.map(serializeGroupTab),
       activeTabId: groupSession.activeTabId || '',
       activeTabIdByCanvas: { ...(groupSession.activeTabIdByCanvas || {}) },
+      activeTabIdByWindow: { ...(groupSession.activeTabIdByWindow || {}) },
       visible: Boolean(groupSession.visible),
       visibleCanvasId: groupSession.visibleCanvasId || '',
     };
@@ -580,11 +938,14 @@ app.whenReady().then(async () => {
       if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Main window unavailable' };
       const {
         tabId = '',
+        windowId = '',
         canvasId = '',
         formatId = '',
         boxId = 'default',
         boxTitle = '',
         accountLabel = '',
+        profileKey = '',
+        profileName = '',
         groupTitle = '',
         url,
         bounds,
@@ -598,6 +959,8 @@ app.whenReady().then(async () => {
 
       const cleanBoxId = String(boxId || 'default').trim() || 'default';
       const resolvedCanvasId = String(canvasId || formatId || '').trim();
+      const resolvedWindowId = String(windowId || resolvedCanvasId || 'default').trim();
+      const winScope = ensureGroupWindowMeta(resolvedWindowId, resolvedCanvasId);
       const resolvedUrl = String(url || '').trim();
       const partition = getGroupPartition(cleanBoxId);
       const ses = session.fromPartition(partition);
@@ -611,8 +974,30 @@ app.whenReady().then(async () => {
         existingFbCookies.some((c) => c.name === 'xs' && c.value);
 
       const hasExistingPartitionTab = groupSession.tabs.some((t) => !t.closed && t.partition === partition);
-      if (!alreadyHasAuth && !hasExistingPartitionTab && Array.isArray(cookies) && cookies.length > 0) {
-        await applyPartitionCookies(ses, cookies);
+      if (!alreadyHasAuth && !hasExistingPartitionTab) {
+        let initialCookies = Array.isArray(cookies) && cookies.length > 0 ? cookies : [];
+        if (initialCookies.length === 0 && profileKey) {
+          try {
+            const pcRes = await fetch(
+              `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(profileKey)}&profileName=${encodeURIComponent(profileName || profileKey)}`,
+              { signal: AbortSignal.timeout(2500) }
+            );
+            const pcData = await pcRes.json().catch(() => null);
+            if (Array.isArray(pcData?.cookies) && pcData.cookies.length > 0) {
+              initialCookies = pcData.cookies.filter((c) => c && c.name !== 'i_user');
+            }
+          } catch (_) { }
+          if (initialCookies.length === 0) {
+            const insiteSes = session.fromPartition(getInsitePartition(profileKey));
+            const insiteFb = await insiteSes.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+            if (insiteFb.length > 0) {
+              initialCookies = insiteFb.filter((c) => c && c.name !== 'i_user');
+            }
+          }
+        }
+        if (initialCookies.length > 0) {
+          await applyPartitionCookies(ses, initialCookies);
+        }
       }
 
       if (postAsType !== undefined || pageId !== undefined) {
@@ -632,6 +1017,7 @@ app.whenReady().then(async () => {
               t.view &&
               !t.view.webContents.isDestroyed() &&
               t.boxId === cleanBoxId &&
+              t.windowId === resolvedWindowId &&
               (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
               t.url === resolvedUrl
           ) || null;
@@ -642,10 +1028,12 @@ app.whenReady().then(async () => {
           webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
+            backgroundThrottling: false,
             partition,
           },
         });
         try {
+          view.webContents.setBackgroundThrottling(false);
           view.webContents.setUserAgent(getCleanChromeUserAgent(view.webContents.session));
         } catch (_) { }
         view.setBackgroundColor('#0b0f17');
@@ -655,6 +1043,7 @@ app.whenReady().then(async () => {
         const createdId = `gtab_${groupSession.nextTabSeq++}_${Date.now().toString(36).slice(-4)}`;
         entry = {
           id: createdId,
+          windowId: resolvedWindowId,
           canvasId: resolvedCanvasId,
           boxId: cleanBoxId,
           boxTitle: String(boxTitle || '').trim(),
@@ -669,10 +1058,24 @@ app.whenReady().then(async () => {
           statusMessage: 'Opening group...',
           attachedCount: 0,
           fillToken: 0,
+          isAutomatingFocus: false,
+          lastAutomatedAt: 0,
           view,
           closed: false,
         };
         groupSession.tabs.push(entry);
+
+        view.webContents.on('focus', () => {
+          if (!entry || entry.closed || !mainWindow || mainWindow.isDestroyed()) return;
+          const metaNow = groupSession.windows[getGroupWindowScopeKey(entry.windowId, entry.canvasId)];
+          if (metaNow?.occluded) return;
+          if (entry.isAutomatingFocus || (entry.lastAutomatedAt && Date.now() - entry.lastAutomatedAt < 650)) return;
+          mainWindow.webContents.send('group-view:window-focused', {
+            windowId: entry.windowId,
+            canvasId: entry.canvasId,
+            tabId: entry.id,
+          });
+        });
 
         view.webContents.on('did-navigate', (_e, nextUrl) => {
           ses.cookies.flushStore().catch(() => { });
@@ -680,6 +1083,7 @@ app.whenReady().then(async () => {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('group-view:url-changed', {
               tabId: entry.id,
+              windowId: entry.windowId,
               canvasId: entry.canvasId,
               boxId: entry.boxId,
               url: nextUrl,
@@ -692,6 +1096,7 @@ app.whenReady().then(async () => {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('group-view:url-changed', {
               tabId: entry.id,
+              windowId: entry.windowId,
               canvasId: entry.canvasId,
               boxId: entry.boxId,
               url: nextUrl,
@@ -706,7 +1111,12 @@ app.whenReady().then(async () => {
             emitGroupTabsState();
           }
         });
+        view.webContents.on('did-finish-load', () => {
+          if (!entry || entry.closed || view.webContents.isDestroyed()) return;
+          schedulePassiveGroupMemberCapture(view.webContents, view.webContents.getURL() || entry.url, 1400);
+        });
       } else {
+        if (resolvedWindowId && !entry.windowId) entry.windowId = resolvedWindowId;
         if (resolvedCanvasId && !entry.canvasId) entry.canvasId = resolvedCanvasId;
         if (boxTitle) entry.boxTitle = String(boxTitle).trim();
         if (accountLabel) entry.accountLabel = String(accountLabel).trim();
@@ -723,6 +1133,7 @@ app.whenReady().then(async () => {
           width: Math.max(200, Math.round(bounds.width || 800)),
           height: Math.max(160, Math.round(bounds.height || 520)),
         };
+        winScope.meta.bounds = cleanB;
         if (resolvedCanvasId) groupSession.boundsByCanvas[resolvedCanvasId] = cleanB;
         const canUpdateGlobal =
           !groupSession.rendererFocusCanvasId ||
@@ -736,18 +1147,22 @@ app.whenReady().then(async () => {
         !resolvedCanvasId ||
         groupSession.rendererFocusCanvasId === resolvedCanvasId;
 
-      const hasActiveOnCanvas = resolvedCanvasId
-        ? Boolean(groupSession.activeTabIdByCanvas[resolvedCanvasId] && groupSession.tabs.some((t) => !t.closed && t.id === groupSession.activeTabIdByCanvas[resolvedCanvasId]))
-        : Boolean(groupSession.activeTabId && groupSession.tabs.some((t) => !t.closed && t.id === groupSession.activeTabId));
+      const hasActiveOnWindow = Boolean(
+        groupSession.activeTabIdByWindow[winScope.key] &&
+        groupSession.tabs.some((t) => !t.closed && t.id === groupSession.activeTabIdByWindow[winScope.key])
+      );
 
-      if (activate || !hasActiveOnCanvas) {
-        if (resolvedCanvasId) groupSession.activeTabIdByCanvas[resolvedCanvasId] = entry.id;
-        if (canShowNow) {
-          groupSession.activeTabId = entry.id;
-          if (resolvedCanvasId) groupSession.visibleCanvasId = resolvedCanvasId;
-          groupSession.visible = true;
+      if (activate || !hasActiveOnWindow) {
+        groupSession.activeTabIdByWindow[winScope.key] = entry.id;
+        if (!winScope.meta.occluded) {
+          if (resolvedCanvasId) groupSession.activeTabIdByCanvas[resolvedCanvasId] = entry.id;
+          if (canShowNow) {
+            groupSession.activeTabId = entry.id;
+            if (resolvedCanvasId) groupSession.visibleCanvasId = resolvedCanvasId;
+            groupSession.visible = true;
+          }
         }
-      } else if (canShowNow) {
+      } else if (canShowNow && !winScope.meta.occluded) {
         if (resolvedCanvasId) groupSession.visibleCanvasId = resolvedCanvasId;
         groupSession.visible = true;
       }
@@ -763,7 +1178,7 @@ app.whenReady().then(async () => {
         await entry.view.webContents.loadURL(resolvedUrl).catch(() => { });
       }
       const liveUrl = !entry.view.webContents.isDestroyed() ? entry.view.webContents.getURL() : resolvedUrl;
-      return { ok: true, tabId: entry.id, url: liveUrl || resolvedUrl };
+      return { ok: true, tabId: entry.id, windowId: entry.windowId, url: liveUrl || resolvedUrl };
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -771,10 +1186,13 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('group-view:switch-tab', async (_event, payload = {}) => {
     const cleanTabId = String(payload?.tabId || '').trim();
+    const cleanWid = String(payload?.windowId || '').trim();
     const cleanCid = String(payload?.canvasId || payload?.formatId || '').trim();
-    const target = resolveTargetGroupTab({ tabId: cleanTabId, canvasId: cleanCid });
+    const target = resolveTargetGroupTab({ tabId: cleanTabId, windowId: cleanWid, canvasId: cleanCid });
     if (!target) return { ok: false, error: 'Tab not found' };
     const cid = cleanCid || target.canvasId || '';
+    const winKey = getGroupWindowScopeKey(cleanWid || target.windowId, cid);
+    groupSession.activeTabIdByWindow[winKey] = target.id;
     if (cid) {
       groupSession.activeTabIdByCanvas[cid] = target.id;
       groupSession.visibleCanvasId = cid;
@@ -797,9 +1215,60 @@ app.whenReady().then(async () => {
     return { ok: closed };
   });
 
+  ipcMain.handle('group-view:update-window', async (_event, payload = {}) => {
+    try {
+      const cleanWid = String(payload?.windowId || '').trim();
+      const cleanCid = String(payload?.canvasId || payload?.formatId || '').trim();
+      const { meta } = ensureGroupWindowMeta(cleanWid, cleanCid);
+      if (payload?.bounds && typeof payload.bounds.x === 'number') {
+        const cleanB = {
+          x: Math.round(payload.bounds.x || 0),
+          y: Math.round(payload.bounds.y || 0),
+          width: Math.max(200, Math.round(payload.bounds.width || 800)),
+          height: Math.max(160, Math.round(payload.bounds.height || 520)),
+        };
+        meta.bounds = cleanB;
+        if (cleanCid) groupSession.boundsByCanvas[cleanCid] = cleanB;
+      }
+      if (typeof payload?.visible === 'boolean') meta.visible = payload.visible;
+      if (typeof payload?.occluded === 'boolean') meta.occluded = payload.occluded;
+      if (typeof payload?.zIndex === 'number') meta.zIndex = payload.zIndex;
+
+      if (meta.visible && (!groupSession.rendererFocusCanvasId || !cleanCid || groupSession.rendererFocusCanvasId === cleanCid)) {
+        if (cleanCid) groupSession.visibleCanvasId = cleanCid;
+        groupSession.visible = true;
+        if (!meta.occluded) {
+          const winKey = getGroupWindowScopeKey(cleanWid, cleanCid);
+          const winActiveId = groupSession.activeTabIdByWindow[winKey];
+          if (winActiveId) {
+            groupSession.activeTabId = winActiveId;
+            if (cleanCid) groupSession.activeTabIdByCanvas[cleanCid] = winActiveId;
+          }
+        }
+      }
+      layoutGroupActiveTab();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('group-view:capture-snapshot', async (_event, payload = {}) => {
+    const target = resolveTargetGroupTab(payload || {});
+    if (!target || target.view.webContents.isDestroyed()) return { ok: false, dataUrl: '' };
+    try {
+      const img = await target.view.webContents.capturePage();
+      if (!img || img.isEmpty()) return { ok: false, dataUrl: '' };
+      return { ok: true, tabId: target.id, dataUrl: img.toJPEG(72).toDataURL() };
+    } catch (_) {
+      return { ok: false, dataUrl: '' };
+    }
+  });
+
   ipcMain.handle('group-view:set-bounds', async (_event, bounds = {}) => {
     if (!bounds || typeof bounds.x !== 'number') return { ok: false };
     try {
+      const cleanWid = String(bounds.windowId || '').trim();
       const cleanCid = String(bounds.canvasId || bounds.formatId || '').trim();
       const cleanB = {
         x: Math.round(bounds.x || 0),
@@ -807,6 +1276,8 @@ app.whenReady().then(async () => {
         width: Math.max(200, Math.round(bounds.width || 800)),
         height: Math.max(160, Math.round(bounds.height || 520)),
       };
+      const { meta } = ensureGroupWindowMeta(cleanWid, cleanCid);
+      meta.bounds = cleanB;
       if (cleanCid) groupSession.boundsByCanvas[cleanCid] = cleanB;
       if (!groupSession.rendererFocusCanvasId || !cleanCid || groupSession.rendererFocusCanvasId === cleanCid) {
         groupSession.bounds = cleanB;
@@ -820,6 +1291,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('group-view:set-visible', async (_event, payload = {}) => {
     const nextVis = typeof payload === 'boolean' ? payload : Boolean(payload?.visible);
+    const cleanWid = typeof payload === 'object' ? String(payload?.windowId || '').trim() : '';
     const cleanCid = typeof payload === 'object' ? String(payload?.canvasId || payload?.formatId || '').trim() : '';
     const canApply =
       !nextVis ||
@@ -829,6 +1301,8 @@ app.whenReady().then(async () => {
     if (!canApply) {
       return { ok: true, skippedForHiddenCanvas: true, visible: Boolean(groupSession.visible) };
     }
+    const { meta } = ensureGroupWindowMeta(cleanWid, cleanCid);
+    meta.visible = nextVis;
     if (nextVis) {
       if (cleanCid) {
         groupSession.visibleCanvasId = cleanCid;
@@ -837,7 +1311,7 @@ app.whenReady().then(async () => {
         }
       }
       groupSession.visible = true;
-    } else if (!cleanCid || !groupSession.visibleCanvasId || groupSession.visibleCanvasId === cleanCid) {
+    } else if (!cleanWid && (!cleanCid || !groupSession.visibleCanvasId || groupSession.visibleCanvasId === cleanCid)) {
       groupSession.visible = false;
     }
     layoutGroupActiveTab();
@@ -846,8 +1320,8 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('group-view:action', async (_event, payload = {}) => {
-    const { type, url, tabId = '', canvasId = '' } = payload || {};
-    const target = resolveTargetGroupTab({ tabId, canvasId });
+    const { type, url, tabId = '', windowId = '', canvasId = '' } = payload || {};
+    const target = resolveTargetGroupTab({ tabId, windowId, canvasId });
     if (!target || target.view.webContents.isDestroyed()) return { ok: false };
     const wc = target.view.webContents;
     try {
@@ -869,8 +1343,9 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('group-view:close', async (_event, payload = {}) => {
+    const cleanWid = String(payload?.windowId || '').trim();
     const cleanCid = String(payload?.canvasId || payload?.formatId || '').trim();
-    closeActiveGroupView(cleanCid);
+    closeActiveGroupView(cleanCid, cleanWid);
     return { ok: true };
   });
 
@@ -1058,35 +1533,97 @@ app.whenReady().then(async () => {
       target.status = 'auto_posting';
       target.statusMessage = 'Posting...';
       emitGroupTabsState();
-      const res = await wc.executeJavaScript(`
-        (async () => {
-          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          const findDialog = () => Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
-            const t = (d.innerText || '').toLowerCase();
-            return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
-          }) || null;
-          const t0 = Date.now();
-          let clicked = false;
-          while (Date.now() - t0 < 12000) {
-            const dialog = findDialog();
-            if (!dialog) return { status: clicked ? 'posted' : 'error', error: clicked ? '' : 'Create post dialog closed' };
-            if (!clicked) {
-              const postBtn = Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
-                const t = (el.textContent || '').trim().toLowerCase();
-                const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
-                const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
-                return !disabled && (t === 'post' || aria === 'post');
-              });
-              if (postBtn) {
-                postBtn.click();
-                clicked = true;
-              }
-            }
-            await sleep(400);
+      let attachedByClickPost = false;
+      try {
+        if (!wc.debugger.isAttached()) {
+          wc.debugger.attach('1.3');
+          attachedByClickPost = true;
+        }
+        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => { });
+        await wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => { });
+      } catch (_) { }
+
+      const raceTimeout = (promise, ms) =>
+        Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+
+      let finalStatus = 'ready';
+      let finalError = '';
+      const t0 = Date.now();
+      let clickAttempts = 0;
+      let lastClickAt = 0;
+      while (Date.now() - t0 < 22000) {
+        const probe = await wc.executeJavaScript(`
+          (() => {
+            const dialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+              const t = (d.innerText || '').toLowerCase();
+              return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+            }) || null;
+            if (!dialog) return { dialogOpen: false };
+            const postBtn = Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
+              const t = (el.textContent || '').trim().toLowerCase();
+              const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+              const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
+              const r = el.getBoundingClientRect();
+              return !disabled && r.width > 20 && r.height > 14 && (t === 'post' || aria === 'post');
+            });
+            if (!postBtn) return { dialogOpen: true, btnRect: null };
+            postBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const r = postBtn.getBoundingClientRect();
+            return {
+              dialogOpen: true,
+              btnRect: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) },
+            };
+          })()
+        `).catch(() => ({ dialogOpen: true, btnRect: null }));
+
+        if (!probe?.dialogOpen) {
+          finalStatus = clickAttempts > 0 ? 'posted' : 'error';
+          finalError = clickAttempts > 0 ? '' : 'Create post dialog closed';
+          break;
+        }
+        if (probe.btnRect && (clickAttempts === 0 || (clickAttempts < 3 && Date.now() - lastClickAt >= 3200))) {
+          clickAttempts += 1;
+          lastClickAt = Date.now();
+          if (wc.debugger.isAttached()) {
+            await raceTimeout(
+              (async () => {
+                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: probe.btnRect.x, y: probe.btnRect.y, button: 'none' }).catch(() => { });
+                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: probe.btnRect.x, y: probe.btnRect.y, button: 'left', clickCount: 1 }).catch(() => { });
+                await new Promise((r) => setTimeout(r, 60));
+                await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: probe.btnRect.x, y: probe.btnRect.y, button: 'left', clickCount: 1 }).catch(() => { });
+              })(),
+              2400
+            );
           }
-          return { status: clicked ? 'posted' : 'ready', error: clicked ? '' : 'Post button not enabled yet' };
-        })()
-      `);
+          if (!wc.debugger.isAttached() || clickAttempts >= 2) {
+            await wc.executeJavaScript(`
+              (() => {
+                const dialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                  const t = (d.innerText || '').toLowerCase();
+                  return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+                });
+                const btn = dialog && Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
+                  const t = (el.textContent || '').trim().toLowerCase();
+                  const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                  const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
+                  return !disabled && (t === 'post' || aria === 'post');
+                });
+                if (btn) btn.click();
+              })()
+            `).catch(() => { });
+          }
+        }
+        await new Promise((r) => setTimeout(r, 380));
+      }
+
+      if (attachedByClickPost && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => { });
+        try { wc.debugger.detach(); } catch (_) { }
+      }
+      const res = {
+        status: finalStatus === 'posted' ? 'posted' : finalStatus === 'error' ? 'error' : 'ready',
+        error: finalStatus === 'posted' || finalStatus === 'error' ? finalError : 'Post dialog still open — review tab or click Post',
+      };
       if (res?.status === 'posted') {
         target.status = 'posted';
         target.statusMessage = 'Posted ✓';
@@ -1108,8 +1645,8 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('group-view:fill-current', async (_event, payload = {}) => {
-    const { tabId = '', canvasId = '', boxId = '', description, imageUrls, autoPublish, postAsType, pageId, pageName } = payload || {};
-    const target = resolveTargetGroupTab({ tabId, canvasId, boxId });
+    const { tabId = '', windowId = '', canvasId = '', boxId = '', description, imageUrls, autoPublish, postAsType, pageId, pageName } = payload || {};
+    const target = resolveTargetGroupTab({ tabId, windowId, canvasId, boxId });
     if (!target || target.view.webContents.isDestroyed()) {
       return { ok: false, status: 'error', error: 'Native group browser view is not open.' };
     }
@@ -1117,6 +1654,8 @@ app.whenReady().then(async () => {
     const myFillToken = ++target.fillToken;
     const isStale = () => myFillToken !== target.fillToken || Boolean(target.closed) || wc.isDestroyed();
     let debuggerAttachedByUs = false;
+    target.isAutomatingFocus = true;
+    target.lastAutomatedAt = Date.now();
     target.status = 'filling';
     target.statusMessage = 'Filling post...';
     emitGroupTabsState();
@@ -1133,36 +1672,49 @@ app.whenReady().then(async () => {
       }
       await new Promise((r) => setTimeout(r, 700));
       if (isStale()) return { ok: false, tabId: target.id, status: 'cancelled' };
+      schedulePassiveGroupMemberCapture(wc, wc.getURL() || target.url, 50);
 
       try {
-        if (groupSession.visible && target.id === groupSession.activeTabId) wc.focus();
+        const curWinMeta = groupSession.windows[getGroupWindowScopeKey(target.windowId, target.canvasId)];
+        if (groupSession.visible && !curWinMeta?.occluded && target.id === groupSession.activeTabId) wc.focus();
       } catch (_) { }
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach('1.3');
         debuggerAttachedByUs = true;
       }
+      await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => { });
+      await wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => { });
+
+      const raceCdp = (promise, ms = 2500) =>
+        Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
 
       const dispatchTrustedClick = async (x, y) => {
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
-        }).catch(() => { });
-        await humanDelay(90, 170);
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
-        });
-        await new Promise((r) => setTimeout(r, 55 + Math.round(Math.random() * 45)));
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
-        });
+        await raceCdp(
+          (async () => {
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
+            }).catch(() => { });
+            await humanDelay(90, 170);
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+            }).catch(() => { });
+            await new Promise((r) => setTimeout(r, 55 + Math.round(Math.random() * 45)));
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+            }).catch(() => { });
+          })(),
+          2600
+        );
       };
 
       // 1. Open Create Post dialog with retries, auto-scroll reveal + trusted CDP mouse clicks until mounted
       let dialogReady = false;
+      let noCreateReason = '';
       const openStart = Date.now();
       let lastClickAttempt = 0;
       let scrollAttempts = 0;
       let lastScrollAt = 0;
-      while (Date.now() - openStart < 15000 && !dialogReady) {
+      while (Date.now() - openStart < 12000 && !dialogReady) {
         if (isStale()) return { ok: false, status: 'cancelled' };
         const probe = await wc.executeJavaScript(`
           (() => {
@@ -1206,7 +1758,29 @@ app.whenReady().then(async () => {
                 }
               }
             }
-            if (!bestBtn) return { dialogOpen: false, foundTrigger: false };
+            if (!bestBtn) {
+              const joinBtn = candidates.find((el) => {
+                const t = (el.textContent || '').trim().toLowerCase();
+                const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                if (!(t === 'join group' || t === 'request to join' || t === 'cancel request' || t === 'เข้าร่วมกลุ่ม' || aria === 'join group' || aria === 'cancel request')) return false;
+                const b = el.closest('[role="button"], button') || el;
+                return isVisible(b) && b.getBoundingClientRect().top < 750;
+              });
+              const mainTxt = (document.querySelector('[role="main"]')?.innerText || '').toLowerCase();
+              const restricted =
+                mainTxt.includes("this content isn't available") ||
+                mainTxt.includes("this page isn't available") ||
+                mainTxt.includes('link may be broken') ||
+                mainTxt.includes('only admins can post') ||
+                mainTxt.includes('posting is turned off') ||
+                mainTxt.includes('group is paused');
+              return {
+                dialogOpen: false,
+                foundTrigger: false,
+                notJoined: Boolean(joinBtn),
+                restricted: Boolean(restricted),
+              };
+            }
             bestBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
             const r = bestBtn.getBoundingClientRect();
             return {
@@ -1222,10 +1796,22 @@ app.whenReady().then(async () => {
           dialogReady = true;
           break;
         }
-        if (!probe?.foundTrigger && scrollAttempts < 3 && Date.now() - lastScrollAt >= 1100) {
-          scrollAttempts += 1;
-          lastScrollAt = Date.now();
-          await wc.executeJavaScript(`window.scrollBy(0, 340);`).catch(() => { });
+        if (!probe?.foundTrigger) {
+          if ((probe?.notJoined || probe?.restricted) && Date.now() - openStart >= 1500) {
+            noCreateReason = probe.notJoined
+              ? 'Group requires joining — skipped'
+              : 'Posting unavailable in this group — skipped';
+            break;
+          }
+          if (scrollAttempts >= 3 && Date.now() - openStart >= 5200) {
+            noCreateReason = 'No Create Post box found — skipped';
+            break;
+          }
+          if (scrollAttempts < 3 && Date.now() - lastScrollAt >= 1000) {
+            scrollAttempts += 1;
+            lastScrollAt = Date.now();
+            await wc.executeJavaScript(`window.scrollBy(0, 340);`).catch(() => { });
+          }
         } else if (probe?.foundTrigger && Date.now() - lastClickAttempt >= 1100) {
           lastClickAttempt = Date.now();
           await wc.executeJavaScript(`
@@ -1266,7 +1852,16 @@ app.whenReady().then(async () => {
       }
 
       if (!dialogReady) {
-        return { ok: false, status: 'error', error: 'Create post dialog did not open (check if joined or logged in)' };
+        target.status = 'skipped';
+        target.statusMessage = noCreateReason || 'No Create Post — skipped';
+        emitGroupTabsState();
+        return {
+          ok: false,
+          tabId: target.id,
+          status: 'skipped',
+          reason: 'no_create_post',
+          error: noCreateReason || 'No Create Post box in this group — skipped',
+        };
       }
 
       // 1a. If posting as a specific managed Facebook Page & the Group dialog shows an in-group "Posting as" / actor switcher, ensure Page is selected
@@ -1621,56 +2216,102 @@ app.whenReady().then(async () => {
         }
       }
 
-      // Always detach debugger before auto-post or manual handoff (only if still owner of this tab's fill token)
-      if (debuggerAttachedByUs && myFillToken === target.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch (_) { }
-        debuggerAttachedByUs = false;
-      }
-
-      // 4. Auto-Publish if enabled, otherwise leave open for Manual posting
+      // 4. Auto-Publish if enabled (using trusted CDP click + waiting for dialog close), otherwise leave open for Manual posting
       if (autoPublish) {
         target.status = 'auto_posting';
         target.statusMessage = 'Clicking Post...';
         emitGroupTabsState();
-        await new Promise((r) => setTimeout(r, 800));
-        const postRes = await wc.executeJavaScript(`
-          (async () => {
-            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-            const findDialog = () => Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
-              const t = (d.innerText || '').toLowerCase();
-              return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
-            }) || null;
+        await new Promise((r) => setTimeout(r, 650));
 
-            const t0 = Date.now();
-            let clicked = false;
-            while (Date.now() - t0 < 15000) {
-              const dialog = findDialog();
-              if (!dialog) {
-                return { status: clicked ? 'posted' : 'error', error: clicked ? '' : 'Dialog closed unexpectedly' };
-              }
-              if (!clicked) {
-                const postBtn = Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
-                  const t = (el.textContent || '').trim().toLowerCase();
-                  const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
-                  const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
-                  return !disabled && (t === 'post' || aria === 'post');
-                });
-                if (postBtn) {
-                  postBtn.click();
-                  clicked = true;
-                }
-              }
-              await sleep(450);
+        let finalStatus = 'ready';
+        let finalError = '';
+        const t0 = Date.now();
+        let clickAttempts = 0;
+        let lastClickAt = 0;
+
+        while (Date.now() - t0 < 22000) {
+          if (isStale()) return { ok: false, tabId: target.id, status: 'cancelled' };
+          const probe = await wc.executeJavaScript(`
+            (() => {
+              const dialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                const t = (d.innerText || '').toLowerCase();
+                return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+              }) || null;
+              if (!dialog) return { dialogOpen: false };
+              const postBtn = Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
+                const t = (el.textContent || '').trim().toLowerCase();
+                const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
+                const r = el.getBoundingClientRect();
+                return !disabled && r.width > 20 && r.height > 14 && (t === 'post' || aria === 'post');
+              });
+              if (!postBtn) return { dialogOpen: true, btnRect: null };
+              postBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
+              const r = postBtn.getBoundingClientRect();
+              return {
+                dialogOpen: true,
+                btnRect: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) },
+              };
+            })()
+          `).catch(() => ({ dialogOpen: true, btnRect: null }));
+
+          if (!probe?.dialogOpen) {
+            finalStatus = clickAttempts > 0 ? 'posted' : 'error';
+            finalError = clickAttempts > 0 ? '' : 'Dialog closed unexpectedly';
+            break;
+          }
+          if (probe.btnRect && (clickAttempts === 0 || (clickAttempts < 3 && Date.now() - lastClickAt >= 3200))) {
+            clickAttempts += 1;
+            lastClickAt = Date.now();
+            if (wc.debugger.isAttached()) {
+              await dispatchTrustedClick(probe.btnRect.x, probe.btnRect.y).catch(() => { });
             }
-            return { status: clicked ? 'posted' : 'ready', error: clicked ? '' : 'Post button did not become enabled in time' };
-          })()
-        `);
-        const finalSt = postRes?.status || 'posted';
+            if (!wc.debugger.isAttached() || clickAttempts >= 2) {
+              await wc.executeJavaScript(`
+                (() => {
+                  const dialog = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+                    const t = (d.innerText || '').toLowerCase();
+                    return t.includes('create post') || Boolean(d.querySelector('div[role="textbox"][contenteditable="true"]'));
+                  });
+                  const btn = dialog && Array.from(dialog.querySelectorAll('div[role="button"], button')).find((el) => {
+                    const t = (el.textContent || '').trim().toLowerCase();
+                    const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                    const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled;
+                    return !disabled && (t === 'post' || aria === 'post');
+                  });
+                  if (btn) btn.click();
+                })()
+              `).catch(() => { });
+            }
+          }
+          await new Promise((r) => setTimeout(r, 400));
+        }
+
+        if (isStale()) return { ok: false, tabId: target.id, status: 'cancelled' };
         target.attachedCount = attachedCount;
-        target.status = finalSt === 'error' ? 'error' : finalSt === 'ready' ? 'waiting_manual' : 'posted';
-        target.statusMessage = finalSt === 'error' ? (postRes?.error || 'Auto-post failed') : finalSt === 'ready' ? 'Ready — click Post' : 'Posted ✓';
+        if (finalStatus === 'posted') {
+          target.status = 'posted';
+          target.statusMessage = 'Posted ✓';
+        } else if (finalStatus === 'error') {
+          target.status = 'error';
+          target.statusMessage = finalError || 'Auto-post failed';
+        } else {
+          target.status = 'waiting_manual';
+          target.statusMessage = 'Ready — click Post';
+        }
         emitGroupTabsState();
-        return { ok: true, tabId: target.id, attachedCount, ...(postRes || { status: 'posted' }) };
+        return {
+          ok: true,
+          tabId: target.id,
+          attachedCount,
+          status: target.status === 'posted' ? 'posted' : target.status === 'error' ? 'error' : 'ready',
+          error: finalError,
+        };
+      }
+
+      if (debuggerAttachedByUs && myFillToken === target.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        try { wc.debugger.detach(); } catch (_) { }
+        debuggerAttachedByUs = false;
       }
 
       // Show sleek frosted-dark top-right toast inside the Facebook page for Manual mode
@@ -1693,15 +2334,20 @@ app.whenReady().then(async () => {
       emitGroupTabsState();
       return { ok: true, tabId: target.id, status: 'ready', attachedCount };
     } catch (err) {
-      if (debuggerAttachedByUs && myFillToken === target.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch (_) { }
-      }
       if (myFillToken === target.fillToken) {
         target.status = 'error';
         target.statusMessage = err?.message || 'Fill error';
         emitGroupTabsState();
       }
       return { ok: false, tabId: target.id, status: 'error', error: err.message };
+    } finally {
+      target.isAutomatingFocus = false;
+      target.lastAutomatedAt = Date.now();
+      if (debuggerAttachedByUs && myFillToken === target.fillToken && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => { });
+        try { wc.debugger.detach(); } catch (_) { }
+        debuggerAttachedByUs = false;
+      }
     }
   });
 
@@ -2377,12 +3023,15 @@ app.whenReady().then(async () => {
     });
   }
 
-  const getMarketplaceSessionPartition = (boxId, profileKey) => {
+  const getMarketplaceSessionPartition = (boxId, profileKey, postAsType = 'account', pageId = '') => {
     const pk = String(profileKey || '').trim();
+    const safePageId = postAsType === 'page' ? String(pageId || '').replace(/[^0-9]/g, '') : '';
     if (pk) {
-      return `persist:insite-profile-${pk.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      const base = `persist:insite-profile-${pk.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      return safePageId ? `${base}-page-${safePageId}` : base;
     }
-    return getMarketplacePartition(boxId);
+    const mpBase = getMarketplacePartition(boxId);
+    return safePageId ? `${mpBase}-page-${safePageId}` : mpBase;
   };
 
   ipcMain.handle('marketplace-post:get-status', async (_event, { boxId, profileKey } = {}) => {
@@ -2394,6 +3043,46 @@ app.whenReady().then(async () => {
       return { ok: true, connected: Boolean(cUser && hasXs), cUser };
     } catch (err) {
       return { ok: false, connected: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('marketplace-post:get-pages', async (_event, { boxId, profileKey = '', profileName = '' } = {}) => {
+    try {
+      const basePartition = getMarketplaceSessionPartition(boxId, profileKey);
+      const ses = session.fromPartition(basePartition);
+      let cookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+      let hasAuth =
+        cookies.some((c) => c.name === 'c_user' && c.value) &&
+        cookies.some((c) => c.name === 'xs' && c.value);
+      if (!hasAuth && profileKey && typeof syncChromeProfileCookiesIfNeeded === 'function') {
+        await syncChromeProfileCookiesIfNeeded(profileKey, profileName || profileKey, false, 'https://www.facebook.com').catch(() => { });
+      }
+      return await discoverFacebookAccountAndPages(basePartition);
+    } catch (err) {
+      return { ok: false, error: err.message, cUser: '', accountName: '', pages: [] };
+    }
+  });
+
+  ipcMain.handle('marketplace-post:switch-identity', async (_event, { boxId, profileKey = '', postAsType = 'account', pageId = '', pageName = '' } = {}) => {
+    try {
+      const targetPartition = getMarketplaceSessionPartition(boxId, profileKey, postAsType, pageId);
+      const ses = session.fromPartition(targetPartition);
+      const existing = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+      const hasAuth =
+        existing.some((c) => c.name === 'c_user' && c.value) &&
+        existing.some((c) => c.name === 'xs' && c.value);
+      if (!hasAuth && postAsType === 'page' && pageId) {
+        const basePartition = getMarketplaceSessionPartition(boxId, profileKey);
+        const baseSes = session.fromPartition(basePartition);
+        const baseCookies = await baseSes.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+        const filtered = baseCookies.filter((c) => c && c.name !== 'i_user');
+        if (filtered.length > 0) {
+          await applyPartitionCookies(ses, filtered);
+        }
+      }
+      return await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName });
+    } catch (err) {
+      return { ok: false, error: err.message };
     }
   });
 
@@ -2741,7 +3430,16 @@ app.whenReady().then(async () => {
           plat === 'tiktok' ||
           plat === 'meta'
         ) {
-          if (plat === 'marketplace' && !cleaned.includes('/marketplace/item/')) continue;
+          const isExplicitViewLink =
+            txt.includes('view post') ||
+            txt.includes('see post') ||
+            txt.includes('view listing') ||
+            txt.includes('ดูโพสต์');
+          if (plat === 'marketplace') {
+            const isMpItem = cleaned.includes('/marketplace/item/');
+            const isGroupListingLink = curHref.includes('/groups/') && isExplicitViewLink && (cleaned.includes('/groups/') || cleaned.includes('permalink.php'));
+            if (!isMpItem && !isGroupListingLink) continue;
+          }
           if (plat === 'facebook_group' && !cleaned.includes('/groups/') && !cleaned.includes('permalink.php')) continue;
           if (plat === 'tiktok' && !cleaned.includes('tiktok.com/')) continue;
           return cleaned;
@@ -3126,6 +3824,9 @@ app.whenReady().then(async () => {
       autoPublish = false,
       safeMode = true,
       safetyPace = 'safe',
+      postAsType = 'account',
+      pageId = '',
+      pageName = '',
     } = payload;
 
     const syncEntryState = () => {
@@ -3226,50 +3927,213 @@ app.whenReady().then(async () => {
         wc.debugger.attach('1.3');
         debuggerAttachedByUs = true;
       }
+      await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => { });
+      await wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => { });
+
+      const raceCdp = (promise, ms = 2500) =>
+        Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
 
       const dispatchTrustedClick = async (x, y) => {
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
-        }).catch(() => { });
-        await humanDelay(90, 170);
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
-        });
-        await new Promise((r) => setTimeout(r, 55 + Math.round(Math.random() * 45)));
-        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
-        });
+        await raceCdp(
+          (async () => {
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseMoved', x: Math.round(x), y: Math.round(y), button: 'none',
+            }).catch(() => { });
+            await humanDelay(90, 170);
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+            }).catch(() => { });
+            await new Promise((r) => setTimeout(r, 55 + Math.round(Math.random() * 45)));
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+            }).catch(() => { });
+          })(),
+          2600
+        );
       };
+
+      const LISTING_ROOT_HELPER = `
+        const getListingRoot = () => {
+          const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter((d) => {
+            if (d.getClientRects().length === 0) return false;
+            const r = d.getBoundingClientRect();
+            return r.width >= 260 && r.height >= 220;
+          });
+          for (let i = dialogs.length - 1; i >= 0; i -= 1) {
+            const d = dialogs[i];
+            const t = (d.innerText || '').toLowerCase();
+            if (
+              t.includes('property for sale or rent') ||
+              t.includes('property for sale or to let') ||
+              t.includes('home for sale or rent') ||
+              t.includes('new home listing') ||
+              t.includes('number of bedrooms') ||
+              t.includes('property description') ||
+              t.includes('choose listing type') ||
+              t.includes('create new listing') ||
+              t.includes('add photos')
+            ) {
+              return d;
+            }
+          }
+          return document;
+        };
+      `;
 
       const checkFormMounted = () => wc.executeJavaScript(`
         (() => {
-          const txt = (document.body?.innerText || '').toLowerCase();
+          ${LISTING_ROOT_HELPER}
+          const scope = getListingRoot();
+          const txt = ((scope === document ? document.body?.innerText : scope.innerText) || '').toLowerCase();
+          const hasFileInput = Boolean(scope.querySelector('input[type="file"]'));
           const hasRentalForm =
-            (txt.includes('new home listing') || txt.includes('number of bedrooms') || txt.includes('property description')) &&
-            Boolean(document.querySelector('input[type="file"]'));
+            (
+              txt.includes('new home listing') ||
+              txt.includes('number of bedrooms') ||
+              txt.includes('property description') ||
+              txt.includes('property for sale or to let')
+            ) && hasFileInput;
+          const hasChooseType =
+            txt.includes('choose listing type') ||
+            txt.includes('home for sale or rent') ||
+            txt.includes('property for sale or rent') ||
+            txt.includes('item for sale');
+          const bodyTxt = (document.body?.innerText || '').toLowerCase();
           return {
             hasRentalForm,
-            hasChooseType: txt.includes('choose listing type') || txt.includes('home for sale or rent'),
-            hasCreateBtn: txt.includes('create new listing'),
+            hasChooseType,
+            hasCreateBtn: bodyTxt.includes('create new listing') || bodyTxt.includes('sell something'),
+            isGroupUrl: String(location.href || '').toLowerCase().includes('/groups/'),
             url: location.href,
           };
         })()
-      `).catch(() => ({ hasRentalForm: false, hasChooseType: false, hasCreateBtn: false, url: '' }));
+      `).catch(() => ({ hasRentalForm: false, hasChooseType: false, hasCreateBtn: false, isGroupUrl: false, url: '' }));
 
-      // Step 1 & Step 2: If not on New home listing form yet, click "+ Create new listing" -> "Home for sale or rent"
-      sendStep(1, 7, 'Step 1/7 · Opening Marketplace Create Listing...');
+      // Step 1 & Step 2:
+      // - Marketplace: "+ Create new listing" -> "Home for sale or rent"
+      // - Buy & Sell Group: ("Buy and sell" tab if needed ->) "Sell Something" -> "Property for sale or rent"
+      sendStep(1, 7, 'Step 1/7 · Opening Create Listing...');
       const initialSafety = await checkMetaSafetyWarning();
       if (initialSafety?.blocked) {
         return { ok: false, status: 'meta_safety_stop', error: initialSafety.reason };
       }
 
       let stateProbe = await checkFormMounted();
+      // Give SPA group/marketplace feeds a brief moment to render composer buttons if still hydrating
+      if (!stateProbe.hasRentalForm && !stateProbe.hasChooseType && !stateProbe.hasCreateBtn) {
+        const hydrateStart = Date.now();
+        while (Date.now() - hydrateStart < 3500) {
+          if (isStale()) return { ok: false, status: 'cancelled' };
+          await new Promise((r) => setTimeout(r, 350));
+          stateProbe = await checkFormMounted();
+          if (stateProbe.hasRentalForm || stateProbe.hasChooseType || stateProbe.hasCreateBtn) break;
+        }
+      }
+
+      // When posting in a Buy & Sell Group as a Facebook Page, also check any in-page "Interacting as / Posting as" switcher
+      const ensureGroupActorInPage = async (insideDialogOnly = false) => {
+        if (!stateProbe.isGroupUrl || postAsType !== 'page' || !pageName) return;
+        await wc.executeJavaScript(`
+          (async () => {
+            const targetName = ${JSON.stringify(String(pageName || '').trim().toLowerCase())};
+            const targetId = ${JSON.stringify(String(pageId || '').trim())};
+            const dialogOnly = ${JSON.stringify(Boolean(insideDialogOnly))};
+            if (!targetName) return;
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            ${LISTING_ROOT_HELPER}
+            const activeRoot = getListingRoot();
+            if (dialogOnly && activeRoot === document) return;
+            const scope = activeRoot !== document ? activeRoot : (document.querySelector('[role="main"]') || document.body);
+            if (!scope) return;
+            const candidates = Array.from(scope.querySelectorAll('[role="button"], button')).filter((el) => {
+              if (el.getClientRects().length === 0) return false;
+              const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+              const txt = (el.textContent || '').trim().toLowerCase();
+              if (txt.includes('close') || txt.includes('anonymous')) return false;
+              const hasActorAria =
+                aria.includes('acting as') ||
+                aria.includes('posting as') ||
+                aria.includes('interacting as') ||
+                aria.includes('switch profile');
+              const isDialogTopSwitcher =
+                activeRoot !== document &&
+                Boolean(el.querySelector('svg, img, image')) &&
+                ['menu', 'listbox', 'dialog'].includes(String(el.getAttribute('aria-haspopup') || '').toLowerCase()) &&
+                el.getBoundingClientRect().top <= activeRoot.getBoundingClientRect().top + 170;
+              return hasActorAria || isDialogTopSwitcher;
+            });
+            if (candidates.length === 0) return;
+            const curText = (candidates[0].textContent || '').trim().toLowerCase();
+            if (curText.includes(targetName)) return;
+            candidates[0].click();
+            await sleep(550);
+            const menuItems = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"], [role="listbox"] [role="option"], div[role="dialog"] [role="radio"], div[role="dialog"] [role="button"]'));
+            const match = menuItems.find((item) => {
+              if (item.getClientRects().length === 0) return false;
+              const t = (item.textContent || '').trim().toLowerCase();
+              const href = item.getAttribute?.('href') || item.querySelector?.('a')?.getAttribute?.('href') || '';
+              return t.includes(targetName) || (targetId && href.includes(targetId));
+            });
+            if (match) {
+              match.click();
+              await sleep(700);
+            } else {
+              document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            }
+          })()
+        `).catch(() => { });
+      };
+
+      if (stateProbe.isGroupUrl && postAsType === 'page' && pageName) {
+        await ensureGroupActorInPage(false);
+      }
+
       if (!stateProbe.hasRentalForm) {
         if (!stateProbe.hasChooseType) {
-          const createCoords = await wc.executeJavaScript(`
+          const findTriggerCoords = async () => wc.executeJavaScript(`
             (() => {
+              const isGroup = String(location.href || '').toLowerCase().includes('/groups/');
+              if (isGroup) {
+                const els = Array.from(document.querySelectorAll('[role="button"], button, a, span, div'));
+                for (const el of els) {
+                  if (el.getClientRects().length === 0) continue;
+                  const t = (el.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                  if (t === 'sell something' || (t.includes('sell something') && t.length < 36)) {
+                    const target = el.closest('[role="button"], button, a') || el;
+                    const r = target.getBoundingClientRect();
+                    if (r.width > 50 && r.height > 20 && r.width < 950) {
+                      target.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      const rr = target.getBoundingClientRect();
+                      return { kind: 'sell_something', found: true, x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) };
+                    }
+                  }
+                }
+                // If Group opened on Discussion tab instead of Buy and sell tab, switch to Buy and sell first
+                const tabs = Array.from(document.querySelectorAll('a, [role="tab"], [role="button"], span'));
+                for (const el of tabs) {
+                  if (el.getClientRects().length === 0) continue;
+                  const t = (el.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                  const href = String(el.getAttribute?.('href') || '').toLowerCase();
+                  const ariaSel = el.closest('[aria-selected]')?.getAttribute('aria-selected');
+                  if (
+                    (t === 'buy and sell' || t === 'buy & sell' || href.includes('/buy_sell_discussion') || href.includes('/for_sale')) &&
+                    ariaSel !== 'true'
+                  ) {
+                    const target = el.closest('a, [role="tab"], [role="button"]') || el;
+                    const r = target.getBoundingClientRect();
+                    if (r.width > 30 && r.height > 18 && r.width < 320) {
+                      target.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      const rr = target.getBoundingClientRect();
+                      return { kind: 'buy_and_sell_tab', found: true, x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) };
+                    }
+                  }
+                }
+                return { found: false };
+              }
+
               const els = Array.from(document.querySelectorAll('a, [role="button"], button, span'));
               for (const el of els) {
+                if (el.getClientRects().length === 0) continue;
                 const t = (el.textContent || '').trim().toLowerCase();
                 const href = el.getAttribute?.('href') || '';
                 if (t === 'create new listing' || t === '+ create new listing' || href.includes('/marketplace/create')) {
@@ -3278,7 +4142,7 @@ app.whenReady().then(async () => {
                   if (r.width > 30 && r.height > 18) {
                     target.scrollIntoView({ block: 'center', behavior: 'instant' });
                     const rr = target.getBoundingClientRect();
-                    return { found: true, x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) };
+                    return { kind: 'create_listing', found: true, x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) };
                   }
                 }
               }
@@ -3286,7 +4150,24 @@ app.whenReady().then(async () => {
             })()
           `).catch(() => ({ found: false }));
 
-          if (createCoords?.found) {
+          let createCoords = await findTriggerCoords();
+          if (createCoords?.found && createCoords.kind === 'buy_and_sell_tab') {
+            sendStep(1, 7, 'Step 1/7 · Opening Group Buy and sell tab...');
+            await humanDelay(300, 550);
+            await dispatchTrustedClick(createCoords.x, createCoords.y).catch(() => { });
+            const tabWaitStart = Date.now();
+            while (Date.now() - tabWaitStart < 4500) {
+              if (isStale()) return { ok: false, status: 'cancelled' };
+              await new Promise((r) => setTimeout(r, 350));
+              createCoords = await findTriggerCoords();
+              if (createCoords?.found && createCoords.kind === 'sell_something') break;
+            }
+          }
+
+          if (createCoords?.found && createCoords.kind !== 'buy_and_sell_tab') {
+            if (createCoords.kind === 'sell_something') {
+              sendStep(1, 7, 'Step 1/7 · Clicking Sell Something in Group...');
+            }
             await humanDelay(350, 650);
             await dispatchTrustedClick(createCoords.x, createCoords.y).catch(() => { });
             const t0 = Date.now();
@@ -3300,25 +4181,52 @@ app.whenReady().then(async () => {
         }
 
         if (!stateProbe.hasRentalForm) {
-          sendStep(2, 7, 'Step 2/7 · Selecting Home for sale or rent...');
+          sendStep(2, 7, stateProbe.isGroupUrl ? 'Step 2/7 · Selecting Property for sale or rent...' : 'Step 2/7 · Selecting Home for sale or rent...');
           await humanDelay(450, 800);
           const rentalCardCoords = await wc.executeJavaScript(`
             (() => {
-              const directLink = document.querySelector('a[href*="/marketplace/create/rental"]');
-              if (directLink) {
-                directLink.scrollIntoView({ block: 'center', behavior: 'instant' });
-                const r = directLink.getBoundingClientRect();
-                return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+              const isGroup = String(location.href || '').toLowerCase().includes('/groups/');
+              if (!isGroup) {
+                const directLink = document.querySelector('a[href*="/marketplace/create/rental"]');
+                if (directLink && directLink.getClientRects().length > 0) {
+                  directLink.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  const r = directLink.getBoundingClientRect();
+                  return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                }
               }
-              const els = Array.from(document.querySelectorAll('a, [role="button"], div, span'));
+
+              ${LISTING_ROOT_HELPER}
+              const scope = getListingRoot();
+              const wants = ['property for sale or rent', 'home for sale or rent', 'property for sale or to let'];
+
+              // Pass 1: Exact card heading text inside the listing-type modal
+              const els = Array.from(scope.querySelectorAll('span, div, a, [role="button"]'));
               for (const el of els) {
-                const t = (el.textContent || '').trim().toLowerCase();
-                if (t === 'home for sale or rent' || (t.includes('home for sale or rent') && t.length < 90)) {
-                  const target = el.closest('a, [role="button"]') || el;
-                  target.scrollIntoView({ block: 'center', behavior: 'instant' });
+                if (el.getClientRects().length === 0) continue;
+                const t = (el.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                if (wants.includes(t)) {
+                  const target = el.closest('a, [role="button"], [tabindex="0"]') || el;
                   const r = target.getBoundingClientRect();
-                  if (r.width > 60 && r.height > 40) {
-                    return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                  if (r.width > 60 && r.height > 40 && r.width < 600 && r.height < 480) {
+                    target.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    const rr = target.getBoundingClientRect();
+                    return { found: true, x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) };
+                  }
+                }
+              }
+
+              // Pass 2: Card container including title + subtitle
+              const cards = Array.from(scope.querySelectorAll('a, [role="button"], [tabindex="0"]'));
+              for (const card of cards) {
+                if (card.getClientRects().length === 0) continue;
+                const t = (card.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                if (t.length > 160) continue;
+                if (wants.some((w) => t.includes(w))) {
+                  const r = card.getBoundingClientRect();
+                  if (r.width > 60 && r.height > 40 && r.width < 600 && r.height < 480) {
+                    card.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    const rr = card.getBoundingClientRect();
+                    return { found: true, x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) };
                   }
                 }
               }
@@ -3328,7 +4236,7 @@ app.whenReady().then(async () => {
 
           if (rentalCardCoords?.found) {
             await dispatchTrustedClick(rentalCardCoords.x, rentalCardCoords.y).catch(() => { });
-          } else {
+          } else if (!stateProbe.isGroupUrl) {
             await wc.loadURL('https://www.facebook.com/marketplace/create/rental').catch(() => { });
           }
 
@@ -3344,7 +4252,17 @@ app.whenReady().then(async () => {
       }
 
       if (!stateProbe.hasRentalForm) {
-        return { ok: false, status: 'error', error: 'Marketplace listing form did not open (verify Facebook login).' };
+        return {
+          ok: false,
+          status: 'error',
+          error: stateProbe.isGroupUrl
+            ? 'Group "Property for sale or rent" listing modal did not open (verify Group Buy & Sell tab and Facebook login).'
+            : 'Marketplace listing form did not open (verify Facebook login).',
+        };
+      }
+
+      if (stateProbe.isGroupUrl && postAsType === 'page' && pageName) {
+        await ensureGroupActorInPage(true);
       }
 
       const prePhotoSafety = await checkMetaSafetyWarning();
@@ -3358,24 +4276,45 @@ app.whenReady().then(async () => {
       if (tempFiles.length > 0) {
         sendStep(3, 7, `Step 3/7 · Uploading ${tempFiles.length} photos safely...`);
         try {
+          await wc.executeJavaScript(`
+            (() => {
+              document.querySelectorAll('input[data-bh-mp-file-input]').forEach((el) => el.removeAttribute('data-bh-mp-file-input'));
+              ${LISTING_ROOT_HELPER}
+              const scope = getListingRoot();
+              const fileInputs = Array.from(scope.querySelectorAll('input[type="file"]'));
+              const picked =
+                fileInputs.find((inp) => (inp.getAttribute('accept') || '').toLowerCase().includes('image')) ||
+                fileInputs[0] ||
+                null;
+              if (picked) picked.setAttribute('data-bh-mp-file-input', '1');
+            })()
+          `).catch(() => { });
+
           const { root } = await wc.debugger.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
-          const markRes = await wc.debugger.sendCommand('DOM.querySelectorAll', {
+          const markedRes = await wc.debugger.sendCommand('DOM.querySelector', {
             nodeId: root.nodeId,
-            selector: 'input[type="file"]',
-          }).catch(() => ({ nodeIds: [] }));
-          const nodeIds = markRes?.nodeIds || [];
-          let targetNodeId = 0;
-          for (const nid of nodeIds) {
-            const desc = await wc.debugger.sendCommand('DOM.describeNode', { nodeId: nid }).catch(() => null);
-            const attrs = desc?.node?.attributes || [];
-            const acceptIdx = attrs.indexOf('accept');
-            const acceptVal = acceptIdx >= 0 ? String(attrs[acceptIdx + 1] || '') : '';
-            if (!acceptVal || acceptVal.includes('image')) {
-              targetNodeId = nid;
-              break;
+            selector: 'input[data-bh-mp-file-input="1"]',
+          }).catch(() => ({ nodeId: 0 }));
+
+          let targetNodeId = markedRes?.nodeId || 0;
+          if (!targetNodeId) {
+            const markRes = await wc.debugger.sendCommand('DOM.querySelectorAll', {
+              nodeId: root.nodeId,
+              selector: 'input[type="file"]',
+            }).catch(() => ({ nodeIds: [] }));
+            const nodeIds = markRes?.nodeIds || [];
+            for (const nid of nodeIds) {
+              const desc = await wc.debugger.sendCommand('DOM.describeNode', { nodeId: nid }).catch(() => null);
+              const attrs = desc?.node?.attributes || [];
+              const acceptIdx = attrs.indexOf('accept');
+              const acceptVal = acceptIdx >= 0 ? String(attrs[acceptIdx + 1] || '') : '';
+              if (!acceptVal || acceptVal.includes('image')) {
+                targetNodeId = nid;
+                break;
+              }
             }
+            if (!targetNodeId && nodeIds.length > 0) targetNodeId = nodeIds[0];
           }
-          if (!targetNodeId && nodeIds.length > 0) targetNodeId = nodeIds[0];
           if (targetNodeId) {
             await humanDelay(350, 650);
             await wc.debugger.sendCommand('DOM.setFileInputFiles', {
@@ -3383,16 +4322,23 @@ app.whenReady().then(async () => {
               files: tempFiles,
             });
             attachedPhotos = tempFiles.length;
+            await wc.executeJavaScript(`
+              (() => {
+                document.querySelectorAll('input[data-bh-mp-file-input]').forEach((el) => el.removeAttribute('data-bh-mp-file-input'));
+              })()
+            `).catch(() => { });
             // Poll Facebook's "Photos · N / 50" indicator until upload finishes or 12s elapses
             const uploadWaitStart = Date.now();
             while (Date.now() - uploadWaitStart < 12000) {
               if (isStale()) return { ok: false, status: 'cancelled' };
               const uploadProbe = await wc.executeJavaScript(`
                 (() => {
-                  const txt = document.body?.innerText || '';
+                  ${LISTING_ROOT_HELPER}
+                  const scope = getListingRoot();
+                  const txt = (scope === document ? document.body?.innerText : scope.innerText) || '';
                   const m = txt.match(/Photos\\s*[·•]?\\s*(\\d+)\\s*\\/\\s*50/i);
                   const count = m ? Number(m[1]) : 0;
-                  const spin = document.querySelectorAll('[role="progressbar"]').length;
+                  const spin = scope.querySelectorAll('[role="progressbar"]').length;
                   return { count, spin };
                 })()
               `).catch(() => ({ count: 0, spin: 0 }));
@@ -3412,10 +4358,12 @@ app.whenReady().then(async () => {
         const readTriggerState = async () => {
           return await wc.executeJavaScript(`
             (() => {
+              ${LISTING_ROOT_HELPER}
+              const scope = getListingRoot();
               const wants = ${JSON.stringify(labelCandidates.map((s) => s.toLowerCase()))};
               const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
               const findBox = () => {
-                const triggers = Array.from(document.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], label[aria-label], div[role="button"][aria-expanded]'));
+                const triggers = Array.from(scope.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], label[aria-label], div[role="button"][aria-expanded]'));
                 for (const el of triggers) {
                   if (el.getClientRects().length === 0) continue;
                   const aria = norm(el.getAttribute('aria-label'));
@@ -3424,12 +4372,12 @@ app.whenReady().then(async () => {
                   const combined = (aria + ' ' + txt + ' ' + norm(lblSpan?.textContent)).trim();
                   if (wants.some((w) => combined.includes(w))) return el;
                 }
-                const spans = Array.from(document.querySelectorAll('span, label'));
+                const spans = Array.from(scope.querySelectorAll('span, label'));
                 for (const sp of spans) {
                   const st = norm(sp.textContent);
                   if (wants.some((w) => st === w || st.startsWith(w))) {
                     const box = sp.closest('[role="combobox"], [aria-haspopup="listbox"], [role="button"], label');
-                    if (box && box.getClientRects().length > 0) return box;
+                    if (box && box.getClientRects().length > 0 && (scope === document || scope.contains(box))) return box;
                   }
                 }
                 return null;
@@ -3553,6 +4501,7 @@ app.whenReady().then(async () => {
       await selectFirstDropdownOption([
         'home for sale or rent',
         'property for sale or to let',
+        'property for sale or rent',
         'sale or rent',
         'for sale or to let',
         'sale or to let',
@@ -3578,16 +4527,18 @@ app.whenReady().then(async () => {
         if (!val) return false;
         const fieldInfo = await wc.executeJavaScript(`
           (() => {
+            ${LISTING_ROOT_HELPER}
+            const scope = getListingRoot();
             const wants = ${JSON.stringify(labelCandidates.map((s) => s.toLowerCase()))};
             const isLoc = ${JSON.stringify(Boolean(isLocation))};
-            const inputs = Array.from(document.querySelectorAll('input:not([type="file"]):not([type="hidden"]), textarea'));
+            const inputs = Array.from(scope.querySelectorAll('input:not([type="file"]):not([type="hidden"]), textarea'));
             let target = null;
             for (const inp of inputs) {
               if (inp.getClientRects().length === 0) continue;
               const aria = (inp.getAttribute('aria-label') || '').toLowerCase();
               const ph = (inp.getAttribute('placeholder') || '').toLowerCase();
               const id = inp.id || '';
-              const lbl = id ? (document.querySelector('label[for="' + CSS.escape(id) + '"]')?.innerText || '').toLowerCase() : '';
+              const lbl = id ? (scope.querySelector('label[for="' + CSS.escape(id) + '"]')?.innerText || '').toLowerCase() : '';
               let ownContainerTxt = (inp.closest('label, [aria-label]')?.innerText || '').slice(0, 140).toLowerCase();
               if (!ownContainerTxt) {
                 let p = inp.parentElement;
@@ -3614,8 +4565,14 @@ app.whenReady().then(async () => {
                 inputs.find((inp) => inp.getClientRects().length > 0 && inp.getAttribute('role') === 'combobox' && inp.tagName === 'INPUT') ||
                 inputs.find((inp) => {
                   if (inp.getClientRects().length === 0 || inp.tagName !== 'INPUT') return false;
-                  const lblEl = inp.closest('label, div');
-                  return Boolean(lblEl && lblEl.querySelector('svg, i') && !(lblEl.innerText || '').trim());
+                  let p = inp.closest('label') || inp.parentElement;
+                  for (let step = 0; step < 3 && p; step += 1) {
+                    if (p.querySelectorAll('input:not([type="file"]):not([type="hidden"])').length === 1) {
+                      if (p.querySelector('svg, i') && !(p.innerText || '').trim()) return true;
+                    }
+                    p = p.parentElement;
+                  }
+                  return false;
                 }) ||
                 null;
             }
@@ -3758,7 +4715,9 @@ app.whenReady().then(async () => {
         if (cleanSqm) {
           const expandedAdvanced = await wc.executeJavaScript(`
             (() => {
-              const els = Array.from(document.querySelectorAll('[aria-expanded="false"], [role="button"][aria-expanded="false"]'));
+              ${LISTING_ROOT_HELPER}
+              const scope = getListingRoot();
+              const els = Array.from(scope.querySelectorAll('[aria-expanded="false"], [role="button"][aria-expanded="false"]'));
               for (const el of els) {
                 if (el.getClientRects().length === 0) continue;
                 const txt = (el.innerText || '').toLowerCase();
@@ -3790,7 +4749,7 @@ app.whenReady().then(async () => {
         return { ok: false, status: 'meta_safety_stop', error: postFillSafety.reason };
       }
 
-      // Step 7: Optional Next & Publish (waits for form/draft validation safely first)
+      // Step 7: Optional Next & Publish / Post (waits for form/draft validation safely first)
       let clickedNext = false;
       let clickedPublish = false;
       if (autoNext || autoPublish) {
@@ -3798,7 +4757,9 @@ app.whenReady().then(async () => {
         await humanDelay(1100, 1750);
         const nextBtn = await wc.executeJavaScript(`
           (() => {
-            const btns = Array.from(document.querySelectorAll('[aria-label="Next"], div[role="button"], button'));
+            ${LISTING_ROOT_HELPER}
+            const scope = getListingRoot();
+            const btns = Array.from(scope.querySelectorAll('[aria-label="Next"], div[role="button"], button'));
             for (const b of btns) {
               const t = (b.textContent || '').trim().toLowerCase();
               const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
@@ -3826,23 +4787,31 @@ app.whenReady().then(async () => {
           return { ok: false, status: 'meta_safety_stop', error: postNextSafety.reason };
         }
 
-        if (autoPublish && clickedNext) {
+        if (autoPublish) {
           const pubBtn = await wc.executeJavaScript(`
             (() => {
-              const btns = Array.from(document.querySelectorAll('[aria-label="Publish"], div[role="button"], button'));
-              for (const b of btns) {
-                const t = (b.textContent || '').trim().toLowerCase();
-                const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
-                const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
-                if (!disabled && (t === 'publish' || aria === 'publish')) {
-                  b.scrollIntoView({ block: 'center', behavior: 'instant' });
-                  const r = b.getBoundingClientRect();
-                  if (r.width > 40 && r.height > 20) {
-                    return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+              ${LISTING_ROOT_HELPER}
+              const scope = getListingRoot();
+              const isDialogScope = scope !== document;
+              const btns = Array.from(scope.querySelectorAll('[aria-label="Publish"], [aria-label="Post"], div[role="button"], button'));
+              const matchBtn = (wantLabels) => {
+                for (const b of btns) {
+                  if (b.getClientRects().length === 0) continue;
+                  const t = (b.textContent || '').trim().toLowerCase();
+                  const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
+                  const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
+                  if (!disabled && (wantLabels.includes(t) || wantLabels.includes(aria))) {
+                    b.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    const r = b.getBoundingClientRect();
+                    if (r.width > 40 && r.height > 20) {
+                      return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                    }
                   }
                 }
-              }
-              return { found: false };
+                return null;
+              };
+              const pub = matchBtn(['publish']) || (isDialogScope ? matchBtn(['post']) : null);
+              return pub || { found: false };
             })()
           `).catch(() => ({ found: false }));
           if (pubBtn?.found) {
@@ -3951,12 +4920,18 @@ app.whenReady().then(async () => {
     try {
       const res = await wc.executeJavaScript(`
         (() => {
-          const btns = Array.from(document.querySelectorAll('[aria-label="Publish"], [aria-label="Next"], div[role="button"], button'));
+          const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter((d) => d.getClientRects().length > 0);
+          const activeDialog = dialogs.slice().reverse().find((d) => {
+            const t = (d.innerText || '').toLowerCase();
+            return t.includes('property for sale') || t.includes('home for sale') || t.includes('number of bedrooms') || t.includes('property description');
+          });
+          const scope = activeDialog || document;
+          const btns = Array.from(scope.querySelectorAll('[aria-label="Publish"], [aria-label="Post"], [aria-label="Next"], div[role="button"], button'));
           for (const b of btns) {
             const t = (b.textContent || '').trim().toLowerCase();
             const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
             const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
-            if (!disabled && (t === 'publish' || aria === 'publish')) {
+            if (!disabled && (t === 'publish' || aria === 'publish' || (activeDialog && (t === 'post' || aria === 'post')))) {
               b.click();
               return { ok: true, action: 'publish' };
             }
@@ -3999,6 +4974,16 @@ app.whenReady().then(async () => {
     bounds: { x: 80, y: 120, width: 1080, height: 680 },
     hasRendererBounds: false,
     visible: false,
+    minimized: false,
+    minimizedByCanvas: {},
+  };
+
+  const isInsiteCanvasMinimized = (canvasId = '') => {
+    const cid = String(canvasId || insiteSession.visibleCanvasId || insiteSession.rendererFocusCanvasId || '').trim();
+    if (cid && insiteSession.minimizedByCanvas && Object.prototype.hasOwnProperty.call(insiteSession.minimizedByCanvas, cid)) {
+      return Boolean(insiteSession.minimizedByCanvas[cid]);
+    }
+    return Boolean(insiteSession.minimized);
   };
 
   const resolveDefaultInsiteOverlayBounds = (explicitBounds = null) => {
@@ -4275,6 +5260,7 @@ app.whenReady().then(async () => {
         }
       }
       delete insiteSession.activeTabIdByCanvas[cleanCanvasId];
+      delete insiteSession.minimizedByCanvas[cleanCanvasId];
       if (!insiteSession.tabs.some((t) => t.id === insiteSession.activeTabId)) {
         insiteSession.activeTabId = insiteSession.tabs[0]?.id || null;
       }
@@ -4284,6 +5270,7 @@ app.whenReady().then(async () => {
       }
       if (insiteSession.tabs.length === 0) {
         insiteSession.visible = false;
+        insiteSession.minimized = false;
         insiteSession.hasRendererBounds = false;
       }
       layoutInsiteActiveTab();
@@ -4294,6 +5281,8 @@ app.whenReady().then(async () => {
     insiteStopToken += 1;
     insiteCloseEpoch += 1;
     insiteSession.visible = false;
+    insiteSession.minimized = false;
+    insiteSession.minimizedByCanvas = {};
     insiteSession.visibleCanvasId = '';
     insiteSession.activeTabId = null;
     insiteSession.activeTabIdByCanvas = {};
@@ -4501,6 +5490,225 @@ app.whenReady().then(async () => {
     }
   };
 
+  // ── Paced Authenticated Group Member Count Sync (General URL -> Group Links) ──
+  const groupMemberSyncState = {
+    running: false,
+    cancelled: false,
+    win: null,
+  };
+
+  ipcMain.handle('group-links:stop-member-sync', async () => {
+    groupMemberSyncState.cancelled = true;
+    try {
+      if (groupMemberSyncState.win && !groupMemberSyncState.win.isDestroyed()) {
+        groupMemberSyncState.win.destroy();
+      }
+    } catch (_) { }
+    groupMemberSyncState.win = null;
+    return { ok: true };
+  });
+
+  ipcMain.handle('group-links:sync-member-counts', async (_event, payload = {}) => {
+    const rawUrls = Array.isArray(payload?.urls) ? payload.urls : [];
+    const urls = rawUrls.map((u) => String(u || '').trim()).filter(Boolean);
+    const profileKey = String(payload?.profileKey || '').trim();
+    const profileName = String(payload?.profileName || profileKey || '').trim();
+
+    if (urls.length === 0) {
+      return { ok: false, error: 'No group URLs to sync', updated: 0 };
+    }
+    if (groupMemberSyncState.running) {
+      return { ok: false, error: 'Member count sync is already running', updated: 0 };
+    }
+
+    const emitProgress = (data) => {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('group-links:member-sync-progress', data);
+        }
+      } catch (_) { }
+    };
+
+    const hasFbAuthInSession = async (sesObj) => {
+      try {
+        const fbCookies = await sesObj.cookies.get({ domain: 'facebook.com' });
+        const hasCUser = fbCookies.some((c) => c.name === 'c_user' && c.value);
+        const hasXs = fbCookies.some((c) => c.name === 'xs' && c.value);
+        return Boolean(hasCUser && hasXs);
+      } catch (_) {
+        return false;
+      }
+    };
+
+    let targetPartition = getInsitePartition(profileKey || 'default');
+    if (profileKey) {
+      await syncChromeProfileCookiesIfNeeded(profileKey, profileName, false, 'https://www.facebook.com').catch(() => { });
+      let ses = session.fromPartition(targetPartition);
+      let okAuth = await hasFbAuthInSession(ses);
+      if (!okAuth) {
+        await syncChromeProfileCookiesIfNeeded(profileKey, profileName, true, 'https://www.facebook.com').catch(() => { });
+        okAuth = await hasFbAuthInSession(ses);
+      }
+    }
+
+    // Check selected partition; if no FB cookies there, check if any active group tab partition has valid FB auth
+    let finalSes = session.fromPartition(targetPartition);
+    let hasAuth = await hasFbAuthInSession(finalSes);
+    if (!hasAuth) {
+      for (const tab of groupSession.tabs) {
+        if (!tab.closed && tab.partition) {
+          const candidateSes = session.fromPartition(tab.partition);
+          if (await hasFbAuthInSession(candidateSes)) {
+            targetPartition = tab.partition;
+            finalSes = candidateSes;
+            hasAuth = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!hasAuth) {
+      const msg = 'No logged-in Facebook session found for the selected profile. Sync or log in to Facebook in that profile first.';
+      emitProgress({ status: 'error', current: 0, total: urls.length, updated: 0, error: msg });
+      return { ok: false, updated: 0, error: msg };
+    }
+
+    groupMemberSyncState.running = true;
+    groupMemberSyncState.cancelled = false;
+    let updatedCount = 0;
+
+    try {
+      const syncWin = new BrowserWindow({
+        width: 1220,
+        height: 820,
+        show: false,
+        webPreferences: {
+          partition: targetPartition,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: false,
+          backgroundThrottling: false,
+        },
+      });
+      groupMemberSyncState.win = syncWin;
+      try {
+        syncWin.webContents.setUserAgent(getCleanChromeUserAgent(syncWin.webContents.session));
+      } catch (_) { }
+
+      emitProgress({
+        status: 'running',
+        current: 0,
+        total: urls.length,
+        updated: 0,
+        currentUrl: '',
+      });
+
+      for (let i = 0; i < urls.length; i += 1) {
+        if (groupMemberSyncState.cancelled || syncWin.isDestroyed()) {
+          emitProgress({
+            status: 'stopped',
+            current: i,
+            total: urls.length,
+            updated: updatedCount,
+            currentUrl: urls[i],
+          });
+          return { ok: true, stopped: true, updated: updatedCount, total: urls.length };
+        }
+
+        const targetUrl = urls[i];
+        emitProgress({
+          status: 'running',
+          current: i + 1,
+          total: urls.length,
+          updated: updatedCount,
+          currentUrl: targetUrl,
+        });
+
+        try {
+          await new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              try {
+                syncWin.webContents.removeListener('did-finish-load', finish);
+              } catch (_) { }
+              resolve();
+            };
+            const timer = setTimeout(finish, 14000);
+            syncWin.webContents.once('did-finish-load', finish);
+            syncWin.loadURL(targetUrl).catch(finish);
+          });
+
+          if (groupMemberSyncState.cancelled || syncWin.isDestroyed()) break;
+
+          let info = null;
+          const pollDeadline = Date.now() + 4500;
+          while (Date.now() < pollDeadline) {
+            if (groupMemberSyncState.cancelled || syncWin.isDestroyed()) break;
+            info = await extractGroupMemberInfo(syncWin.webContents);
+            if (info?.needsLogin) break;
+            if (info && Number(info.memberCountNum || 0) > 0) break;
+            await new Promise((r) => setTimeout(r, 380));
+          }
+
+          if (info?.needsLogin && i === 0) {
+            const msg = 'Facebook requested login on the synced session. Please re-sync your Chrome profile on facebook.com.';
+            emitProgress({ status: 'error', current: i + 1, total: urls.length, updated: updatedCount, currentUrl: targetUrl, error: msg });
+            return { ok: false, updated: updatedCount, error: msg };
+          }
+
+          if (info && !info.needsLogin && Number(info.memberCountNum || 0) > 0) {
+            const saved = await saveGroupMemberCountToBackend({
+              url: targetUrl,
+              memberCount: info.memberCount,
+              memberCountNum: info.memberCountNum,
+              groupName: info.groupName || '',
+            });
+            if (saved.updated > 0) updatedCount += saved.updated;
+            emitProgress({
+              status: 'running',
+              current: i + 1,
+              total: urls.length,
+              updated: updatedCount,
+              currentUrl: targetUrl,
+              memberCount: info.memberCount,
+              memberCountNum: info.memberCountNum,
+              groupName: info.groupName || '',
+            });
+          }
+        } catch (_) { }
+
+        if (i < urls.length - 1 && !groupMemberSyncState.cancelled) {
+          const jitterMs = 1100 + Math.round(Math.random() * 650);
+          await new Promise((r) => setTimeout(r, jitterMs));
+        }
+      }
+
+      if (groupMemberSyncState.cancelled) {
+        emitProgress({ status: 'stopped', current: urls.length, total: urls.length, updated: updatedCount });
+        return { ok: true, stopped: true, updated: updatedCount, total: urls.length };
+      }
+
+      emitProgress({ status: 'done', current: urls.length, total: urls.length, updated: updatedCount });
+      return { ok: true, updated: updatedCount, total: urls.length };
+    } catch (err) {
+      const msg = err?.message || 'Member count sync failed';
+      emitProgress({ status: 'error', current: 0, total: urls.length, updated: updatedCount, error: msg });
+      return { ok: false, updated: updatedCount, error: msg };
+    } finally {
+      groupMemberSyncState.running = false;
+      try {
+        if (groupMemberSyncState.win && !groupMemberSyncState.win.isDestroyed()) {
+          groupMemberSyncState.win.destroy();
+        }
+      } catch (_) { }
+      groupMemberSyncState.win = null;
+    }
+  });
+
   const ensureInsiteTabsPool = ({
     profileKey,
     profileName,
@@ -4536,6 +5744,8 @@ app.whenReady().then(async () => {
       insiteSession.partition = partition;
       insiteSession.groupName = nextGroupName;
       const canShowNow = !insiteSession.rendererFocusCanvasId || !resolvedCanvasId || insiteSession.rendererFocusCanvasId === resolvedCanvasId;
+      const minHidden = isInsiteCanvasMinimized(resolvedCanvasId);
+      const effectiveVisible = Boolean(visible) && !minHidden;
       if (bounds) {
         const cleanB = {
           x: Math.round(bounds.x || 80),
@@ -4547,10 +5757,10 @@ app.whenReady().then(async () => {
         if (canShowNow) insiteSession.bounds = cleanB;
         insiteSession.hasRendererBounds = true;
       }
-      if (visible && canShowNow) {
+      if (effectiveVisible && canShowNow) {
         if (resolvedCanvasId) insiteSession.visibleCanvasId = resolvedCanvasId;
         insiteSession.visible = true;
-      } else if (!visible && (!resolvedCanvasId || insiteSession.visibleCanvasId === resolvedCanvasId)) {
+      } else if (!effectiveVisible && (!resolvedCanvasId || insiteSession.visibleCanvasId === resolvedCanvasId || minHidden)) {
         insiteSession.visible = false;
       }
 
@@ -4872,6 +6082,17 @@ app.whenReady().then(async () => {
   ipcMain.handle('insite-tabs:set-visible', async (_event, payload = {}) => {
     const nextVis = Boolean(payload?.visible);
     const resolvedCid = String(payload?.canvasId || payload?.formatId || '').trim();
+    if (typeof payload?.minimized === 'boolean') {
+      if (resolvedCid) {
+        insiteSession.minimizedByCanvas[resolvedCid] = payload.minimized;
+      }
+      if (!resolvedCid || !insiteSession.visibleCanvasId || insiteSession.visibleCanvasId === resolvedCid) {
+        insiteSession.minimized = payload.minimized;
+      }
+    } else if (nextVis && resolvedCid && payload?.explicit === true) {
+      insiteSession.minimizedByCanvas[resolvedCid] = false;
+      insiteSession.minimized = false;
+    }
     if (!nextVis) {
       // Do not hide if a different canvas currently owns the visible slot
       if (resolvedCid && insiteSession.visibleCanvasId && insiteSession.visibleCanvasId !== resolvedCid) {
@@ -4880,6 +6101,12 @@ app.whenReady().then(async () => {
       if (resolvedCid && insiteSession.visibleCanvasId === resolvedCid) {
         insiteSession.visibleCanvasId = '';
       }
+      insiteSession.visible = false;
+      layoutInsiteActiveTab();
+      emitInsiteTabsState();
+      return { ok: true, visible: false };
+    }
+    if (isInsiteCanvasMinimized(resolvedCid) && payload?.minimized !== false) {
       insiteSession.visible = false;
       layoutInsiteActiveTab();
       emitInsiteTabsState();
@@ -7233,7 +8460,7 @@ app.whenReady().then(async () => {
           tabUrls: [resolvedUrl],
           workerCount: 1,
           bounds: (!insiteSession.hasRendererBounds || bounds) ? showOverlayBounds : undefined,
-          visible: true,
+          visible: !isInsiteCanvasMinimized(resolvedCanvasId),
           preserveExistingTabs: true,
         });
         existingTab =
@@ -7251,7 +8478,13 @@ app.whenReady().then(async () => {
         insiteSession.activeTabId = existingTab.id;
         insiteSession.profileKey = normalizedProfileKey;
         insiteSession.partition = targetPartition;
-        insiteSession.visible = true;
+        const minHidden = isInsiteCanvasMinimized(resolvedCanvasId);
+        if (!minHidden) {
+          if (resolvedCanvasId) insiteSession.visibleCanvasId = resolvedCanvasId;
+          insiteSession.visible = true;
+        } else {
+          insiteSession.visible = false;
+        }
         if (!insiteSession.hasRendererBounds || bounds) {
           insiteSession.bounds = showOverlayBounds;
         }
@@ -7281,11 +8514,13 @@ app.whenReady().then(async () => {
         } catch (_) { }
       }
       try {
-        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
-          mainWindow.show();
-        }
-        if (insiteSession.activeTabId === existingTab.id) {
-          targetWc.focus();
+        if (!isInsiteCanvasMinimized(resolvedCanvasId)) {
+          if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+            mainWindow.show();
+          }
+          if (insiteSession.activeTabId === existingTab.id) {
+            targetWc.focus();
+          }
         }
       } catch (_) { }
 
@@ -8709,15 +9944,26 @@ app.whenReady().then(async () => {
       fillOnly = false,
       bounds = null,
       marketplacePayload = {},
+      postAsType: rawPostAsType,
+      pageId: rawPageId,
+      pageName: rawPageName,
     } = payload || {};
 
     const cleanBoxId = String(boxId || 'default').trim() || 'default';
     const resolvedCanvasId = String(canvasId || formatId || '').trim();
     const resolvedUrl = String(targetUrl || '').trim() || 'https://www.facebook.com/marketplace';
+    const isGroupDestination = /facebook\.com\/groups\//i.test(resolvedUrl);
+    const postAsType =
+      isGroupDestination && (rawPostAsType === 'page' || marketplacePayload?.postAsType === 'page')
+        ? 'page'
+        : 'account';
+    const pageId = postAsType === 'page' ? String(rawPageId || marketplacePayload?.pageId || '').trim() : '';
+    const pageName = postAsType === 'page' ? String(rawPageName || marketplacePayload?.pageName || '').trim() : '';
     const rawProfKey = String(profileKey || '').trim();
     const resolvedProfKey = rawProfKey || `mp_${cleanBoxId}`;
     const resolvedProfName = String(profileName || rawProfKey || boxLabel || 'FB Account').trim();
-    const targetPartition = getMarketplaceSessionPartition(cleanBoxId, rawProfKey);
+    const basePartition = getMarketplaceSessionPartition(cleanBoxId, rawProfKey);
+    const targetPartition = getMarketplaceSessionPartition(cleanBoxId, rawProfKey, postAsType, pageId);
 
     const showOverlayBounds = resolveDefaultInsiteOverlayBounds(bounds);
     const canShowNow =
@@ -8730,6 +9976,18 @@ app.whenReady().then(async () => {
 
     let targetTab = null;
     try {
+      // If user toggled Account <-> Page for this box on a Group URL, close any stale tab on the old identity partition
+      const staleTabs = insiteSession.tabs.filter(
+        (t) =>
+          t.boxId === cleanBoxId &&
+          t.platform === 'marketplace' &&
+          (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
+          t.partition !== targetPartition
+      );
+      for (const oldTab of staleTabs) {
+        closeSingleInsiteTab(oldTab.id);
+      }
+
       const ses = session.fromPartition(targetPartition);
       try { ses.setUserAgent(getCleanChromeUserAgent(ses)); } catch (_) { }
 
@@ -8738,21 +9996,47 @@ app.whenReady().then(async () => {
         existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
         existingFbCookies.some((c) => c.name === 'xs' && c.value);
 
+      if (!alreadyHasAuth && targetPartition !== basePartition) {
+        const baseSes = session.fromPartition(basePartition);
+        const baseFbCookies = await baseSes.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+        if (baseFbCookies.some((c) => c.name === 'c_user' && c.value) && baseFbCookies.some((c) => c.name === 'xs' && c.value)) {
+          await applyPartitionCookies(ses, baseFbCookies.filter((c) => c && c.name !== 'i_user'));
+          existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+          alreadyHasAuth =
+            existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
+            existingFbCookies.some((c) => c.name === 'xs' && c.value);
+        }
+      }
+
       if (!alreadyHasAuth && rawProfKey && typeof syncChromeProfileCookiesIfNeeded === 'function') {
         await syncChromeProfileCookiesIfNeeded(rawProfKey, resolvedProfName, false, resolvedUrl).catch(() => { });
+        if (targetPartition !== basePartition) {
+          const baseSes = session.fromPartition(basePartition);
+          const syncedBase = await baseSes.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+          if (syncedBase.length > 0) {
+            await applyPartitionCookies(ses, syncedBase.filter((c) => c && c.name !== 'i_user'));
+          }
+        }
         existingFbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
         alreadyHasAuth =
           existingFbCookies.some((c) => c.name === 'c_user' && c.value) &&
           existingFbCookies.some((c) => c.name === 'xs' && c.value);
       }
 
-      const incomingCUser = Array.isArray(cookies)
-        ? String(cookies.find((c) => c && c.name === 'c_user' && c.value)?.value || '')
+      const incomingCookiesClean = Array.isArray(cookies) ? cookies.filter((c) => c && c.name !== 'i_user') : [];
+      const incomingCUser = incomingCookiesClean.length > 0
+        ? String(incomingCookiesClean.find((c) => c && c.name === 'c_user' && c.value)?.value || '')
         : '';
       const existingCUser = String(existingFbCookies.find((c) => c.name === 'c_user' && c.value)?.value || '');
-      if (Array.isArray(cookies) && cookies.length > 0 && (!alreadyHasAuth || (incomingCUser && incomingCUser !== existingCUser))) {
-        await applyPartitionCookies(ses, cookies);
+      if (incomingCookiesClean.length > 0 && (!alreadyHasAuth || (incomingCUser && incomingCUser !== existingCUser))) {
+        await applyPartitionCookies(ses, incomingCookiesClean);
         await ses.cookies.flushStore().catch(() => { });
+      }
+
+      let identitySwitched = false;
+      if (isGroupDestination) {
+        const idRes = await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => ({ switched: false }));
+        identitySwitched = Boolean(idRes?.switched);
       }
 
       targetTab = insiteSession.tabs.find(
@@ -8764,10 +10048,15 @@ app.whenReady().then(async () => {
           !t.view.webContents.isDestroyed()
       ) || null;
 
+      const effectiveLabel =
+        isGroupDestination && postAsType === 'page' && pageName
+          ? `${resolvedProfName} · ${pageName}`
+          : resolvedProfName;
+
       if (!targetTab) {
         const tabs = await ensureInsiteTabsPool({
           profileKey: resolvedProfKey,
-          profileName: resolvedProfName,
+          profileName: effectiveLabel,
           partition: targetPartition,
           groupName: 'social-autofill',
           boxId: cleanBoxId,
@@ -8777,10 +10066,13 @@ app.whenReady().then(async () => {
           tabUrls: [resolvedUrl],
           workerCount: 1,
           bounds: (!insiteSession.hasRendererBounds || bounds) ? showOverlayBounds : undefined,
-          cookies,
+          cookies: incomingCookiesClean.length > 0 && !alreadyHasAuth ? incomingCookiesClean : undefined,
           visible: canShowNow,
           preserveExistingTabs: true,
         });
+        if (isGroupDestination) {
+          await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName }).catch(() => { });
+        }
         targetTab =
           tabs.find((t) => t.partition === targetPartition && t.boxId === cleanBoxId && (!resolvedCanvasId || t.canvasId === resolvedCanvasId)) ||
           tabs.find((t) => resolvedCanvasId && t.id === insiteSession.activeTabIdByCanvas[resolvedCanvasId]) ||
@@ -8789,7 +10081,7 @@ app.whenReady().then(async () => {
           null;
       } else {
         targetTab.profileKey = resolvedProfKey;
-        targetTab.profileName = resolvedProfName;
+        targetTab.profileName = effectiveLabel;
         targetTab.boxId = cleanBoxId;
         targetTab.boxLabel = String(boxLabel || targetTab.boxLabel || 'FB Marketplace');
         if (resolvedCanvasId && !targetTab.canvasId) {
@@ -8802,7 +10094,7 @@ app.whenReady().then(async () => {
         if (bounds && resolvedCanvasId) {
           insiteSession.boundsByCanvas[resolvedCanvasId] = showOverlayBounds;
         }
-        if (canShowNow) {
+        if (canShowNow && !isInsiteCanvasMinimized(resolvedCanvasId)) {
           insiteSession.activeTabId = targetTab.id;
           insiteSession.profileKey = resolvedProfKey;
           insiteSession.partition = targetPartition;
@@ -8811,11 +10103,15 @@ app.whenReady().then(async () => {
           if (!insiteSession.hasRendererBounds || bounds) {
             insiteSession.bounds = showOverlayBounds;
           }
+        } else {
+          insiteSession.activeTabId = targetTab.id;
+          insiteSession.profileKey = resolvedProfKey;
+          insiteSession.partition = targetPartition;
         }
         layoutInsiteActiveTab();
         emitInsiteTabsState();
 
-        if (!fillOnly) {
+        if (!fillOnly || identitySwitched) {
           targetTab.url = resolvedUrl;
           await targetTab.view.webContents.loadURL(resolvedUrl).catch(() => { });
         }
@@ -8826,11 +10122,13 @@ app.whenReady().then(async () => {
       }
 
       try {
-        if (canShowNow && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
-          mainWindow.show();
-        }
-        if (canShowNow && insiteSession.activeTabId === targetTab.id) {
-          targetTab.view.webContents.focus();
+        if (canShowNow && !isInsiteCanvasMinimized(resolvedCanvasId)) {
+          if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+            mainWindow.show();
+          }
+          if (insiteSession.activeTabId === targetTab.id) {
+            targetTab.view.webContents.focus();
+          }
         }
       } catch (_) { }
 
@@ -8905,12 +10203,18 @@ app.whenReady().then(async () => {
       });
       const res = await wc.executeJavaScript(`
         (() => {
-          const btns = Array.from(document.querySelectorAll('[aria-label="Publish"], [aria-label="Next"], div[role="button"], button'));
+          const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter((d) => d.getClientRects().length > 0);
+          const activeDialog = dialogs.slice().reverse().find((d) => {
+            const t = (d.innerText || '').toLowerCase();
+            return t.includes('property for sale') || t.includes('home for sale') || t.includes('number of bedrooms') || t.includes('property description');
+          });
+          const scope = activeDialog || document;
+          const btns = Array.from(scope.querySelectorAll('[aria-label="Publish"], [aria-label="Post"], [aria-label="Next"], div[role="button"], button'));
           for (const b of btns) {
             const t = (b.textContent || '').trim().toLowerCase();
             const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
             const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled;
-            if (!disabled && (t === 'publish' || aria === 'publish')) {
+            if (!disabled && (t === 'publish' || aria === 'publish' || (activeDialog && (t === 'post' || aria === 'post')))) {
               b.click();
               return { ok: true, action: 'publish' };
             }

@@ -118,7 +118,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
           return;
         }
         try {
-          const resp = await fetch(candidate);
+          const resp = await fetch(candidate, { cache: 'no-store' });
           if (!resp.ok) continue;
           const blob = await resp.blob();
           if (!blob || blob.size === 0) continue;
@@ -319,22 +319,28 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
 
       let finalUrl = '';
       let storedUrl = '';
-      try {
-        const fd = new FormData();
-        fd.append('photos', blob, `cropped-photo-${imageIndex + 1}-${Date.now()}.jpg`);
-        const upRes = await fetch('http://localhost:8085/api/facebook-import/upload-photos', {
-          method: 'POST',
-          body: fd,
-        });
-        const upData = await upRes.json().catch(() => null);
-        if (upRes.ok && upData?.success && Array.isArray(upData.images) && upData.images[0]) {
-          const uploaded = upData.images[0];
-          const rawPath = String(uploaded.stored_url || uploaded.source_url || '');
-          storedUrl = rawPath;
-          finalUrl = rawPath.startsWith('/storage') ? `http://localhost:8085${rawPath}` : rawPath;
+      const uploadTargets = ['/api/facebook-import/upload-photos', 'http://localhost:8085/api/facebook-import/upload-photos'];
+      for (const uploadEndpoint of uploadTargets) {
+        try {
+          const fd = new FormData();
+          fd.append('photos', blob, `cropped-photo-${imageIndex + 1}-${Date.now()}.jpg`);
+          const upRes = await fetch(uploadEndpoint, {
+            method: 'POST',
+            body: fd,
+          });
+          const upData = await upRes.json().catch(() => null);
+          if (upRes.ok && upData?.success && Array.isArray(upData.images) && upData.images[0]) {
+            const uploaded = upData.images[0];
+            const rawPath = String(uploaded.stored_url || uploaded.source_url || '');
+            if (rawPath) {
+              storedUrl = rawPath;
+              finalUrl = rawPath.startsWith('/storage') ? `http://localhost:8085${rawPath}` : rawPath;
+              break;
+            }
+          }
+        } catch {
+          // Try next endpoint / fallback below
         }
-      } catch {
-        // Offline / upload fallback below
       }
 
       if (!finalUrl) {

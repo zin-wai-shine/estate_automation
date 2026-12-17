@@ -8589,6 +8589,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '12px 16px',
+                flexShrink: 0,
                 borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
               }}
             >
@@ -8620,13 +8621,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               </button>
             </div>
 
-            {/* Compact 4-col Draggable Grid */}
+            {/* Compact 5-col Draggable Grid (smaller cards, taller image height, prevents row squishing) */}
             <div
               style={{
+                flex: 1,
+                minHeight: 0,
                 padding: '16px 18px',
                 overflowY: 'auto',
                 display: 'grid',
-                gridTemplateColumns: 'repeat(4, 1fr)',
+                gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+                gridAutoRows: 'max-content',
+                alignContent: 'start',
                 gap: '10px',
               }}
             >
@@ -8681,7 +8686,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       opacity: dragOrderIdx === idx ? 0.6 : 1,
                     }}
                   >
-                    <div style={{ width: '100%', height: '150px', position: 'relative', backgroundColor: '#181A1D' }}>
+                    <div style={{ width: '100%', height: '148px', position: 'relative', backgroundColor: '#181A1D', overflow: 'hidden' }}>
                       <img
                         src={imgSrc}
                         alt={img.filename}
@@ -8788,6 +8793,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '10px 16px',
+                flexShrink: 0,
                 borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
                 gap: '8px',
               }}

@@ -486,22 +486,23 @@ func (s *GoogleSheetsService) LoadHeaders(ctx context.Context, spreadsheetInput 
 		return nil, fmt.Errorf("spreadsheet contains no sheets")
 	}
 
-	// Target sheet resolution: prioritize matching GID from URL if present, otherwise sheetNameOpt
+	// Target sheet resolution: explicit sheetNameOpt always overrides URL gid; otherwise match URL gid then first sheet
 	targetGID := ExtractSheetGID(spreadsheetInput)
 	targetSheetIndex := -1
+	cleanSheetName := strings.TrimSpace(sheetNameOpt)
 
-	if targetGID >= 0 {
+	if cleanSheetName != "" {
 		for i, sh := range sheetResp.Sheets {
-			if sh.Properties.SheetID == targetGID {
+			if strings.EqualFold(strings.TrimSpace(sh.Properties.Title), cleanSheetName) {
 				targetSheetIndex = i
 				break
 			}
 		}
 	}
 
-	if targetSheetIndex < 0 && sheetNameOpt != "" {
+	if targetSheetIndex < 0 && targetGID >= 0 {
 		for i, sh := range sheetResp.Sheets {
-			if strings.EqualFold(sh.Properties.Title, sheetNameOpt) {
+			if sh.Properties.SheetID == targetGID {
 				targetSheetIndex = i
 				break
 			}
@@ -517,14 +518,20 @@ func (s *GoogleSheetsService) LoadHeaders(ctx context.Context, spreadsheetInput 
 
 	if len(chosenSheet.Data) > 0 && len(chosenSheet.Data[0].RowData) > 0 {
 		firstRow := chosenSheet.Data[0].RowData[0].Values
-		for _, v := range firstRow {
+		rawHeaders := make([]string, len(firstRow))
+		lastNonEmpty := -1
+		for idx, v := range firstRow {
 			val := strings.TrimSpace(v.FormattedValue)
 			if val == "" {
 				val = strings.TrimSpace(v.UserEntered.StringValue)
 			}
+			rawHeaders[idx] = val
 			if val != "" {
-				headers = append(headers, val)
+				lastNonEmpty = idx
 			}
+		}
+		if lastNonEmpty >= 0 {
+			headers = rawHeaders[:lastNonEmpty+1]
 		}
 	}
 
@@ -1113,7 +1120,10 @@ func heuristicMapListingData(headers []string, rawContent, condoName, postURL, l
 	contactVal := strings.Join(contactParts, " | ")
 
 	for _, h := range headers {
-		lowerH := strings.ToLower(h)
+		lowerH := strings.ToLower(strings.TrimSpace(h))
+		if lowerH == "" {
+			continue
+		}
 		switch {
 		case strings.Contains(lowerH, "code"):
 			m[h] = listingCode
@@ -1131,6 +1141,14 @@ func heuristicMapListingData(headers []string, rawContent, condoName, postURL, l
 			m[h] = btsVal
 		case strings.Contains(lowerH, "owner") || strings.Contains(lowerH, "agent"):
 			m[h] = ownerAgent
+		case lowerH == "from" || lowerH == "source" || lowerH == "lead from":
+			m[h] = "Facebook"
+		case strings.Contains(lowerH, "pet"):
+			if strings.Contains(lower, "pet friendly") || strings.Contains(lower, "pets allowed") || strings.Contains(rawContent, "เลี้ยงสัตว์ได้") {
+				m[h] = "Yes"
+			} else {
+				m[h] = "No"
+			}
 		case strings.Contains(lowerH, "contact") || strings.Contains(lowerH, "phone") || strings.Contains(lowerH, "tel"):
 			m[h] = contactVal
 		case strings.Contains(lowerH, "link") || strings.Contains(lowerH, "url"):
@@ -1184,7 +1202,13 @@ func (s *GoogleSheetsService) PrepareDataWithAI(
 		}
 	}
 
-	headersList := strings.Join(headers, ", ")
+	nonEmptyHeaders := make([]string, 0, len(headers))
+	for _, h := range headers {
+		if t := strings.TrimSpace(h); t != "" {
+			nonEmptyHeaders = append(nonEmptyHeaders, t)
+		}
+	}
+	headersList := strings.Join(nonEmptyHeaders, ", ")
 	templateGuidance := ""
 	if strings.TrimSpace(promptTemplate) != "" {
 		templateGuidance = fmt.Sprintf("\n\nCustom Prompt Instructions / Field Mapping Rules:\n%s", strings.TrimSpace(promptTemplate))
@@ -1210,7 +1234,8 @@ Guidelines:
 3. If any column relates to a URL, post link, or original link (such as "Original Link", "Post Link", "Source URL", "URL", or "Link"), populate it with the provided Source / Post Link.
 4. For numeric fields (price, size, rent, floor), provide clean numbers or formatted strings as appropriate.
 5. For "Owner/Agent" (or similar column): Strictly output ONLY either "Owner" or "Agent" (do not include names or extra words). If the content mentions or includes "owner" (e.g. owner post, เจ้าของ, direct owner), output "Owner"; otherwise output "Agent".
-6. Put any personal names, agent/owner names, phone numbers, Line ID, or contact details into "Contact Info" instead.
+6. For "Pet Allowed" (or pet policy column): Strictly output "Yes" if the listing states pets are allowed / pet-friendly, otherwise output "No".
+7. Put any personal names, agent/owner names, phone numbers, Line ID, or contact details into "Contact Info" instead.
 7. If an image or media column exists, put a summary or the first photo URL if available.
 8. If a field cannot be determined from the listing content or link, use an empty string "" or "N/A".
 9. MANDATORY 100%% ENGLISH TRANSLATION:
@@ -1363,11 +1388,16 @@ Input JSON:
 	trimmedPostURL := strings.TrimSpace(postURL)
 
 	for i, header := range headers {
+		trimmedHeader := strings.TrimSpace(header)
+		if trimmedHeader == "" {
+			rowValues[i] = ""
+			continue
+		}
 		val, exists := mappedData[header]
 		if !exists {
 			// Case-insensitive lookup
 			for k, v := range mappedData {
-				if strings.EqualFold(k, header) {
+				if strings.EqualFold(strings.TrimSpace(k), trimmedHeader) {
 					val = v
 					exists = true
 					break
@@ -1375,10 +1405,10 @@ Input JSON:
 			}
 		}
 
-		// Safeguard for Link / URL / Source columns:
+		// Safeguard for Link / URL / Source URL columns:
 		// When the user specifies an Original Link / URL column, ensure it receives the exact social post link
-		lowerH := strings.ToLower(strings.TrimSpace(header))
-		if (strings.Contains(lowerH, "link") || strings.Contains(lowerH, "url") || strings.Contains(lowerH, "source")) && trimmedPostURL != "" {
+		lowerH := strings.ToLower(trimmedHeader)
+		if (strings.Contains(lowerH, "link") || strings.Contains(lowerH, "url") || strings.Contains(lowerH, "source url")) && trimmedPostURL != "" {
 			valStr := ""
 			if val != nil {
 				valStr = strings.TrimSpace(fmt.Sprintf("%v", val))
@@ -1422,6 +1452,25 @@ Input JSON:
 				val = "Owner"
 			} else {
 				val = "Agent"
+			}
+			mappedData[header] = val
+			exists = true
+		}
+
+		// Safeguard for Pet Allowed column:
+		// Must strictly output either "Yes" or "No"
+		if strings.Contains(lowerH, "pet") {
+			valStr := ""
+			if val != nil {
+				valStr = strings.TrimSpace(fmt.Sprintf("%v", val))
+			}
+			valLower := strings.ToLower(valStr)
+			contentLower := strings.ToLower(rawContent)
+			if strings.Contains(valLower, "yes") || strings.Contains(valLower, "allowed") || strings.Contains(valLower, "ok") ||
+				strings.Contains(contentLower, "pet friendly") || strings.Contains(contentLower, "pets allowed") || strings.Contains(rawContent, "เลี้ยงสัตว์ได้") {
+				val = "Yes"
+			} else {
+				val = "No"
 			}
 			mappedData[header] = val
 			exists = true

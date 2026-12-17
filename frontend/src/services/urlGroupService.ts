@@ -60,8 +60,46 @@ export interface GroupLinkItem {
   name: string;
   category: string;
   url: string;
+  sort_order?: number;
+  member_count?: string;
+  member_count_num?: number;
+  member_count_updated_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type GroupLinkReorderMode = 'members_desc' | 'members_asc' | 'name_asc' | 'created_asc';
+
+export function sortGroupUrlsBySavedOrder(urls: string[], savedGroups: GroupLinkItem[]): string[] {
+  if (!Array.isArray(urls) || urls.length <= 1 || !Array.isArray(savedGroups) || savedGroups.length === 0) {
+    return urls;
+  }
+  const indexByKey = new Map<string, number>();
+  savedGroups.forEach((g, idx) => {
+    const { key } = extractGroupLinkIdentity(g.url);
+    if (key && !indexByKey.has(key)) {
+      indexByKey.set(key, idx);
+    }
+  });
+  return urls
+    .map((url, origIdx) => {
+      const { key } = extractGroupLinkIdentity(url);
+      const savedIdx = key && indexByKey.has(key) ? (indexByKey.get(key) as number) : Number.MAX_SAFE_INTEGER;
+      return { url, origIdx, savedIdx };
+    })
+    .sort((a, b) => (a.savedIdx !== b.savedIdx ? a.savedIdx - b.savedIdx : a.origIdx - b.origIdx))
+    .map((entry) => entry.url);
+}
+
+export function formatGroupMemberCount(label?: string, num?: number): string {
+  const cleanLabel = String(label || '').trim();
+  if (cleanLabel) return cleanLabel;
+  const n = Number(num || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1000000000) return `${(n / 1000000000).toFixed(n >= 10000000000 ? 0 : 1).replace(/\.0$/, '')}B`;
+  if (n >= 1000000) return `${(n / 1000000).toFixed(n >= 10000000 ? 0 : 1).replace(/\.0$/, '')}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '')}K`;
+  return String(Math.round(n));
 }
 
 export interface GroupLinkIdentity {
@@ -218,6 +256,27 @@ export async function bulkDeleteGroupLinks(ids: number[]): Promise<void> {
   if (!res.ok) {
     throw new Error('Failed to delete selected group links');
   }
+}
+
+export async function reorderGroupLinks(payload: {
+  mode?: GroupLinkReorderMode;
+  ids?: number[];
+}): Promise<GroupLinkItem[]> {
+  const res = await fetch(apiUrl('/api/group-links/reorder'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to reorder group links');
+  }
+  const json = await res.json();
+  const data: GroupLinkItem[] = Array.isArray(json.data) ? json.data : [];
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ea:group-links-updated', { detail: data }));
+  }
+  return data;
 }
 
 export async function clearAllGroupLinks(): Promise<void> {

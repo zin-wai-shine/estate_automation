@@ -1605,6 +1605,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                           Select Prompt Template:
                         </span>
                         <Select
+                          isSearchable
                           value={effectivePresetId}
                           placeholder="Select Prompt Template..."
                           onChange={(val) => {

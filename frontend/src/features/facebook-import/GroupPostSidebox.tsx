@@ -30,7 +30,14 @@ import {
   formatBrowserProfileOptionLabel,
   type BrowserProfile,
 } from '../browser-processing/browserAutomationService';
-import { fetchGroupLinks, parseMultipleGroupUrls, resolveGroupLinkNames, type GroupLinkItem } from '../../services/urlGroupService';
+import {
+  fetchGroupLinks,
+  formatGroupMemberCount,
+  parseMultipleGroupUrls,
+  resolveGroupLinkNames,
+  sortGroupUrlsBySavedOrder,
+  type GroupLinkItem,
+} from '../../services/urlGroupService';
 
 export interface FbManagedPage {
   id: string;
@@ -48,6 +55,12 @@ export interface OtherConnectedFbAccount {
   pages?: FbManagedPage[];
 }
 
+export interface OtherGroupPostBoxInfo {
+  boxId: string;
+  boxTitle: string;
+  groupUrls: string[];
+}
+
 export interface GroupPostSourceOption {
   id: string;
   title: string;
@@ -61,6 +74,8 @@ interface GroupPostSharedProps {
   isDark: boolean;
   joinedSources: GroupPostSourceOption[];
   otherConnectedFbAccounts?: OtherConnectedFbAccount[];
+  otherGroupPostBoxes?: OtherGroupPostBoxInfo[];
+  onUnselectFromOtherBoxes?: (sourceBoxIds: string[], urlsToRemove: string[]) => void;
   onUpdateBox: (patch: Record<string, any>) => void;
   onToggleEnabled?: () => void;
   onOpenGroupInCanvas?: (url: string, title: string) => void;
@@ -185,6 +200,8 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   isDark,
   joinedSources,
   otherConnectedFbAccounts = [],
+  otherGroupPostBoxes = [],
+  onUnselectFromOtherBoxes,
   onUpdateBox,
   onToggleEnabled,
   onOpenGroupInCanvas,
@@ -211,16 +228,29 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   const [isSavedPickerOpen, setIsSavedPickerOpen] = useState(false);
   const [savedPickerSearch, setSavedPickerSearch] = useState('');
   const [savedPickerCategory, setSavedPickerCategory] = useState('ALL');
+  const [savedPickerUnselectedSource, setSavedPickerUnselectedSource] = useState<string>('ALL_SAVED');
+  const [unselectFromOtherOnPick, setUnselectFromOtherOnPick] = useState(false);
   const [loadingSavedGroups, setLoadingSavedGroups] = useState(false);
 
   const [resolvedDirectNames, setResolvedDirectNames] = useState<Record<string, string>>({});
   const attemptedDirectUrlsRef = React.useRef<Set<string>>(new Set());
+
+  const syncBoxGroupUrlsWithSavedOrder = (saved: GroupLinkItem[]) => {
+    const currentUrls = Array.isArray(box.groupUrls) ? box.groupUrls : [];
+    if (currentUrls.length <= 1 || !saved.some((g) => (g.sort_order || 0) > 0)) return;
+    const sorted = sortGroupUrlsBySavedOrder(currentUrls, saved);
+    const changed = sorted.some((u, i) => u !== currentUrls[i]);
+    if (changed) {
+      onUpdateBox({ groupUrls: sorted });
+    }
+  };
 
   const loadSavedGroups = async () => {
     setLoadingSavedGroups(true);
     try {
       const data = await fetchGroupLinks();
       setSavedGroupLinks(data);
+      syncBoxGroupUrlsWithSavedOrder(data);
     } catch (_) {
     } finally {
       setLoadingSavedGroups(false);
@@ -229,6 +259,29 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
 
   useEffect(() => {
     loadSavedGroups();
+    const handleGroupLinksUpdated = (ev: Event) => {
+      const nextData = (ev as CustomEvent)?.detail;
+      if (Array.isArray(nextData)) {
+        setSavedGroupLinks(nextData);
+        syncBoxGroupUrlsWithSavedOrder(nextData);
+      } else {
+        loadSavedGroups();
+      }
+    };
+    window.addEventListener('ea:group-links-updated', handleGroupLinksUpdated);
+    const unsub = (window as any)?.electronInsiteBridge?.onGroupMemberCountUpdated?.((payload: any) => {
+      const updatedRows: GroupLinkItem[] = Array.isArray(payload?.data) ? payload.data : [];
+      if (updatedRows.length > 0) {
+        const byId = new Map(updatedRows.map((u) => [u.id, u]));
+        setSavedGroupLinks((prev) => prev.map((row) => byId.get(row.id) || row));
+      } else {
+        loadSavedGroups();
+      }
+    });
+    return () => {
+      window.removeEventListener('ea:group-links-updated', handleGroupLinksUpdated);
+      unsub?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -720,10 +773,38 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       }
     }
     if (changed) {
-      onUpdateBox({ groupUrls: next });
+      onUpdateBox({ groupUrls: sortGroupUrlsBySavedOrder(next, savedGroupLinks) });
     }
     setGroupUrlInput('');
   };
+
+  const normGroupKey = (u: string): string => {
+    const raw = String(u || '').trim();
+    if (!raw) return '';
+    const m = raw.match(/facebook\.com\/groups\/([^/?#]+)/i);
+    if (m && m[1]) return `fb_group:${m[1].toLowerCase()}`;
+    return raw.replace(/\/+$/, '').toLowerCase();
+  };
+
+  const otherBoxesWithGroups = React.useMemo(() => {
+    const withUrls = (otherGroupPostBoxes || []).filter((ob) => Array.isArray(ob.groupUrls) && ob.groupUrls.length > 0);
+    const titleCounts: Record<string, number> = {};
+    withUrls.forEach((ob) => {
+      const t = ob.boxTitle || 'Group Post';
+      titleCounts[t] = (titleCounts[t] || 0) + 1;
+    });
+    const seenCounts: Record<string, number> = {};
+    return withUrls.map((ob) => {
+      const baseTitle = ob.boxTitle || 'Group Post';
+      let displayTitle = baseTitle;
+      if (titleCounts[baseTitle] > 1) {
+        seenCounts[baseTitle] = (seenCounts[baseTitle] || 0) + 1;
+        displayTitle = `${baseTitle} #${seenCounts[baseTitle]}`;
+      }
+      const keySet = new Set(ob.groupUrls.map(normGroupKey).filter(Boolean));
+      return { ...ob, displayTitle, keySet };
+    });
+  }, [otherGroupPostBoxes]);
 
   const savedCategories = React.useMemo(() => {
     const cats = new Set<string>();
@@ -733,10 +814,22 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
     return ['ALL', ...Array.from(cats)];
   }, [savedGroupLinks]);
 
+  const activeExcludeKeySet = React.useMemo(() => {
+    if (savedPickerUnselectedSource === 'ALL_SAVED') return null;
+    if (savedPickerUnselectedSource === 'ALL_OTHER_BOXES') {
+      const union = new Set<string>();
+      otherBoxesWithGroups.forEach((ob) => ob.keySet.forEach((k) => union.add(k)));
+      return union;
+    }
+    const matchBox = otherBoxesWithGroups.find((ob) => ob.boxId === savedPickerUnselectedSource);
+    return matchBox ? matchBox.keySet : null;
+  }, [savedPickerUnselectedSource, otherBoxesWithGroups]);
+
   const filteredSavedGroups = React.useMemo(() => {
     const q = savedPickerSearch.trim().toLowerCase();
     return savedGroupLinks.filter((g) => {
       if (savedPickerCategory !== 'ALL' && (g.category || 'General') !== savedPickerCategory) return false;
+      if (activeExcludeKeySet && activeExcludeKeySet.has(normGroupKey(g.url))) return false;
       if (!q) return true;
       return (
         (g.name || '').toLowerCase().includes(q) ||
@@ -744,36 +837,72 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
         (g.url || '').toLowerCase().includes(q)
       );
     });
-  }, [savedGroupLinks, savedPickerSearch, savedPickerCategory]);
+  }, [savedGroupLinks, savedPickerSearch, savedPickerCategory, activeExcludeKeySet]);
 
   const isSavedUrlActive = (url: string) => {
-    const key = url.trim().replace(/\/+$/, '').toLowerCase();
-    return groupUrls.some((u) => u.trim().replace(/\/+$/, '').toLowerCase() === key);
+    const key = normGroupKey(url);
+    return groupUrls.some((u) => normGroupKey(u) === key);
+  };
+
+  const getBoxesContainingGroupUrl = (url: string) => {
+    const key = normGroupKey(url);
+    return otherBoxesWithGroups.filter((ob) => ob.keySet.has(key));
   };
 
   const toggleSavedGroupUrl = (url: string) => {
-    const key = url.trim().replace(/\/+$/, '').toLowerCase();
-    const exists = groupUrls.some((u) => u.trim().replace(/\/+$/, '').toLowerCase() === key);
-    const next = exists
-      ? groupUrls.filter((u) => u.trim().replace(/\/+$/, '').toLowerCase() !== key)
+    const key = normGroupKey(url);
+    const exists = groupUrls.some((u) => normGroupKey(u) === key);
+    const rawNext = exists
+      ? groupUrls.filter((u) => normGroupKey(u) !== key)
       : [...groupUrls, url];
+    const next = sortGroupUrlsBySavedOrder(rawNext, savedGroupLinks);
     onUpdateBox({ groupUrls: next });
+    if (!exists && unselectFromOtherOnPick && onUnselectFromOtherBoxes) {
+      const targetBoxIds =
+        savedPickerUnselectedSource !== 'ALL_SAVED' && savedPickerUnselectedSource !== 'ALL_OTHER_BOXES'
+          ? [savedPickerUnselectedSource]
+          : otherBoxesWithGroups.map((ob) => ob.boxId);
+      if (targetBoxIds.length > 0) {
+        onUnselectFromOtherBoxes(targetBoxIds, [url]);
+      }
+    }
   };
 
   const addAllFilteredSavedGroups = () => {
     if (filteredSavedGroups.length === 0) return;
-    const normKey = (u: string) => u.trim().replace(/\/+$/, '').toLowerCase();
-    const existingKeys = new Set(groupUrls.map(normKey));
+    const existingKeys = new Set(groupUrls.map(normGroupKey));
     const next = [...groupUrls];
+    const newlyAdded: string[] = [];
     let changed = false;
     for (const item of filteredSavedGroups) {
-      if (!existingKeys.has(normKey(item.url))) {
-        existingKeys.add(normKey(item.url));
+      const k = normGroupKey(item.url);
+      if (!existingKeys.has(k)) {
+        existingKeys.add(k);
         next.push(item.url);
+        newlyAdded.push(item.url);
         changed = true;
       }
     }
-    if (changed) onUpdateBox({ groupUrls: next });
+    if (changed) {
+      onUpdateBox({ groupUrls: sortGroupUrlsBySavedOrder(next, savedGroupLinks) });
+      if (unselectFromOtherOnPick && onUnselectFromOtherBoxes && newlyAdded.length > 0) {
+        const targetBoxIds =
+          savedPickerUnselectedSource !== 'ALL_SAVED' && savedPickerUnselectedSource !== 'ALL_OTHER_BOXES'
+            ? [savedPickerUnselectedSource]
+            : otherBoxesWithGroups.map((ob) => ob.boxId);
+        if (targetBoxIds.length > 0) {
+          onUnselectFromOtherBoxes(targetBoxIds, newlyAdded);
+        }
+      }
+    }
+  };
+
+  const handleSortDestinationsBySerial = () => {
+    if (groupUrls.length <= 1 || savedGroupLinks.length === 0) return;
+    const sorted = sortGroupUrlsBySavedOrder(groupUrls, savedGroupLinks);
+    if (sorted.some((u, i) => u !== groupUrls[i])) {
+      onUpdateBox({ groupUrls: sorted });
+    }
   };
 
   const moveDescSource = (idx: number, dir: -1 | 1) => {
@@ -1008,12 +1137,63 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                       ]
                 }
                 value={activeProfileKey}
-                onChange={(val) => {
+                onChange={async (val) => {
                   const matched = profilesList.find((p) => p.profile_key === val);
                   const nextName = matched?.display_name || val;
                   onUpdateBox({
                     groupProfileKey: val,
                     groupProfileName: nextName,
+                  });
+                  // Automatically bind cached cookies for the newly chosen Chrome profile so this box never stays on the old profile's session
+                  try {
+                    const pcRes = await fetch(
+                      `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(val)}&profileName=${encodeURIComponent(nextName)}`,
+                      { signal: AbortSignal.timeout(2500) }
+                    ).catch(() => null);
+                    const pcData = await pcRes?.json().catch(() => null);
+                    const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
+                    if (syncedCookies.length > 0 && bridge?.groupPostSetCookies) {
+                      const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
+                      if (setRes?.connected) {
+                        const cUser = String(setRes.cUser || '');
+                        setFbStatus({ connected: true, cUser });
+                        setSyncStatus({ ok: true, msg: `Switched to ${nextName} (${syncedCookies.length} cookies)` });
+                        onUpdateBox({
+                          groupProfileKey: val,
+                          groupProfileName: nextName,
+                          groupSyncMessage: `Loaded ${nextName} session`,
+                          groupFbAccountName: nextName,
+                          groupFbConnected: true,
+                          ...(cUser ? { groupFbUserId: cUser } : {}),
+                          groupFbPostAsType: 'account',
+                          groupFbPageId: '',
+                          groupFbPageName: '',
+                          groupFbPageUrl: '',
+                          groupFbPages: [],
+                        });
+                        setTimeout(() => handleFetchManagedPages(true), 250);
+                        return;
+                      }
+                    }
+                  } catch (_) {}
+                  // No cached cookies for the new profile yet -> clear stale auth on this box so user syncs the newly selected profile cleanly
+                  if (bridge?.groupPostLogout) {
+                    await bridge.groupPostLogout(box.id).catch(() => {});
+                  }
+                  setFbStatus({ connected: false, cUser: '' });
+                  setSyncStatus(null);
+                  onUpdateBox({
+                    groupProfileKey: val,
+                    groupProfileName: nextName,
+                    groupSyncMessage: '',
+                    groupFbConnected: false,
+                    groupFbUserId: '',
+                    groupFbAccountName: '',
+                    groupFbPostAsType: 'account',
+                    groupFbPageId: '',
+                    groupFbPageName: '',
+                    groupFbPageUrl: '',
+                    groupFbPages: [],
                   });
                 }}
                 height="38px"
@@ -1470,6 +1650,29 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                       Reset
                     </button>
                   )}
+                  {groupUrls.length > 1 && savedGroupLinks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSortDestinationsBySerial}
+                      title="Order selected groups by Saved Serial order"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        height: '24px',
+                        padding: '0 0.5rem',
+                        borderRadius: '6px',
+                        border: `1px solid ${borderCol}`,
+                        backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF',
+                        color: textMuted,
+                        fontSize: '0.6875rem',
+                        fontWeight: 500,
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      By Serial
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleCopyAllGroupUrls}
@@ -1586,6 +1789,87 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                 />
               </div>
 
+              {otherBoxesWithGroups.length > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.4rem',
+                    padding: '0.5rem 0.6rem',
+                    borderRadius: '8px',
+                    border: `1px solid ${borderCol}`,
+                    backgroundColor: isDark ? '#1D2025' : '#FFFFFF',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                    <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: textMuted }}>
+                      Select Unselected From
+                    </span>
+                    {savedPickerUnselectedSource !== 'ALL_SAVED' && (
+                      <button
+                        type="button"
+                        onClick={() => setSavedPickerUnselectedSource('ALL_SAVED')}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: isDark ? '#A1A1AA' : '#475569',
+                          fontSize: '0.65rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      >
+                        Show All
+                      </button>
+                    )}
+                  </div>
+                  <Select
+                    height="32px"
+                    value={savedPickerUnselectedSource}
+                    onChange={(val) => setSavedPickerUnselectedSource(val || 'ALL_SAVED')}
+                    options={[
+                      { value: 'ALL_SAVED', label: `All Saved Groups (${savedGroupLinks.length})` },
+                      {
+                        value: 'ALL_OTHER_BOXES',
+                        label: `Unselected in All Other Boxes (${
+                          savedGroupLinks.filter(
+                            (g) => !otherBoxesWithGroups.some((ob) => ob.keySet.has(normGroupKey(g.url)))
+                          ).length
+                        } left)`,
+                      },
+                      ...otherBoxesWithGroups.map((ob) => {
+                        const leftCount = savedGroupLinks.filter((g) => !ob.keySet.has(normGroupKey(g.url))).length;
+                        return {
+                          value: ob.boxId,
+                          label: `Unselected from ${ob.displayTitle} (${ob.groupUrls.length} used · ${leftCount} left)`,
+                        };
+                      }),
+                    ]}
+                  />
+                  {onUnselectFromOtherBoxes && (
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '0.6875rem',
+                        color: textMuted,
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={unselectFromOtherOnPick}
+                        onChange={(e) => setUnselectFromOtherOnPick(e.target.checked)}
+                        style={{ accentColor: isDark ? '#F4F4F5' : '#0F172A', cursor: 'pointer' }}
+                      />
+                      <span>Also unselect from other box when selected here</span>
+                    </label>
+                  )}
+                </div>
+              )}
+
               {savedCategories.length > 1 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
                   {savedCategories.map((cat) => {
@@ -1629,11 +1913,16 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     const selected = isSavedUrlActive(g.url);
                     const origIdx = savedGroupLinks.findIndex((x) => x.id === g.id);
                     const serialLabel = String((origIdx >= 0 ? origIdx : idx) + 1).padStart(2, '0');
+                    const usedInBoxes = getBoxesContainingGroupUrl(g.url);
                     return (
                       <button
                         key={g.id}
                         type="button"
-                        title={g.url}
+                        title={
+                          usedInBoxes.length > 0
+                            ? `${g.url}\nAlready in: ${usedInBoxes.map((b) => b.displayTitle).join(', ')}`
+                            : g.url
+                        }
                         onClick={() => toggleSavedGroupUrl(g.url)}
                         style={{
                           display: 'flex',
@@ -1689,19 +1978,41 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                         >
                           {serialLabel}
                         </span>
-                        <span
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            fontSize: '0.75rem',
-                            fontWeight: 600,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {g.name}
-                        </span>
+                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {g.name}
+                          </span>
+                          {(usedInBoxes.length > 0 || formatGroupMemberCount(g.member_count, g.member_count_num)) && (
+                            <span
+                              style={{
+                                fontSize: '0.625rem',
+                                color: textMuted,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {[
+                                formatGroupMemberCount(g.member_count, g.member_count_num)
+                                  ? `${formatGroupMemberCount(g.member_count, g.member_count_num)} members`
+                                  : '',
+                                usedInBoxes.length > 0
+                                  ? `In: ${usedInBoxes.map((b) => b.displayTitle).join(', ')}`
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          )}
+                        </div>
                       </button>
                     );
                   })
@@ -1786,12 +2097,17 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '210px', overflowY: 'auto', paddingRight: '2px' }}>
               {groupUrls.map((u, idx) => {
-                const normKey = u.trim().replace(/\/+$/, '').toLowerCase();
-                const savedMatch = savedGroupLinks.find((g) => g.url.trim().replace(/\/+$/, '').toLowerCase() === normKey);
+                const normKey = normGroupKey(u);
+                const rawNormKey = u.trim().replace(/\/+$/, '').toLowerCase();
+                const savedIdx = savedGroupLinks.findIndex((g) => normGroupKey(g.url) === normKey);
+                const savedMatch = savedIdx >= 0 ? savedGroupLinks[savedIdx] : undefined;
+                const savedSerialLabel = savedIdx >= 0 ? `#${String(savedIdx + 1).padStart(2, '0')}` : '';
                 const savedTitle = (savedMatch?.name || '').trim();
-                const resolvedTitle = (savedTitle && !/^Group\s*[·#]/i.test(savedTitle) ? savedTitle : '') || resolvedDirectNames[normKey] || savedTitle;
+                const resolvedTitle = (savedTitle && !/^Group\s*[·#]/i.test(savedTitle) ? savedTitle : '') || resolvedDirectNames[rawNormKey] || resolvedDirectNames[normKey] || savedTitle;
                 const slugMatch = u.match(/facebook\.com\/groups\/([^/?#]+)/i);
                 const shortTitle = resolvedTitle || (slugMatch ? `Group · ${slugMatch[1]}` : `Facebook Group #${idx + 1}`);
+                const memberDisplay = formatGroupMemberCount(savedMatch?.member_count, savedMatch?.member_count_num);
+                const subMetaText = [savedSerialLabel, memberDisplay ? `${memberDisplay} members` : ''].filter(Boolean).join(' · ');
                 const isDone = postedUrls.includes(u);
                 return (
                   <div
@@ -1832,20 +2148,32 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     >
                       {isDone ? <FiCheck size={11} /> : idx + 1}
                     </button>
-                    <span
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        color: textPrimary,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {shortTitle}
-                    </span>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                      <span
+                        style={{
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          color: textPrimary,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {shortTitle}
+                      </span>
+                      {subMetaText && (
+                        <span
+                          style={{
+                            fontSize: '0.625rem',
+                            color: textMuted,
+                            fontVariantNumeric: 'tabular-nums',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {subMetaText}
+                        </span>
+                      )}
+                    </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
                       <button
                         type="button"
