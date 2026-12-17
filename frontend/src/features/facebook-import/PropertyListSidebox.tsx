@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FiCheckCircle,
-  FiHome,
+  FiHash,
   FiImage,
   FiRefreshCw,
   FiSave,
 } from 'react-icons/fi';
+import { LuBuilding2 } from 'react-icons/lu';
 import { HiSparkles } from 'react-icons/hi2';
 import { Select } from '../../components/ui/Select';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
@@ -17,8 +18,20 @@ import {
 import {
   extractPortalPropertyWithAI,
   createPortalProperty,
+  extractPortalRawPropertyWithAI,
+  createPortalRawProperty,
   resolveAIProviderForPortal,
 } from '../portal-properties/portalPropertyService';
+
+export function buildPropertySourceSignature(text: string, model: string): string {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  let hash = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+  }
+  return `${String(model || '').trim()}::${clean.length}::${hash}`;
+}
 
 export function resolvePropertyListPayload(
   box: any,
@@ -80,6 +93,12 @@ interface PropertyListSideboxProps {
   box: any;
   isDark: boolean;
   joinedSources: GroupPostSourceOption[];
+  sourceUrl?: string;
+  sourceFrom?: string;
+  fallbackCondo?: string;
+  listingCode?: string;
+  codeFormat?: string;
+  onRegenerateListingCode?: () => string;
   onUpdateBox: (patch: Record<string, any>) => void;
   onToggleEnabled: () => void;
 }
@@ -92,11 +111,18 @@ export const PropertyListSettingsSidebox: React.FC<PropertyListSideboxProps> = (
   box,
   isDark,
   joinedSources,
+  listingCode = '',
+  onRegenerateListingCode,
   onUpdateBox,
   onToggleEnabled,
 }) => {
   const isEnabled = box.enabled !== false;
   const isAutoSave = box.autoRun !== false && box.propertyAutoSaveOnRun !== false;
+  const useGeneratedCode = box.useGeneratedCode !== false;
+  const saveTarget: 'properties' | 'raw' | 'both' =
+    box.propertySaveTarget === 'raw' || box.propertySaveTarget === 'both'
+      ? box.propertySaveTarget
+      : 'properties';
   const defModel = getActiveDefaultCopywriterModel();
   const activeModel = String(box.propertyListAiModel || box.model || defModel.model || 'gemini-flash-latest');
   const modelGroups = getActiveTextAIModelGroups();
@@ -172,7 +198,7 @@ export const PropertyListSettingsSidebox: React.FC<PropertyListSideboxProps> = (
             flexShrink: 0,
           }}
         >
-          <FiHome size={15} />
+          <LuBuilding2 size={15} />
         </div>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: '0.84375rem', fontWeight: 700, color: textPrimary }}>
@@ -303,7 +329,7 @@ export const PropertyListSettingsSidebox: React.FC<PropertyListSideboxProps> = (
           </span>
         </div>
 
-        {/* Default Listing Visibility */}
+        {/* Save Destination Selector */}
         <div
           style={{
             display: 'flex',
@@ -314,18 +340,109 @@ export const PropertyListSettingsSidebox: React.FC<PropertyListSideboxProps> = (
           }}
         >
           <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>
-            Default Save Status
+            Save Destination
           </label>
           <Select
             width="100%"
             height="36px"
             isSearchable={false}
             options={[
-              { value: 'published', label: 'Save as Published (Live on Public Site)' },
-              { value: 'draft', label: 'Save as Draft (Hidden until published)' },
+              { value: 'properties', label: 'Properties List (Full Detail + Photos)' },
+              { value: 'raw', label: 'Raw Data Table (12 Columns)' },
+              { value: 'both', label: 'Both Lists (Properties + Raw Data)' },
             ]}
-            value={box.propertySaveStatus || 'published'}
-            onChange={(val) => onUpdateBox({ propertySaveStatus: val })}
+            value={saveTarget}
+            onChange={(val) => onUpdateBox({ propertySaveTarget: val })}
+          />
+          <span style={{ fontSize: '0.675rem', color: textMuted, lineHeight: 1.35 }}>
+            {saveTarget === 'raw'
+              ? 'Saves structured 12-column row (Code, Project, Price, BTS/MRT, From, Link) into Raw Data table.'
+              : saveTarget === 'both'
+                ? 'Saves full listing + photos to Inventory AND saves 12-column row to Raw Data table.'
+                : 'Saves full property details and photos to Inventory (Public Site).'}
+          </span>
+        </div>
+
+        {/* Default Listing Visibility (applies when saving to Properties List) */}
+        {(saveTarget === 'properties' || saveTarget === 'both') && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.45rem',
+              paddingBottom: '12px',
+              borderBottom: `1px solid ${borderCol}`,
+            }}
+          >
+            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>
+              Default Save Status
+            </label>
+            <Select
+              width="100%"
+              height="36px"
+              isSearchable={false}
+              options={[
+                { value: 'published', label: 'Save as Published (Live on Public Site)' },
+                { value: 'draft', label: 'Save as Draft (Hidden until published)' },
+              ]}
+              value={box.propertySaveStatus || 'published'}
+              onChange={(val) => onUpdateBox({ propertySaveStatus: val })}
+            />
+          </div>
+        )}
+
+        {/* Use Generated Listing Code (syncs with Google Sheet & Workflow Listing Code Generator) */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0.625rem 0.75rem',
+            borderRadius: '0.5rem',
+            border: `1px solid ${borderCol}`,
+            backgroundColor: cardBg,
+          }}
+        >
+          <div style={{ flex: 1, paddingRight: '0.625rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <FiHash size={13} style={{ color: '#3B82F6' }} />
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>
+                Use Generated Listing Code
+              </span>
+            </div>
+            <div style={{ fontSize: '0.625rem', color: textMuted, marginTop: '2px', lineHeight: 1.35 }}>
+              Auto-fill dynamic code in the "Code" field and sync with workflow listing code.
+            </div>
+            {useGeneratedCode && Boolean(box.rawCode || box.propertyListingCode || listingCode) && (
+              <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span
+                  style={{
+                    fontSize: '0.6875rem',
+                    fontWeight: 700,
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                    color: '#10B981',
+                    backgroundColor: 'rgba(16,185,129,0.1)',
+                    border: '1px solid rgba(16,185,129,0.25)',
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                  }}
+                >
+                  {String(box.rawCode || box.propertyListingCode || listingCode || '').trim()}
+                </span>
+              </div>
+            )}
+          </div>
+          <ToggleSwitch
+            checked={useGeneratedCode}
+            onChange={(val) => {
+              const fallback = String(box.rawCode || box.propertyListingCode || listingCode || '').trim();
+              onUpdateBox({
+                useGeneratedCode: val,
+                ...(val && fallback ? { rawCode: fallback, propertyListingCode: fallback } : {}),
+              });
+            }}
+            activeColor="#3B82F6"
+            size="sm"
           />
         </div>
 
@@ -435,11 +552,27 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
   box,
   isDark,
   joinedSources,
+  sourceUrl = '',
+  sourceFrom = '',
+  fallbackCondo = '',
+  listingCode = '',
+  onRegenerateListingCode,
   onUpdateBox,
 }) => {
   const [isExtracting, setIsExtracting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [bothPreviewTab, setBothPreviewTab] = useState<'properties' | 'raw'>('properties');
+  const useGeneratedCode = box.useGeneratedCode !== false;
+  const activeCodeValue = String(
+    box.rawCode !== undefined
+      ? box.rawCode
+      : box.propertyListingCode !== undefined
+        ? box.propertyListingCode
+        : useGeneratedCode
+          ? (listingCode || '')
+          : ''
+  ).trim();
 
   const borderCol = isDark ? 'rgba(255,255,255,0.1)' : '#CBD5E1';
   const cardBg = isDark ? '#25282B' : '#F1F5F9';
@@ -452,46 +585,123 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
   const activeModel = String(box.propertyListAiModel || box.model || defModel.model || 'gemini-flash-latest');
   const activeProvider = String(box.propertyListAiProvider || box.provider || defModel.provider || '');
   const isAutoSave = box.autoRun !== false && box.propertyAutoSaveOnRun !== false;
+  const saveTarget: 'properties' | 'raw' | 'both' =
+    box.propertySaveTarget === 'raw' || box.propertySaveTarget === 'both'
+      ? box.propertySaveTarget
+      : 'properties';
 
   const { availableText, availableImgSources, combinedText, images } = resolvePropertyListPayload(
     box,
     joinedSources
   );
 
-  const handleExtractAI = async () => {
+  const sourceSig = buildPropertySourceSignature(combinedText, activeModel);
+  const autoExtractInFlightRef = useRef<string>('');
+  const prevRunListingCodeRef = useRef<string>(String(listingCode || '').trim());
+
+  useEffect(() => {
+    const nextRunCode = String(listingCode || '').trim();
+    if (!useGeneratedCode || !nextRunCode) {
+      prevRunListingCodeRef.current = nextRunCode;
+      return;
+    }
+    const storedCode = String(box.rawCode || box.propertyListingCode || '').trim();
+    if (!storedCode || storedCode === prevRunListingCodeRef.current) {
+      if (storedCode !== nextRunCode) {
+        onUpdateBox({ rawCode: nextRunCode, propertyListingCode: nextRunCode });
+      }
+    }
+    prevRunListingCodeRef.current = nextRunCode;
+  }, [listingCode, useGeneratedCode]);
+
+  const handleExtractAI = async (opts?: { forceProp?: boolean; forceRaw?: boolean }) => {
     if (!combinedText.trim()) {
       setStatusMsg({ ok: false, text: 'Connect or run a text source first so AI has listing content to read.' });
       return;
     }
+    const wantProp = opts?.forceProp ?? (saveTarget === 'properties' || saveTarget === 'both');
+    const wantRaw = opts?.forceRaw ?? (saveTarget === 'raw' || saveTarget === 'both');
+    if (!wantProp && !wantRaw) return;
+
     setIsExtracting(true);
-    setStatusMsg({ ok: true, text: `Extracting structured property fields with ${activeModel}...` });
+    setStatusMsg({ ok: true, text: `Auto-extracting fields with ${activeModel}...` });
     try {
-      const extracted = await extractPortalPropertyWithAI({
-        rawText: combinedText,
-        model: activeModel,
-        provider: activeProvider,
-      });
-      onUpdateBox({
-        propertyTitle: extracted.title || box.propertyTitle || '',
-        propertyCondoName: extracted.condo_name || box.propertyCondoName || '',
-        propertyListingType: extracted.listing_type || 'rent',
-        propertyType: extracted.property_type || 'condo',
-        propertyPrice: String(extracted.price || ''),
-        propertyBedrooms: String(extracted.bedrooms ?? 1),
-        propertyBathrooms: String(extracted.bathrooms ?? 1),
-        propertySqm: String(extracted.size_sqm || ''),
-        propertyFloor: extracted.floor || '',
-        propertyDistrict: extracted.district || '',
-        propertyBtsMrt: extracted.bts_mrt || '',
-        propertyPetFriendly: Boolean(extracted.pet_friendly),
-        propertyHighlights: Array.isArray(extracted.highlights) ? extracted.highlights.join(', ') : '',
-        propertyDescription: extracted.description || combinedText,
-        propertyAISummary: extracted.ai_summary || '',
-      });
+      const nextPatch: Record<string, any> = {};
+      let modelLabel = activeModel;
+      let aiUsedAny = false;
+
+      if (wantProp) {
+        const extracted = await extractPortalPropertyWithAI({
+          rawText: combinedText,
+          model: activeModel,
+          provider: activeProvider,
+        });
+        Object.assign(nextPatch, {
+          propertyTitle: extracted.title || '',
+          propertyCondoName: extracted.condo_name || '',
+          propertyListingType: extracted.listing_type || 'rent',
+          propertyType: extracted.property_type || 'condo',
+          propertyPrice: extracted.price ? String(extracted.price) : '',
+          propertyBedrooms: String(extracted.bedrooms ?? 1),
+          propertyBathrooms: String(extracted.bathrooms ?? 1),
+          propertySqm: extracted.size_sqm ? String(extracted.size_sqm) : '',
+          propertyFloor: extracted.floor || '',
+          propertyDistrict: extracted.district || '',
+          propertyBtsMrt: extracted.bts_mrt || '',
+          propertyPetFriendly: Boolean(extracted.pet_friendly),
+          propertyHighlights: Array.isArray(extracted.highlights) ? extracted.highlights.join(', ') : '',
+          propertyDescription: extracted.description || combinedText,
+          propertyAISummary: extracted.ai_summary || '',
+          propertyListingCode: useGeneratedCode
+            ? String(box.rawCode || box.propertyListingCode || listingCode || '').trim()
+            : String(box.rawCode || box.propertyListingCode || '').trim(),
+          propertyExtractedSourceSig: sourceSig,
+        });
+        modelLabel = extracted.model_used || modelLabel;
+        aiUsedAny = Boolean(extracted.ai_used);
+      }
+
+      if (wantRaw) {
+        const preferredCode = useGeneratedCode
+          ? String(box.rawCode || box.propertyListingCode || listingCode || '').trim()
+          : String(box.rawCode || box.propertyListingCode || '').trim();
+        const rawExtracted = await extractPortalRawPropertyWithAI({
+          rawText: combinedText,
+          condoName: String(nextPatch.propertyCondoName || box.propertyCondoName || fallbackCondo || '').trim(),
+          sourceUrl: String(box.rawOriginalLink || sourceUrl || '').trim(),
+          sourceFrom: String(box.rawFromSource || sourceFrom || 'Facebook').trim(),
+          listingCode: preferredCode,
+          model: activeModel,
+          provider: activeProvider,
+        });
+        const resolvedRawCode = useGeneratedCode
+          ? (preferredCode || rawExtracted.code || '')
+          : preferredCode;
+        Object.assign(nextPatch, {
+          rawCode: resolvedRawCode,
+          propertyListingCode: resolvedRawCode,
+          rawProject: rawExtracted.project || '',
+          rawRoomType: rawExtracted.room_type || '',
+          rawSize: rawExtracted.size || '',
+          rawFloor: rawExtracted.floor || '',
+          rawPrice: rawExtracted.price || '',
+          rawBtsMrt: rawExtracted.bts_mrt || '',
+          rawOwnerAgent: rawExtracted.owner_agent || 'Agent',
+          rawPetAllowed: rawExtracted.pet_allowed || 'No',
+          rawFromSource: rawExtracted.from_source || sourceFrom || 'Facebook',
+          rawContactInfo: rawExtracted.contact_info || '',
+          rawOriginalLink: rawExtracted.original_link || sourceUrl || '',
+          rawExtractedSourceSig: sourceSig,
+        });
+        modelLabel = rawExtracted.model_used || modelLabel;
+        aiUsedAny = aiUsedAny || Boolean(rawExtracted.ai_used);
+      }
+
+      onUpdateBox(nextPatch);
       setStatusMsg({
         ok: true,
-        text: extracted.ai_used
-          ? `Extracted fields via ${extracted.model_used || activeModel}`
+        text: aiUsedAny
+          ? `Extracted fields via ${modelLabel}`
           : 'Extracted fields via fallback parser',
       });
     } catch (err: any) {
@@ -501,89 +711,189 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!sourceSig || isExtracting || isSaving) return;
+    const needProp =
+      (saveTarget === 'properties' || saveTarget === 'both') &&
+      box.propertyExtractedSourceSig !== sourceSig;
+    const needRaw =
+      (saveTarget === 'raw' || saveTarget === 'both') &&
+      box.rawExtractedSourceSig !== sourceSig;
+    if (!needProp && !needRaw) return;
+
+    const attemptKey = `${box.id}:${saveTarget}:${sourceSig}:${needProp ? 1 : 0}${needRaw ? 1 : 0}`;
+    if (autoExtractInFlightRef.current === attemptKey) return;
+    autoExtractInFlightRef.current = attemptKey;
+
+    handleExtractAI({ forceProp: needProp, forceRaw: needRaw });
+  }, [box.id, sourceSig, saveTarget, box.propertyExtractedSourceSig, box.rawExtractedSourceSig, isExtracting, isSaving]);
+
   const handleSaveToProperties = async () => {
     setIsSaving(true);
-    setStatusMsg({ ok: true, text: 'Saving property & images to Properties List...' });
+    setStatusMsg({
+      ok: true,
+      text:
+        saveTarget === 'raw'
+          ? 'Saving row to Raw Data Table...'
+          : saveTarget === 'both'
+            ? 'Saving to Properties List & Raw Data Table...'
+            : 'Saving property & images to Properties List...',
+    });
     try {
       const resolvedAi = resolveAIProviderForPortal(activeModel, activeProvider);
-      let title = String(box.propertyTitle || '').trim();
-      let condoName = String(box.propertyCondoName || '').trim();
-      let listingType = (box.propertyListingType === 'sale' ? 'sale' : 'rent') as 'rent' | 'sale';
-      let propType = (box.propertyType || 'condo') as any;
-      let price = Number(box.propertyPrice || 0);
-      let bedrooms = Number(box.propertyBedrooms ?? 1);
-      let bathrooms = Number(box.propertyBathrooms || 1);
-      let sizeSqm = Number(box.propertySqm || 0);
-      let floor = String(box.propertyFloor || '');
-      let district = String(box.propertyDistrict || '');
-      let btsMrt = String(box.propertyBtsMrt || '');
-      let petFriendly = Boolean(box.propertyPetFriendly);
-      let description = String(box.propertyDescription || '').trim();
-      let aiSummary = String(box.propertyAISummary || '').trim();
-      let highlights = String(box.propertyHighlights || '')
-        .split(',')
-        .map((x) => x.trim())
-        .filter(Boolean);
+      const savedLabels: string[] = [];
+      let effectiveSaveCode = activeCodeValue;
+      if (useGeneratedCode && !effectiveSaveCode && onRegenerateListingCode) {
+        effectiveSaveCode = onRegenerateListingCode();
+      }
+      const patchUpdate: Record<string, any> = {
+        propertyLastSavedAt: new Date().toISOString(),
+        ...(effectiveSaveCode ? { rawCode: effectiveSaveCode, propertyListingCode: effectiveSaveCode } : {}),
+      };
 
-      if (!title && combinedText.trim()) {
-        const extracted = await extractPortalPropertyWithAI({
-          rawText: combinedText,
-          model: resolvedAi.model,
-          provider: resolvedAi.provider,
-        });
-        title = extracted.title || title;
-        condoName = extracted.condo_name || condoName;
-        listingType = extracted.listing_type || listingType;
-        propType = extracted.property_type || propType;
-        if (!price && extracted.price) price = extracted.price;
-        bedrooms = extracted.bedrooms ?? bedrooms;
-        bathrooms = extracted.bathrooms || bathrooms;
-        if (!sizeSqm && extracted.size_sqm) sizeSqm = extracted.size_sqm;
-        floor = floor || extracted.floor || '';
-        district = district || extracted.district || '';
-        btsMrt = btsMrt || extracted.bts_mrt || '';
-        petFriendly = petFriendly || Boolean(extracted.pet_friendly);
-        if (!description) description = extracted.description || combinedText;
-        if (!aiSummary) aiSummary = extracted.ai_summary || '';
-        if (highlights.length === 0 && Array.isArray(extracted.highlights)) {
-          highlights = extracted.highlights;
+      if (saveTarget === 'properties' || saveTarget === 'both') {
+        let title = String(box.propertyTitle || '').trim();
+        let condoName = String(box.propertyCondoName || fallbackCondo || '').trim();
+        let listingType = (box.propertyListingType === 'sale' ? 'sale' : 'rent') as 'rent' | 'sale';
+        let propType = (box.propertyType || 'condo') as any;
+        let price = Number(box.propertyPrice || 0);
+        let bedrooms = Number(box.propertyBedrooms ?? 1);
+        let bathrooms = Number(box.propertyBathrooms || 1);
+        let sizeSqm = Number(box.propertySqm || 0);
+        let floor = String(box.propertyFloor || '');
+        let district = String(box.propertyDistrict || '');
+        let btsMrt = String(box.propertyBtsMrt || '');
+        let petFriendly = Boolean(box.propertyPetFriendly);
+        let description = String(box.propertyDescription || '').trim();
+        let aiSummary = String(box.propertyAISummary || '').trim();
+        let highlights = String(box.propertyHighlights || '')
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean);
+
+        if (!title && combinedText.trim()) {
+          const extracted = await extractPortalPropertyWithAI({
+            rawText: combinedText,
+            model: resolvedAi.model,
+            provider: resolvedAi.provider,
+          });
+          title = extracted.title || title;
+          condoName = extracted.condo_name || condoName;
+          listingType = extracted.listing_type || listingType;
+          propType = extracted.property_type || propType;
+          if (!price && extracted.price) price = extracted.price;
+          bedrooms = extracted.bedrooms ?? bedrooms;
+          bathrooms = extracted.bathrooms || bathrooms;
+          if (!sizeSqm && extracted.size_sqm) sizeSqm = extracted.size_sqm;
+          floor = floor || extracted.floor || '';
+          district = district || extracted.district || '';
+          btsMrt = btsMrt || extracted.bts_mrt || '';
+          petFriendly = petFriendly || Boolean(extracted.pet_friendly);
+          if (!description) description = extracted.description || combinedText;
+          if (!aiSummary) aiSummary = extracted.ai_summary || '';
+          if (highlights.length === 0 && Array.isArray(extracted.highlights)) {
+            highlights = extracted.highlights;
+          }
         }
+
+        const saved = await createPortalProperty({
+          listing_code: effectiveSaveCode || undefined,
+          title: title || condoName || 'Bangkok Residential Property',
+          condo_name: condoName,
+          listing_type: listingType,
+          property_type: propType,
+          price,
+          bedrooms,
+          bathrooms,
+          size_sqm: sizeSqm,
+          floor,
+          district,
+          bts_mrt: btsMrt,
+          pet_friendly: petFriendly,
+          highlights,
+          description: description || combinedText,
+          ai_summary: aiSummary,
+          images,
+          contact_line: String(box.propertyContactLine || ''),
+          contact_phone: String(box.propertyContactPhone || ''),
+          source_box_id: box.id,
+          source_url: sourceUrl || '',
+          ai_model_used: resolvedAi.model,
+          status: box.propertySaveStatus === 'draft' ? 'draft' : 'published',
+        });
+
+        patchUpdate.propertyLastSavedId = saved.id;
+        patchUpdate.propertyLastSavedSlug = saved.slug;
+        patchUpdate.propertyTitle = saved.title;
+        savedLabels.push(`Properties List ("${saved.title}")`);
       }
 
-      const saved = await createPortalProperty({
-        title: title || condoName || 'Bangkok Residential Property',
-        condo_name: condoName,
-        listing_type: listingType,
-        property_type: propType,
-        price,
-        bedrooms,
-        bathrooms,
-        size_sqm: sizeSqm,
-        floor,
-        district,
-        bts_mrt: btsMrt,
-        pet_friendly: petFriendly,
-        highlights,
-        description: description || combinedText,
-        ai_summary: aiSummary,
-        images,
-        contact_line: String(box.propertyContactLine || ''),
-        contact_phone: String(box.propertyContactPhone || ''),
-        source_box_id: box.id,
-        ai_model_used: resolvedAi.model,
-        status: box.propertySaveStatus === 'draft' ? 'draft' : 'published',
-      });
+      if (saveTarget === 'raw' || saveTarget === 'both') {
+        let rawCode = effectiveSaveCode;
+        let rawProject = String(box.rawProject || '').trim();
+        let rawRoomType = String(box.rawRoomType || '').trim();
+        let rawSize = String(box.rawSize || '').trim();
+        let rawFloor = String(box.rawFloor || '').trim();
+        let rawPrice = String(box.rawPrice || '').trim();
+        let rawBtsMrt = String(box.rawBtsMrt || '').trim();
+        let rawOwnerAgent = String(box.rawOwnerAgent || '').trim();
+        let rawPetAllowed = String(box.rawPetAllowed || '').trim();
+        let rawFromSource = String(box.rawFromSource || sourceFrom || 'Facebook').trim();
+        let rawContactInfo = String(box.rawContactInfo || '').trim();
+        let rawOriginalLink = String(box.rawOriginalLink || sourceUrl || '').trim();
 
-      onUpdateBox({
-        propertyLastSavedId: saved.id,
-        propertyLastSavedSlug: saved.slug,
-        propertyLastSavedAt: new Date().toISOString(),
-        propertyTitle: saved.title,
-      });
-      window.dispatchEvent(new CustomEvent('bave_portal_property_saved', { detail: saved }));
+        if (!rawProject && combinedText.trim()) {
+          const ex = await extractPortalRawPropertyWithAI({
+            rawText: combinedText,
+            condoName: String(box.propertyCondoName || fallbackCondo || '').trim(),
+            sourceUrl: rawOriginalLink,
+            sourceFrom: rawFromSource,
+            listingCode: rawCode,
+            model: resolvedAi.model,
+            provider: resolvedAi.provider,
+          });
+          rawCode = rawCode || ex.code || '';
+          rawProject = ex.project || rawProject;
+          rawRoomType = rawRoomType || ex.room_type || '';
+          rawSize = rawSize || ex.size || '';
+          rawFloor = rawFloor || ex.floor || '';
+          rawPrice = rawPrice || ex.price || '';
+          rawBtsMrt = rawBtsMrt || ex.bts_mrt || '';
+          rawOwnerAgent = rawOwnerAgent || ex.owner_agent || 'Agent';
+          rawPetAllowed = rawPetAllowed || ex.pet_allowed || 'No';
+          rawFromSource = rawFromSource || ex.from_source || 'Facebook';
+          rawContactInfo = rawContactInfo || ex.contact_info || '';
+          rawOriginalLink = rawOriginalLink || ex.original_link || '';
+        }
+
+        const savedRaw = await createPortalRawProperty({
+          code: rawCode,
+          project: rawProject || String(box.propertyCondoName || fallbackCondo || 'Untitled Property'),
+          room_type: rawRoomType,
+          size: rawSize,
+          floor: rawFloor,
+          price: rawPrice,
+          bts_mrt: rawBtsMrt,
+          owner_agent: rawOwnerAgent || 'Agent',
+          pet_allowed: rawPetAllowed || 'No',
+          from_source: rawFromSource || 'Facebook',
+          contact_info: rawContactInfo,
+          original_link: rawOriginalLink,
+          raw_text: combinedText,
+          source_box_id: box.id,
+          ai_model_used: resolvedAi.model,
+        });
+
+        patchUpdate.rawLastSavedId = savedRaw.id;
+        patchUpdate.rawProject = savedRaw.project;
+        savedLabels.push(`Raw Data ("${savedRaw.project || savedRaw.code || `#${savedRaw.id}`}")`);
+      }
+
+      onUpdateBox(patchUpdate);
+      window.dispatchEvent(new CustomEvent('bave_portal_property_saved', { detail: patchUpdate }));
       setStatusMsg({
         ok: true,
-        text: `Saved "${saved.title}" (${saved.status}) to Properties List`,
+        text: `Saved to ${savedLabels.join(' & ')}`,
       });
     } catch (err: any) {
       setStatusMsg({ ok: false, text: err?.message || 'Save failed' });
@@ -605,48 +915,64 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
     boxSizing: 'border-box',
   };
 
+  const labelStyle: React.CSSProperties = {
+    fontSize: '0.65rem',
+    fontWeight: 600,
+    color: textMuted,
+    letterSpacing: '0.01em',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  };
+
+  const fieldWrapStyle: React.CSSProperties = {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '3px',
+    minWidth: 0,
+  };
+
   const connectedCount = availableText.length + availableImgSources.length;
+  const targetLabel =
+    saveTarget === 'raw' ? 'Raw Data (12 Cols)' : saveTarget === 'both' ? 'Properties + Raw' : 'Properties + Photos';
+  const showPropertiesPreview = saveTarget === 'properties' || (saveTarget === 'both' && bothPreviewTab === 'properties');
+  const showRawPreview = saveTarget === 'raw' || (saveTarget === 'both' && bothPreviewTab === 'raw');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', width: '100%' }}>
-      {/* Joined Inputs & Active Mode Summary (matches Marketplace & LINE Share panels) */}
-      <div style={{ paddingBottom: '0.75rem', borderBottom: `1px solid ${borderCol}` }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.45rem', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', width: '100%' }}>
+      {/* Joined Inputs & Compact Target/Model Summary */}
+      <div
+        style={{
+          paddingBottom: '0.75rem',
+          borderBottom: `1px solid ${borderCol}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.5rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted, whiteSpace: 'nowrap' }}>
             Joined Inputs ({connectedCount})
           </span>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <span
-              style={{
-                fontSize: '0.6875rem',
-                fontWeight: 600,
-                padding: '0.15rem 0.45rem',
-                borderRadius: '5px',
-                backgroundColor: cardBg,
-                color: textMuted,
-                border: `1px solid ${borderCol}`,
-              }}
-            >
-              {activeModel}
-            </span>
-            <span
-              style={{
-                fontSize: '0.6875rem',
-                fontWeight: 600,
-                padding: '0.15rem 0.45rem',
-                borderRadius: '5px',
-                backgroundColor: isAutoSave ? 'rgba(16,185,129,0.12)' : cardBg,
-                color: isAutoSave ? '#10B981' : textMuted,
-                border: `1px solid ${isAutoSave ? 'rgba(16,185,129,0.28)' : borderCol}`,
-              }}
-            >
-              {isAutoSave ? 'Auto-Save' : 'Manual'}
-            </span>
-          </div>
+          <span
+            style={{
+              fontSize: '0.6875rem',
+              fontWeight: 600,
+              padding: '0.15rem 0.5rem',
+              borderRadius: '5px',
+              backgroundColor: isAutoSave ? 'rgba(16,185,129,0.12)' : cardBg,
+              color: isAutoSave ? '#10B981' : textMuted,
+              border: `1px solid ${isAutoSave ? 'rgba(16,185,129,0.28)' : borderCol}`,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            {isAutoSave ? 'Auto-Save' : 'Manual'}
+          </span>
         </div>
 
         {joinedSources.length === 0 ? (
-          <div style={{ fontSize: '0.75rem', color: textMuted, fontStyle: 'italic' }}>
+          <div style={{ fontSize: '0.74rem', color: textMuted, fontStyle: 'italic' }}>
             Wire Get Content, Format Preset, AI Model, or Image nodes into this box.
           </div>
         ) : (
@@ -655,13 +981,14 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
               <span
                 key={s.id}
                 style={{
-                  fontSize: '0.72rem',
+                  fontSize: '0.71rem',
                   fontWeight: 500,
-                  padding: '0.25rem 0.55rem',
+                  padding: '0.2rem 0.5rem',
                   borderRadius: '6px',
                   backgroundColor: cardBg,
                   color: textPri,
                   border: `1px solid ${borderCol}`,
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {s.title}
@@ -669,13 +996,72 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
             ))}
           </div>
         )}
+
+        {/* Clean 2-column config summary bar (never wraps onto broken lines) */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+            gap: '0.45rem',
+            paddingTop: '0.15rem',
+          }}
+        >
+          <div
+            style={{
+              padding: '0.35rem 0.55rem',
+              borderRadius: '6px',
+              backgroundColor: panelBg,
+              border: `1px solid ${borderCol}`,
+              minWidth: 0,
+            }}
+          >
+            <div style={{ fontSize: '0.625rem', color: textMuted, fontWeight: 600 }}>Save Target</div>
+            <div
+              title={targetLabel}
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                color: saveTarget === 'raw' ? '#38BDF8' : saveTarget === 'both' ? '#A855F7' : '#10B981',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {targetLabel}
+            </div>
+          </div>
+          <div
+            style={{
+              padding: '0.35rem 0.55rem',
+              borderRadius: '6px',
+              backgroundColor: panelBg,
+              border: `1px solid ${borderCol}`,
+              minWidth: 0,
+            }}
+          >
+            <div style={{ fontSize: '0.625rem', color: textMuted, fontWeight: 600 }}>AI Model</div>
+            <div
+              title={activeModel}
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                color: textPri,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {activeModel}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Extract + Save Actions */}
       <div style={{ display: 'flex', gap: '0.5rem' }}>
         <button
           type="button"
-          onClick={handleExtractAI}
+          onClick={() => handleExtractAI()}
           disabled={isExtracting || isSaving}
           style={{
             flex: 1,
@@ -691,10 +1077,11 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
             alignItems: 'center',
             justifyContent: 'center',
             gap: '6px',
+            whiteSpace: 'nowrap',
           }}
         >
           <FiRefreshCw size={12} className={isExtracting ? 'animate-spin' : ''} />
-          <span>{isExtracting ? 'Extracting...' : 'Extract with AI'}</span>
+          <span>{isExtracting ? 'Extracting...' : 'Re-Extract AI'}</span>
         </button>
 
         <button
@@ -715,6 +1102,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
             alignItems: 'center',
             justifyContent: 'center',
             gap: '6px',
+            whiteSpace: 'nowrap',
           }}
         >
           <FiSave size={12} />
@@ -741,7 +1129,201 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
         </div>
       )}
 
+      {/* Clean Preview Switcher when saving to Both Lists */}
+      {saveTarget === 'both' && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: '4px',
+            padding: '3px',
+            borderRadius: '8px',
+            backgroundColor: panelBg,
+            border: `1px solid ${borderCol}`,
+          }}
+        >
+          {[
+            { id: 'properties' as const, label: 'Properties + Photos' },
+            { id: 'raw' as const, label: 'Raw Data (12 Cols)' },
+          ].map((tab) => {
+            const active = bothPreviewTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setBothPreviewTab(tab.id)}
+                style={{
+                  height: '28px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: active ? cardBg : 'transparent',
+                  color: active ? textPri : textMuted,
+                  fontSize: '0.71rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Prepared Raw Data Preview (12 Sheet-Format Columns) */}
+      {showRawPreview && (
+        <div
+          style={{
+            padding: '0.75rem 0.875rem',
+            borderRadius: '10px',
+            backgroundColor: panelBg,
+            border: `1px solid ${borderCol}`,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.55rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: textPri }}>
+              Prepared Raw Data (12 Columns)
+            </span>
+            <span style={{ fontSize: '0.68rem', color: textMuted }}>
+              {combinedText.length} chars
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' }}>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Code</span>
+              <input
+                value={activeCodeValue}
+                readOnly
+                placeholder={useGeneratedCode ? (listingCode || 'Auto-generated code') : 'Disabled'}
+                style={{
+                  ...inputStyle,
+                  opacity: 0.85,
+                  cursor: 'default',
+                }}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Project</span>
+              <input
+                value={box.rawProject || ''}
+                onChange={(e) => onUpdateBox({ rawProject: e.target.value })}
+                placeholder="Condo / Project"
+                style={inputStyle}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Room Type</span>
+              <input
+                value={box.rawRoomType || ''}
+                onChange={(e) => onUpdateBox({ rawRoomType: e.target.value })}
+                placeholder="1 Bed"
+                style={inputStyle}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Size (sqm)</span>
+              <input
+                value={box.rawSize || ''}
+                onChange={(e) => onUpdateBox({ rawSize: e.target.value })}
+                placeholder="30"
+                style={inputStyle}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Floor</span>
+              <input
+                value={box.rawFloor || ''}
+                onChange={(e) => onUpdateBox({ rawFloor: e.target.value })}
+                placeholder="16"
+                style={inputStyle}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Price</span>
+              <input
+                value={box.rawPrice || ''}
+                onChange={(e) => onUpdateBox({ rawPrice: e.target.value })}
+                placeholder="9,000"
+                style={inputStyle}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>BTS / MRT</span>
+              <input
+                value={box.rawBtsMrt || ''}
+                onChange={(e) => onUpdateBox({ rawBtsMrt: e.target.value })}
+                placeholder="BTS Chang Erawan"
+                style={inputStyle}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Owner / Agent</span>
+              <Select
+                width="100%"
+                height="32px"
+                isSearchable={false}
+                options={[
+                  { value: 'Agent', label: 'Agent' },
+                  { value: 'Owner', label: 'Owner' },
+                ]}
+                value={box.rawOwnerAgent || 'Agent'}
+                onChange={(val) => onUpdateBox({ rawOwnerAgent: val })}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>Pet Allowed</span>
+              <Select
+                width="100%"
+                height="32px"
+                isSearchable={false}
+                options={[
+                  { value: 'No', label: 'No' },
+                  { value: 'Yes', label: 'Yes' },
+                ]}
+                value={box.rawPetAllowed || 'No'}
+                onChange={(val) => onUpdateBox({ rawPetAllowed: val })}
+              />
+            </div>
+            <div style={fieldWrapStyle}>
+              <span style={labelStyle}>From</span>
+              <input
+                value={box.rawFromSource ?? sourceFrom ?? 'Facebook'}
+                onChange={(e) => onUpdateBox({ rawFromSource: e.target.value })}
+                placeholder="Facebook"
+                style={inputStyle}
+              />
+            </div>
+          </div>
+
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Contact Info</span>
+            <input
+              value={box.rawContactInfo || ''}
+              onChange={(e) => onUpdateBox({ rawContactInfo: e.target.value })}
+              placeholder="Line ID, Phone, Contact Name"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Original Link</span>
+            <input
+              value={box.rawOriginalLink ?? sourceUrl ?? ''}
+              onChange={(e) => onUpdateBox({ rawOriginalLink: e.target.value })}
+              placeholder="https://www.facebook.com/..."
+              style={inputStyle}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Structured Property Preview / Override Inputs */}
+      {showPropertiesPreview && (
+      <>
       <div
         style={{
           padding: '0.75rem 0.875rem',
@@ -750,7 +1332,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
           border: `1px solid ${borderCol}`,
           display: 'flex',
           flexDirection: 'column',
-          gap: '0.5rem',
+          gap: '0.55rem',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -762,113 +1344,171 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
           </span>
         </div>
 
-        <input
-          value={box.propertyTitle || ''}
-          onChange={(e) => onUpdateBox({ propertyTitle: e.target.value })}
-          placeholder="Listing title"
-          style={inputStyle}
-        />
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
-          <input
-            value={box.propertyCondoName || ''}
-            onChange={(e) => onUpdateBox({ propertyCondoName: e.target.value })}
-            placeholder="Condo / Project"
-            style={inputStyle}
-          />
-          <Select
-            width="100%"
-            height="32px"
-            isSearchable={false}
-            options={[
-              { value: 'published', label: 'Save as Published' },
-              { value: 'draft', label: 'Save as Draft' },
-            ]}
-            value={box.propertySaveStatus || 'published'}
-            onChange={(val) => onUpdateBox({ propertySaveStatus: val })}
-          />
-
-          <Select
-            width="100%"
-            height="32px"
-            isSearchable={false}
-            options={[
-              { value: 'rent', label: 'For Rent' },
-              { value: 'sale', label: 'For Sale' },
-            ]}
-            value={box.propertyListingType || 'rent'}
-            onChange={(val) => onUpdateBox({ propertyListingType: val })}
-          />
-
-          <Select
-            width="100%"
-            height="32px"
-            isSearchable={false}
-            options={[
-              { value: 'condo', label: 'Condo' },
-              { value: 'house', label: 'House' },
-              { value: 'townhouse', label: 'Townhouse' },
-              { value: 'penthouse', label: 'Penthouse' },
-            ]}
-            value={box.propertyType || 'condo'}
-            onChange={(val) => onUpdateBox({ propertyType: val })}
-          />
-
-          <input
-            type="number"
-            value={box.propertyPrice || ''}
-            onChange={(e) => onUpdateBox({ propertyPrice: e.target.value })}
-            placeholder="Price (THB)"
-            style={inputStyle}
-          />
-          <input
-            type="number"
-            value={box.propertySqm || ''}
-            onChange={(e) => onUpdateBox({ propertySqm: e.target.value })}
-            placeholder="Size (sqm)"
-            style={inputStyle}
-          />
-          <input
-            type="number"
-            value={box.propertyBedrooms ?? '1'}
-            onChange={(e) => onUpdateBox({ propertyBedrooms: e.target.value })}
-            placeholder="Bedrooms"
-            style={inputStyle}
-          />
-          <input
-            type="number"
-            value={box.propertyBathrooms ?? '1'}
-            onChange={(e) => onUpdateBox({ propertyBathrooms: e.target.value })}
-            placeholder="Bathrooms"
-            style={inputStyle}
-          />
-          <input
-            value={box.propertyBtsMrt || ''}
-            onChange={(e) => onUpdateBox({ propertyBtsMrt: e.target.value })}
-            placeholder="BTS / MRT (e.g. BTS Asok)"
-            style={inputStyle}
-          />
-          <input
-            value={box.propertyDistrict || ''}
-            onChange={(e) => onUpdateBox({ propertyDistrict: e.target.value })}
-            placeholder="District"
-            style={inputStyle}
-          />
-          <input
-            value={box.propertyContactLine || ''}
-            onChange={(e) => onUpdateBox({ propertyContactLine: e.target.value })}
-            placeholder="Contact LINE ID"
-            style={inputStyle}
-          />
-          <input
-            value={box.propertyContactPhone || ''}
-            onChange={(e) => onUpdateBox({ propertyContactPhone: e.target.value })}
-            placeholder="Contact Phone"
-            style={inputStyle}
-          />
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)', gap: '0.5rem' }}>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Listing Title</span>
+            <input
+              value={box.propertyTitle || ''}
+              onChange={(e) => onUpdateBox({ propertyTitle: e.target.value })}
+              placeholder="Listing title"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Code</span>
+            <input
+              value={activeCodeValue}
+              readOnly
+              placeholder={useGeneratedCode ? (listingCode || 'Auto-generated code') : 'Disabled'}
+              style={{
+                ...inputStyle,
+                opacity: 0.85,
+                cursor: 'default',
+              }}
+            />
+          </div>
         </div>
 
-        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', color: textPri, cursor: 'pointer' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' }}>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Condo / Project</span>
+            <input
+              value={box.propertyCondoName || ''}
+              onChange={(e) => onUpdateBox({ propertyCondoName: e.target.value })}
+              placeholder="Condo / Project"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Visibility</span>
+            <Select
+              width="100%"
+              height="32px"
+              isSearchable={false}
+              options={[
+                { value: 'published', label: 'Save as Published' },
+                { value: 'draft', label: 'Save as Draft' },
+              ]}
+              value={box.propertySaveStatus || 'published'}
+              onChange={(val) => onUpdateBox({ propertySaveStatus: val })}
+            />
+          </div>
+
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Listing Type</span>
+            <Select
+              width="100%"
+              height="32px"
+              isSearchable={false}
+              options={[
+                { value: 'rent', label: 'For Rent' },
+                { value: 'sale', label: 'For Sale' },
+              ]}
+              value={box.propertyListingType || 'rent'}
+              onChange={(val) => onUpdateBox({ propertyListingType: val })}
+            />
+          </div>
+
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Property Type</span>
+            <Select
+              width="100%"
+              height="32px"
+              isSearchable={false}
+              options={[
+                { value: 'condo', label: 'Condo' },
+                { value: 'house', label: 'House' },
+                { value: 'townhouse', label: 'Townhouse' },
+                { value: 'penthouse', label: 'Penthouse' },
+              ]}
+              value={box.propertyType || 'condo'}
+              onChange={(val) => onUpdateBox({ propertyType: val })}
+            />
+          </div>
+
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Price (THB)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={box.propertyPrice || ''}
+              onChange={(e) => onUpdateBox({ propertyPrice: e.target.value.replace(/[^\d.]/g, '') })}
+              placeholder="9000"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Size (sqm)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={box.propertySqm || ''}
+              onChange={(e) => onUpdateBox({ propertySqm: e.target.value.replace(/[^\d.]/g, '') })}
+              placeholder="30"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Bedrooms</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={box.propertyBedrooms ?? '1'}
+              onChange={(e) => onUpdateBox({ propertyBedrooms: e.target.value.replace(/[^\d]/g, '') })}
+              placeholder="1"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Bathrooms</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={box.propertyBathrooms ?? '1'}
+              onChange={(e) => onUpdateBox({ propertyBathrooms: e.target.value.replace(/[^\d]/g, '') })}
+              placeholder="1"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>BTS / MRT</span>
+            <input
+              value={box.propertyBtsMrt || ''}
+              onChange={(e) => onUpdateBox({ propertyBtsMrt: e.target.value })}
+              placeholder="BTS Asok"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>District</span>
+            <input
+              value={box.propertyDistrict || ''}
+              onChange={(e) => onUpdateBox({ propertyDistrict: e.target.value })}
+              placeholder="District"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Contact LINE ID</span>
+            <input
+              value={box.propertyContactLine || ''}
+              onChange={(e) => onUpdateBox({ propertyContactLine: e.target.value })}
+              placeholder="@lineid"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldWrapStyle}>
+            <span style={labelStyle}>Contact Phone</span>
+            <input
+              value={box.propertyContactPhone || ''}
+              onChange={(e) => onUpdateBox({ propertyContactPhone: e.target.value })}
+              placeholder="08X-XXX-XXXX"
+              style={inputStyle}
+            />
+          </div>
+        </div>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', color: textPri, cursor: 'pointer', paddingTop: '2px' }}>
           <input
             type="checkbox"
             checked={Boolean(box.propertyPetFriendly)}
@@ -877,23 +1517,26 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
           <span>Pet Friendly</span>
         </label>
 
-        <textarea
-          rows={3}
-          value={box.propertyDescription || ''}
-          onChange={(e) => onUpdateBox({ propertyDescription: e.target.value })}
-          placeholder="Clean property description (optional — auto-filled when extracted)"
-          style={{
-            width: '100%',
-            padding: '0.45rem 0.55rem',
-            borderRadius: '6px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: inputBg,
-            color: textPri,
-            fontSize: '0.73rem',
-            resize: 'vertical',
-            boxSizing: 'border-box',
-          }}
-        />
+        <div style={fieldWrapStyle}>
+          <span style={labelStyle}>Description</span>
+          <textarea
+            rows={3}
+            value={box.propertyDescription || ''}
+            onChange={(e) => onUpdateBox({ propertyDescription: e.target.value })}
+            placeholder="Clean property description (optional — auto-filled when extracted)"
+            style={{
+              width: '100%',
+              padding: '0.45rem 0.55rem',
+              borderRadius: '6px',
+              border: `1px solid ${borderCol}`,
+              backgroundColor: inputBg,
+              color: textPri,
+              fontSize: '0.73rem',
+              resize: 'vertical',
+              boxSizing: 'border-box',
+            }}
+          />
+        </div>
       </div>
 
       {/* Connected Photos Strip */}
@@ -950,6 +1593,8 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 };

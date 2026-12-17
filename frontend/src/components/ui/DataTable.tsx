@@ -37,7 +37,9 @@ interface DataTableProps<TData> {
   columns: ColumnDef<TData, any>[];
   getRowId?: (row: TData) => string;
   isLoading?: boolean;
+  isRefreshing?: boolean;
   loadingText?: string;
+  skeletonRowAvatar?: boolean;
   emptyContent?: React.ReactNode;
   searchPlaceholder?: string;
   enableSearch?: boolean;
@@ -57,7 +59,9 @@ export function DataTable<TData>({
   columns,
   getRowId,
   isLoading = false,
+  isRefreshing = false,
   loadingText = 'Loading records...',
+  skeletonRowAvatar = true,
   emptyContent,
   searchPlaceholder = 'Search...',
   enableSearch = true,
@@ -257,8 +261,24 @@ export function DataTable<TData>({
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
+          position: 'relative',
         }}
       >
+        {(isLoading || isRefreshing) && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: '2px',
+              zIndex: 4,
+              background: 'linear-gradient(90deg, transparent 0%, rgba(59,130,246,0.9) 50%, transparent 100%)',
+              backgroundSize: '200% 100%',
+              animation: 'eaSkeletonShimmer 1.2s ease-in-out infinite',
+            }}
+          />
+        )}
         <div style={{ width: '100%', overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: minTableWidth }}>
             <thead>
@@ -276,7 +296,7 @@ export function DataTable<TData>({
                         style={{
                           padding: isSelect ? '0.8rem 0.5rem' : '0.8rem 1rem',
                           fontSize: '0.75rem',
-                          fontWeight: 600,
+                          fontWeight: 500,
                           color: sorted ? 'var(--accent-primary)' : 'var(--text-secondary)',
                           width: meta.width || (isSelect ? '48px' : undefined),
                           minWidth: meta.minWidth,
@@ -307,12 +327,34 @@ export function DataTable<TData>({
               ))}
             </thead>
 
-            <tbody>
-              {isLoading ? (
-                <DataTableSkeletonRows
-                  columnsCount={tableColumns.length}
-                  rowsCount={Math.min(6, Math.max(4, pagination.pageSize))}
-                />
+            <tbody style={{ opacity: isRefreshing && pageRows.length > 0 ? 0.78 : 1, transition: 'opacity 0.18s ease' }}>
+              {isLoading && pageRows.length === 0 ? (
+                <>
+                  <tr style={{ borderBottom: '1px solid var(--border-color)', backgroundColor: 'rgba(59, 130, 246, 0.04)' }}>
+                    <td
+                      colSpan={tableColumns.length}
+                      style={{ padding: '0.55rem 1rem', fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                        <span
+                          style={{
+                            width: '7px',
+                            height: '7px',
+                            borderRadius: '999px',
+                            backgroundColor: '#3B82F6',
+                            display: 'inline-block',
+                          }}
+                        />
+                        {loadingText}
+                      </span>
+                    </td>
+                  </tr>
+                  <DataTableSkeletonRows
+                    columnsCount={tableColumns.length}
+                    rowsCount={Math.min(6, Math.max(4, pagination.pageSize))}
+                    showRowAvatar={skeletonRowAvatar}
+                  />
+                </>
               ) : pageRows.length === 0 ? (
                 <tr>
                   <td
@@ -442,9 +484,14 @@ export function DataTable<TData>({
               <FiChevronLeft size={14} />
             </button>
 
-            <span style={{ padding: '0 0.5rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+            <span style={{ padding: '0 0.5rem', fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-primary)' }}>
               Page {pageCount === 0 ? 0 : pagination.pageIndex + 1} / {pageCount}
             </span>
+            {isRefreshing && (
+              <span style={{ marginLeft: '0.5rem', fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                {loadingText}
+              </span>
+            )}
 
             <button
               type="button"

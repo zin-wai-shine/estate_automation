@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { GoWorkflow } from 'react-icons/go';
+import { LuBuilding2 } from 'react-icons/lu';
 import { useTheme } from '../../context/ThemeContext';
 import { 
   FiPlusSquare, 
@@ -21,7 +22,6 @@ import {
   FiSearch,
   FiCompass,
   FiSliders,
-  FiHome,
 } from 'react-icons/fi';
 import { getRemainingPostsCount, subscribeRemainingPosts } from '../../features/remaining-posts/remainingPostsStorage';
 
@@ -157,7 +157,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       title: 'Automation & AI',
       items: [
         { id: 'create-workflow', label: 'Workflows', icon: <GoWorkflow /> },
-        { id: 'portal-properties', label: 'Properties List', icon: <FiHome /> },
+        { id: 'portal-properties', label: 'Properties List', icon: <LuBuilding2 /> },
         { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
       ],

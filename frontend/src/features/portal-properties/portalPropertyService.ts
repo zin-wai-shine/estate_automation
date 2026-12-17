@@ -52,6 +52,46 @@ export interface PortalPropertyStats {
   published: number;
   draft: number;
   new_inquiries: number;
+  raw_total?: number;
+}
+
+export interface PortalRawProperty {
+  id: number;
+  code: string;
+  project: string;
+  room_type: string;
+  size: string;
+  floor: string;
+  price: string;
+  bts_mrt: string;
+  owner_agent: 'Owner' | 'Agent' | string;
+  pet_allowed: 'Yes' | 'No' | string;
+  from_source: string;
+  contact_info: string;
+  original_link: string;
+  raw_text?: string;
+  source_canvas_id?: string;
+  source_box_id?: string;
+  ai_model_used?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExtractedPortalRawProperty {
+  code: string;
+  project: string;
+  room_type: string;
+  size: string;
+  floor: string;
+  price: string;
+  bts_mrt: string;
+  owner_agent: string;
+  pet_allowed: string;
+  from_source: string;
+  contact_info: string;
+  original_link: string;
+  ai_used?: boolean;
+  model_used?: string;
 }
 
 export interface PortalInquiry {
@@ -285,4 +325,93 @@ export async function updatePortalAISettings(
     has_api_key: Boolean(data.has_api_key),
     updated_at: data.updated_at,
   };
+}
+
+export async function extractPortalRawPropertyWithAI(params: {
+  rawText: string;
+  condoName?: string;
+  sourceUrl?: string;
+  sourceFrom?: string;
+  listingCode?: string;
+  model?: string;
+  provider?: string;
+}): Promise<ExtractedPortalRawProperty> {
+  const resolved = resolveAIProviderForPortal(params.model, params.provider);
+  const res = await fetch(`${API_HOST}/api/portal-properties/raw/extract`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      raw_text: params.rawText,
+      condo_name: params.condoName || '',
+      source_url: params.sourceUrl || '',
+      source_from: params.sourceFrom || 'Facebook',
+      listing_code: params.listingCode || '',
+      model: resolved.model,
+      provider: resolved.provider,
+      api_key: resolved.api_key || '',
+      base_url: resolved.base_url || '',
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Failed to extract raw property data');
+  }
+  return data as ExtractedPortalRawProperty;
+}
+
+export async function listPortalRawProperties(params?: {
+  owner_agent?: string;
+  pet_allowed?: string;
+  q?: string;
+}): Promise<PortalRawProperty[]> {
+  const sp = new URLSearchParams();
+  if (params?.owner_agent) sp.set('owner_agent', params.owner_agent);
+  if (params?.pet_allowed) sp.set('pet_allowed', params.pet_allowed);
+  if (params?.q) sp.set('q', params.q);
+  const qs = sp.toString();
+  const res = await fetch(`${API_HOST}/api/portal-properties/raw${qs ? `?${qs}` : ''}`);
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Failed to load raw data rows');
+  }
+  return Array.isArray(data.raw_properties) ? data.raw_properties : [];
+}
+
+export async function createPortalRawProperty(
+  payload: Partial<PortalRawProperty>
+): Promise<PortalRawProperty> {
+  const res = await fetch(`${API_HOST}/api/portal-properties/raw`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Failed to save raw property row');
+  }
+  return data.raw_property;
+}
+
+export async function updatePortalRawProperty(
+  id: number,
+  payload: Partial<PortalRawProperty>
+): Promise<PortalRawProperty> {
+  const res = await fetch(`${API_HOST}/api/portal-properties/raw/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Failed to update raw property row');
+  }
+  return data.raw_property;
+}
+
+export async function deletePortalRawProperty(id: number): Promise<void> {
+  const res = await fetch(`${API_HOST}/api/portal-properties/raw/${id}`, { method: 'DELETE' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Failed to delete raw property row');
+  }
 }

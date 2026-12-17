@@ -97,6 +97,7 @@ func ConnectDB() *gorm.DB {
 		&models.LineSendLog{},
 		// Isolated Public Property Portal Tables
 		&models.PortalProperty{},
+		&models.PortalRawProperty{},
 		&models.PortalInquiry{},
 		&models.PortalSearchConfig{},
 	)

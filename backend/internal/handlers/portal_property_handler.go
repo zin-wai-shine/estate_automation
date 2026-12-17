@@ -608,11 +608,12 @@ func ListPortalProperties(c *fiber.Ctx) error {
 		dtos = append(dtos, portalPropertyToDTO(r, inqMap[r.ID]))
 	}
 
-	var totalCount, publishedCount, draftCount, newInqCount int64
+	var totalCount, publishedCount, draftCount, newInqCount, rawTotalCount int64
 	database.DB.Model(&models.PortalProperty{}).Count(&totalCount)
 	database.DB.Model(&models.PortalProperty{}).Where("status = ?", "published").Count(&publishedCount)
 	database.DB.Model(&models.PortalProperty{}).Where("status = ?", "draft").Count(&draftCount)
 	database.DB.Model(&models.PortalInquiry{}).Where("status = ?", "new").Count(&newInqCount)
+	database.DB.Model(&models.PortalRawProperty{}).Count(&rawTotalCount)
 
 	return c.Status(http.StatusOK).JSON(fiber.Map{
 		"success":    true,
@@ -622,6 +623,7 @@ func ListPortalProperties(c *fiber.Ctx) error {
 			"published":     publishedCount,
 			"draft":         draftCount,
 			"new_inquiries": newInqCount,
+			"raw_total":     rawTotalCount,
 		},
 	})
 }
@@ -1583,4 +1585,416 @@ func PublicCreateInquiry(c *fiber.Ctx) error {
 		"inquiry": inq,
 		"message": "Your inquiry has been submitted. Our team will reach out shortly.",
 	})
+}
+
+func normalizeOwnerAgentVal(v string) string {
+	l := strings.ToLower(strings.TrimSpace(v))
+	if strings.Contains(l, "owner") || strings.Contains(l, "direct") || strings.Contains(l, "เจ้าของ") {
+		return "Owner"
+	}
+	return "Agent"
+}
+
+func normalizePetAllowedVal(v string) string {
+	l := strings.ToLower(strings.TrimSpace(v))
+	if l == "yes" || l == "true" || strings.Contains(l, "allow") || strings.Contains(l, "pet friendly") || strings.Contains(l, "pet-friendly") || strings.Contains(l, "welcome") {
+		return "Yes"
+	}
+	return "No"
+}
+
+func fallbackExtractRawRowFromText(rawText, condoName, sourceURL, sourceFrom, listingCode string) map[string]string {
+	fb := fallbackExtractPropertyFromText(rawText)
+	project := strings.TrimSpace(condoName)
+	if project == "" {
+		if s, ok := fb["condo_name"].(string); ok && strings.TrimSpace(s) != "" {
+			project = strings.TrimSpace(s)
+		} else if t, ok := fb["title"].(string); ok {
+			project = strings.TrimSpace(t)
+		}
+	}
+
+	roomType := "1 Bed"
+	if b, ok := fb["bedrooms"].(int); ok {
+		if b == 0 {
+			roomType = "Studio"
+		} else {
+			roomType = fmt.Sprintf("%d Bed", b)
+		}
+	}
+	if pt, ok := fb["property_type"].(string); ok && pt != "" && pt != "condo" {
+		roomType = strings.ToUpper(pt[:1]) + pt[1:]
+	}
+
+	sizeStr := ""
+	if sz, ok := fb["size_sqm"].(float64); ok && sz > 0 {
+		if sz == float64(int(sz)) {
+			sizeStr = fmt.Sprintf("%d", int(sz))
+		} else {
+			sizeStr = fmt.Sprintf("%.1f", sz)
+		}
+	}
+
+	priceStr := ""
+	if pr, ok := fb["price"].(float64); ok && pr > 0 {
+		priceStr = fmt.Sprintf("%.0f", pr)
+	}
+
+	floorStr, _ := fb["floor"].(string)
+	btsStr, _ := fb["bts_mrt"].(string)
+	petAllowed := "No"
+	if pf, ok := fb["pet_friendly"].(bool); ok && pf {
+		petAllowed = "Yes"
+	}
+
+	lower := strings.ToLower(rawText)
+	ownerAgent := "Agent"
+	if strings.Contains(lower, "owner post") || strings.Contains(lower, "direct owner") || strings.Contains(lower, "by owner") || strings.Contains(lower, "เจ้าของ") {
+		ownerAgent = "Owner"
+	}
+
+	var contactParts []string
+	if m := regexp.MustCompile(`(?i)(?:line(?:\s*id)?|ไลน์)\s*[:@]?\s*(@?[a-z0-9._\-]{3,40})`).FindStringSubmatch(rawText); len(m) == 2 {
+		contactParts = append(contactParts, "Line: "+strings.TrimSpace(m[1]))
+	}
+	if m := regexp.MustCompile(`(?:\+?66|0)[-\s]?\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}`).FindString(rawText); strings.TrimSpace(m) != "" {
+		contactParts = append(contactParts, "Tel: "+strings.TrimSpace(m))
+	}
+
+	fromVal := strings.TrimSpace(sourceFrom)
+	if fromVal == "" {
+		fromVal = "Facebook"
+	}
+
+	return map[string]string{
+		"code":          strings.TrimSpace(listingCode),
+		"project":       project,
+		"room_type":     roomType,
+		"size":          sizeStr,
+		"floor":         strings.TrimSpace(floorStr),
+		"price":         priceStr,
+		"bts_mrt":       strings.TrimSpace(btsStr),
+		"owner_agent":   ownerAgent,
+		"pet_allowed":   petAllowed,
+		"from_source":   fromVal,
+		"contact_info":  strings.Join(contactParts, ", "),
+		"original_link": strings.TrimSpace(sourceURL),
+	}
+}
+
+// ExtractPortalRawPropertyDetails extracts the 12-column sheet-format raw listing fields using the chosen AI model.
+func ExtractPortalRawPropertyDetails(c *fiber.Ctx) error {
+	var req struct {
+		RawText     string `json:"raw_text"`
+		CondoName   string `json:"condo_name"`
+		SourceURL   string `json:"source_url"`
+		SourceFrom  string `json:"source_from"`
+		ListingCode string `json:"listing_code"`
+		Model       string `json:"model"`
+		Provider    string `json:"provider"`
+		APIKey      string `json:"api_key"`
+		BaseURL     string `json:"base_url"`
+	}
+	if err := c.BodyParser(&req); err != nil || strings.TrimSpace(req.RawText) == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   "raw_text is required",
+		})
+	}
+
+	fromVal := strings.TrimSpace(req.SourceFrom)
+	if fromVal == "" {
+		fromVal = "Facebook"
+	}
+
+	systemPrompt := fmt.Sprintf(`You are an expert real-estate listing data parser.
+Extract the listing content into a clean JSON object with EXACTLY these 12 keys:
+"code", "project", "room_type", "size", "floor", "price", "bts_mrt", "owner_agent", "pet_allowed", "from_source", "contact_info", "original_link"
+
+Context provided:
+- Condo / Project hint: "%s"
+- Known Code: "%s"
+- Source platform (From): "%s"
+- Original Link: "%s"
+
+Rules:
+1. Return ONLY a valid JSON object. No markdown fences, no commentary, no emojis.
+2. "project": clean English condo/project name.
+3. "room_type": short English label like "1 Bed", "Studio", "2 Bed 2 Bath", or "House".
+4. "size": clean number or size string in sqm (e.g. "30" or "30.5").
+5. "floor": floor number/label (e.g. "16", "Bldg B").
+6. "price": clean numeric price string (e.g. "9,000" or "3,500,000").
+7. "bts_mrt": nearest English BTS/MRT station (e.g. "BTS Chang Erawan", "MRT Rama 9").
+8. "owner_agent": strictly "Owner" or "Agent" (Output "Owner" only if listing says owner/direct owner/เจ้าของ; otherwise "Agent").
+9. "pet_allowed": strictly "Yes" or "No".
+10. "from_source": keep "%s" unless clearly overridden.
+11. "contact_info": clean phone number, Line ID, or contact name in English/Romanized text.
+12. "original_link": preserve the provided Original Link if non-empty.
+13. Translate any Thai/Myanmar/Chinese text values to English (except URL).`, strings.TrimSpace(req.CondoName), strings.TrimSpace(req.ListingCode), fromVal, strings.TrimSpace(req.SourceURL), fromVal)
+
+	fb := fallbackExtractRawRowFromText(req.RawText, req.CondoName, req.SourceURL, fromVal, req.ListingCode)
+
+	aiOut, usedModel, aiErr := callPortalAI(systemPrompt, req.RawText, req.Provider, req.Model, req.APIKey, req.BaseURL)
+	if aiErr != nil || strings.TrimSpace(aiOut) == "" {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"success":       true,
+			"ai_used":       false,
+			"model_used":    req.Model,
+			"code":          fb["code"],
+			"project":       fb["project"],
+			"room_type":     fb["room_type"],
+			"size":          fb["size"],
+			"floor":         fb["floor"],
+			"price":         fb["price"],
+			"bts_mrt":       fb["bts_mrt"],
+			"owner_agent":   fb["owner_agent"],
+			"pet_allowed":   fb["pet_allowed"],
+			"from_source":   fb["from_source"],
+			"contact_info":  fb["contact_info"],
+			"original_link": fb["original_link"],
+		})
+	}
+
+	var parsed map[string]interface{}
+	if jsonErr := json.Unmarshal([]byte(extractJSONObject(aiOut)), &parsed); jsonErr != nil {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"success":       true,
+			"ai_used":       false,
+			"model_used":    usedModel,
+			"code":          fb["code"],
+			"project":       fb["project"],
+			"room_type":     fb["room_type"],
+			"size":          fb["size"],
+			"floor":         fb["floor"],
+			"price":         fb["price"],
+			"bts_mrt":       fb["bts_mrt"],
+			"owner_agent":   fb["owner_agent"],
+			"pet_allowed":   fb["pet_allowed"],
+			"from_source":   fb["from_source"],
+			"contact_info":  fb["contact_info"],
+			"original_link": fb["original_link"],
+		})
+	}
+
+	getStr := func(key, fallback string) string {
+		if v, ok := parsed[key]; ok && v != nil {
+			s := strings.TrimSpace(fmt.Sprintf("%v", v))
+			if s != "" && s != "<nil>" {
+				return s
+			}
+		}
+		return fallback
+	}
+
+	code := strings.TrimSpace(req.ListingCode)
+	if code == "" {
+		code = getStr("code", fb["code"])
+	}
+	origLink := strings.TrimSpace(req.SourceURL)
+	if origLink == "" {
+		origLink = getStr("original_link", fb["original_link"])
+	}
+
+	return c.Status(http.StatusOK).JSON(fiber.Map{
+		"success":       true,
+		"ai_used":       true,
+		"model_used":    usedModel,
+		"code":          code,
+		"project":       getStr("project", fb["project"]),
+		"room_type":     getStr("room_type", fb["room_type"]),
+		"size":          getStr("size", fb["size"]),
+		"floor":         getStr("floor", fb["floor"]),
+		"price":         getStr("price", fb["price"]),
+		"bts_mrt":       getStr("bts_mrt", fb["bts_mrt"]),
+		"owner_agent":   normalizeOwnerAgentVal(getStr("owner_agent", fb["owner_agent"])),
+		"pet_allowed":   normalizePetAllowedVal(getStr("pet_allowed", fb["pet_allowed"])),
+		"from_source":   fromVal,
+		"contact_info":  getStr("contact_info", fb["contact_info"]),
+		"original_link": origLink,
+	})
+}
+
+// ListPortalRawProperties returns 12-column raw data rows for the Properties List -> Raw Data table.
+func ListPortalRawProperties(c *fiber.Ctx) error {
+	if database.DB == nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"success": false, "error": "Database unavailable"})
+	}
+	qStr := strings.TrimSpace(c.Query("q"))
+	ownerFilter := strings.TrimSpace(strings.ToLower(c.Query("owner_agent")))
+	petFilter := strings.TrimSpace(strings.ToLower(c.Query("pet_allowed")))
+
+	tx := database.DB.Model(&models.PortalRawProperty{})
+	if ownerFilter != "" && ownerFilter != "all" {
+		tx = tx.Where("LOWER(owner_agent) = ?", ownerFilter)
+	}
+	if petFilter != "" && petFilter != "all" {
+		tx = tx.Where("LOWER(pet_allowed) = ?", petFilter)
+	}
+	if qStr != "" {
+		like := "%" + strings.ToLower(qStr) + "%"
+		tx = tx.Where(
+			"LOWER(code) LIKE ? OR LOWER(project) LIKE ? OR LOWER(room_type) LIKE ? OR LOWER(bts_mrt) LIKE ? OR LOWER(from_source) LIKE ? OR LOWER(contact_info) LIKE ? OR LOWER(original_link) LIKE ?",
+			like, like, like, like, like, like, like,
+		)
+	}
+
+	var rows []models.PortalRawProperty
+	if err := tx.Order("id DESC").Find(&rows).Error; err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"success": false, "error": err.Error()})
+	}
+
+	return c.Status(http.StatusOK).JSON(fiber.Map{
+		"success":        true,
+		"raw_properties": rows,
+		"total":          len(rows),
+	})
+}
+
+// CreatePortalRawProperty creates a new 12-column raw data row.
+func CreatePortalRawProperty(c *fiber.Ctx) error {
+	if database.DB == nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"success": false, "error": "Database unavailable"})
+	}
+	var req struct {
+		Code           string `json:"code"`
+		Project        string `json:"project"`
+		RoomType       string `json:"room_type"`
+		Size           string `json:"size"`
+		Floor          string `json:"floor"`
+		Price          string `json:"price"`
+		BtsMrt         string `json:"bts_mrt"`
+		OwnerAgent     string `json:"owner_agent"`
+		PetAllowed     string `json:"pet_allowed"`
+		FromSource     string `json:"from_source"`
+		ContactInfo    string `json:"contact_info"`
+		OriginalLink   string `json:"original_link"`
+		RawText        string `json:"raw_text"`
+		SourceCanvasID string `json:"source_canvas_id"`
+		SourceBoxID    string `json:"source_box_id"`
+		AIModelUsed    string `json:"ai_model_used"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"success": false, "error": "Invalid JSON payload"})
+	}
+	fromVal := strings.TrimSpace(req.FromSource)
+	if fromVal == "" {
+		fromVal = "Facebook"
+	}
+	row := models.PortalRawProperty{
+		Code:           strings.TrimSpace(req.Code),
+		Project:        strings.TrimSpace(req.Project),
+		RoomType:       strings.TrimSpace(req.RoomType),
+		Size:           strings.TrimSpace(req.Size),
+		Floor:          strings.TrimSpace(req.Floor),
+		Price:          strings.TrimSpace(req.Price),
+		BtsMrt:         strings.TrimSpace(req.BtsMrt),
+		OwnerAgent:     normalizeOwnerAgentVal(req.OwnerAgent),
+		PetAllowed:     normalizePetAllowedVal(req.PetAllowed),
+		FromSource:     fromVal,
+		ContactInfo:    strings.TrimSpace(req.ContactInfo),
+		OriginalLink:   strings.TrimSpace(req.OriginalLink),
+		RawText:        strings.TrimSpace(req.RawText),
+		SourceCanvasID: strings.TrimSpace(req.SourceCanvasID),
+		SourceBoxID:    strings.TrimSpace(req.SourceBoxID),
+		AIModelUsed:    strings.TrimSpace(req.AIModelUsed),
+	}
+	if err := database.DB.Create(&row).Error; err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"success": false, "error": err.Error()})
+	}
+	return c.Status(http.StatusCreated).JSON(fiber.Map{
+		"success":      true,
+		"raw_property": row,
+	})
+}
+
+// UpdatePortalRawProperty updates an existing 12-column raw data row.
+func UpdatePortalRawProperty(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil || id <= 0 {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"success": false, "error": "Invalid raw property ID"})
+	}
+	var row models.PortalRawProperty
+	if err := database.DB.First(&row, id).Error; err != nil {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"success": false, "error": "Raw property not found"})
+	}
+	var req struct {
+		Code         *string `json:"code"`
+		Project      *string `json:"project"`
+		RoomType     *string `json:"room_type"`
+		Size         *string `json:"size"`
+		Floor        *string `json:"floor"`
+		Price        *string `json:"price"`
+		BtsMrt       *string `json:"bts_mrt"`
+		OwnerAgent   *string `json:"owner_agent"`
+		PetAllowed   *string `json:"pet_allowed"`
+		FromSource   *string `json:"from_source"`
+		ContactInfo  *string `json:"contact_info"`
+		OriginalLink *string `json:"original_link"`
+		RawText      *string `json:"raw_text"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"success": false, "error": "Invalid JSON payload"})
+	}
+	if req.Code != nil {
+		row.Code = strings.TrimSpace(*req.Code)
+	}
+	if req.Project != nil {
+		row.Project = strings.TrimSpace(*req.Project)
+	}
+	if req.RoomType != nil {
+		row.RoomType = strings.TrimSpace(*req.RoomType)
+	}
+	if req.Size != nil {
+		row.Size = strings.TrimSpace(*req.Size)
+	}
+	if req.Floor != nil {
+		row.Floor = strings.TrimSpace(*req.Floor)
+	}
+	if req.Price != nil {
+		row.Price = strings.TrimSpace(*req.Price)
+	}
+	if req.BtsMrt != nil {
+		row.BtsMrt = strings.TrimSpace(*req.BtsMrt)
+	}
+	if req.OwnerAgent != nil {
+		row.OwnerAgent = normalizeOwnerAgentVal(*req.OwnerAgent)
+	}
+	if req.PetAllowed != nil {
+		row.PetAllowed = normalizePetAllowedVal(*req.PetAllowed)
+	}
+	if req.FromSource != nil {
+		row.FromSource = strings.TrimSpace(*req.FromSource)
+	}
+	if req.ContactInfo != nil {
+		row.ContactInfo = strings.TrimSpace(*req.ContactInfo)
+	}
+	if req.OriginalLink != nil {
+		row.OriginalLink = strings.TrimSpace(*req.OriginalLink)
+	}
+	if req.RawText != nil {
+		row.RawText = strings.TrimSpace(*req.RawText)
+	}
+	if err := database.DB.Save(&row).Error; err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"success": false, "error": err.Error()})
+	}
+	return c.Status(http.StatusOK).JSON(fiber.Map{
+		"success":      true,
+		"raw_property": row,
+	})
+}
+
+// DeletePortalRawProperty deletes a 12-column raw data row.
+func DeletePortalRawProperty(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil || id <= 0 {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"success": false, "error": "Invalid raw property ID"})
+	}
+	res := database.DB.Delete(&models.PortalRawProperty{}, id)
+	if res.Error != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"success": false, "error": res.Error.Error()})
+	}
+	if res.RowsAffected == 0 {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"success": false, "error": "Raw property not found"})
+	}
+	return c.Status(http.StatusOK).JSON(fiber.Map{"success": true})
 }

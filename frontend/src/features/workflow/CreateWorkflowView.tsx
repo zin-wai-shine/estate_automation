@@ -52,10 +52,12 @@ import {
   resolveMarketplaceFieldSourceText,
   resolveMarketplacePayload,
 } from '../facebook-import/MarketplaceSidebox';
-import { resolvePropertyListPayload } from '../facebook-import/PropertyListSidebox';
+import { resolvePropertyListPayload, buildPropertySourceSignature } from '../facebook-import/PropertyListSidebox';
 import {
   createPortalProperty,
   extractPortalPropertyWithAI,
+  createPortalRawProperty,
+  extractPortalRawPropertyWithAI,
   resolveAIProviderForPortal,
 } from '../portal-properties/portalPropertyService';
 import { pushToLine, prepareImageForLinePayload, type LinePushResult } from '../../services/lineService';
@@ -381,7 +383,8 @@ async function runPropertyListBoxStep(
   projName: string,
   sourceUrl: string,
   autoSave: boolean,
-  formatId?: string
+  formatId?: string,
+  listingCode?: string
 ): Promise<any> {
   const joinedSources = buildMarketplaceJoinedSources(
     box,
@@ -394,9 +397,22 @@ async function runPropertyListBoxStep(
   const chosenModel = String(box.propertyListAiModel || box.model || '').trim();
   const chosenProvider = String(box.propertyListAiProvider || box.provider || '').trim();
   const resolvedAi = resolveAIProviderForPortal(chosenModel, chosenProvider);
+  const saveTarget: 'properties' | 'raw' | 'both' =
+    box.propertySaveTarget === 'raw' || box.propertySaveTarget === 'both'
+      ? box.propertySaveTarget
+      : 'properties';
+  const sourceFrom = String((cfg as any)?.getContent?.sourceFrom || box.rawFromSource || '').trim() || 'Facebook';
+  const useGeneratedCode = (box as any).useGeneratedCode !== false;
+  const codePattern = String((box as any).codeFormat || (cfg as any)?.codeFormat || 'AAA-######-AA');
+  const effectiveCode = useGeneratedCode
+    ? String(listingCode || box.rawCode || box.propertyListingCode || generateUniqueListingCode(codePattern)).trim()
+    : String(box.rawCode || box.propertyListingCode || '').trim();
+  const effectiveLink = String(box.rawOriginalLink || sourceUrl || '').trim();
 
   let extracted: any = null;
-  if (combinedText.trim()) {
+  let rawExtracted: any = null;
+
+  if (combinedText.trim() && (saveTarget === 'properties' || saveTarget === 'both')) {
     extracted = await extractPortalPropertyWithAI({
       rawText: combinedText,
       model: resolvedAi.model,
@@ -404,44 +420,141 @@ async function runPropertyListBoxStep(
     }).catch(() => null);
   }
 
-  if (!autoSave) {
-    return extracted;
+  if (combinedText.trim() && (saveTarget === 'raw' || saveTarget === 'both')) {
+    rawExtracted = await extractPortalRawPropertyWithAI({
+      rawText: combinedText,
+      condoName: String(box.propertyCondoName || extracted?.condo_name || projName || '').trim(),
+      sourceUrl: effectiveLink,
+      sourceFrom,
+      listingCode: effectiveCode,
+      model: resolvedAi.model,
+      provider: resolvedAi.provider,
+    }).catch(() => null);
   }
 
-  const saved = await createPortalProperty({
-    title: String(box.propertyTitle || extracted?.title || projName || 'Bangkok Residential Property').trim(),
-    condo_name: String(box.propertyCondoName || extracted?.condo_name || projName || '').trim(),
-    listing_type: (box.propertyListingType === 'sale' ? 'sale' : extracted?.listing_type || 'rent') as 'rent' | 'sale',
-    property_type: (box.propertyType || extracted?.property_type || 'condo') as any,
-    price: Number(box.propertyPrice || extracted?.price || 0),
-    bedrooms: Number(box.propertyBedrooms ?? extracted?.bedrooms ?? 1),
-    bathrooms: Number(box.propertyBathrooms || extracted?.bathrooms || 1),
-    size_sqm: Number(box.propertySqm || extracted?.size_sqm || 0),
-    floor: String(box.propertyFloor || extracted?.floor || ''),
-    district: String(box.propertyDistrict || extracted?.district || ''),
-    bts_mrt: String(box.propertyBtsMrt || extracted?.bts_mrt || ''),
-    pet_friendly: Boolean(box.propertyPetFriendly || extracted?.pet_friendly),
-    highlights: String(box.propertyHighlights || '').trim()
-      ? String(box.propertyHighlights).split(',').map((s) => s.trim()).filter(Boolean)
-      : Array.isArray(extracted?.highlights)
-        ? extracted.highlights
-        : [],
-    description: String(box.propertyDescription || extracted?.description || combinedText).trim(),
-    ai_summary: String(box.propertyAISummary || extracted?.ai_summary || '').trim(),
-    images,
-    contact_line: String(box.propertyContactLine || ''),
-    contact_phone: String(box.propertyContactPhone || ''),
-    source_canvas_id: formatId || '',
-    source_box_id: box.id,
-    source_url: sourceUrl || '',
-    ai_model_used: resolvedAi.model,
-    status: box.propertySaveStatus === 'draft' ? 'draft' : 'published',
-  });
+  const sourceSig = buildPropertySourceSignature(combinedText, resolvedAi.model);
+  const extractedPatch: Record<string, any> = {};
+  if (useGeneratedCode && effectiveCode) {
+    extractedPatch.rawCode = effectiveCode;
+    extractedPatch.propertyListingCode = effectiveCode;
+  }
+  if (extracted) {
+    Object.assign(extractedPatch, {
+      propertyTitle: extracted.title || '',
+      propertyCondoName: extracted.condo_name || '',
+      propertyListingType: extracted.listing_type || 'rent',
+      propertyType: extracted.property_type || 'condo',
+      propertyPrice: extracted.price ? String(extracted.price) : '',
+      propertyBedrooms: String(extracted.bedrooms ?? 1),
+      propertyBathrooms: String(extracted.bathrooms ?? 1),
+      propertySqm: extracted.size_sqm ? String(extracted.size_sqm) : '',
+      propertyFloor: extracted.floor || '',
+      propertyDistrict: extracted.district || '',
+      propertyBtsMrt: extracted.bts_mrt || '',
+      propertyPetFriendly: Boolean(extracted.pet_friendly),
+      propertyHighlights: Array.isArray(extracted.highlights) ? extracted.highlights.join(', ') : '',
+      propertyDescription: extracted.description || combinedText,
+      propertyAISummary: extracted.ai_summary || '',
+      propertyExtractedSourceSig: sourceSig,
+    });
+  }
+  if (rawExtracted) {
+    const resolvedRawCode = useGeneratedCode
+      ? (effectiveCode || rawExtracted.code || '')
+      : effectiveCode;
+    Object.assign(extractedPatch, {
+      rawCode: resolvedRawCode,
+      propertyListingCode: resolvedRawCode,
+      rawProject: rawExtracted.project || '',
+      rawRoomType: rawExtracted.room_type || '',
+      rawSize: rawExtracted.size || '',
+      rawFloor: rawExtracted.floor || '',
+      rawPrice: rawExtracted.price || '',
+      rawBtsMrt: rawExtracted.bts_mrt || '',
+      rawOwnerAgent: rawExtracted.owner_agent || 'Agent',
+      rawPetAllowed: rawExtracted.pet_allowed || 'No',
+      rawFromSource: rawExtracted.from_source || sourceFrom || 'Facebook',
+      rawContactInfo: rawExtracted.contact_info || '',
+      rawOriginalLink: rawExtracted.original_link || effectiveLink || '',
+      rawExtractedSourceSig: sourceSig,
+    });
+  }
 
+  if (Object.keys(extractedPatch).length > 0) {
+    try {
+      window.dispatchEvent(new CustomEvent('bave_property_list_extracted', { detail: { boxId: box.id, patch: extractedPatch } }));
+    } catch {}
+  }
+
+  if (!autoSave) {
+    return extracted || rawExtracted;
+  }
+
+  let savedProp: any = null;
+  let savedRaw: any = null;
+
+  if (saveTarget === 'properties' || saveTarget === 'both') {
+    savedProp = await createPortalProperty({
+      listing_code: (useGeneratedCode ? (effectiveCode || rawExtracted?.code || '') : effectiveCode) || undefined,
+      title: String(box.propertyTitle || extracted?.title || projName || 'Bangkok Residential Property').trim(),
+      condo_name: String(box.propertyCondoName || extracted?.condo_name || projName || '').trim(),
+      listing_type: (box.propertyListingType === 'sale' ? 'sale' : extracted?.listing_type || 'rent') as 'rent' | 'sale',
+      property_type: (box.propertyType || extracted?.property_type || 'condo') as any,
+      price: Number(box.propertyPrice || extracted?.price || 0),
+      bedrooms: Number(box.propertyBedrooms ?? extracted?.bedrooms ?? 1),
+      bathrooms: Number(box.propertyBathrooms || extracted?.bathrooms || 1),
+      size_sqm: Number(box.propertySqm || extracted?.size_sqm || 0),
+      floor: String(box.propertyFloor || extracted?.floor || ''),
+      district: String(box.propertyDistrict || extracted?.district || ''),
+      bts_mrt: String(box.propertyBtsMrt || extracted?.bts_mrt || ''),
+      pet_friendly: Boolean(box.propertyPetFriendly || extracted?.pet_friendly),
+      highlights: String(box.propertyHighlights || '').trim()
+        ? String(box.propertyHighlights).split(',').map((s) => s.trim()).filter(Boolean)
+        : Array.isArray(extracted?.highlights)
+          ? extracted.highlights
+          : [],
+      description: String(box.propertyDescription || extracted?.description || combinedText).trim(),
+      ai_summary: String(box.propertyAISummary || extracted?.ai_summary || '').trim(),
+      images,
+      contact_line: String(box.propertyContactLine || ''),
+      contact_phone: String(box.propertyContactPhone || ''),
+      source_canvas_id: formatId || '',
+      source_box_id: box.id,
+      source_url: effectiveLink,
+      ai_model_used: resolvedAi.model,
+      status: box.propertySaveStatus === 'draft' ? 'draft' : 'published',
+    });
+  }
+
+  if (saveTarget === 'raw' || saveTarget === 'both') {
+    savedRaw = await createPortalRawProperty({
+      code: (useGeneratedCode ? (effectiveCode || rawExtracted?.code || '') : effectiveCode).trim(),
+      project: String(box.rawProject || rawExtracted?.project || projName || 'Untitled Property').trim(),
+      room_type: String(box.rawRoomType || rawExtracted?.room_type || '').trim(),
+      size: String(box.rawSize || rawExtracted?.size || '').trim(),
+      floor: String(box.rawFloor || rawExtracted?.floor || '').trim(),
+      price: String(box.rawPrice || rawExtracted?.price || '').trim(),
+      bts_mrt: String(box.rawBtsMrt || rawExtracted?.bts_mrt || '').trim(),
+      owner_agent: String(box.rawOwnerAgent || rawExtracted?.owner_agent || 'Agent').trim(),
+      pet_allowed: String(box.rawPetAllowed || rawExtracted?.pet_allowed || 'No').trim(),
+      from_source: String(box.rawFromSource || rawExtracted?.from_source || sourceFrom || 'Facebook').trim(),
+      contact_info: String(box.rawContactInfo || rawExtracted?.contact_info || '').trim(),
+      original_link: String(box.rawOriginalLink || rawExtracted?.original_link || effectiveLink || '').trim(),
+      raw_text: combinedText,
+      source_canvas_id: formatId || '',
+      source_box_id: box.id,
+      ai_model_used: resolvedAi.model,
+    });
+  }
+
+  const detail = savedProp || savedRaw;
   try {
-    window.dispatchEvent(new CustomEvent('bave_portal_property_saved', { detail: saved }));
+    window.dispatchEvent(new CustomEvent('bave_portal_property_saved', { detail }));
   } catch {}
-  return saved;
+  return {
+    ...(detail || {}),
+    title: savedProp?.title || savedRaw?.project || 'Raw Row',
+  };
 }
 
 async function dispatchInternalSocialAutofill(
@@ -3848,7 +3961,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             projName || '',
             targetUrl || '',
             isPlAutoSave,
-            editingFormat.id
+            editingFormat.id,
+            localCtx.listingCode || initialRunListingCode || ''
           );
           updateBranchNodes(
             [],
@@ -6722,9 +6836,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             ctx.primaryCopy || '',
             plImages,
             ctx.projName || '',
-            '',
+            (ctx as any).sourceUrl || (ctx as any).url || '',
             isPlAutoSave,
-            editingFormat.id
+            editingFormat.id,
+            (ctx as any).listingCode || workflowContextRef.current?.listingCode || ''
           );
           if (isPlAutoSave && !updatedCompleted.includes(nextBox.id)) updatedCompleted.push(nextBox.id);
           safeSetExecutionState(myRunId, (prev) => ({
@@ -7171,7 +7286,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             item.title || '',
             item.url || '',
             true,
-            editingFormat.id
+            editingFormat.id,
+            item.listingCode || ''
           );
           return;
         }

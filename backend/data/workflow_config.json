@@ -1,5 +1,5 @@
 {
-  "timestamp": 1797494831543,
+  "timestamp": 1797522478397,
   "workflow_formats": [
     {
       "config": {
@@ -3924,7 +3924,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Dot Post and Live Share",
-      "updatedAt": 1797446665861
+      "updatedAt": 1797521500163
     },
     {
       "config": {
@@ -4092,13 +4092,13 @@
                 "enabled": true,
                 "folderDriveUrl": "https://drive.google.com/drive/folders/1xAHbEDPce3m0zDc9N69GbHVL6gp2Ur0-",
                 "folderLookupSourceId": "ai-box-1796640651690-0-iiy7",
-                "folderName": "Niche MONO Sukhumvit Bearing",
+                "folderName": "Regent Home Bangna",
                 "folderSourceType": "gdrive",
                 "id": "group-1",
                 "selectedIndices": [
-                  0,
+                  2,
                   1,
-                  9
+                  10
                 ],
                 "sourceType": "folder",
                 "title": "Group 1"
@@ -4239,7 +4239,7 @@
                 "enabled": true,
                 "folderDriveUrl": "https://drive.google.com/drive/folders/1xAHbEDPce3m0zDc9N69GbHVL6gp2Ur0-",
                 "folderLookupSourceId": "ai-box-1796640651690-0-iiy7",
-                "folderName": "Niche MONO Sukhumvit Bearing",
+                "folderName": "Regent Home Bangna",
                 "folderSourceType": "gdrive",
                 "id": "group-1",
                 "selectedIndices": [
@@ -4257,11 +4257,11 @@
                 "id": "group-1796663485838",
                 "imageSelection": "",
                 "selectedIndices": [
-                  6,
+                  0,
                   2,
-                  3,
-                  9,
-                  7
+                  5,
+                  17,
+                  14
                 ],
                 "sourceType": "workflow",
                 "title": "Group 2",
@@ -4420,11 +4420,11 @@
                 "folderSourceType": "gdrive",
                 "id": "group-1",
                 "selectedIndices": [
-                  6,
-                  3,
-                  9,
-                  7,
-                  10
+                  0,
+                  1,
+                  2,
+                  5,
+                  13
                 ],
                 "sourceType": "workflow",
                 "title": "Group 1",
@@ -4459,7 +4459,7 @@
             "workerCount": 4,
             "workerTabCount": 1,
             "workerTabMode": "existing_tabs",
-            "x": 589.3599234662023,
+            "x": 590.6932567995357,
             "y": 749.4101319476898
           },
           {
@@ -4715,8 +4715,8 @@
             "title": "Google Sheet",
             "uploadedImages": [],
             "useGeneratedCode": true,
-            "x": 288.9111752445086,
-            "y": 169.8888888888893
+            "x": 262.24450857784194,
+            "y": 241.8888888888894
           },
           {
             "browserCondoImagesCount": 0,
@@ -5116,11 +5116,11 @@
             "outputCopy": "",
             "processType": "extension_autofill",
             "provider": "extension_autofill",
-            "publishedPostAt": "2026-12-17T04:16:32.189Z",
+            "publishedPostAt": "2026-12-17T15:29:28.589Z",
             "publishedPostUrl": "https://www.tiktok.com/@bolthavenrealty/video/7687936839029689607",
             "publishedPostUrls": [
               {
-                "at": "2026-12-17T04:16:32.189Z",
+                "at": "2026-12-17T15:29:28.589Z",
                 "url": "https://www.tiktok.com/@bolthavenrealty/video/7687936839029689607"
               }
             ],
@@ -5178,9 +5178,21 @@
             "outputCopy": "",
             "processType": "extension_autofill",
             "provider": "extension_autofill",
-            "publishedPostAt": "2026-12-17T04:16:23.336Z",
-            "publishedPostUrl": "https://www.tiktok.com/@dotbkkliving/video/7720121898792750388",
+            "publishedPostAt": "2026-12-17T15:29:18.415Z",
+            "publishedPostUrl": "https://www.tiktok.com/@dotbkkliving/video/7720295375084473652",
             "publishedPostUrls": [
+              {
+                "at": "2026-12-17T15:29:18.415Z",
+                "url": "https://www.tiktok.com/@dotbkkliving/video/7720295375084473652"
+              },
+              {
+                "at": "2026-12-17T10:04:07.157Z",
+                "url": "https://www.tiktok.com/@dotbkkliving/video/7720211558705499444"
+              },
+              {
+                "at": "2026-12-17T09:34:53.118Z",
+                "url": "https://www.tiktok.com/@dotbkkliving/video/7720204016801860865"
+              },
               {
                 "at": "2026-12-17T04:16:23.336Z",
                 "url": "https://www.tiktok.com/@dotbkkliving/video/7720121898792750388"
@@ -5208,18 +5220,6 @@
               {
                 "at": "2026-12-16T14:46:46.264Z",
                 "url": "https://www.tiktok.com/@dotbkkliving/video/7719913324183440646"
-              },
-              {
-                "at": "2026-12-16T12:43:20.914Z",
-                "url": "https://www.tiktok.com/@dotbkkliving/video/7719881515886316852"
-              },
-              {
-                "at": "2026-12-16T12:23:46.283Z",
-                "url": "https://www.tiktok.com/@dotbkkliving/video/7719876461070503169"
-              },
-              {
-                "at": "2026-12-16T12:07:57.805Z",
-                "url": "https://www.tiktok.com/@dotbkkliving/video/7719872395003104564"
               }
             ],
             "subtitle": "Meta \u0026 TikTok Extension",
@@ -5227,8 +5227,8 @@
             "templateText": "",
             "title": "Dot BKK Tiktok",
             "uploadedImages": [],
-            "x": 1295.7211800545142,
-            "y": 384.49863716530376
+            "x": 1293.0545133878477,
+            "y": 383.16530383197045
           },
           {
             "autoRun": false,
@@ -5255,13 +5255,13 @@
             "marketplaceLastRunAt": "2026-12-15T22:49:44.970Z",
             "marketplaceLastStatus": "Filled (17 photos) ✓",
             "marketplaceListingType": "Rent",
-            "marketplaceLocation": "Niche MONO Sukhumvit Bearing",
-            "marketplacePrice": "12000",
+            "marketplaceLocation": "BTS Bang Na",
+            "marketplacePrice": "11000",
             "marketplaceProfileKey": "Default",
             "marketplaceProfileName": "Zin Wai",
             "marketplacePropertyType": "Apartment",
             "marketplaceSafetyPace": "safe",
-            "marketplaceSqm": "28",
+            "marketplaceSqm": "",
             "marketplaceSyncMessage": "Synced 3009 cookies (Zin Wai) ✓",
             "marketplaceUrl": "https://www.facebook.com/marketplace/create/rental",
             "model": "fb-marketplace",
@@ -5306,13 +5306,13 @@
             "marketplaceLastRunAt": "2026-12-15T22:50:39.357Z",
             "marketplaceLastStatus": "Filled (17 photos) ✓",
             "marketplaceListingType": "Rent",
-            "marketplaceLocation": "Niche MONO Sukhumvit Bearing",
-            "marketplacePrice": "12000",
+            "marketplaceLocation": "BTS Bang Na",
+            "marketplacePrice": "11000",
             "marketplaceProfileKey": "Profile 5",
             "marketplaceProfileName": "Hsu Yee",
             "marketplacePropertyType": "Apartment",
             "marketplaceSafetyPace": "safe",
-            "marketplaceSqm": "28",
+            "marketplaceSqm": "",
             "marketplaceSyncMessage": "Synced 890 cookies (Hsu Yee) ✓",
             "marketplaceUrl": "https://www.facebook.com/marketplace/create/rental",
             "model": "fb-marketplace",
@@ -5383,6 +5383,48 @@
             "useReferenceImage": true,
             "x": 372,
             "y": 570
+          },
+          {
+            "autoRun": true,
+            "browserCondoImagesCount": 0,
+            "browserCondoName": "",
+            "browserMatchedFolder": "",
+            "condoImages": [],
+            "condoPhotos": [],
+            "customPrompt": "",
+            "enabled": true,
+            "generatedImages": [],
+            "id": "ai-box-property-list-1797518737064-3pg",
+            "model": "claude-opus-5-5",
+            "outputCopy": "",
+            "processType": "property_list_save",
+            "propertyAutoSaveOnRun": true,
+            "propertyListAiModel": "claude-opus-5-5",
+            "propertyListAiProvider": "custom_openai",
+            "propertyListingCode": "KWW-475929-ZN",
+            "propertySaveStatus": "published",
+            "propertySaveTarget": "raw",
+            "provider": "custom_openai",
+            "rawBtsMrt": "BTS Bangna",
+            "rawCode": "KWW-475929-ZN",
+            "rawContactInfo": "082-1277912, Line: Ratta7528",
+            "rawExtractedSourceSig": "claude-opus-5-5::727::-1825580976",
+            "rawFloor": "31",
+            "rawFromSource": "I'm (from line)",
+            "rawOriginalLink": "https://www.facebook.com/share/p/1Fmq3Fs3LD/",
+            "rawOwnerAgent": "Owner",
+            "rawPetAllowed": "No",
+            "rawPrice": "10,500",
+            "rawProject": "Regent Home Bangna",
+            "rawRoomType": "1 Bed 1 Bath",
+            "rawSize": "28",
+            "subtitle": "Save to Portal",
+            "templateId": "property-list-save",
+            "templateText": "",
+            "title": "Properties List",
+            "uploadedImages": [],
+            "x": 206.39226935471112,
+            "y": 26.518580185246723
           }
         ],
         "codeFormat": "AAA-######-AA",
@@ -5637,6 +5679,11 @@
             "fromNodeId": "ai-box-insite-profile-10-1797026957673",
             "id": "conn-1797026970107-v1cw",
             "toNodeId": "ai-box-insite-tabgroup-enhance-img-1796669895216"
+          },
+          {
+            "fromNodeId": "get-content",
+            "id": "wire-get-content-ai-box-property-list-1797518737064-3pg-1797518737064",
+            "toNodeId": "ai-box-property-list-1797518737064-3pg"
           }
         ],
         "destination": {
@@ -5672,8 +5719,8 @@
           "manualContent": "",
           "mode": "extracted",
           "sourceFrom": "I'm (from line)",
-          "x": 78.39226935471082,
-          "y": 91.85191351858008
+          "x": 83.72560268804415,
+          "y": 171.85191351858012
         },
         "getImages": {
           "downloadHD": true,
@@ -5716,8 +5763,8 @@
           "rawUrl": "",
           "sourceMode": "paste",
           "syncIntervalMinutes": 5,
-          "x": -155.1525018191684,
-          "y": 222.48906032239395
+          "x": -148.48583515250175,
+          "y": 267.82239365572735
         },
         "zoom": 0.75
       },
@@ -5728,7 +5775,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Insite General Post",
-      "updatedAt": 1797488769344
+      "updatedAt": 1797521602519
     },
     {
       "config": {
@@ -6102,15 +6149,40 @@
             "groupLastResults": [
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/1405793270407482/"
+                "url": "https://www.facebook.com/share/g/1A7Y6Myvbc/?mibextid=wwXIfr"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/1144843343470268/"
+                "url": "https://www.facebook.com/groups/656257794560158/"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/610953104892554/"
+                "url": "https://www.facebook.com/share/g/1ALqGC6hiu/?mibextid=wwXIfr"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/share/g/14pq8YxV6f9/?mibextid=wwXIfr"
+              },
+              {
+                "error": "Group requires joining — skipped",
+                "status": "skipped",
+                "url": "https://www.facebook.com/groups/222822295895610/"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/share/g/1H9djrB74A/?mibextid=wwXIfr"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/groups/347987221616494/"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/groups/327532089402240/"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/groups/1567272100764971/"
               },
               {
                 "status": "posted",
@@ -6118,49 +6190,7 @@
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/678956879771438"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/myanmarcommunityinthailand/"
-              },
-              {
-                "error": "Create post dialog did not open (check if joined or logged in)",
-                "status": "error",
-                "url": "https://www.facebook.com/groups/bangkokmyanmar/"
-              },
-              {
-                "status": "posted",
-                "url": "http://facebook.com/groups/646022234153519/"
-              },
-              {
-                "error": "Create post dialog did not open (check if joined or logged in)",
-                "status": "error",
-                "url": "https://www.facebook.com/groups/bangkok.myanmar.community.2025"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1623417793118875"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1688937888877615/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/495528843612192/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1289857108710058"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/900881220576681"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1894631904309673"
+                "url": "https://www.facebook.com/groups/813780623601251/"
               },
               {
                 "status": "posted",
@@ -6168,73 +6198,93 @@
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/1105083833867530/"
+                "url": "https://www.facebook.com/share/g/1HxE2YbchK/?mibextid=wwXIfr"
+              },
+              {
+                "error": "Group requires joining — skipped",
+                "status": "skipped",
+                "url": "https://www.facebook.com/groups/595654120956140/"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/293278330339510/"
+                "url": "https://www.facebook.com/groups/1229446851008399/"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/483985558395304/"
+                "url": "https://www.facebook.com/groups/1817176041974537"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/2809397735870844/"
+                "url": "https://www.facebook.com/groups/584939074058765/"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/485089156473765/"
+                "url": "https://www.facebook.com/groups/5463593300397119/"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/groups/1007363430876602/"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/share/g/1A23ifZR4L/"
+              },
+              {
+                "status": "ready",
+                "url": "https://www.facebook.com/groups/850122899606253/"
               }
             ],
-            "groupPostedRunKey": "run_fovyez",
+            "groupPostedRunKey": "run_1ez60em",
             "groupPostedUrls": [
-              "https://www.facebook.com/groups/1405793270407482/",
-              "https://www.facebook.com/groups/1144843343470268/",
-              "https://www.facebook.com/groups/610953104892554/",
+              "https://www.facebook.com/share/g/1A7Y6Myvbc/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/656257794560158/",
+              "https://www.facebook.com/share/g/1ALqGC6hiu/?mibextid=wwXIfr",
+              "https://www.facebook.com/share/g/14pq8YxV6f9/?mibextid=wwXIfr",
+              "https://www.facebook.com/share/g/1H9djrB74A/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/347987221616494/",
+              "https://www.facebook.com/groups/327532089402240/",
+              "https://www.facebook.com/groups/1567272100764971/",
               "https://www.facebook.com/groups/1606376576962655",
-              "https://www.facebook.com/groups/678956879771438",
-              "https://www.facebook.com/groups/myanmarcommunityinthailand/",
-              "http://facebook.com/groups/646022234153519/",
-              "https://www.facebook.com/groups/1623417793118875",
-              "https://www.facebook.com/groups/1688937888877615/",
-              "https://www.facebook.com/groups/495528843612192/",
-              "https://www.facebook.com/groups/1289857108710058",
-              "https://www.facebook.com/groups/900881220576681",
-              "https://www.facebook.com/groups/1894631904309673",
+              "https://www.facebook.com/groups/813780623601251/",
               "https://www.facebook.com/groups/3280292212187631/",
-              "https://www.facebook.com/groups/1105083833867530/",
-              "https://www.facebook.com/groups/293278330339510/",
-              "https://www.facebook.com/groups/483985558395304/",
-              "https://www.facebook.com/groups/2809397735870844/",
-              "https://www.facebook.com/groups/485089156473765/"
+              "https://www.facebook.com/share/g/1HxE2YbchK/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/1229446851008399/",
+              "https://www.facebook.com/groups/1817176041974537",
+              "https://www.facebook.com/groups/584939074058765/",
+              "https://www.facebook.com/groups/5463593300397119/",
+              "https://www.facebook.com/groups/1007363430876602/",
+              "https://www.facebook.com/share/g/1A23ifZR4L/"
             ],
             "groupProcessMode": "direct_isolated",
             "groupProfileKey": "Default",
             "groupProfileName": "Zin Wai",
-            "groupSyncMessage": "Synced 3010 cookies (Zin Wai) ✓",
+            "groupSyncMessage": "Synced 3017 cookies (Zin Wai) ✓",
             "groupUrls": [
+              "https://www.facebook.com/share/g/1A7Y6Myvbc/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/814041769597720/",
+              "https://www.facebook.com/groups/1694541451024222/",
+              "https://www.facebook.com/groups/425237845914684/",
+              "https://www.facebook.com/groups/656257794560158/",
+              "https://www.facebook.com/share/g/1ALqGC6hiu/?mibextid=wwXIfr",
+              "https://www.facebook.com/share/g/14pq8YxV6f9/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/222822295895610/",
+              "https://www.facebook.com/share/g/1H9djrB74A/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/347987221616494/",
+              "https://www.facebook.com/groups/327532089402240/",
+              "https://www.facebook.com/groups/1567272100764971/",
               "https://www.facebook.com/groups/1606376576962655",
+              "https://www.facebook.com/groups/813780623601251/",
               "https://www.facebook.com/groups/3280292212187631/",
-              "https://www.facebook.com/groups/bangkokmyanmar/",
-              "https://www.facebook.com/groups/483985558395304/",
-              "https://www.facebook.com/groups/2809397735870844/",
-              "https://www.facebook.com/groups/900881220576681",
-              "https://www.facebook.com/groups/1105083833867530/",
-              "https://www.facebook.com/groups/1289857108710058",
-              "http://facebook.com/groups/646022234153519/",
-              "https://www.facebook.com/groups/293278330339510/",
-              "https://www.facebook.com/groups/1623417793118875",
-              "https://www.facebook.com/groups/610953104892554/",
-              "https://www.facebook.com/groups/678956879771438",
-              "https://www.facebook.com/groups/1894631904309673",
-              "https://www.facebook.com/groups/bangkok.myanmar.community.2025",
-              "https://www.facebook.com/groups/495528843612192/",
-              "https://www.facebook.com/groups/myanmarcommunityinthailand/",
-              "https://www.facebook.com/groups/1688937888877615/",
-              "https://www.facebook.com/groups/1405793270407482/",
-              "https://www.facebook.com/groups/1144843343470268/",
-              "https://www.facebook.com/groups/485089156473765/"
+              "https://www.facebook.com/share/g/1HxE2YbchK/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/595654120956140/",
+              "https://www.facebook.com/groups/1229446851008399/",
+              "https://www.facebook.com/groups/1817176041974537",
+              "https://www.facebook.com/groups/584939074058765/",
+              "https://www.facebook.com/groups/5463593300397119/",
+              "https://www.facebook.com/groups/1007363430876602/",
+              "https://www.facebook.com/share/g/1A23ifZR4L/",
+              "https://www.facebook.com/groups/850122899606253/",
+              "https://www.facebook.com/share/g/1DugX5hMcv/?mibextid=wwXIfr"
             ],
             "id": "ai-box-group-post-1796538753856-0-7i96-cp-format-1797112450465",
             "model": "google:nano-banana@2.1",
@@ -6246,8 +6296,8 @@
             "templateText": "",
             "title": "(SHINE)Group Post (1)",
             "uploadedImages": [],
-            "x": 1033.550496017798,
-            "y": 202.75140913658848
+            "x": 1003.680366147668,
+            "y": 205.34881173399108
           },
           {
             "browserCondoImagesCount": 0,
@@ -6268,6 +6318,10 @@
             "groupFbPostAsType": "page",
             "groupFbUserId": "61592475885784",
             "groupLastResults": [
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/share/g/1A7Y6Myvbc/?mibextid=wwXIfr"
+              },
               {
                 "status": "posted",
                 "url": "https://www.facebook.com/groups/814041769597720/"
@@ -6294,6 +6348,11 @@
                 "url": "https://www.facebook.com/share/g/14pq8YxV6f9/?mibextid=wwXIfr"
               },
               {
+                "error": "Group requires joining — skipped",
+                "status": "skipped",
+                "url": "https://www.facebook.com/groups/222822295895610/"
+              },
+              {
                 "status": "posted",
                 "url": "https://www.facebook.com/share/g/1H9djrB74A/?mibextid=wwXIfr"
               },
@@ -6304,6 +6363,11 @@
               {
                 "status": "posted",
                 "url": "https://www.facebook.com/groups/327532089402240/"
+              },
+              {
+                "error": "No Create Post box found — skipped",
+                "status": "skipped",
+                "url": "https://www.facebook.com/groups/1567272100764971/"
               },
               {
                 "status": "posted",
@@ -6322,58 +6386,20 @@
                 "url": "https://www.facebook.com/share/g/1HxE2YbchK/?mibextid=wwXIfr"
               },
               {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1229446851008399/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/1817176041974537"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/584939074058765/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/share/g/1A7Y6Myvbc/?mibextid=wwXIfr"
-              },
-              {
-                "error": "Group requires joining — skipped",
-                "status": "skipped",
-                "url": "https://www.facebook.com/groups/222822295895610/"
-              },
-              {
-                "error": "No Create Post box found — skipped",
-                "status": "skipped",
-                "url": "https://www.facebook.com/groups/1567272100764971/"
-              },
-              {
                 "error": "Posting unavailable in this group — skipped",
                 "status": "skipped",
                 "url": "https://www.facebook.com/groups/595654120956140/"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/5463593300397119/"
+                "url": "https://www.facebook.com/groups/1229446851008399/"
               },
               {
                 "status": "posted",
-                "url": "https://www.facebook.com/groups/1007363430876602/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/share/g/1A23ifZR4L/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/groups/850122899606253/"
-              },
-              {
-                "status": "posted",
-                "url": "https://www.facebook.com/share/g/1DugX5hMcv/?mibextid=wwXIfr"
+                "url": "https://www.facebook.com/groups/1817176041974537"
               }
             ],
-            "groupPostedRunKey": "run_vnk5w2",
+            "groupPostedRunKey": "run_1ez60em",
             "groupPostedUrls": [
               "https://www.facebook.com/share/g/1A7Y6Myvbc/?mibextid=wwXIfr",
               "https://www.facebook.com/groups/814041769597720/",
@@ -6389,13 +6415,7 @@
               "https://www.facebook.com/groups/3280292212187631/",
               "https://www.facebook.com/share/g/1HxE2YbchK/?mibextid=wwXIfr",
               "https://www.facebook.com/groups/1229446851008399/",
-              "https://www.facebook.com/groups/1817176041974537",
-              "https://www.facebook.com/groups/584939074058765/",
-              "https://www.facebook.com/groups/5463593300397119/",
-              "https://www.facebook.com/groups/1007363430876602/",
-              "https://www.facebook.com/share/g/1A23ifZR4L/",
-              "https://www.facebook.com/groups/850122899606253/",
-              "https://www.facebook.com/share/g/1DugX5hMcv/?mibextid=wwXIfr"
+              "https://www.facebook.com/groups/1817176041974537"
             ],
             "groupProcessMode": "direct_isolated",
             "groupProfileKey": "Default",
@@ -6454,32 +6474,46 @@
             "enabled": false,
             "generatedImages": [],
             "id": "ai-box-property-list-1797205339080-il0",
-            "model": "GPT-6.2 Astra",
+            "model": "claude-opus-5-5",
             "outputCopy": "",
             "processType": "property_list_save",
-            "propertyAISummary": "The Trust Erawan | 1 Bedroom | 30 Sq.m. | 16th Floor | 9,000 THB",
+            "propertyAISummary": "A fully furnished 27 sq.m. south-facing 1-bedroom condo on the 18th floor of Ideo Sukhumvit 115, near BTS Pu Chao, available for 8,000 THB per month.",
             "propertyAutoSaveOnRun": true,
             "propertyBathrooms": "1",
             "propertyBedrooms": "1",
-            "propertyBtsMrt": "BTS Chang Erawan",
-            "propertyCondoName": "#BTSChangErawan #1BedroomCondo #CondoForRent #BangkokRental",
-            "propertyDescription": "The Trust Erawan | 1 Bedroom | 30 Sq.m. | 16th Floor | 9,000 THB\n9,000 THB နဲ့ BTS Chang Erawan နီး The Trust Erawan မှာ 30 Sq.m. အကျယ်နဲ့ 16 လွှာမှာရှိတဲ့ 1 Bedroom အခန်းသန့်လေး ငှားဖို့ရှိပါမယ်ရှင့်။\n𝗣𝗿𝗼𝗽𝗲𝗿𝘁𝘆 𝗢𝘃𝗲𝗿𝘃𝗶𝗲𝘄\n• 1 Bedroom with a separate bedroom area\n• Size: 30 Sq.m.\n• 16th Floor | River and greenery views\n• Ready to move in\n• Free parking for 1 car\n𝗙𝘂𝗿𝗻𝗶𝘁𝘂𝗿𝗲 \u0026 𝗔𝗽𝗽𝗹𝗶𝗮𝗻𝗰𝗲𝘀\n• Queen-size bed, sofa, built-in wardrobe, dining table, and chairs\n• 2 air conditioners, TV, microwave, refrigerator, and water heater\n𝗙𝗮𝗰𝗶𝗹𝗶𝘁𝗶𝗲𝘀\n• Saltwater swimming pool\n• Fitness center, sauna, and library\n𝗟𝗼𝗰𝗮𝘁𝗶𝗼𝗻 \u0026 𝗧𝗿𝗮𝗻𝘀𝗶𝘁\n• Next to BTS Chang Erawan Station\n• 24-hour 7-Eleven on the 1st floor of the condominium\n• Large food market opposite the condominium\n• Large shopping mall 2 BTS stations away\n𝗥𝗲𝗻𝘁𝗮𝗹 𝗖𝗼𝗻𝗱𝗶𝘁𝗶𝗼𝗻𝘀\n• 9,000 THB/month (1-year contract)\n• 2 Months Security Deposit + 1 Month Advance Rent\n• 500 THB cash back\n 𝗦𝗲𝗿𝘃𝗶𝗰𝗲 𝗙𝗲𝗲 လုံးဝမရှိပါဘူးရှင့် \n𝗖𝗼𝗻𝘁𝗮𝗰𝘁 for Viewing\n• Phone: 082-331-9425\n• LINE: zinwaishine\n• Property Code: OOS-324967-WU\n#TheTrustErawan #ErawanCondo #BTSChangErawan #1BedroomCondo #CondoForRent #BangkokRental",
-            "propertyDistrict": "",
-            "propertyFloor": "",
-            "propertyHighlights": "",
+            "propertyBtsMrt": "BTS Pu Chao",
+            "propertyCondoName": "Ideo Sukhumvit 115",
+            "propertyDescription": "Fully furnished 1-bedroom condo for rent at Ideo Sukhumvit 115, offering 27 sq.m. on the 18th floor with a south-facing orientation and views of the swimming pool and Erawan Museum. The unit includes built-in storage, wardrobe, dressing table, work desk, air conditioner, TV, refrigerator, microwave, water heater, range hood, digital door lock, touch-sensitive light switches, and USB charging ports. Residents have access to a swimming pool, children's pool, jacuzzi, fitness center, steam room, sauna, relaxation garden, playground, and 24-hour security facilities. Available at 8,000 THB per month with no service fee.",
+            "propertyDistrict": "Mueang Samut Prakan",
+            "propertyFloor": "18th Floor",
+            "propertyHighlights": "South-facing unit, Swimming pool and Erawan Museum views, Ready to move in, Fully furnished, Digital door lock and USB charging ports, Swimming pool, fitness center, steam room, and sauna",
             "propertyLastSavedAt": "2026-12-13T23:42:34.715Z",
             "propertyLastSavedId": 3,
             "propertyLastSavedSlug": "btschangerawan-1bedroomcondo-condoforrent-bangko-4bb9c",
-            "propertyListAiModel": "GPT-6.2 Astra",
-            "propertyListAiProvider": "runware_ai",
+            "propertyListAiModel": "claude-opus-5-5",
+            "propertyListAiProvider": "custom_openai",
             "propertyListingType": "rent",
             "propertyPetFriendly": false,
-            "propertyPrice": "9000",
+            "propertyPrice": "8000",
             "propertySaveStatus": "published",
-            "propertySqm": "30",
-            "propertyTitle": "The Trust Erawan | 1 Bedroom | 30 Sq.m. | 16th Floor | 9,000 THB",
+            "propertySaveTarget": "raw",
+            "propertySqm": "27",
+            "propertyTitle": "1 Bed Condo at Ideo Sukhumvit 115",
             "propertyType": "condo",
-            "provider": "runware_ai",
+            "provider": "custom_openai",
+            "rawBtsMrt": "BTS Pu Chao",
+            "rawCode": "WQE-936394-HH",
+            "rawContactInfo": "082-331-9425, LINE: zinwaishine",
+            "rawExtractedSourceSig": "claude-opus-5-5::1220::-1295175908",
+            "rawFloor": "18",
+            "rawFromSource": "Facebook",
+            "rawOriginalLink": "https://www.facebook.com/share/p/1JUN5CF4sV/",
+            "rawOwnerAgent": "Agent",
+            "rawPetAllowed": "No",
+            "rawPrice": "8,000",
+            "rawProject": "Ideo Sukhumvit 115",
+            "rawRoomType": "1 Bed",
+            "rawSize": "27",
             "subtitle": "Save to Portal",
             "templateId": "property-list-save",
             "templateText": "",
@@ -6638,6 +6672,14 @@
               {
                 "status": "posted",
                 "url": "https://www.facebook.com/groups/1894631904309673"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/groups/1172750253277269/"
+              },
+              {
+                "status": "posted",
+                "url": "https://www.facebook.com/groups/485089156473765/"
               }
             ],
             "groupPostedRunKey": "run_86yxfa",
@@ -6672,7 +6714,9 @@
               "https://www.facebook.com/share/g/1f8HzfqHEt/?mibextid=wwXIfr",
               "https://www.facebook.com/groups/426349397049144",
               "https://www.facebook.com/groups/1016703329611238/",
-              "https://www.facebook.com/groups/1894631904309673"
+              "https://www.facebook.com/groups/1894631904309673",
+              "https://www.facebook.com/groups/1172750253277269/",
+              "https://www.facebook.com/groups/485089156473765/"
             ],
             "groupProcessMode": "direct_isolated",
             "groupProfileKey": "Default",
@@ -6740,14 +6784,14 @@
             "enabled": true,
             "generatedImages": [],
             "groupAutoPublish": false,
-            "groupFbAccountName": "",
-            "groupFbConnected": false,
+            "groupFbAccountName": "Zin Wai",
+            "groupFbConnected": true,
             "groupFbPageId": "",
             "groupFbPageName": "",
             "groupFbPageUrl": "",
             "groupFbPages": [],
             "groupFbPostAsType": "account",
-            "groupFbUserId": "",
+            "groupFbUserId": "61592475885784",
             "groupLastResults": [],
             "groupPostedRunKey": "run_fovyez",
             "groupPostedUrls": [
@@ -6774,42 +6818,37 @@
             "groupProcessMode": "direct_isolated",
             "groupProfileKey": "Default",
             "groupProfileName": "Zin Wai",
-            "groupSyncMessage": "Synced 3010 cookies (Zin Wai) ✓",
+            "groupSyncMessage": "Synced 3017 cookies (Zin Wai) ✓",
             "groupUrls": [
-              "https://www.facebook.com/groups/562216224982995",
-              "https://www.facebook.com/groups/1694541451024222/",
-              "https://www.facebook.com/groups/813780623601251/",
-              "https://www.facebook.com/groups/656257794560158/",
-              "https://www.facebook.com/groups/2935060096680990/",
-              "https://www.facebook.com/groups/1158441212436610/",
-              "https://www.facebook.com/groups/850122899606253/",
-              "https://www.facebook.com/groups/1817176041974537",
-              "https://www.facebook.com/groups/426349397049144",
-              "https://www.facebook.com/groups/482277584716386",
-              "https://www.facebook.com/groups/1389441425220412",
-              "https://www.facebook.com/groups/1007363430876602/",
-              "https://www.facebook.com/groups/619423631067728/",
-              "https://www.facebook.com/groups/5463593300397119/",
-              "https://www.facebook.com/groups/1774040493022465/",
-              "https://www.facebook.com/groups/1172750253277269/",
-              "https://www.facebook.com/groups/519655764055531/",
-              "https://www.facebook.com/groups/638538046915623/",
               "https://www.facebook.com/groups/438322189041617/",
-              "https://www.facebook.com/groups/1567272100764971/",
-              "https://www.facebook.com/groups/1058360148542026/",
-              "https://www.facebook.com/groups/1016703329611238/",
-              "https://www.facebook.com/groups/245155722866572/",
-              "https://www.facebook.com/groups/222822295895610/",
-              "https://www.facebook.com/groups/2575493409711373/",
-              "https://www.facebook.com/groups/327532089402240/",
-              "https://www.facebook.com/groups/347987221616494/",
-              "https://www.facebook.com/groups/595654120956140/",
-              "https://www.facebook.com/groups/1229446851008399/",
-              "https://www.facebook.com/groups/448327674010651/",
-              "https://www.facebook.com/groups/1487523575666892/",
-              "https://www.facebook.com/groups/485089156473765/",
+              "https://www.facebook.com/share/g/1C4vGhu6hF/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/bangkokmyanmar/",
+              "https://www.facebook.com/groups/483985558395304/",
+              "https://www.facebook.com/share/g/1AJmAE2GyX/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/2809397735870844/",
+              "https://www.facebook.com/groups/638538046915623/",
+              "https://www.facebook.com/groups/900881220576681",
+              "https://www.facebook.com/share/g/1BCxpFt9BT/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/1105083833867530/",
+              "https://www.facebook.com/share/g/1EyyXvWKBw/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/1188583429706954/",
+              "https://www.facebook.com/groups/1289857108710058",
               "https://www.facebook.com/groups/799932092092751/",
-              "https://www.facebook.com/groups/1188583429706954/"
+              "http://facebook.com/groups/646022234153519/",
+              "https://www.facebook.com/groups/293278330339510/",
+              "https://www.facebook.com/groups/1029468835198446/",
+              "https://www.facebook.com/groups/1058360148542026/",
+              "https://www.facebook.com/groups/562216224982995",
+              "https://www.facebook.com/groups/1389441425220412",
+              "https://www.facebook.com/share/g/1ZcL3MxUZ2/?mibextid=wwXIfr",
+              "https://www.facebook.com/groups/245155722866572/",
+              "https://www.facebook.com/groups/495528843612192/",
+              "https://www.facebook.com/groups/myanmarcommunityinthailand/",
+              "https://www.facebook.com/groups/1688937888877615/",
+              "https://www.facebook.com/share/g/19UPJW5W6T/?mibextid=wwXIfr",
+              "https://www.facebook.com/share/g/1DndND3s8z/",
+              "https://www.facebook.com/share/g/1CsQohgcUF/",
+              "https://www.facebook.com/share/g/1FaizxjLd4/"
             ],
             "id": "ai-box-group-post-1797311541805-0-it45",
             "model": "google:nano-banana@2.1",
@@ -6821,8 +6860,8 @@
             "templateText": "",
             "title": "(SHINE)Group Post (2)",
             "uploadedImages": [],
-            "x": 1041.8831168831205,
-            "y": 376.32467532467564
+            "x": 1009.4155844155887,
+            "y": 384.11688311688346
           }
         ],
         "combineBoxes": [],
@@ -6998,7 +7037,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Dot Share Group",
-      "updatedAt": 1797494830364
+      "updatedAt": 1797522477934
     },
     {
       "config": {
@@ -7293,7 +7332,8 @@
                 "url": "https://www.facebook.com/share/g/1ALqGC6hiu/?mibextid=wwXIfr"
               },
               {
-                "status": "posted",
+                "error": "No Create Post box found — skipped",
+                "status": "skipped",
                 "url": "https://www.facebook.com/share/g/14pq8YxV6f9/?mibextid=wwXIfr"
               },
               {
@@ -7306,7 +7346,8 @@
                 "url": "https://www.facebook.com/share/g/1H9djrB74A/?mibextid=wwXIfr"
               },
               {
-                "status": "posted",
+                "error": "No Create Post box found — skipped",
+                "status": "skipped",
                 "url": "https://www.facebook.com/groups/347987221616494/"
               },
               {
@@ -7352,7 +7393,7 @@
                 "url": "https://www.facebook.com/groups/584939074058765/"
               }
             ],
-            "groupPostedRunKey": "run_16padhh",
+            "groupPostedRunKey": "run_f7z3fq",
             "groupPostedUrls": [
               "https://www.facebook.com/share/g/1A7Y6Myvbc/?mibextid=wwXIfr",
               "https://www.facebook.com/groups/814041769597720/",
@@ -7360,9 +7401,7 @@
               "https://www.facebook.com/groups/425237845914684/",
               "https://www.facebook.com/groups/656257794560158/",
               "https://www.facebook.com/share/g/1ALqGC6hiu/?mibextid=wwXIfr",
-              "https://www.facebook.com/share/g/14pq8YxV6f9/?mibextid=wwXIfr",
               "https://www.facebook.com/share/g/1H9djrB74A/?mibextid=wwXIfr",
-              "https://www.facebook.com/groups/347987221616494/",
               "https://www.facebook.com/groups/327532089402240/",
               "https://www.facebook.com/groups/1606376576962655",
               "https://www.facebook.com/groups/813780623601251/",
@@ -7555,7 +7594,8 @@
             "groupFbUserId": "61592475885784",
             "groupLastResults": [
               {
-                "status": "posted",
+                "error": "Group requires joining — skipped",
+                "status": "skipped",
                 "url": "https://www.facebook.com/groups/5463593300397119/"
               },
               {
@@ -7583,7 +7623,8 @@
                 "url": "https://www.facebook.com/share/g/1C4vGhu6hF/?mibextid=wwXIfr"
               },
               {
-                "status": "posted",
+                "error": "Group requires joining — skipped",
+                "status": "skipped",
                 "url": "https://www.facebook.com/groups/bangkokmyanmar/"
               },
               {
@@ -7675,16 +7716,14 @@
                 "url": "https://www.facebook.com/share/g/1ZcL3MxUZ2/?mibextid=wwXIfr"
               }
             ],
-            "groupPostedRunKey": "run_1oynhny",
+            "groupPostedRunKey": "run_f7z3fq",
             "groupPostedUrls": [
-              "https://www.facebook.com/groups/5463593300397119/",
               "https://www.facebook.com/groups/1007363430876602/",
               "https://www.facebook.com/share/g/1A23ifZR4L/",
               "https://www.facebook.com/groups/850122899606253/",
               "https://www.facebook.com/share/g/1DugX5hMcv/?mibextid=wwXIfr",
               "https://www.facebook.com/groups/438322189041617/",
               "https://www.facebook.com/share/g/1C4vGhu6hF/?mibextid=wwXIfr",
-              "https://www.facebook.com/groups/bangkokmyanmar/",
               "https://www.facebook.com/groups/483985558395304/",
               "https://www.facebook.com/share/g/1AJmAE2GyX/?mibextid=wwXIfr",
               "https://www.facebook.com/groups/2809397735870844/",
@@ -8152,7 +8191,7 @@
             "y": 154.19047619047655
           },
           {
-            "autoRun": true,
+            "autoRun": false,
             "browserCondoImagesCount": 0,
             "browserCondoName": "",
             "browserMatchedFolder": "",
@@ -8166,17 +8205,17 @@
             "marketplaceAiProvider": "custom_openai",
             "marketplaceAutoNext": false,
             "marketplaceAutoPublish": false,
-            "marketplaceAutoRunOnWorkflow": true,
+            "marketplaceAutoRunOnWorkflow": false,
             "marketplaceBathrooms": "1",
             "marketplaceBedrooms": "1",
-            "marketplaceFbAccountName": "Zin Wai",
+            "marketplaceFbAccountName": "Hsu Yee",
             "marketplaceFbConnected": true,
-            "marketplaceFbUserId": "61592475885784",
+            "marketplaceFbUserId": "100015683897251",
             "marketplaceFieldDataSourceId": "ai-box-1796488722933-0-mqpl-cp-format-1797112450465-cp-format-1797112470216",
-            "marketplaceLastRunAt": "2026-12-17T06:41:36.116Z",
-            "marketplaceLastStatus": "Step 2/7 · Selecting Property for sale or rent...",
+            "marketplaceLastRunAt": "2026-12-17T09:07:09.496Z",
+            "marketplaceLastStatus": "Filled (25 photos) ✓",
             "marketplaceListingType": "Rent",
-            "marketplaceLocation": "Regent Home Bangna, Bang Na, Bangkok",
+            "marketplaceLocation": "NUE Noble Srinakarin–Lasalle, Bang Na, Bangkok",
             "marketplacePageId": "61568058604134",
             "marketplacePageName": "bolt",
             "marketplacePageUrl": "https://www.facebook.com/profile.php?id=61568058604134",
@@ -8189,12 +8228,12 @@
               }
             ],
             "marketplacePostAsType": "account",
-            "marketplacePrice": "9500",
-            "marketplaceProfileKey": "Default",
-            "marketplaceProfileName": "Zin Wai",
+            "marketplacePrice": "9000",
+            "marketplaceProfileKey": "Profile 13",
+            "marketplaceProfileName": "Hsu Yee",
             "marketplacePropertyType": "Apartment",
-            "marketplaceSqm": "",
-            "marketplaceSyncMessage": "Synced 3006 cookies (Zin Wai) ✓",
+            "marketplaceSqm": "22",
+            "marketplaceSyncMessage": "Synced 755 cookies (Hsu Yee) ✓",
             "marketplaceUrl": "https://www.facebook.com/groups/425237845914684/",
             "model": "fb-marketplace",
             "outputCopy": "",
@@ -8412,7 +8451,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "BoltHaven Share Group",
-      "updatedAt": 1797492919410
+      "updatedAt": 1797521500364
     },
     {
       "config": {
@@ -10174,7 +10213,7 @@
       "isDefault": false,
       "isPinned": false,
       "name": "Insite General Post (Copy)",
-      "updatedAt": 1797487572474
+      "updatedAt": 1797521500448
     }
   ]
 }

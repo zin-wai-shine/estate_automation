@@ -39,7 +39,8 @@ export const Skeleton: React.FC<SkeletonProps> = ({
 export const DataTableSkeletonRows: React.FC<{
   columnsCount: number;
   rowsCount?: number;
-}> = ({ columnsCount, rowsCount = 6 }) => {
+  showRowAvatar?: boolean;
+}> = ({ columnsCount, rowsCount = 6, showRowAvatar = true }) => {
   const safeCols = Math.max(1, columnsCount);
   return (
     <>
@@ -53,6 +54,7 @@ export const DataTableSkeletonRows: React.FC<{
           {Array.from({ length: safeCols }).map((__, cIdx) => {
             const isCheckboxCol = cIdx === 0 && safeCols >= 5;
             const isActionCol = cIdx === safeCols - 1 && safeCols >= 4;
+            const isAvatarCol = showRowAvatar && (cIdx === 0 || cIdx === 1);
             return (
               <td
                 key={cIdx}
@@ -67,22 +69,23 @@ export const DataTableSkeletonRows: React.FC<{
                   </div>
                 ) : isActionCol ? (
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
-                    <Skeleton width="62px" height="26px" borderRadius="6px" muted />
-                    <Skeleton width="28px" height="26px" borderRadius="6px" muted />
+                    <Skeleton width="28px" height="28px" borderRadius="6px" muted />
+                    <Skeleton width="28px" height="28px" borderRadius="6px" muted />
                   </div>
-                ) : cIdx === 0 || cIdx === 1 ? (
+                ) : isAvatarCol ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <Skeleton width="34px" height="34px" borderRadius="8px" />
+                    <Skeleton width="38px" height="32px" borderRadius="6px" />
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
-                      <Skeleton width={rIdx % 2 === 0 ? '68%' : '54%'} height="13px" />
-                      <Skeleton width={rIdx % 2 === 0 ? '44%' : '38%'} height="10px" muted />
+                      <Skeleton width={rIdx % 2 === 0 ? '72%' : '58%'} height="13px" />
+                      <Skeleton width={rIdx % 2 === 0 ? '48%' : '40%'} height="10px" muted />
                     </div>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    <Skeleton width={cIdx % 2 === 0 ? '72%' : '86%'} height="12px" />
-                    {cIdx === 2 && <Skeleton width="48%" height="10px" muted />}
-                  </div>
+                  <Skeleton
+                    width={cIdx === 2 ? '140px' : cIdx % 2 === 0 ? '68%' : '82%'}
+                    height="13px"
+                    muted={cIdx > 5}
+                  />
                 )}
               </td>
             );

@@ -65,3 +65,27 @@ type PortalSearchConfig struct {
 	BaseURL   string    `gorm:"type:text" json:"base_url"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// PortalRawProperty stores 12-column sheet-format raw listing rows saved from workflows or added manually.
+// Kept separate from PortalProperty so public site inventory remains clean and image-backed.
+type PortalRawProperty struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	Code           string    `gorm:"size:64;index" json:"code"`
+	Project        string    `gorm:"size:255;index" json:"project"`
+	RoomType       string    `gorm:"size:128" json:"room_type"`
+	Size           string    `gorm:"size:64" json:"size"`
+	Floor          string    `gorm:"size:64" json:"floor"`
+	Price          string    `gorm:"size:64;index" json:"price"`
+	BtsMrt         string    `gorm:"size:160;index" json:"bts_mrt"`
+	OwnerAgent     string    `gorm:"size:64;index" json:"owner_agent"`
+	PetAllowed     string    `gorm:"size:32;default:'No'" json:"pet_allowed"`
+	FromSource     string    `gorm:"size:128;index" json:"from_source"`
+	ContactInfo    string    `gorm:"type:text" json:"contact_info"`
+	OriginalLink   string    `gorm:"type:text" json:"original_link"`
+	RawText        string    `gorm:"type:text" json:"raw_text"`
+	SourceCanvasID string    `gorm:"size:128" json:"source_canvas_id"`
+	SourceBoxID    string    `gorm:"size:128" json:"source_box_id"`
+	AIModelUsed    string    `gorm:"size:128" json:"ai_model_used"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
