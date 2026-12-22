@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FiImage } from 'react-icons/fi';
 
 // In-memory cache of URLs that have already finished loading/decoding.
 // Keeps the set bounded to avoid unbounded memory growth across long sessions.
@@ -77,6 +78,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(({
   const [inView, setInView] = useState<boolean>(initialInstant);
   const [canLoad, setCanLoad] = useState<boolean>(initialInstant);
   const [isLoaded, setIsLoaded] = useState<boolean>(initialInstant);
+  const [hasError, setHasError] = useState<boolean>(false);
   const [currentSrc, setCurrentSrc] = useState<string>(src);
   const containerRef = useRef<HTMLDivElement>(null);
   const slotActiveRef = useRef<boolean>(false);
@@ -87,6 +89,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(({
   useEffect(() => {
     if (prevSrcRef.current === src) return;
     prevSrcRef.current = src;
+    setHasError(false);
     setCurrentSrc(src);
     if (isInstantSrc(src)) {
       canLoadRef.current = true;
@@ -172,7 +175,21 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(({
           }}
         />
       )}
-      {canLoad && currentSrc && (
+      {hasError ? (
+        <div
+          aria-label={alt}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'rgba(142, 142, 147, 0.72)',
+          }}
+        >
+          <FiImage size={24} />
+        </div>
+      ) : canLoad && currentSrc && (
         <img
           src={currentSrc}
           alt={alt}
@@ -192,6 +209,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(({
               return;
             }
             if (src) markImageLoaded(src);
+            setHasError(true);
             setIsLoaded(true);
             finishSlot();
             onError?.(e);

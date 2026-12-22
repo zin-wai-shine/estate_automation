@@ -11,6 +11,7 @@ import {
   FiTrash2,
   FiPlus,
   FiCheck,
+  FiMoreVertical,
 } from 'react-icons/fi';
 import { GoWorkflow } from 'react-icons/go';
 import type { WorkflowFormat, WorkflowGroup } from './workflowFormats';
@@ -85,6 +86,7 @@ interface WorkflowCanvasListDrawerProps {
   onDeleteGroup?: (groupId: string) => void;
   onMoveFormatToGroup?: (formatId: string, groupId?: string) => void;
   onOpenGroup?: (groupFormats: WorkflowFormat[]) => void;
+  onOpenMobileActionSheet?: (format: WorkflowFormat, opts: { inOpenGroup: boolean }) => void;
 }
 
 export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> = ({
@@ -105,6 +107,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
   onDeleteGroup,
   onMoveFormatToGroup,
   onOpenGroup,
+  onOpenMobileActionSheet,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isCreatingGroup, setIsCreatingGroup] = useState(false);
@@ -259,8 +262,11 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
     const subText = isRunning ? 'Running' : hasError ? 'Error' : '';
 
     return (
-      <div key={rowKey} style={{ position: 'relative' }}>
+      <div key={rowKey} className="ea-canvases-row" style={{ position: 'relative' }}>
         <div
+          className="ea-canvases-row-card"
+          data-active={isViewing ? 'true' : 'false'}
+          data-running={isRunning ? 'true' : 'false'}
           onClick={() => {
             onSelectCanvas(format);
           }}
@@ -287,17 +293,20 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
         >
           {/* Left: GoWorkflow Icon + Title */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-            <GoWorkflow
-              size={14}
-              style={{
-                color: iconColor,
-                flexShrink: 0,
-                animation: isRunning ? 'eaPulseDot 1.6s infinite ease-in-out' : 'none',
-              }}
-            />
+            <span className="ea-canvases-row-icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <GoWorkflow
+                size={14}
+                style={{
+                  color: iconColor,
+                  flexShrink: 0,
+                  animation: isRunning ? 'eaPulseDot 1.6s infinite ease-in-out' : 'none',
+                }}
+              />
+            </span>
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                 <span
+                  className="ea-canvases-row-title"
                   style={{
                     fontSize: '0.8rem',
                     fontWeight: isViewing || isRunning ? 600 : 500,
@@ -311,6 +320,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                 </span>
                 {isViewing && (
                   <span
+                    className="ea-canvases-active-badge"
                     style={{
                       fontSize: '0.625rem',
                       fontWeight: 500,
@@ -362,11 +372,13 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
           </div>
 
           {/* Right actions */}
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', flexShrink: 0, height: '24px' }}>
+          <div className="ea-canvases-row-actions" style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', flexShrink: 0, height: '24px' }}>
             {onMoveFormatToGroup && (
               <button
                 type="button"
+                className="ea-canvases-folder-btn"
                 data-assign-group-trigger="1"
+                data-assigning={isAssigning ? 'true' : 'false'}
                 onClick={(e) => {
                   e.stopPropagation();
                   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -426,6 +438,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
             ) : inOpenGroup ? (
               <button
                 type="button"
+                className="ea-canvases-row-close-btn"
                 onClick={(e) => {
                   e.stopPropagation();
                   onCloseCanvasSession(format.id);
@@ -448,6 +461,20 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                 <FiX size={13} />
               </button>
             ) : null}
+
+            {!isRunning && onOpenMobileActionSheet && (
+              <button
+                type="button"
+                className="ea-canvases-row-more-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenMobileActionSheet(format, { inOpenGroup });
+                }}
+                aria-label={`Options for ${format.name}`}
+              >
+                <FiMoreVertical size={17} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -465,6 +492,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
       {/* Non-modal Floating Left Panel (keeps canvas interactive, slides smoothly in/out) */}
       <aside
+        className={`ea-canvases-drawer${isOpen ? ' is-open' : ''}`}
         aria-label="Workflow Canvases"
         aria-hidden={!isOpen}
         style={{
@@ -493,6 +521,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
       >
         {/* Header */}
         <div
+          className="ea-canvases-header"
           style={{
             padding: '12px 14px',
             borderBottom: `1px solid ${borderCol}`,
@@ -501,15 +530,16 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
             gap: '9px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <div style={{ fontSize: '0.84375rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+          <div className="ea-canvases-header-top" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <div className="ea-canvases-title" style={{ fontSize: '0.84375rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.2 }}>
               Canvases
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               {onCreateGroup && (
                 <button
                   type="button"
+                  className="ea-canvases-new-group-btn"
                   onClick={() => setIsCreatingGroup((v) => !v)}
                   title="Create workflow group"
                   style={{
@@ -534,6 +564,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
               <button
                 type="button"
+                className="ea-canvases-close-btn"
                 onClick={onClose}
                 aria-label="Close canvas list"
                 style={{
@@ -556,6 +587,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
           {/* Search */}
           <div
+            className="ea-canvases-search-bar"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -602,7 +634,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
           {/* Inline Create Workflow Group Bar */}
           {isCreatingGroup && onCreateGroup && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div className="ea-canvases-create-group-bar" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <input
                 type="text"
                 autoFocus
@@ -653,6 +685,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
         {/* Scrollable List: Open -> Workflow Groups -> Ungrouped Canvases */}
         <div
+          className="ea-canvases-body"
           style={{
             flex: 1,
             overflowY: 'auto',
@@ -664,8 +697,9 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
         >
           {/* 1. Open Canvases */}
           {openFormats.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <div className="ea-canvases-section" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
               <div
+                className="ea-canvases-section-title"
                 style={{
                   padding: '2px 8px 4px',
                   fontSize: '0.6875rem',
@@ -679,17 +713,20 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                 <span>Open</span>
                 <span style={{ opacity: 0.7 }}>({openFormats.length})</span>
               </div>
-              {openFormats.map((f) => renderRow(f, 'open', true))}
+              <div className="ea-canvases-section-card" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                {openFormats.map((f) => renderRow(f, 'open', true))}
+              </div>
             </div>
           )}
 
           {/* 2. Workflow Groups (Create, Organize, and 1-click Open All in Group) */}
           {workflowGroups.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="ea-canvases-section" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {openFormats.length > 0 && (
-                <div style={{ height: '1px', backgroundColor: borderCol, margin: '2px 4px 0' }} />
+                <div className="ea-canvases-divider" style={{ height: '1px', backgroundColor: borderCol, margin: '2px 4px 0' }} />
               )}
               <div
+                className="ea-canvases-section-title"
                 style={{
                   padding: '0 8px',
                   fontSize: '0.6875rem',
@@ -710,12 +747,14 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                 return (
                   <div
                     key={group.id}
+                    className="ea-canvases-group-card"
                     style={{
                       backgroundColor: 'transparent',
                       border: 'none',
                     }}
                   >
                     <div
+                      className="ea-canvases-group-header"
                       onMouseEnter={() => setHoveredGroupId(group.id)}
                       onMouseLeave={() => setHoveredGroupId((cur) => (cur === group.id ? null : cur))}
                       onClick={() => {
@@ -737,6 +776,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                       <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0, flex: 1 }}>
                         <FiChevronRight
                           size={12}
+                          className="ea-canvases-group-chevron"
                           style={{
                             color: 'var(--text-muted)',
                             flexShrink: 0,
@@ -744,7 +784,9 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                             transition: 'transform 0.15s ease',
                           }}
                         />
-                        <FiFolder size={13} style={{ color: '#9CA3AF', flexShrink: 0 }} />
+                        <span className="ea-canvases-group-folder-icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <FiFolder size={13} style={{ color: '#9CA3AF', flexShrink: 0 }} />
+                        </span>
                         {isRenaming ? (
                           <input
                             type="text"
@@ -802,12 +844,14 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                       </div>
 
                       <div
+                        className="ea-canvases-group-actions"
                         onClick={(e) => e.stopPropagation()}
                         style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', flexShrink: 0, height: '22px' }}
                       >
                         {onRenameGroup && (
                           <button
                             type="button"
+                            className="ea-canvases-group-action-btn"
                             title="Rename group"
                             onClick={() => {
                               setRenamingGroupId(group.id);
@@ -835,6 +879,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                         {onDeleteGroup && (
                           <button
                             type="button"
+                            className="ea-canvases-group-action-btn"
                             title="Delete group"
                             onClick={() => onDeleteGroup(group.id)}
                             style={{
@@ -859,6 +904,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                         {members.length > 0 && onOpenGroup && (
                           <button
                             type="button"
+                            className="ea-canvases-group-open-btn"
                             onClick={() => onOpenGroup(members)}
                             title={`Open all ${members.length} workflow(s) in ${group.name}`}
                             style={{
@@ -881,6 +927,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
                     {!isCollapsed && (
                       <div
+                        className="ea-canvases-group-members"
                         style={{
                           marginLeft: '14px',
                           paddingLeft: '8px',
@@ -909,11 +956,12 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
           {/* 3. Ungrouped Closed Canvases */}
           {ungroupedClosedFormats.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <div className="ea-canvases-section" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
               {(openFormats.length > 0 || workflowGroups.length > 0) && (
-                <div style={{ height: '1px', backgroundColor: borderCol, margin: '2px 4px 4px' }} />
+                <div className="ea-canvases-divider" style={{ height: '1px', backgroundColor: borderCol, margin: '2px 4px 4px' }} />
               )}
               <div
+                className="ea-canvases-section-title"
                 style={{
                   padding: '2px 8px 4px',
                   fontSize: '0.6875rem',
@@ -923,7 +971,9 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
               >
                 Canvases ({ungroupedClosedFormats.length})
               </div>
-              {ungroupedClosedFormats.map((f) => renderRow(f, 'other', false))}
+              <div className="ea-canvases-section-card" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                {ungroupedClosedFormats.map((f) => renderRow(f, 'other', false))}
+              </div>
             </div>
           )}
 
@@ -947,146 +997,174 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
         const targetFormat = formats.find((f) => f.id === assignPickerState.formatId);
         if (!targetFormat) return null;
         return createPortal(
-          <div
-            data-assign-group-popover="1"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'fixed',
-              top: `${assignPickerState.top}px`,
-              left: `${CANVASES_DRAWER_RIGHT_EDGE + 8}px`,
-              width: '232px',
-              maxHeight: '320px',
-              zIndex: 100000,
-              backgroundColor: panelBg,
-              border: `1px solid ${borderCol}`,
-              borderRadius: '12px',
-              boxShadow: isDark
-                ? '0 14px 36px rgba(0, 0, 0, 0.42)'
-                : '0 10px 28px rgba(15, 23, 42, 0.12)',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-            }}
-          >
+          <>
             <div
+              className="ea-assign-group-backdrop"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAssignPickerState(null);
+              }}
+            />
+            <div
+              data-assign-group-popover="1"
+              className="ea-assign-group-popover"
+              onClick={(e) => e.stopPropagation()}
               style={{
-                padding: '10px 12px',
-                borderBottom: `1px solid ${borderCol}`,
+                position: 'fixed',
+                top: `${assignPickerState.top}px`,
+                left: `${CANVASES_DRAWER_RIGHT_EDGE + 8}px`,
+                width: '232px',
+                maxHeight: '320px',
+                zIndex: 100000,
+                backgroundColor: panelBg,
+                border: `1px solid ${borderCol}`,
+                borderRadius: '12px',
+                boxShadow: isDark
+                  ? '0 14px 36px rgba(0, 0, 0, 0.42)'
+                  : '0 10px 28px rgba(15, 23, 42, 0.12)',
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px',
+                flexDirection: 'column',
+                overflow: 'hidden',
               }}
             >
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.2 }}>
-                  Move to Group
+              <div
+                className="ea-assign-group-header"
+                style={{
+                  padding: '10px 12px',
+                  borderBottom: `1px solid ${borderCol}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="ea-assign-group-title" style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+                    Move to Group
+                  </div>
+                  <div
+                    className="ea-assign-group-subtitle"
+                    style={{
+                      fontSize: '0.66rem',
+                      color: 'var(--text-muted)',
+                      marginTop: '2px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {targetFormat.name}
+                  </div>
                 </div>
-                <div
-                  style={{
-                    fontSize: '0.66rem',
-                    color: 'var(--text-muted)',
-                    marginTop: '2px',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {targetFormat.name}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ padding: '6px', display: 'flex', flexDirection: 'column', gap: '2px', overflowY: 'auto' }}>
-              {workflowGroups.length === 0 ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setAssignPickerState(null);
-                    setIsCreatingGroup(true);
-                  }}
-                  style={{
-                    padding: '7px 9px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    backgroundColor: 'transparent',
-                    color: '#38BDF8',
-                    fontSize: '0.74rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '7px',
-                  }}
+                  className="ea-assign-group-close-btn"
+                  aria-label="Close Move to Group"
+                  onClick={() => setAssignPickerState(null)}
                 >
-                  <FiPlus size={13} />
-                  <span>Create first group...</span>
+                  <FiX size={16} />
                 </button>
-              ) : (
-                workflowGroups.map((g) => {
-                  const isMember = targetFormat.groupId === g.id;
-                  return (
+              </div>
+
+              <div className="ea-assign-group-list" style={{ padding: '6px', display: 'flex', flexDirection: 'column', gap: '2px', overflowY: 'auto' }}>
+                {workflowGroups.length === 0 ? (
+                  <button
+                    type="button"
+                    className="ea-assign-group-create-btn"
+                    onClick={() => {
+                      setAssignPickerState(null);
+                      setIsCreatingGroup(true);
+                    }}
+                    style={{
+                      padding: '7px 9px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: 'transparent',
+                      color: '#38BDF8',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                    }}
+                  >
+                    <span className="ea-assign-group-item-icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <FiPlus size={13} />
+                    </span>
+                    <span>Create first group...</span>
+                  </button>
+                ) : (
+                  workflowGroups.map((g) => {
+                    const isMember = targetFormat.groupId === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        className="ea-assign-group-item"
+                        data-selected={isMember ? 'true' : 'false'}
+                        onClick={() => {
+                          onMoveFormatToGroup(targetFormat.id, isMember ? undefined : g.id);
+                          setAssignPickerState(null);
+                        }}
+                        style={{
+                          padding: '7px 9px',
+                          borderRadius: '8px',
+                          border: isMember ? `1px solid ${borderStrong}` : '1px solid transparent',
+                          backgroundColor: isMember ? surfaceBg : 'transparent',
+                          color: isMember ? '#10B981' : 'var(--text-primary)',
+                          fontSize: '0.76rem',
+                          fontWeight: isMember ? 600 : 500,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <span className="ea-assign-group-item-icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <FiFolder size={13} style={{ flexShrink: 0 }} />
+                          </span>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
+                        </span>
+                        {isMember && <FiCheck size={13} className="ea-assign-group-check" style={{ flexShrink: 0 }} />}
+                      </button>
+                    );
+                  })
+                )}
+
+                {targetFormat.groupId && validGroupIds.has(targetFormat.groupId) && (
+                  <>
+                    <div className="ea-assign-group-divider" style={{ height: '1px', backgroundColor: borderCol, margin: '4px 4px 2px' }} />
                     <button
-                      key={g.id}
                       type="button"
+                      className="ea-assign-group-remove-btn"
                       onClick={() => {
-                        onMoveFormatToGroup(targetFormat.id, isMember ? undefined : g.id);
+                        onMoveFormatToGroup(targetFormat.id, undefined);
                         setAssignPickerState(null);
                       }}
                       style={{
                         padding: '7px 9px',
                         borderRadius: '8px',
-                        border: isMember ? `1px solid ${borderStrong}` : '1px solid transparent',
-                        backgroundColor: isMember ? surfaceBg : 'transparent',
-                        color: isMember ? '#10B981' : 'var(--text-primary)',
-                        fontSize: '0.76rem',
-                        fontWeight: isMember ? 600 : 500,
+                        border: '1px solid transparent',
+                        backgroundColor: 'transparent',
+                        color: '#F87171',
+                        fontSize: '0.73rem',
+                        fontWeight: 500,
                         cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '8px',
                         textAlign: 'left',
                       }}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        <FiFolder size={13} style={{ flexShrink: 0 }} />
-                        {g.name}
-                      </span>
-                      {isMember && <FiCheck size={13} style={{ flexShrink: 0 }} />}
+                      Remove from group
                     </button>
-                  );
-                })
-              )}
-
-              {targetFormat.groupId && validGroupIds.has(targetFormat.groupId) && (
-                <>
-                  <div style={{ height: '1px', backgroundColor: borderCol, margin: '4px 4px 2px' }} />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onMoveFormatToGroup(targetFormat.id, undefined);
-                      setAssignPickerState(null);
-                    }}
-                    style={{
-                      padding: '7px 9px',
-                      borderRadius: '8px',
-                      border: '1px solid transparent',
-                      backgroundColor: 'transparent',
-                      color: '#F87171',
-                      fontSize: '0.73rem',
-                      fontWeight: 500,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                  >
-                    Remove from group
-                  </button>
-                </>
-              )}
+                  </>
+                )}
+              </div>
             </div>
-          </div>,
+          </>,
           document.body
         );
       })()}

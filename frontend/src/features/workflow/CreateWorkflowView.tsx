@@ -80,6 +80,7 @@ import { loadActiveWatermarkConfig } from '../autopost/watermarkStorage';
 import { WorkflowBundleModal } from './WorkflowBundleModal';
 import { BatchLinksFloatingBar } from './BatchLinksFloatingBar';
 import { WorkflowCanvasListDrawer, type CanvasSessionStatus } from './WorkflowCanvasListDrawer';
+import { MobileWorkflowActionSheet } from './MobileWorkflowActionSheet';
 import {
   parseBatchUrlLines,
   saveBatchStateToIndexedDB,
@@ -8328,10 +8329,18 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                   {modalFormatName || editingFormat?.name || 'Untitled Workflow'}
                 </div>
 
-                {/* Mobile-only Bottom-Right Expandable Vertical Menu (Uniform 44px HIG circles, 12px gaps) */}
+                {/* Spread Apple Backdrop Scrim under expanded mobile canvas menu */}
+                <div
+                  className={`mobile-canvas-fab-backdrop${isMobileFabOpen ? ' is-open' : ''}`}
+                  aria-hidden={!isMobileFabOpen}
+                  onClick={() => setIsMobileFabOpen(false)}
+                />
+
+                {/* Mobile-only Bottom-Right Expandable Vertical Menu (Uniform 48px HIG circles, 12px gaps) */}
                 <div
                   ref={mobileFabRef}
                   className="mobile-canvas-fab"
+                  data-open={isMobileFabOpen ? 'true' : 'false'}
                   style={{
                     position: 'absolute',
                     bottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
@@ -8453,10 +8462,11 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       )}
                     </button>
 
-                    {/* Run / Continue / Stop (Icon only, no text) */}
+                    {/* Run / Continue / Stop (Icon only, no text, clean Apple solid green/red without glow) */}
                     {isRunningWorkflow ? (
                       <button
                         type="button"
+                        className="mobile-canvas-fab-stop"
                         onClick={() => {
                           setIsMobileFabOpen(false);
                           handleStopWorkflow();
@@ -8464,9 +8474,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         aria-label="Stop Workflow"
                         style={{
                           ...glassCircleStyle,
-                          backgroundColor: '#EF4444',
-                          border: '1px solid rgba(255, 255, 255, 0.22)',
-                          boxShadow: '0 4px 14px rgba(220, 38, 38, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                          backgroundColor: '#FF453A',
+                          border: 'none',
+                          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.4)',
                           color: '#FFFFFF',
                         }}
                       >
@@ -8475,6 +8485,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     ) : hasContinueReady ? (
                       <button
                         type="button"
+                        className="mobile-canvas-fab-run"
                         onClick={() => {
                           setIsMobileFabOpen(false);
                           handleContinueWorkflow(executionState.failedNodeIds?.[0]);
@@ -8482,17 +8493,18 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         aria-label="Continue Workflow"
                         style={{
                           ...glassCircleStyle,
-                          backgroundColor: '#10B981',
-                          border: '1px solid rgba(255, 255, 255, 0.22)',
-                          boxShadow: '0 4px 14px rgba(16, 185, 129, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                          backgroundColor: '#0A84FF',
+                          border: '0.5px solid rgba(255, 255, 255, 0.28)',
+                          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.42)',
                           color: '#FFFFFF',
                         }}
                       >
-                        <FiPlay size={17} style={{ fill: '#FFFFFF', color: '#FFFFFF', marginLeft: '2px' }} />
+                        <FiPlay size={18} style={{ color: '#FFFFFF', strokeWidth: 2.2, marginLeft: '2px' }} />
                       </button>
                     ) : (
                       <button
                         type="button"
+                        className="mobile-canvas-fab-run"
                         onClick={() => {
                           setIsMobileFabOpen(false);
                           setIsRunModalOpen(true);
@@ -8500,13 +8512,13 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         aria-label="Run Workflow"
                         style={{
                           ...glassCircleStyle,
-                          backgroundColor: '#16A34A',
-                          border: '1px solid rgba(255, 255, 255, 0.22)',
-                          boxShadow: '0 4px 14px rgba(22, 163, 74, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                          backgroundColor: '#0A84FF',
+                          border: '0.5px solid rgba(255, 255, 255, 0.28)',
+                          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.42)',
                           color: '#FFFFFF',
                         }}
                       >
-                        <FiPlay size={17} style={{ fill: '#FFFFFF', color: '#FFFFFF', marginLeft: '2px' }} />
+                        <FiPlay size={18} style={{ color: '#FFFFFF', strokeWidth: 2.2, marginLeft: '2px' }} />
                       </button>
                     )}
                   </div>
@@ -10304,6 +10316,10 @@ export const CreateWorkflowView: React.FC = () => {
     targetFormat?: WorkflowFormat | null;
   }>({ open: false, tab: 'export', targetFormat: null });
   const [cardMenuFormatId, setCardMenuFormatId] = useState<string | null>(null);
+  const [drawerActionSheetState, setDrawerActionSheetState] = useState<{
+    formatId: string;
+    inOpenGroup: boolean;
+  } | null>(null);
   const [cardMenuPos, setCardMenuPos] = useState<{
     left: number;
     top?: number;
@@ -10462,7 +10478,7 @@ export const CreateWorkflowView: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!cardMenuFormatId) {
+    if (!cardMenuFormatId || isMobileView) {
       setCardMenuGroupSubmenuId(null);
       setCardMenuGroupSubmenuPos(null);
       return;
@@ -10486,7 +10502,7 @@ export const CreateWorkflowView: React.FC = () => {
       window.removeEventListener('resize', closeMenu);
       window.removeEventListener('scroll', handleScrollClose, { capture: true });
     };
-  }, [cardMenuFormatId]);
+  }, [cardMenuFormatId, isMobileView]);
 
   useEffect(() => {
     setHeaderTitleEl(document.getElementById('header-title-portal'));
@@ -10840,6 +10856,18 @@ export const CreateWorkflowView: React.FC = () => {
     setInlineRenamingId(null);
   };
 
+  const handleRenameFormatDirect = (formatId: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    setFormats((prevFormats) => {
+      const updatedList = prevFormats.map((f) =>
+        f.id === formatId ? { ...f, name: trimmed, updatedAt: Date.now() } : f
+      );
+      saveWorkflowFormatsList(updatedList);
+      return updatedList;
+    });
+  };
+
   const handleCreateNewFormat = () => {
     const newId = `format-${Date.now()}`;
     const newFormat: WorkflowFormat = {
@@ -10985,7 +11013,7 @@ export const CreateWorkflowView: React.FC = () => {
         width: '100%',
         boxSizing: 'border-box',
         gap: !isCanvasOpen && formats.length > 0 ? '1.25rem' : 0,
-        paddingBottom: !isCanvasOpen && formats.length > 0 ? '3rem' : 0,
+        paddingBottom: !isCanvasOpen && formats.length > 0 ? (isMobileView ? '0.5rem' : '3rem') : 0,
         overflow: isCanvasOpen ? 'hidden' : 'visible',
       }}
     >
@@ -10995,44 +11023,40 @@ export const CreateWorkflowView: React.FC = () => {
         formats.length > 0 &&
         createPortal(
           <div style={{ display: 'flex', alignItems: 'center', gap: isMobileView ? '8px' : '8px' }}>
-            <button
-              type="button"
-              onClick={() => setIsListDrawerOpen(true)}
-              style={{
-                height: isMobileView ? '36px' : '32px',
-                padding: isMobileView ? '0 13px' : '0 12px',
-                borderRadius: isMobileView ? '999px' : '7px',
-                border: runningCountBadge > 0
-                  ? '1px solid rgba(16, 185, 129, 0.45)'
-                  : isMobileView
-                  ? 'none'
-                  : isDark
-                  ? '1px solid var(--border-color)'
-                  : '1px solid #CBD5E1',
-                backgroundColor: runningCountBadge > 0
-                  ? isDark
-                    ? 'rgba(16, 185, 129, 0.14)'
-                    : 'rgba(16, 185, 129, 0.1)'
-                  : isMobileView
-                  ? (isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9')
-                  : isDark
-                  ? 'var(--bg-surface)'
-                  : '#FFFFFF',
-                color: runningCountBadge > 0 ? '#10B981' : 'var(--text-primary)',
-                fontSize: isMobileView ? '0.8125rem' : '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: isMobileView ? '6px' : '5px',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <GoWorkflow size={isMobileView ? 17 : 13} />
-              <span>{runningCountBadge > 0 ? `Running (${runningCountBadge})` : (isMobileView ? 'List' : 'Canvas List')}</span>
-            </button>
             {!isMobileView && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setIsListDrawerOpen(true)}
+                  style={{
+                    height: '32px',
+                    padding: '0 12px',
+                    borderRadius: '7px',
+                    border: runningCountBadge > 0
+                      ? '1px solid rgba(16, 185, 129, 0.45)'
+                      : isDark
+                      ? '1px solid var(--border-color)'
+                      : '1px solid #CBD5E1',
+                    backgroundColor: runningCountBadge > 0
+                      ? isDark
+                        ? 'rgba(16, 185, 129, 0.14)'
+                        : 'rgba(16, 185, 129, 0.1)'
+                      : isDark
+                      ? 'var(--bg-surface)'
+                      : '#FFFFFF',
+                    color: runningCountBadge > 0 ? '#10B981' : 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <GoWorkflow size={13} />
+                  <span>{runningCountBadge > 0 ? `Running (${runningCountBadge})` : 'Canvas List'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
@@ -11080,18 +11104,22 @@ export const CreateWorkflowView: React.FC = () => {
             )}
             <button
               type="button"
+              className={isMobileView ? 'ea-mobile-header-pill-primary' : undefined}
               onClick={handleCreateNewFormat}
               style={{
-                height: isMobileView ? '36px' : '32px',
-                padding: isMobileView ? '0 14px' : '0 12px',
-                borderRadius: isMobileView ? '999px' : '7px',
+                height: isMobileView ? '42px' : '32px',
+                padding: isMobileView ? '0 15px' : '0 12px',
+                borderRadius: isMobileView ? '9999px' : '7px',
                 border: isMobileView ? 'none' : (isDark ? '1px solid var(--border-color)' : '1px solid #0F172A'),
                 backgroundColor: isMobileView
-                  ? (isDark ? 'rgba(255, 255, 255, 0.12)' : '#0F172A')
+                  ? (isDark ? '#FFFFFF' : '#111113')
                   : (isDark ? '#2D333B' : '#0F172A'),
-                color: '#FFFFFF',
-                fontSize: isMobileView ? '0.8125rem' : '0.75rem',
+                color: isMobileView
+                  ? (isDark ? '#111113' : '#FFFFFF')
+                  : '#FFFFFF',
+                fontSize: isMobileView ? '0.9375rem' : '0.75rem',
                 fontWeight: 600,
+                letterSpacing: isMobileView ? '-0.015em' : 'normal',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -11099,7 +11127,7 @@ export const CreateWorkflowView: React.FC = () => {
                 whiteSpace: 'nowrap',
               }}
             >
-              <FiPlus size={isMobileView ? 17 : 13} /> {isMobileView ? 'New' : 'New Workflow'}
+              <FiPlus size={isMobileView ? 18 : 13} /> {isMobileView ? 'New' : 'New Workflow'}
             </button>
           </div>,
           headerActionEl
@@ -11203,8 +11231,8 @@ export const CreateWorkflowView: React.FC = () => {
           {/* Workflow Formats List View (shown when no canvas is currently in view) */}
           {(!isCanvasOpen || !editingFormat) && (
         <>
-          {/* Page Header: Shown when workflows exist */}
-          {formats.length > 0 && (
+          {/* Page Header: Shown when workflows exist on desktop */}
+          {!isMobileView && formats.length > 0 && (
         <div
           style={{
             display: 'flex',
@@ -11447,7 +11475,31 @@ export const CreateWorkflowView: React.FC = () => {
         };
 
         const renderCardMenuPortal = (format: WorkflowFormat, isPinned: boolean) => {
-          if (cardMenuFormatId !== format.id || !cardMenuPos) return null;
+          if (cardMenuFormatId !== format.id) return null;
+          if (isMobileView) {
+            return (
+              <MobileWorkflowActionSheet
+                format={format}
+                workflowGroups={workflowGroups}
+                isDark={isDark}
+                isPinned={isPinned}
+                inOpenGroup={false}
+                isActiveCanvas={activeFormatId === format.id}
+                onClose={() => {
+                  setCardMenuFormatId(null);
+                  setCardMenuPos(null);
+                }}
+                onTogglePin={(id) => handleTogglePinFormat(id)}
+                onExport={(fmt) => setBundleModalState({ open: true, tab: 'export', targetFormat: fmt })}
+                onDuplicate={(fmt) => handleDuplicateFormat(fmt)}
+                onRename={(id, name) => handleRenameFormatDirect(id, name)}
+                onMoveToGroup={(id, grpId) => handleMoveFormatToGroup(id, grpId)}
+                onCreateGroup={(name) => handleCreateGroupNamed(name)}
+                onDelete={(fmt) => handleDeleteFormat(fmt.id, fmt.name)}
+              />
+            );
+          }
+          if (!cardMenuPos) return null;
           return createPortal(
             <>
               <div
@@ -12420,7 +12472,36 @@ export const CreateWorkflowView: React.FC = () => {
         onDeleteGroup={handleDeleteGroup}
         onMoveFormatToGroup={handleMoveFormatToGroup}
         onOpenGroup={handleOpenWorkflowGroup}
+        onOpenMobileActionSheet={(fmt, opts) =>
+          setDrawerActionSheetState({ formatId: fmt.id, inOpenGroup: opts.inOpenGroup })
+        }
       />
+
+      {drawerActionSheetState && (() => {
+        const drawerTargetFormat = formats.find((f) => f.id === drawerActionSheetState.formatId) || null;
+        return (
+          <MobileWorkflowActionSheet
+            format={drawerTargetFormat}
+            workflowGroups={workflowGroups}
+            isDark={isDark}
+            isPinned={Boolean(drawerTargetFormat?.isPinned)}
+            inOpenGroup={drawerActionSheetState.inOpenGroup}
+            isActiveCanvas={Boolean(drawerTargetFormat && visibleFormatId === drawerTargetFormat.id && isCanvasOpen)}
+            onClose={() => setDrawerActionSheetState(null)}
+            onCloseFromOpen={(id) => handleCloseCanvasSession(id)}
+            onTogglePin={(id) => handleTogglePinFormat(id)}
+            onExport={(fmt) => {
+              setIsListDrawerOpen(false);
+              setBundleModalState({ open: true, tab: 'export', targetFormat: fmt });
+            }}
+            onDuplicate={(fmt) => handleDuplicateFormat(fmt)}
+            onRename={(id, name) => handleRenameFormatDirect(id, name)}
+            onMoveToGroup={(id, grpId) => handleMoveFormatToGroup(id, grpId)}
+            onCreateGroup={(name) => handleCreateGroupNamed(name)}
+            onDelete={(fmt) => handleDeleteFormat(fmt.id, fmt.name)}
+          />
+        );
+      })()}
 
       <WorkflowBundleModal
         isOpen={bundleModalState.open}
@@ -12599,6 +12680,7 @@ export const CreateWorkflowView: React.FC = () => {
               ?
             </p>
             <div
+              className="ea-delete-modal-alert"
               style={{
                 padding: '0.625rem 0.75rem',
                 backgroundColor: 'rgba(239, 68, 68, 0.08)',
@@ -12617,6 +12699,7 @@ export const CreateWorkflowView: React.FC = () => {
               label="I understand and want to permanently delete this workflow format"
             />
             <div
+              className="ea-delete-modal-actions"
               style={{
                 display: 'flex',
                 justifyContent: 'flex-end',

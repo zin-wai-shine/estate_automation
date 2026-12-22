@@ -7,6 +7,7 @@ import { LuBuilding2 } from 'react-icons/lu';
 import { Button } from '../../components/ui/Button';
 import { ImageOrderModal } from '../../components/ui/ImageOrderModal';
 import { LazyImage } from '../../components/ui/LazyImage';
+import { DraggableGetImagesGrid } from './DraggableGetImagesGrid';
 import { Modal } from '../../components/ui/Modal';
 import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
 import { Badge } from '../../components/ui/Badge';
@@ -4302,6 +4303,17 @@ export const FacebookWorkflowCanvas = forwardRef<
 ) {
     const { actualTheme } = useTheme();
     const isDark = actualTheme === 'dark';
+    const [isMobileView, setIsMobileView] = useState<boolean>(() =>
+        typeof window !== 'undefined' && window.innerWidth <= 768
+    );
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+        const mql = window.matchMedia('(max-width: 768px)');
+        const update = () => setIsMobileView(mql.matches);
+        update();
+        mql.addEventListener('change', update);
+        return () => mql.removeEventListener('change', update);
+    }, []);
     const isCanvasVisibleRef = useRef<boolean>(isCanvasVisible !== false);
     isCanvasVisibleRef.current = isCanvasVisible !== false;
     const RECEPTIVE_COLOR = isDark ? '#EAB308' : '#D97706';
@@ -6145,6 +6157,28 @@ export const FacebookWorkflowCanvas = forwardRef<
         }
     };
 
+    const handleTriggerGoogleSheetAddRow = async (box?: DynamicAIBoxConfig) => {
+        const target = box || currentModalAIBox;
+        if (!target) return;
+        const isRunningNode = Boolean(executionState?.activeNodeIds?.includes(target.id)) || isAddingSheetRow;
+        if (isRunningNode || isRegeneratingAI) return;
+        setIsAddingSheetRow(true);
+        setSheetSyncSuccessMessage(null);
+        setSheetSyncErrorMessage(null);
+        try {
+            if (onRegenerateBoxOutput) {
+                const res = await onRegenerateBoxOutput(target.id);
+                if (res) {
+                    setSheetSyncSuccessMessage(`Row added to '${target.googleSheetName || 'Sheet6'}'!`);
+                }
+            }
+        } catch (err: any) {
+            setSheetSyncErrorMessage(err?.message || 'Failed to add row to sheet');
+        } finally {
+            setIsAddingSheetRow(false);
+        }
+    };
+
     useEffect(() => {
         setShowFBHeroSettingsSidebox(false);
         setShowGoogleSheetSettingsSidebox(false);
@@ -7312,6 +7346,72 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     const [isDraggingTriggerFiles, setIsDraggingTriggerFiles] = useState(false);
     const triggerFileInputRef = useRef<HTMLInputElement>(null);
+    const [plistStatusMap, setPlistStatusMap] = useState<Record<string, { isExtracting: boolean; isSaving: boolean }>>({});
+
+    useEffect(() => {
+        const onPlistStatus = (e: Event) => {
+            const detail = (e as CustomEvent<{ boxId?: string; isExtracting?: boolean; isSaving?: boolean }>).detail;
+            if (!detail?.boxId) return;
+            setPlistStatusMap((prev) => ({
+                ...prev,
+                [detail.boxId!]: {
+                    isExtracting: Boolean(detail.isExtracting),
+                    isSaving: Boolean(detail.isSaving),
+                },
+            }));
+        };
+        window.addEventListener('ea_plist_status', onPlistStatus);
+        return () => window.removeEventListener('ea_plist_status', onPlistStatus);
+    }, []);
+
+    const handleVerifyTriggerFbSession = async () => {
+        setTriggerFbStatus((prev) => ({ ...prev, testing: true, feedback: 'Verifying live Facebook login...' }));
+        try {
+            const r = await fetch(apiUrl('/api/social/facebook/browser/test'), { method: 'POST' });
+            const d = await r.json().catch(() => null);
+            setTriggerFbStatus((prev) => ({
+                ...prev,
+                testing: false,
+                isConnected: Boolean(d?.is_connected),
+                feedback: d?.is_connected
+                    ? 'Live Facebook session verified.'
+                    : (d?.message || 'Session expired — please re-sync in Settings.'),
+            }));
+        } catch {
+            setTriggerFbStatus((prev) => ({ ...prev, testing: false, feedback: 'Verification failed' }));
+        }
+    };
+
+    const handleClearAllManualTriggerData = () => {
+        updateConfig({
+            ...config,
+            trigger: {
+                ...config.trigger,
+                manualContent: '',
+                manualImages: [],
+            },
+        });
+        setLocallyCompletedNodeIds((prev) => prev.filter((id) => id !== 'trigger' && id !== 'get-content' && id !== 'get-images'));
+        onClearManualData?.('all');
+    };
+
+    const handlePasteManualTriggerContent = async () => {
+        try {
+            const text = await navigator.clipboard.readText();
+            if (text) {
+                const current = config.trigger?.manualContent || '';
+                updateConfig({
+                    ...config,
+                    trigger: {
+                        ...config.trigger,
+                        manualContent: current ? `${current}\n${text}` : text,
+                    },
+                });
+            }
+        } catch (err) {
+            console.warn('Clipboard read failed', err);
+        }
+    };
 
     const handleManualTriggerFiles = (files: FileList | null) => {
         if (!files || files.length === 0) return;
@@ -20777,7 +20877,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             type="button"
                                             className="ea-mobile-only ea-subpane-close-btn"
                                             aria-label="Close settings"
-                                            title="Close"
+                                            title={isMobileView ? undefined : "Close"}
                                             onClick={(e) => {
                                                 e.preventDefault();
                                                 e.stopPropagation();
@@ -24355,7 +24455,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         setShowGoogleSheetSettingsSidebox((prev) => !prev);
                                                     }
                                                 }}
-                                                title="Google Sheet Settings"
+                                                title={isMobileView ? undefined : "Google Sheet Settings"}
                                                 aria-label="Google Sheet Settings"
                                                 style={{
                                                     display: 'flex',
@@ -24393,17 +24493,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     setShowFBHeroSettingsSidebox((prev) => !prev);
                                                 }}
                                                 title={
-                                                    isMarketplaceBox(currentModalAIBox)
-                                                        ? 'Marketplace Account, URL & Listing Settings'
-                                                        : isPropertyListBox(currentModalAIBox)
-                                                            ? 'Properties List Settings'
-                                                            : isLineQuickShareBox(currentModalAIBox)
-                                                                ? 'LINE Share Source & Send Settings'
-                                                                : isLineSendBox(currentModalAIBox)
-                                                                    ? 'LINE Account & Source Settings'
-                                                                    : isFolderImagesBox(currentModalAIBox)
-                                                                        ? 'Folder Images Settings'
-                                                                        : 'Extension Autofill Settings'
+                                                    isMobileView
+                                                        ? undefined
+                                                        : (isMarketplaceBox(currentModalAIBox)
+                                                            ? 'Marketplace Account, URL & Listing Settings'
+                                                            : isPropertyListBox(currentModalAIBox)
+                                                                ? 'Properties List Settings'
+                                                                : isLineQuickShareBox(currentModalAIBox)
+                                                                    ? 'LINE Share Source & Send Settings'
+                                                                    : isLineSendBox(currentModalAIBox)
+                                                                        ? 'LINE Account & Source Settings'
+                                                                        : isFolderImagesBox(currentModalAIBox)
+                                                                            ? 'Folder Images Settings'
+                                                                            : 'Extension Autofill Settings')
                                                 }
                                                 aria-label={
                                                     isMarketplaceBox(currentModalAIBox)
@@ -24459,7 +24561,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         setShowFBHeroSettingsSidebox((prev) => !prev);
                                                     }
                                                 }}
-                                                title="Format Preset Settings"
+                                                title={isMobileView ? undefined : "Format Preset Settings"}
                                                 aria-label="Format Preset Settings"
                                                 style={{
                                                     display: 'flex',
@@ -24511,7 +24613,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             setShowFBHeroSettingsSidebox((prev) => !prev);
                                                         }
                                                     }}
-                                                    title="FB Hero Settings"
+                                                    title={isMobileView ? undefined : "FB Hero Settings"}
                                                     aria-label="FB Hero Settings"
                                                     style={{
                                                         display: 'flex',
@@ -24546,7 +24648,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 e.stopPropagation();
                                                 handleCloseModal();
                                             }}
-                                            title="Close Inspector (Esc)"
+                                            title={isMobileView ? undefined : "Close Inspector (Esc)"}
                                             aria-label="Close"
                                             style={{
                                                 display: 'flex',
@@ -24630,6 +24732,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             <>
                                                 {/* Mode Selector Tabs (Segmented Control) */}
                                                 <div
+                                                    className="ea-content-mode-tabs ea-trigger-mode-tabs"
                                                     style={{
                                                         display: 'flex',
                                                         alignItems: 'center',
@@ -24722,6 +24825,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     >
                                                         {/* Info Card */}
                                                         <div
+                                                            className="ea-trigger-card"
                                                             style={{
                                                                 display: 'flex',
                                                                 flexDirection: 'column',
@@ -24737,6 +24841,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     Facebook URL Importer
                                                                 </span>
                                                                 <span
+                                                                    className="ea-trigger-status-pill is-green"
                                                                     style={{
                                                                         fontSize: '0.625rem',
                                                                         fontWeight: 600,
@@ -24749,13 +24854,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     OpenClaw Active
                                                                 </span>
                                                             </div>
-                                                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                                                            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
                                                                 Extracts post content, high-resolution media gallery, and property attributes from Facebook URLs to feed downstream workflow branches.
                                                             </div>
                                                         </div>
 
                                                         {/* Synced Facebook Profile Status & Switcher */}
                                                         <div
+                                                            className="ea-trigger-card"
                                                             style={{
                                                                 display: 'flex',
                                                                 flexDirection: 'column',
@@ -24771,6 +24877,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     Synced Facebook Account
                                                                 </span>
                                                                 <span
+                                                                    className={`ea-trigger-status-pill ${triggerFbStatus.isConnected ? 'is-green' : 'is-amber'}`}
                                                                     style={{
                                                                         fontSize: '0.625rem',
                                                                         fontWeight: 600,
@@ -24784,13 +24891,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 </span>
                                                             </div>
 
-                                                            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', wordBreak: 'break-word' }}>
+                                                            <div
+                                                                className={triggerFbStatus.syncedProfiles.length > 0 ? 'ea-mobile-hide-hint' : undefined}
+                                                                style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', wordBreak: 'break-word' }}
+                                                            >
                                                                 {triggerFbStatus.sessionLabel || 'No active synced Facebook account'}
                                                             </div>
 
                                                             {triggerFbStatus.syncedProfiles.length > 0 && (
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                                     <select
+                                                                        className="ea-trigger-account-select"
                                                                         value={
                                                                             triggerFbStatus.syncedProfiles.find((sp) => sp.c_user && sp.c_user === triggerFbStatus.cUser)?.profile_key ||
                                                                             triggerFbStatus.syncedProfiles[0]?.profile_key ||
@@ -24843,27 +24954,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 </div>
                                                             )}
 
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                            <div className="ea-trigger-inline-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                                 <button
                                                                     type="button"
                                                                     disabled={triggerFbStatus.testing}
-                                                                    onClick={async () => {
-                                                                        setTriggerFbStatus((prev) => ({ ...prev, testing: true, feedback: 'Verifying live Facebook login...' }));
-                                                                        try {
-                                                                            const r = await fetch(apiUrl('/api/social/facebook/browser/test'), { method: 'POST' });
-                                                                            const d = await r.json().catch(() => null);
-                                                                            setTriggerFbStatus((prev) => ({
-                                                                                ...prev,
-                                                                                testing: false,
-                                                                                isConnected: Boolean(d?.is_connected),
-                                                                                feedback: d?.is_connected
-                                                                                    ? 'Live Facebook session verified.'
-                                                                                    : (d?.message || 'Session expired — please re-sync in Settings.'),
-                                                                            }));
-                                                                        } catch {
-                                                                            setTriggerFbStatus((prev) => ({ ...prev, testing: false, feedback: 'Verification failed' }));
-                                                                        }
-                                                                    }}
+                                                                    onClick={handleVerifyTriggerFbSession}
                                                                     style={{
                                                                         flex: 1,
                                                                         height: '28px',
@@ -24908,6 +25003,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                         {/* Source / Label input */}
                                                         <div
+                                                            className="ea-trigger-card"
                                                             style={{
                                                                 display: 'flex',
                                                                 flexDirection: 'column',
@@ -24942,7 +25038,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     outline: 'none',
                                                                 }}
                                                             />
-                                                            <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                                                            <span className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
                                                                 Custom name displayed beneath the trigger node on the canvas.
                                                             </span>
                                                         </div>
@@ -24960,6 +25056,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     >
                                                         {/* Manual Mode Info Banner */}
                                                         <div
+                                                            className="ea-trigger-manual-banner ea-mobile-hide-hint"
                                                             style={{
                                                                 display: 'flex',
                                                                 flexDirection: 'column',
@@ -24978,18 +25075,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     {Boolean((config.trigger?.manualContent || '').length > 0 || (config.trigger?.manualImages?.length || 0) > 0) && (
                                                                         <button
                                                                             type="button"
-                                                                            onClick={() => {
-                                                                                updateConfig({
-                                                                                    ...config,
-                                                                                    trigger: {
-                                                                                        ...config.trigger,
-                                                                                        manualContent: '',
-                                                                                        manualImages: [],
-                                                                                    },
-                                                                                });
-                                                                                setLocallyCompletedNodeIds((prev) => prev.filter((id) => id !== 'trigger' && id !== 'get-content' && id !== 'get-images'));
-                                                                                onClearManualData?.('all');
-                                                                            }}
+                                                                            onClick={handleClearAllManualTriggerData}
                                                                             style={{
                                                                                 background: isDark ? 'rgba(239, 68, 68, 0.15)' : 'rgba(239, 68, 68, 0.1)',
                                                                                 border: '1px solid rgba(239, 68, 68, 0.3)',
@@ -25027,6 +25113,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                         {/* 1. Property Description / Content Box */}
                                                         <div
+                                                            className="ea-trigger-card"
                                                             style={{
                                                                 display: 'flex',
                                                                 flexDirection: 'column',
@@ -25035,7 +25122,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         >
                                                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                    <FiFileText size={14} color="#3B82F6" />
+                                                                    <FiFileText size={14} color="#3B82F6" className="ea-trigger-section-icon" />
                                                                     <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                                                                         Listing Content / Description
                                                                     </span>
@@ -25044,6 +25131,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     {(config.trigger?.manualContent || '').length > 0 && (
                                                                         <button
                                                                             type="button"
+                                                                            className="ea-trigger-text-pill ea-trigger-text-pill-danger"
                                                                             onClick={() => {
                                                                                 updateConfig({
                                                                                     ...config,
@@ -25078,23 +25166,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     )}
                                                                     <button
                                                                         type="button"
-                                                                        onClick={async () => {
-                                                                            try {
-                                                                                const text = await navigator.clipboard.readText();
-                                                                                if (text) {
-                                                                                    const current = config.trigger?.manualContent || '';
-                                                                                    updateConfig({
-                                                                                        ...config,
-                                                                                        trigger: {
-                                                                                            ...config.trigger,
-                                                                                            manualContent: current ? `${current}\n${text}` : text,
-                                                                                        },
-                                                                                    });
-                                                                                }
-                                                                            } catch (err) {
-                                                                                console.warn('Clipboard read failed', err);
-                                                                            }
-                                                                        }}
+                                                                        className="ea-trigger-text-pill"
+                                                                        onClick={handlePasteManualTriggerContent}
                                                                         title="Paste from clipboard"
                                                                         style={{
                                                                             display: 'inline-flex',
@@ -25117,6 +25190,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             </div>
 
                                                             <textarea
+                                                                className="ea-trigger-textarea"
                                                                 value={config.trigger?.manualContent || ''}
                                                                 onChange={(e) => {
                                                                     updateConfig({
@@ -25152,6 +25226,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                         {/* 2. Listing Photos Upload & Grid */}
                                                         <div
+                                                            className="ea-trigger-card"
                                                             style={{
                                                                 display: 'flex',
                                                                 flexDirection: 'column',
@@ -25160,13 +25235,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         >
                                                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                    <FiImage size={14} color="#10B981" />
+                                                                    <FiImage size={14} color="#10B981" className="ea-trigger-section-icon" />
                                                                     <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                                                                         Listing Photos
                                                                     </span>
                                                                 </div>
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                                                     <span
+                                                                        className={`ea-trigger-count-pill ${(config.trigger?.manualImages?.length || 0) > 0 ? 'has-items' : ''}`}
                                                                         style={{
                                                                             fontSize: '0.6875rem',
                                                                             fontWeight: 700,
@@ -25185,6 +25261,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     {(config.trigger?.manualImages?.length || 0) > 1 && onReorderImages && (
                                                                         <button
                                                                             type="button"
+                                                                            className="ea-trigger-inline-photo-actions"
                                                                             onClick={() => setShowGetImagesOrderModal(true)}
                                                                             title={`Adjust images order (${formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_image_order')?.key || 'j')})`}
                                                                             style={{
@@ -25210,6 +25287,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     {(config.trigger?.manualImages?.length || 0) > 0 && (
                                                                         <button
                                                                             type="button"
+                                                                            className="ea-trigger-inline-photo-actions"
                                                                             onClick={() => {
                                                                                 updateConfig({
                                                                                     ...config,
@@ -25252,6 +25330,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                             {/* Drag and Drop Zone */}
                                                             <div
+                                                                className="ea-trigger-dropzone"
                                                                 onDragOver={(e) => {
                                                                     e.preventDefault();
                                                                     setIsDraggingTriggerFiles(true);
@@ -25286,11 +25365,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     transition: 'all 0.15s ease',
                                                                 }}
                                                             >
-                                                                <FiUploadCloud size={24} color="#10B981" />
+                                                                <FiUploadCloud size={24} color="#10B981" className="ea-trigger-dropzone-icon" />
                                                                 <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                                                    Click or drag photos here
+                                                                    <span className="ea-desktop-only">Click or drag photos here</span>
+                                                                    <span className="ea-mobile-only">Tap to Upload Photos</span>
                                                                 </div>
-                                                                <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                                                                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
                                                                     PNG, JPG, WEBP (Multiple photos supported)
                                                                 </div>
                                                             </div>
@@ -25298,6 +25378,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             {/* Thumbnails Grid */}
                                                             {(config.trigger?.manualImages?.length || 0) > 0 && (
                                                                 <div
+                                                                    className="ea-trigger-photos-grid"
                                                                     style={{
                                                                         display: 'grid',
                                                                         gridTemplateColumns: 'repeat(3, 1fr)',
@@ -25309,6 +25390,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     {(config.trigger?.manualImages || []).map((img: any, idx: number) => (
                                                                         <div
                                                                             key={idx}
+                                                                            className="ea-trigger-photo-tile"
                                                                             onClick={() => handleOpenLightbox(idx, 'raw')}
                                                                             style={{
                                                                                 position: 'relative',
@@ -25322,12 +25404,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                             }}
                                                                         >
                                                                             <img
-                                                                                src={img.url}
+                                                                                src={resolveMediaUrl(img.url || img.stored_url || img.source_url || '')}
                                                                                 alt={img.filename || `Photo #${idx + 1}`}
                                                                                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                                                                             />
                                                                             {/* Order badge */}
                                                                             <div
+                                                                                className="ea-trigger-photo-idx"
                                                                                 style={{
                                                                                     position: 'absolute',
                                                                                     top: '4px',
@@ -25347,6 +25430,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                             {/* Remove button */}
                                                                             <button
                                                                                 type="button"
+                                                                                className="ea-trigger-photo-remove"
                                                                                 onClick={(e) => {
                                                                                     e.stopPropagation();
                                                                                     const updated = (config.trigger?.manualImages || []).filter((_: any, i: number) => i !== idx);
@@ -25408,6 +25492,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             <>
                                                 {/* Sub-Tabs: Link Extraction vs Manual Input */}
                                                 <div
+                                                    className="ea-content-mode-tabs"
                                                     style={{
                                                         display: 'flex',
                                                         alignItems: 'center',
@@ -25421,6 +25506,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 >
                                                     <button
                                                         type="button"
+                                                        className="ea-content-mode-btn"
                                                         onClick={() => {
                                                             updateConfig({
                                                                 ...config,
@@ -25457,6 +25543,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                     <button
                                                         type="button"
+                                                        className="ea-content-mode-btn"
                                                         onClick={() => {
                                                             const initText = config.getContent?.manualContent !== undefined
                                                                 ? config.getContent.manualContent
@@ -25498,6 +25585,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                 {/* From Source Selector Card */}
                                                 <div
+                                                    className="ea-content-source-card"
                                                     style={{
                                                         display: 'flex',
                                                         flexDirection: 'column',
@@ -25509,17 +25597,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         marginBottom: '0.625rem',
                                                     }}
                                                 >
-                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                                                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                                    <div className="ea-content-source-top" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                                        <span className="ea-content-source-label" style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                                                             From
                                                         </span>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                                                        <div className="ea-content-source-pills" style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                                                             {['Facebook', 'TikTok', 'Line', 'Agent'].map((preset) => {
                                                                 const isSelected = sourceFromDraft.toLowerCase() === preset.toLowerCase();
                                                                 return (
                                                                     <button
                                                                         key={preset}
                                                                         type="button"
+                                                                        className="ea-content-source-pill"
+                                                                        data-selected={isSelected ? 'true' : 'false'}
                                                                         onClick={() => {
                                                                             setSourceFromDraft(preset);
                                                                             flushSourceFromDraft(preset);
@@ -25547,6 +25637,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     </div>
                                                     <input
                                                         type="text"
+                                                        className="ea-content-source-input"
                                                         value={sourceFromDraft}
                                                         onChange={(e) => {
                                                             const val = e.target.value;
@@ -25576,6 +25667,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 {/* --- TAB 1: LINK EXTRACTION VIEW --- */}
                                                 {!isContentManualTab && (
                                                     <div
+                                                        className="ea-content-text-card"
                                                         style={{
                                                             display: 'flex',
                                                             flexDirection: 'column',
@@ -25587,6 +25679,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     >
                                                         {/* Header Bar */}
                                                         <div
+                                                            className="ea-content-text-card-header"
                                                             style={{
                                                                 display: 'flex',
                                                                 alignItems: 'center',
@@ -25614,6 +25707,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     </span>
                                                                     {rawContent ? (
                                                                         <span
+                                                                            className="ea-mobile-hide-hint"
                                                                             style={{
                                                                                 fontSize: '0.625rem',
                                                                                 fontWeight: 600,
@@ -25628,6 +25722,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         </span>
                                                                     ) : contentStatus === 'running' ? (
                                                                         <span
+                                                                            className="ea-mobile-hide-hint"
                                                                             style={{
                                                                                 fontSize: '0.625rem',
                                                                                 fontWeight: 600,
@@ -25644,6 +25739,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 </div>
                                                                 {rawContent && (
                                                                     <span
+                                                                        className="ea-mobile-hide-hint"
                                                                         style={{
                                                                             fontSize: '0.6875rem',
                                                                             color: 'var(--text-muted)',
@@ -25656,7 +25752,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 )}
                                                             </div>
 
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                                                            <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
                                                                 {rawContent && (
                                                                     <button
                                                                         type="button"
@@ -25731,6 +25827,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         {/* Direct Clean Reading Area (No Inner Box) */}
                                                         {rawContent ? (
                                                             <div
+                                                                className="ea-content-reading-area"
                                                                 style={{
                                                                     maxHeight: '420px',
                                                                     overflowY: 'auto',
@@ -25775,6 +25872,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 {/* --- TAB 2: MANUAL INPUT VIEW --- */}
                                                 {isContentManualTab && (
                                                     <div
+                                                        className="ea-content-text-card"
                                                         style={{
                                                             display: 'flex',
                                                             flexDirection: 'column',
@@ -25786,6 +25884,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     >
                                                         {/* Header Bar */}
                                                         <div
+                                                            className="ea-content-text-card-header"
                                                             style={{
                                                                 display: 'flex',
                                                                 alignItems: 'center',
@@ -25813,6 +25912,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     </span>
                                                                     {currentManualText.trim().length > 0 ? (
                                                                         <span
+                                                                            className="ea-mobile-hide-hint"
                                                                             style={{
                                                                                 fontSize: '0.625rem',
                                                                                 fontWeight: 600,
@@ -25827,6 +25927,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         </span>
                                                                     ) : (
                                                                         <span
+                                                                            className="ea-mobile-hide-hint"
                                                                             style={{
                                                                                 fontSize: '0.625rem',
                                                                                 fontWeight: 500,
@@ -25842,6 +25943,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     )}
                                                                 </div>
                                                                 <span
+                                                                    className="ea-mobile-hide-hint"
                                                                     style={{
                                                                         fontSize: '0.6875rem',
                                                                         color: 'var(--text-muted)',
@@ -25853,7 +25955,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 </span>
                                                             </div>
 
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                                                            <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
                                                                 {/* Reset to Extracted content if rawContent exists */}
                                                                 {Boolean(rawContent && rawContent.trim() && rawContent !== currentManualText) && (
                                                                     <button
@@ -26007,6 +26109,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                         {/* Editable Textarea */}
                                                         <textarea
+                                                            className="ea-content-textarea"
                                                             value={manualContentDraft}
                                                             onChange={(e) => {
                                                                 const val = e.target.value;
@@ -26038,6 +26141,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                         {/* Help Footer */}
                                                         <div
+                                                            className="ea-mobile-hide-hint"
                                                             style={{
                                                                 padding: '8px 12px',
                                                                 borderTop: isDark
@@ -26253,203 +26357,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     </div>
 
                                                     {rawExtractedImages.length > 0 ? (
-                                                        <div
-                                                            className="ea-get-images-grid"
-                                                            style={{
-                                                                display: 'grid',
-                                                                gridTemplateColumns: 'repeat(3, 1fr)',
-                                                                gridAutoRows: 'max-content',
-                                                                gap: '8px',
-                                                                maxHeight: '360px',
-                                                                overflowY: 'auto',
-                                                                padding: '10px',
+                                                        <DraggableGetImagesGrid
+                                                            images={rawExtractedImages}
+                                                            isDark={isDark}
+                                                            canReorder={Boolean(onReorderImages)}
+                                                            onReorder={(reordered) => onReorderImages?.(reordered)}
+                                                            onOpenLightbox={(idx) => handleOpenLightbox(idx, 'raw')}
+                                                            onCropImage={(idx) => {
+                                                                handleOpenLightbox(idx, 'raw');
+                                                                setLightboxCropMode(true);
                                                             }}
-                                                        >
-                                                            {rawExtractedImages.map((img, i) => (
-                                                                <div
-                                                                    key={`${img.facebook_photo_id || img.finalUrl || i}-${i}`}
-                                                                    className="ea-get-images-tile"
-                                                                    draggable={Boolean(onReorderImages)}
-                                                                    onDragStart={(e) => {
-                                                                        if (!onReorderImages) return;
-                                                                        setDraggedGetImageIdx(i);
-                                                                        e.dataTransfer.effectAllowed = 'move';
-                                                                        e.dataTransfer.setData('text/plain', String(i));
-                                                                    }}
-                                                                    onDragOver={(e) => {
-                                                                        if (!onReorderImages || draggedGetImageIdx === null) return;
-                                                                        e.preventDefault();
-                                                                        e.dataTransfer.dropEffect = 'move';
-                                                                        if (dragOverGetImageIdx !== i) setDragOverGetImageIdx(i);
-                                                                    }}
-                                                                    onDrop={(e) => {
-                                                                        if (!onReorderImages) return;
-                                                                        e.preventDefault();
-                                                                        const fromIdx = draggedGetImageIdx;
-                                                                        setDraggedGetImageIdx(null);
-                                                                        setDragOverGetImageIdx(null);
-                                                                        if (fromIdx !== null && fromIdx !== i) {
-                                                                            const updated = [...rawExtractedImages];
-                                                                            const [moved] = updated.splice(fromIdx, 1);
-                                                                            updated.splice(i, 0, moved);
-                                                                            onReorderImages(updated);
-                                                                        }
-                                                                    }}
-                                                                    onDragEnd={() => {
-                                                                        setDraggedGetImageIdx(null);
-                                                                        setDragOverGetImageIdx(null);
-                                                                    }}
-                                                                    onClick={() => handleOpenLightbox(i, 'raw')}
-                                                                    style={{
-                                                                        position: 'relative',
-                                                                        width: '100%',
-                                                                        paddingTop: '100%',
-                                                                        borderRadius: '6px',
-                                                                        overflow: 'hidden',
-                                                                        cursor: onReorderImages ? 'grab' : 'pointer',
-                                                                        backgroundColor: isDark ? '#181A1D' : '#F1F5F9',
-                                                                        border:
-                                                                            dragOverGetImageIdx === i && draggedGetImageIdx !== i
-                                                                                ? '2px solid #326EE6'
-                                                                                : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0'),
-                                                                        opacity: draggedGetImageIdx === i ? 0.5 : 1,
-                                                                        transition: 'transform 0.15s ease, border-color 0.15s ease, opacity 0.15s ease',
-                                                                    }}
-                                                                >
-                                                                    <div style={{ position: 'absolute', inset: 0 }}>
-                                                                        <LazyImage
-                                                                            src={img.finalUrl}
-                                                                            fallbackSrc={
-                                                                                img.stored_url && String(img.stored_url).startsWith('/storage')
-                                                                                    ? apiUrl(String(img.stored_url))
-                                                                                    : img.source_url && !img.source_url.startsWith('data:') && !img.source_url.startsWith('blob:')
-                                                                                        ? (isLocalClientHost()
-                                                                                            ? `http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(img.source_url)}`
-                                                                                            : apiUrl(`/api/facebook-import/proxy-image?url=${encodeURIComponent(img.source_url)}`))
-                                                                                        : undefined
-                                                                            }
-                                                                            alt={`Photo ${i + 1}`}
-                                                                            referrerPolicy="no-referrer"
-                                                                            style={{
-                                                                                width: '100%',
-                                                                                height: '100%',
-                                                                                objectFit: 'cover',
-                                                                                display: 'block',
-                                                                            }}
-                                                                        />
-                                                                        <div
-                                                                            className="ea-get-images-idx"
-                                                                            style={{
-                                                                                position: 'absolute',
-                                                                                bottom: '4px',
-                                                                                left: '4px',
-                                                                                fontSize: '0.5625rem',
-                                                                                fontWeight: 600,
-                                                                                padding: '1px 5px',
-                                                                                borderRadius: '4px',
-                                                                                backgroundColor: 'rgba(0, 0, 0, 0.65)',
-                                                                                backdropFilter: 'blur(4px)',
-                                                                                color: '#FFFFFF',
-                                                                                lineHeight: 1.3,
-                                                                            }}
-                                                                        >
-                                                                            #{i + 1}
-                                                                        </div>
-                                                                        {onReorderImages && (
-                                                                            <button
-                                                                                type="button"
-                                                                                className="ea-get-images-corner-btn"
-                                                                                draggable={false}
-                                                                                title={`Crop & cut new photo from #${i + 1}`}
-                                                                                aria-label={`Crop photo #${i + 1}`}
-                                                                                onMouseDown={(e) => e.stopPropagation()}
-                                                                                onClick={(e) => {
-                                                                                    e.stopPropagation();
-                                                                                    e.preventDefault();
-                                                                                    handleOpenLightbox(i, 'raw');
-                                                                                    setLightboxCropMode(true);
-                                                                                }}
-                                                                                style={{
-                                                                                    position: 'absolute',
-                                                                                    top: '4px',
-                                                                                    left: '4px',
-                                                                                    width: '20px',
-                                                                                    height: '20px',
-                                                                                    borderRadius: '999px',
-                                                                                    border: '1px solid rgba(255, 255, 255, 0.25)',
-                                                                                    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-                                                                                    backdropFilter: 'blur(4px)',
-                                                                                    color: '#FFFFFF',
-                                                                                    display: 'inline-flex',
-                                                                                    alignItems: 'center',
-                                                                                    justifyContent: 'center',
-                                                                                    padding: 0,
-                                                                                    cursor: 'pointer',
-                                                                                    transition: 'background-color 0.15s ease, border-color 0.15s ease',
-                                                                                    zIndex: 2,
-                                                                                }}
-                                                                                onMouseEnter={(e) => {
-                                                                                    e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.92)';
-                                                                                    e.currentTarget.style.color = '#111113';
-                                                                                    e.currentTarget.style.borderColor = '#FFFFFF';
-                                                                                }}
-                                                                                onMouseLeave={(e) => {
-                                                                                    e.currentTarget.style.backgroundColor = 'rgba(15, 23, 42, 0.75)';
-                                                                                    e.currentTarget.style.color = '#FFFFFF';
-                                                                                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.25)';
-                                                                                }}
-                                                                            >
-                                                                                <FiScissors size={10} />
-                                                                            </button>
-                                                                        )}
-                                                                        {onReorderImages && (
-                                                                            <button
-                                                                                type="button"
-                                                                                className="ea-get-images-corner-btn"
-                                                                                draggable={false}
-                                                                                title={`Remove photo #${i + 1} (won't pass to next nodes)`}
-                                                                                aria-label={`Remove photo #${i + 1}`}
-                                                                                onMouseDown={(e) => e.stopPropagation()}
-                                                                                onClick={(e) => {
-                                                                                    e.stopPropagation();
-                                                                                    e.preventDefault();
-                                                                                    handleRemoveGetImage(i);
-                                                                                }}
-                                                                                style={{
-                                                                                    position: 'absolute',
-                                                                                    top: '4px',
-                                                                                    right: '4px',
-                                                                                    width: '20px',
-                                                                                    height: '20px',
-                                                                                    borderRadius: '999px',
-                                                                                    border: '1px solid rgba(255, 255, 255, 0.25)',
-                                                                                    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-                                                                                    backdropFilter: 'blur(4px)',
-                                                                                    color: '#FFFFFF',
-                                                                                    display: 'inline-flex',
-                                                                                    alignItems: 'center',
-                                                                                    justifyContent: 'center',
-                                                                                    padding: 0,
-                                                                                    cursor: 'pointer',
-                                                                                    transition: 'background-color 0.15s ease, border-color 0.15s ease',
-                                                                                    zIndex: 2,
-                                                                                }}
-                                                                                onMouseEnter={(e) => {
-                                                                                    e.currentTarget.style.backgroundColor = '#EF4444';
-                                                                                    e.currentTarget.style.borderColor = '#FCA5A5';
-                                                                                }}
-                                                                                onMouseLeave={(e) => {
-                                                                                    e.currentTarget.style.backgroundColor = 'rgba(15, 23, 42, 0.75)';
-                                                                                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.25)';
-                                                                                }}
-                                                                            >
-                                                                                <FiX size={11} />
-                                                                            </button>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                            ))}
-                                                        </div>
+                                                            onRemoveImage={(idx) => handleRemoveGetImage(idx)}
+                                                        />
                                                     ) : imagesStatus === 'running' ? (
                                                         <div style={{ padding: '24px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                                                             Downloading high-resolution photos...
@@ -30537,7 +30456,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 )}
 
                                                                 {/* Action Buttons Toolbar (Fitted, Clean, Professional) */}
-                                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
+                                                                <div className="ea-gsheet-inline-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
                                                                     {/* Add Row to Google Sheet */}
                                                                     <button
                                                                         type="button"
@@ -32372,10 +32291,21 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     )}
                                 </div>
 
-                                {/* Bottom Pinned Footer: Render when node has a Run button (direct or via ExternalBrowserSidebar portal) */}
-                                {(isContent || isImages || (isAIBox && currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
+                                {/* Bottom Pinned Footer: Render when node has a Run button or mobile Trigger / Google Sheet actions */}
+                                {(isTrigger || isContent || isImages || (isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
                                     <div
                                         id="workflow-sidebar-pinned-footer"
+                                        className={
+                                            isTrigger
+                                                ? 'ea-trigger-mobile-footer'
+                                                : (isContent
+                                                    ? 'ea-content-mobile-footer'
+                                                    : (isAIBox && currentModalAIBox && isGoogleSheetBox(currentModalAIBox)
+                                                        ? 'ea-gsheet-mobile-footer'
+                                                        : (isAIBox && currentModalAIBox && isPropertyListBox(currentModalAIBox)
+                                                            ? 'ea-plist-mobile-footer'
+                                                            : undefined)))
+                                        }
                                         style={{
                                             padding: '0 1rem',
                                             height: '60px',
@@ -32391,6 +32321,175 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             gap: '6px',
                                         }}
                                     >
+                                        {isTrigger && (() => {
+                                            const isTrigManual = config.trigger?.sourceMode === 'manual';
+                                            if (!isTrigManual) {
+                                                return (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            className="ea-mobile-only ea-footer-media-btn"
+                                                            disabled={triggerFbStatus.testing}
+                                                            onClick={handleVerifyTriggerFbSession}
+                                                        >
+                                                            <span>{triggerFbStatus.testing ? 'Verifying...' : 'Verify Session'}</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="ea-mobile-only ea-footer-media-btn ea-trigger-footer-primary"
+                                                            onClick={() => { window.location.href = '/settings/facebook-login'; }}
+                                                        >
+                                                            <FiRefreshCw size={15} />
+                                                            <span>Sync Chrome</span>
+                                                        </button>
+                                                    </>
+                                                );
+                                            }
+                                            const hasManualAny = Boolean((config.trigger?.manualContent || '').length > 0 || (config.trigger?.manualImages?.length || 0) > 0);
+                                            const manualImgsCount = config.trigger?.manualImages?.length || 0;
+                                            return (
+                                                <>
+                                                    {hasManualAny && (
+                                                        <button
+                                                            type="button"
+                                                            className="ea-mobile-only ea-footer-media-btn ea-trigger-footer-danger"
+                                                            onClick={handleClearAllManualTriggerData}
+                                                            title="Clear all manual content and photos"
+                                                        >
+                                                            <FiTrash2 size={15} />
+                                                            <span>Clear All</span>
+                                                        </button>
+                                                    )}
+                                                    {manualImgsCount > 1 && onReorderImages && (
+                                                        <button
+                                                            type="button"
+                                                            className="ea-mobile-only ea-footer-media-btn"
+                                                            onClick={() => setShowGetImagesOrderModal(true)}
+                                                            title="Adjust images order"
+                                                        >
+                                                            <span>⇅ Order</span>
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn ea-trigger-footer-primary"
+                                                        onClick={() => triggerFileInputRef.current?.click()}
+                                                        title="Upload listing photos"
+                                                    >
+                                                        <FiUploadCloud size={16} />
+                                                        <span>Add Photos</span>
+                                                    </button>
+                                                </>
+                                            );
+                                        })()}
+                                        {isContent && (() => {
+                                            const cMode = config.getContent?.mode || (config.trigger?.sourceMode === 'manual' ? 'manual' : 'extracted');
+                                            const cManualText = manualContentDraft || '';
+                                            if (cMode === 'manual') {
+                                                const hasManualText = cManualText.trim().length > 0;
+                                                const canCancelEdit = Boolean(rawContent) || hasManualText;
+                                                return (
+                                                    <>
+                                                        {!hasManualText && (
+                                                            <button
+                                                                type="button"
+                                                                className="ea-mobile-only ea-footer-media-btn"
+                                                                onClick={async () => {
+                                                                    try {
+                                                                        const text = await navigator.clipboard.readText();
+                                                                        if (text) {
+                                                                            const nextText = cManualText ? `${cManualText}\n${text}` : text;
+                                                                            setManualContentDraft(nextText);
+                                                                            updateConfig({
+                                                                                ...config,
+                                                                                getContent: {
+                                                                                    ...config.getContent,
+                                                                                    mode: 'manual',
+                                                                                    manualContent: nextText,
+                                                                                },
+                                                                            });
+                                                                        }
+                                                                    } catch (err) {
+                                                                        console.warn('Clipboard read failed', err);
+                                                                    }
+                                                                }}
+                                                                title="Paste from clipboard"
+                                                            >
+                                                                <span>Paste</span>
+                                                            </button>
+                                                        )}
+                                                        {canCancelEdit && (
+                                                            <button
+                                                                type="button"
+                                                                className="ea-mobile-only ea-footer-media-btn"
+                                                                onClick={() => {
+                                                                    if (rawContent) {
+                                                                        setManualContentDraft(rawContent);
+                                                                        updateConfig({
+                                                                            ...config,
+                                                                            getContent: {
+                                                                                ...config.getContent,
+                                                                                mode: 'extracted',
+                                                                                manualContent: rawContent,
+                                                                            },
+                                                                        });
+                                                                    } else {
+                                                                        setManualContentDraft('');
+                                                                        updateConfig({
+                                                                            ...config,
+                                                                            getContent: {
+                                                                                ...config.getContent,
+                                                                                mode: config.trigger?.sourceMode === 'manual' ? 'manual' : 'extracted',
+                                                                                manualContent: '',
+                                                                            },
+                                                                        });
+                                                                    }
+                                                                }}
+                                                                title="Cancel edit"
+                                                            >
+                                                                <span>Cancel</span>
+                                                            </button>
+                                                        )}
+                                                    </>
+                                                );
+                                            }
+                                            return rawContent ? (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn"
+                                                        onClick={() => {
+                                                            setManualContentDraft(rawContent);
+                                                            updateConfig({
+                                                                ...config,
+                                                                getContent: {
+                                                                    ...config.getContent,
+                                                                    mode: 'manual',
+                                                                    manualContent: rawContent,
+                                                                },
+                                                            });
+                                                        }}
+                                                        title="Edit content"
+                                                    >
+                                                        <FiEdit3 size={15} />
+                                                        <span>Edit</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn"
+                                                        onClick={() => {
+                                                            navigator.clipboard.writeText(rawContent);
+                                                            setCopiedTextSuccess(true);
+                                                            setTimeout(() => setCopiedTextSuccess(false), 2000);
+                                                        }}
+                                                        title="Copy content"
+                                                    >
+                                                        {copiedTextSuccess ? <FiCheck size={15} /> : <FiCopy size={15} />}
+                                                        <span>{copiedTextSuccess ? 'Copied' : 'Copy'}</span>
+                                                    </button>
+                                                </>
+                                            ) : null;
+                                        })()}
                                         {isImages && onReorderImages && (
                                             <>
                                                 <button
@@ -32415,7 +32514,75 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 )}
                                             </>
                                         )}
-                                        {(!isAIBox || (currentModalAIBox && !isInsiteExternalBrowserBox(currentModalAIBox) && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
+                                        {isAIBox && currentModalAIBox && isGoogleSheetBox(currentModalAIBox) && (() => {
+                                            const sheetBoxOutput = aiGeneratedOutputs?.[currentModalAIBox.id] || '';
+                                            const hasOutput = Boolean(sheetBoxOutput && sheetBoxOutput.trim().length > 0);
+                                            const isRunningSheet = Boolean(executionState?.activeNodeIds?.includes(currentModalAIBox.id)) || isAddingSheetRow;
+                                            const canRevert = Boolean(hasOutput || sheetSyncSuccessMessage);
+                                            return (
+                                                <>
+                                                    {canRevert && (
+                                                        <button
+                                                            type="button"
+                                                            className="ea-mobile-only ea-footer-media-btn ea-gsheet-footer-revert"
+                                                            disabled={isDeletingSheetRow || isRunningSheet}
+                                                            onClick={() => handlePromptRevertRow(currentModalAIBox)}
+                                                        >
+                                                            <FiRotateCcw size={15} className={isDeletingSheetRow ? 'animate-spin' : undefined} />
+                                                            <span>{isDeletingSheetRow ? 'Reverting...' : 'Revert'}</span>
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn ea-gsheet-footer-view"
+                                                        onClick={() => handleOpenGoogleSheetDataViewer(currentModalAIBox)}
+                                                    >
+                                                        <SiGooglesheets size={15} />
+                                                        <span>View Sheet</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn ea-gsheet-footer-add"
+                                                        disabled={isRunningSheet || Boolean(executionState?.isRunning)}
+                                                        onClick={() => handleTriggerGoogleSheetAddRow(currentModalAIBox)}
+                                                    >
+                                                        {isRunningSheet ? (
+                                                            <FiRefreshCw size={15} className="animate-spin" />
+                                                        ) : (
+                                                            <FiPlus size={16} />
+                                                        )}
+                                                        <span>{isRunningSheet ? 'Adding...' : 'Add Row'}</span>
+                                                    </button>
+                                                </>
+                                            );
+                                        })()}
+                                        {isAIBox && currentModalAIBox && isPropertyListBox(currentModalAIBox) && (() => {
+                                            const pState = plistStatusMap[currentModalAIBox.id] || { isExtracting: false, isSaving: false };
+                                            const busy = pState.isExtracting || pState.isSaving;
+                                            return (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn"
+                                                        disabled={busy}
+                                                        onClick={() => window.dispatchEvent(new CustomEvent('ea_plist_extract', { detail: { boxId: currentModalAIBox.id } }))}
+                                                    >
+                                                        <FiRefreshCw size={15} className={pState.isExtracting ? 'animate-spin' : undefined} />
+                                                        <span>{pState.isExtracting ? 'Extracting...' : 'Extract'}</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn ea-plist-footer-save"
+                                                        disabled={busy}
+                                                        onClick={() => window.dispatchEvent(new CustomEvent('ea_plist_save', { detail: { boxId: currentModalAIBox.id } }))}
+                                                    >
+                                                        <FiSave size={15} />
+                                                        <span>{pState.isSaving ? 'Saving...' : 'Save'}</span>
+                                                    </button>
+                                                </>
+                                            );
+                                        })()}
+                                        {(!isAIBox || (currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isInsiteExternalBrowserBox(currentModalAIBox) && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
                                             <button
                                                 type="button"
                                                 onClick={() => {
@@ -32576,7 +32743,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             type="button"
                                             className="ea-mobile-only ea-subpane-close-btn"
                                             aria-label="Close settings"
-                                            title="Close"
+                                            title={isMobileView ? undefined : "Close"}
                                             onClick={(e) => {
                                                 e.preventDefault();
                                                 e.stopPropagation();
@@ -32709,7 +32876,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 setShowGoogleSheetSettingsSidebox(false);
                                                 setShowPhotoCropSettingsSidebox((prev) => !prev);
                                             }}
-                                            title="Photo Format & Crop Settings"
+                                            title={isMobileView ? undefined : "Photo Format & Crop Settings"}
                                             aria-label="Format & Crop Settings"
                                             style={{
                                                 display: 'flex',
@@ -32743,7 +32910,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 e.stopPropagation();
                                                 handleCloseModal();
                                             }}
-                                            title="Close Inspector (Esc)"
+                                            title={isMobileView ? undefined : "Close Inspector (Esc)"}
                                             aria-label="Close"
                                             style={{
                                                 display: 'flex',
@@ -33111,6 +33278,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                 {/* Bottom Pinned Footer: True Footer Container (Outside Scroll Area) */}
                                 <div
+                                    className="ea-crop-studio-footer"
                                     style={{
                                         padding: '0 1rem',
                                         height: '60px',

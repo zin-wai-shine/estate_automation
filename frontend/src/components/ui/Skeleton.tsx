@@ -360,12 +360,97 @@ export const WorkflowCanvasSkeleton: React.FC = () => (
       <Skeleton width="58px" height="32px" borderRadius="999px" muted />
     </div>
 
-    {/* Mobile-Only Bottom-Right SpeedDial FAB Skeleton */}
-    <div className="ea-canvas-skeleton-fab">
-      <Skeleton width="52px" height="52px" borderRadius="50%" />
+    {/* Mobile-Only Subtle Bottom-Left Title Pill */}
+    <div className="ea-canvas-skeleton-bottom-title">
+      <Skeleton width="124px" height="12px" borderRadius="999px" muted />
     </div>
 
-    {/* Centered Branching Workflow Graph Skeleton matching the real canvas */}
+    {/* Mobile-Only Bottom-Right SpeedDial FAB Skeleton (matches 48px mobile-canvas-fab) */}
+    <div className="ea-canvas-skeleton-fab">
+      <Skeleton width="48px" height="48px" borderRadius="50%" />
+    </div>
+
+    {/* Mobile-Only Clean Apple 3-Box Connected Graph Skeleton (Start -> 2 Branches) */}
+    <div className="ea-canvas-skeleton-mobile-graph" aria-hidden="true">
+      <svg
+        viewBox="0 0 316 176"
+        width="316"
+        height="176"
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+      >
+        <path
+          d="M 104 88 C 130 88, 130 42, 156 42"
+          fill="none"
+          stroke="var(--border-color)"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 104 88 C 130 88, 130 134, 156 134"
+          fill="none"
+          stroke="var(--border-color)"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+        />
+        <circle cx="104" cy="88" r="3" fill="var(--border-color)" />
+        <circle cx="156" cy="42" r="3" fill="var(--border-color)" />
+        <circle cx="156" cy="134" r="3" fill="var(--border-color)" />
+      </svg>
+
+      {/* Start Node Box */}
+      <div
+        className="ea-canvas-skeleton-node-card ea-canvas-skeleton-node-start"
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: '44px',
+          width: '104px',
+          height: '88px',
+        }}
+      >
+        <Skeleton width="34px" height="34px" borderRadius="10px" />
+        <Skeleton width="58px" height="10px" borderRadius="999px" />
+        <Skeleton width="38px" height="7px" borderRadius="999px" muted />
+      </div>
+
+      {/* Top Branch Box */}
+      <div
+        className="ea-canvas-skeleton-node-card ea-canvas-skeleton-node-branch"
+        style={{
+          position: 'absolute',
+          left: '156px',
+          top: '8px',
+          width: '160px',
+          height: '68px',
+        }}
+      >
+        <Skeleton width="34px" height="34px" borderRadius="10px" />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
+          <Skeleton width="76%" height="10px" borderRadius="999px" />
+          <Skeleton width="50%" height="7px" borderRadius="999px" muted />
+        </div>
+      </div>
+
+      {/* Bottom Branch Box */}
+      <div
+        className="ea-canvas-skeleton-node-card ea-canvas-skeleton-node-branch"
+        style={{
+          position: 'absolute',
+          left: '156px',
+          top: '100px',
+          width: '160px',
+          height: '68px',
+        }}
+      >
+        <Skeleton width="34px" height="34px" borderRadius="10px" />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
+          <Skeleton width="70%" height="10px" borderRadius="999px" />
+          <Skeleton width="54%" height="7px" borderRadius="999px" muted />
+        </div>
+      </div>
+    </div>
+
+    {/* Centered Branching Workflow Graph Skeleton matching the real canvas (Desktop) */}
     <div
       className="ea-canvas-skeleton-graph"
       style={{

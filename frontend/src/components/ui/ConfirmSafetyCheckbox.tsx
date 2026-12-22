@@ -21,6 +21,7 @@ export const ConfirmSafetyCheckbox: React.FC<ConfirmSafetyCheckboxProps> = ({
 
   return (
     <label
+      className="ea-safety-checkbox"
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -37,6 +38,7 @@ export const ConfirmSafetyCheckbox: React.FC<ConfirmSafetyCheckboxProps> = ({
         style={{ position: 'absolute', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }}
       />
       <span
+        className="ea-safety-checkbox-box"
         style={{
           width: '16px',
           height: '16px',
@@ -56,6 +58,7 @@ export const ConfirmSafetyCheckbox: React.FC<ConfirmSafetyCheckboxProps> = ({
         {checked && <FiCheck size={11} strokeWidth={3} />}
       </span>
       <span
+        className="ea-safety-checkbox-label"
         style={{
           fontSize: '0.775rem',
           fontWeight: 500,
@@ -165,7 +168,7 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
           accentColor={accentColor}
         />
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem', marginTop: '0.25rem' }}>
+        <div className="ea-confirm-modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem', marginTop: '0.25rem' }}>
           <button
             type="button"
             onClick={onClose}

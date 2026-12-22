@@ -24,8 +24,13 @@ interface ImageOrderModalProps {
   onSave: (reordered: OrderableImageItem[]) => void;
 }
 
+interface DraftOrderItem extends OrderableImageItem {
+  _stableId: string;
+  _initialSlot: number;
+}
+
 interface ActiveDragOverlay {
-  item: OrderableImageItem;
+  item: DraftOrderItem;
   index: number;
   left: number;
   top: number;
@@ -36,7 +41,7 @@ interface ActiveDragOverlay {
 interface DragSession {
   mode: 'mouse' | 'touch';
   active: boolean;
-  key: string | number;
+  stableId: string;
   startX: number;
   startY: number;
   clientX: number;
@@ -58,27 +63,63 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const [draft, setDraft] = useState<OrderableImageItem[]>(images);
-  const [draggingKey, setDraggingKey] = useState<string | number | null>(null);
+  const [draft, setDraft] = useState<DraftOrderItem[]>([]);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverlay, setDragOverlay] = useState<ActiveDragOverlay | null>(null);
 
-  const draftRef = useRef<OrderableImageItem[]>(draft);
+  const draftRef = useRef<DraftOrderItem[]>(draft);
   draftRef.current = draft;
 
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const cardRefs = useRef<Map<string | number, HTMLDivElement>>(new Map());
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const sessionRef = useRef<DragSession | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
+  const wasOpenRef = useRef(false);
+  const uidCounterRef = useRef(1);
 
   useEffect(() => {
-    if (isOpen && !sessionRef.current?.active) {
-      setDraft(images);
-      draftRef.current = images;
-      setDraggingKey(null);
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
+    if (!isOpen) {
+      setDraggingId(null);
       setDragOverlay(null);
+      return;
     }
+
+    if (sessionRef.current?.active) return;
+
+    const current = draftRef.current;
+    const sameOrderUrls =
+      !justOpened &&
+      current.length === images.length &&
+      current.every((item, idx) => item.url === images[idx]?.url);
+
+    if (sameOrderUrls) {
+      // Parent re-rendered after onSave with re-indexed originalIndex/originalNumber/key:
+      // update metadata in place WITHOUT changing _stableId so Framer Motion never re-animates after drop!
+      const refreshed = current.map((item, idx) => ({
+        ...images[idx],
+        _stableId: item._stableId,
+        _initialSlot: item._initialSlot,
+      }));
+      draftRef.current = refreshed;
+      setDraft(refreshed);
+      return;
+    }
+
+    // Also handle matched multiset reorder from external update or fresh open
+    const initialized: DraftOrderItem[] = images.map((item, idx) => ({
+      ...item,
+      _stableId: `order-card-${uidCounterRef.current++}`,
+      _initialSlot: idx,
+    }));
+    draftRef.current = initialized;
+    setDraft(initialized);
+    setDraggingId(null);
+    setDragOverlay(null);
   }, [isOpen, images]);
 
   useEffect(() => {
@@ -112,12 +153,12 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
     const yInGrid = clientY - gridRect.top + gridEl.scrollTop;
 
     const current = draftRef.current;
-    const fromIdx = current.findIndex((it) => it.key === sess.key);
+    const fromIdx = current.findIndex((it) => it._stableId === sess.stableId);
     if (fromIdx === -1) return;
 
     let targetIdx: number | null = null;
     for (let i = 0; i < current.length; i++) {
-      const el = cardRefs.current.get(current[i].key);
+      const el = cardRefs.current.get(current[i]._stableId);
       if (!el) continue;
       const left = el.offsetLeft;
       const top = el.offsetTop;
@@ -160,7 +201,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
       window.clearTimeout(sess.timerId);
       sess.timerId = null;
     }
-    const idx = draftRef.current.findIndex((it) => it.key === sess.key);
+    const idx = draftRef.current.findIndex((it) => it._stableId === sess.stableId);
     const item = idx >= 0 ? draftRef.current[idx] : null;
     if (!item) {
       sessionRef.current = null;
@@ -173,7 +214,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
         // Ignore vibration permission errors
       }
     }
-    setDraggingKey(sess.key);
+    setDraggingId(sess.stableId);
     setDragOverlay({
       item,
       index: idx,
@@ -194,7 +235,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
     }
     const wasActiveAndDirty = sess.active && sess.dirty;
     sessionRef.current = null;
-    setDraggingKey(null);
+    setDraggingId(null);
     setDragOverlay(null);
     if (commit && wasActiveAndDirty) {
       onSaveRef.current(draftRef.current);
@@ -253,14 +294,10 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
       scheduleAutoScroll();
     };
 
-    const onPointerUp = (e: PointerEvent) => {
+    const onPointerUp = () => {
       const sess = sessionRef.current;
       if (!sess || sess.mode !== 'mouse') return;
-      if (e.type === 'pointerup') {
-        endDragSession(true);
-      } else {
-        endDragSession(true);
-      }
+      endDragSession(true);
     };
 
     const onTouchMove = (e: TouchEvent) => {
@@ -270,7 +307,6 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
       sess.clientX = t.clientX;
       sess.clientY = t.clientY;
       if (!sess.active) {
-        // User is scrolling vertically/flicking before hold threshold -> cancel hold so grid scrolls smoothly
         if (Math.hypot(t.clientX - sess.startX, t.clientY - sess.startY) > 8) {
           endDragSession(false);
         }
@@ -317,14 +353,14 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
     onSave(next);
   };
 
-  const beginMouseSession = (e: React.PointerEvent<HTMLDivElement>, key: string | number) => {
+  const beginMouseSession = (e: React.PointerEvent<HTMLDivElement>, stableId: string) => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button')) return;
     const rect = e.currentTarget.getBoundingClientRect();
     sessionRef.current = {
       mode: 'mouse',
       active: false,
-      key,
+      stableId,
       startX: e.clientX,
       startY: e.clientY,
       clientX: e.clientX,
@@ -338,7 +374,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
     };
   };
 
-  const beginTouchSession = (e: React.TouchEvent<HTMLDivElement>, key: string | number) => {
+  const beginTouchSession = (e: React.TouchEvent<HTMLDivElement>, stableId: string) => {
     if (e.touches.length !== 1) return;
     if ((e.target as HTMLElement).closest('button')) return;
     const t = e.touches[0];
@@ -349,7 +385,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
     const sess: DragSession = {
       mode: 'touch',
       active: false,
-      key,
+      stableId,
       startX: t.clientX,
       startY: t.clientY,
       clientX: t.clientX,
@@ -447,7 +483,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
         {/* Scrollable Draggable Grid with live Framer Motion slot animations */}
         <div
           ref={gridRef}
-          className={`ea-order-grid${draggingKey !== null ? ' is-reordering' : ''}`}
+          className={`ea-order-grid${draggingId !== null ? ' is-reordering' : ''}`}
           style={{
             position: 'relative',
             flex: 1,
@@ -463,21 +499,21 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
         >
           <LayoutGroup id="ea-order-grid-layout">
             {draft.map((img, idx) => {
-              const isDragged = draggingKey === img.key;
+              const isDragged = draggingId === img._stableId;
               return (
                 <motion.div
-                  key={img.key}
+                  key={img._stableId}
                   ref={(el) => {
-                    if (el) cardRefs.current.set(img.key, el);
-                    else cardRefs.current.delete(img.key);
+                    if (el) cardRefs.current.set(img._stableId, el);
+                    else cardRefs.current.delete(img._stableId);
                   }}
                   layout="position"
-                  transition={{ type: 'spring', stiffness: 480, damping: 34, mass: 0.8 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.75 }}
                   className={`ea-order-card${isDragged ? ' is-drag-placeholder' : ''}`}
                   data-order-index={idx}
                   draggable={false}
-                  onPointerDown={(e) => beginMouseSession(e, img.key)}
-                  onTouchStart={(e) => beginTouchSession(e, img.key)}
+                  onPointerDown={(e) => beginMouseSession(e, img._stableId)}
+                  onTouchStart={(e) => beginTouchSession(e, img._stableId)}
                   onContextMenu={(e) => e.preventDefault()}
                   style={{
                     position: 'relative',
@@ -492,6 +528,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
                     WebkitUserSelect: 'none',
                     WebkitTouchCallout: 'none',
                     opacity: isDragged ? 0.24 : 1,
+                    transition: 'opacity 0.14s ease',
                   }}
                 >
                   <div className="ea-order-thumb" style={{ width: '100%', height: '148px', position: 'relative', backgroundColor: '#181A1D', overflow: 'hidden' }}>
@@ -624,7 +661,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
             type="button"
             className="ea-order-reset-btn"
             onClick={() => {
-              const resetList = [...draft].sort((a, b) => a.originalNumber - b.originalNumber);
+              const resetList = [...draft].sort((a, b) => a._initialSlot - b._initialSlot);
               draftRef.current = resetList;
               setDraft(resetList);
               onSave(resetList);

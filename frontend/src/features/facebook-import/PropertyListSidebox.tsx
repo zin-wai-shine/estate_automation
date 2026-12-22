@@ -564,6 +564,37 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [bothPreviewTab, setBothPreviewTab] = useState<'properties' | 'raw'>('properties');
+  const extractActionRef = useRef<() => void>(() => {});
+  const saveActionRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('ea_plist_status', {
+        detail: { boxId: box?.id, isExtracting, isSaving },
+      })
+    );
+  }, [box?.id, isExtracting, isSaving]);
+
+  useEffect(() => {
+    const onExtractEvt = (e: Event) => {
+      const detail = (e as CustomEvent<{ boxId?: string }>).detail;
+      if (!detail?.boxId || detail.boxId === box?.id) {
+        extractActionRef.current();
+      }
+    };
+    const onSaveEvt = (e: Event) => {
+      const detail = (e as CustomEvent<{ boxId?: string }>).detail;
+      if (!detail?.boxId || detail.boxId === box?.id) {
+        saveActionRef.current();
+      }
+    };
+    window.addEventListener('ea_plist_extract', onExtractEvt);
+    window.addEventListener('ea_plist_save', onSaveEvt);
+    return () => {
+      window.removeEventListener('ea_plist_extract', onExtractEvt);
+      window.removeEventListener('ea_plist_save', onSaveEvt);
+    };
+  }, [box?.id]);
   const useGeneratedCode = box.useGeneratedCode !== false;
   const activeCodeValue = String(
     box.rawCode !== undefined
@@ -903,6 +934,13 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
     }
   };
 
+  extractActionRef.current = () => {
+    handleExtractAI();
+  };
+  saveActionRef.current = () => {
+    handleSaveToProperties();
+  };
+
   const inputStyle: React.CSSProperties = {
     width: '100%',
     height: '32px',
@@ -940,9 +978,10 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
   const showRawPreview = saveTarget === 'raw' || (saveTarget === 'both' && bothPreviewTab === 'raw');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', width: '100%' }}>
+    <div className="ea-plist-root" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', width: '100%' }}>
       {/* Joined Inputs & Compact Target/Model Summary */}
       <div
+        className="ea-plist-summary-card"
         style={{
           paddingBottom: '0.75rem',
           borderBottom: `1px solid ${borderCol}`,
@@ -952,10 +991,11 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted, whiteSpace: 'nowrap' }}>
+          <span className="ea-plist-section-title" style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted, whiteSpace: 'nowrap' }}>
             Joined Inputs ({connectedCount})
           </span>
           <span
+            className={`ea-plist-status-pill ${isAutoSave ? 'is-green' : ''}`}
             style={{
               fontSize: '0.6875rem',
               fontWeight: 600,
@@ -981,6 +1021,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
             {joinedSources.map((s) => (
               <span
                 key={s.id}
+                className="ea-plist-source-chip"
                 style={{
                   fontSize: '0.71rem',
                   fontWeight: 500,
@@ -1008,6 +1049,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
           }}
         >
           <div
+            className="ea-plist-meta-box"
             style={{
               padding: '0.35rem 0.55rem',
               borderRadius: '6px',
@@ -1016,8 +1058,9 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
               minWidth: 0,
             }}
           >
-            <div style={{ fontSize: '0.625rem', color: textMuted, fontWeight: 600 }}>Save Target</div>
+            <div className="ea-plist-meta-label" style={{ fontSize: '0.625rem', color: textMuted, fontWeight: 600 }}>Save Target</div>
             <div
+              className="ea-plist-meta-value"
               title={targetLabel}
               style={{
                 fontSize: '0.72rem',
@@ -1032,6 +1075,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
             </div>
           </div>
           <div
+            className="ea-plist-meta-box"
             style={{
               padding: '0.35rem 0.55rem',
               borderRadius: '6px',
@@ -1040,8 +1084,9 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
               minWidth: 0,
             }}
           >
-            <div style={{ fontSize: '0.625rem', color: textMuted, fontWeight: 600 }}>AI Model</div>
+            <div className="ea-plist-meta-label" style={{ fontSize: '0.625rem', color: textMuted, fontWeight: 600 }}>AI Model</div>
             <div
+              className="ea-plist-meta-value"
               title={activeModel}
               style={{
                 fontSize: '0.72rem',
@@ -1058,8 +1103,8 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
         </div>
       </div>
 
-      {/* Extract + Save Actions */}
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
+      {/* Extract + Save Actions (Desktop inline; moved to Apple footer on mobile) */}
+      <div className="ea-plist-inline-actions" style={{ display: 'flex', gap: '0.5rem' }}>
         <button
           type="button"
           onClick={() => handleExtractAI()}
@@ -1113,6 +1158,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
 
       {statusMsg && (
         <div
+          className="ea-plist-status-banner"
           style={{
             padding: '0.5rem 0.7rem',
             borderRadius: '8px',
@@ -1133,6 +1179,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
       {/* Clean Preview Switcher when saving to Both Lists */}
       {saveTarget === 'both' && (
         <div
+          className="ea-plist-preview-tabs"
           style={{
             display: 'grid',
             gridTemplateColumns: '1fr 1fr',
@@ -1152,6 +1199,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
               <button
                 key={tab.id}
                 type="button"
+                data-active={active ? 'true' : 'false'}
                 onClick={() => setBothPreviewTab(tab.id)}
                 style={{
                   height: '28px',
@@ -1175,6 +1223,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
       {/* Prepared Raw Data Preview (12 Sheet-Format Columns) */}
       {showRawPreview && (
         <div
+          className="ea-plist-form-card"
           style={{
             padding: '0.75rem 0.875rem',
             borderRadius: '10px',
@@ -1326,6 +1375,7 @@ export const PropertyListSidebox: React.FC<PropertyListSideboxProps> = ({
       {showPropertiesPreview && (
       <>
       <div
+        className="ea-plist-form-card"
         style={{
           padding: '0.75rem 0.875rem',
           borderRadius: '10px',

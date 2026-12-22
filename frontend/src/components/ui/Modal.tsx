@@ -87,6 +87,7 @@ export const Modal: React.FC<ModalProps> = ({
   return (
     <div
       ref={overlayRef}
+      className={!fullHeight ? 'ea-modal-sheet-overlay' : undefined}
       style={{
         position: 'fixed',
         top: 0,
@@ -109,6 +110,7 @@ export const Modal: React.FC<ModalProps> = ({
       onClick={closeOnOverlayClick ? onClose : undefined}
     >
       <div
+        className={!fullHeight ? 'ea-modal-sheet-dialog' : undefined}
         style={{
           width: fullHeight ? '100vw' : '95%',
           maxWidth: fullHeight ? '100vw' : maxWidth,
@@ -127,9 +129,12 @@ export const Modal: React.FC<ModalProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {!fullHeight && <div className="ea-modal-sheet-grabber" aria-hidden="true" />}
+
         {/* Header */}
         {!hideHeader && (
           <div
+            className={!fullHeight ? 'ea-modal-sheet-header' : undefined}
             style={{
               padding: transparentHeader ? '0.75rem 1.25rem' : '0.875rem 1.25rem',
               borderBottom: transparentHeader ? 'none' : '1px solid var(--border-color)',
@@ -175,6 +180,7 @@ export const Modal: React.FC<ModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0, zIndex: 1, pointerEvents: 'auto' }}>
               {headerExtra}
               <button
+                className={!fullHeight ? 'ea-modal-sheet-close' : undefined}
                 onClick={onClose}
                 style={{
                   background: transparentHeader ? 'var(--bg-surface)' : 'transparent',
@@ -216,7 +222,7 @@ export const Modal: React.FC<ModalProps> = ({
 
         {/* Body */}
         <div
-          className="modal-scrollable-body"
+          className={`modal-scrollable-body${!fullHeight ? ' ea-modal-sheet-body' : ''}`}
           style={{
             padding: bodyPadding !== undefined ? bodyPadding : (fullHeight ? '0' : '1.25rem'),
             overflowY: fullHeight ? 'hidden' : 'auto',

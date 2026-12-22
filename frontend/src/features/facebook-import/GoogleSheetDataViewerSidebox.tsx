@@ -425,6 +425,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0, flex: 1 }}>
           <div
+            className="sheet-viewer-icon-box"
             style={{
               width: '32px',
               height: '32px',
@@ -443,6 +444,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
               <span
+                className="sheet-viewer-title"
                 style={{
                   fontSize: '0.875rem',
                   fontWeight: 700,
@@ -455,6 +457,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                 {spreadsheetTitle || 'Google Sheet'}
               </span>
               <span
+                className="sheet-viewer-sheet-badge"
                 style={{
                   fontSize: '0.6875rem',
                   fontWeight: 600,
@@ -470,6 +473,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               </span>
             </div>
             <div
+              className="sheet-viewer-subtitle"
               style={{
                 fontSize: '0.6875rem',
                 color: 'var(--text-muted)',
@@ -478,7 +482,12 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                 textOverflow: 'ellipsis',
               }}
             >
-              {rows.length.toLocaleString()} total rows · {headers.length} columns · {boxConfig.googleServiceAccountEmail || 'Default Service Account'}
+              <span className="sheet-viewer-subtitle-counts">
+                {rows.length.toLocaleString()} total rows · {headers.length} columns
+              </span>
+              <span className="sheet-viewer-subtitle-account">
+                {' '}· {boxConfig.googleServiceAccountEmail || 'Default Service Account'}
+              </span>
             </div>
           </div>
         </div>
@@ -799,6 +808,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
           {/* Rows count badge */}
           <span
+            className="sheet-viewer-count-badge"
             style={{
               fontSize: '0.6875rem',
               color: 'var(--text-muted)',
@@ -923,6 +933,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               >
                 {/* Row # Header (Click to toggle Last First / First First) */}
                 <th
+                  className="sheet-viewer-th-rownum"
                   onClick={() => {
                     setDefaultOrder((prev) => (prev === 'latestFirst' ? 'oldestFirst' : 'latestFirst'));
                     setSortColIdx(null);
@@ -956,6 +967,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
                 {/* Manage Header */}
                 <th
+                  className="sheet-viewer-th-manage"
                   style={{
                     padding: '8px 10px',
                     width: '76px',
@@ -1006,6 +1018,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                           <span
+                            className="sheet-viewer-col-letter"
                             style={{
                               fontSize: '0.625rem',
                               fontWeight: 700,
@@ -1039,6 +1052,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               {/* Row 2: Per-Column Filter Inputs (Sticky directly under header row) */}
               {showColumnFilterRow && (
                 <tr
+                  className="sheet-viewer-filter-row"
                   style={{
                     backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
                     borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #D0D7DE',
@@ -1046,6 +1060,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                   }}
                 >
                   <th
+                    className="sheet-viewer-td-rownum"
                     style={{
                       padding: '4px 6px',
                       borderRight: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
@@ -1061,6 +1076,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
                   {/* Actions Column Filter Header Placeholder */}
                   <th
+                    className="sheet-viewer-td-manage"
                     style={{
                       padding: '4px 6px',
                       borderRight: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid #E2E8F0',
@@ -1073,7 +1089,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                       minWidth: '76px',
                     }}
                   >
-                    <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>Action</span>
+                    <span className="sheet-viewer-filter-action-label" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>Action</span>
                   </th>
 
                   {headers.map((h, colIdx) => (
@@ -1171,6 +1187,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                     >
                       {/* Row # */}
                       <td
+                        className="sheet-viewer-td-rownum"
                         style={{
                           padding: '6px 8px',
                           textAlign: 'center',
@@ -1191,6 +1208,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
                       {/* Manage Actions Column */}
                       <td
+                        className="sheet-viewer-td-manage"
                         style={{
                           padding: '6px 8px',
                           textAlign: 'center',
@@ -1207,6 +1225,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                           <button
                             type="button"
+                            className="sheet-viewer-manage-btn sheet-viewer-manage-edit"
                             onClick={(e) => {
                               e.stopPropagation();
                               setRowToEdit({
@@ -1239,6 +1258,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                           </button>
                           <button
                             type="button"
+                            className="sheet-viewer-manage-btn sheet-viewer-manage-delete"
                             onClick={(e) => {
                               e.stopPropagation();
                               setRowToDelete({
@@ -1352,6 +1372,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
       {/* ── Table Footer & Pagination ───────────────────────────────────────── */}
       <div
+        className="sheet-viewer-pagination"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1368,12 +1389,12 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           fontSize: '0.75rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: 'var(--text-muted)' }}>
-          <span>
+        <div className="sheet-viewer-pag-meta" style={{ display: 'flex', alignItems: 'center', gap: '12px', color: 'var(--text-muted)' }}>
+          <span className="sheet-viewer-pag-loaded">
             Loaded <strong style={{ color: 'var(--text-primary)' }}>{rows.length}</strong> of {totalSheetRows || rows.length}
           </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span>Rows per page:</span>
+          <div className="sheet-viewer-pag-size" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className="sheet-viewer-pag-size-label">Rows per page:</span>
             <Select
               value={String(pageSize)}
               onChange={(val) => {
@@ -1402,9 +1423,10 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
         {/* Pagination Buttons */}
         {pageSize > 0 && totalPages > 1 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <div className="sheet-viewer-pag-controls" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <button
               type="button"
+              className="sheet-viewer-pag-edge-btn"
               onClick={() => goToPage(1)}
               disabled={currentPage === 1}
               title="First Page"
@@ -1446,7 +1468,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               <FiChevronLeft size={13} />
             </button>
 
-            <span style={{ padding: '0 8px', color: 'var(--text-primary)', fontWeight: 600 }}>
+            <span className="sheet-viewer-pag-indicator" style={{ padding: '0 8px', color: 'var(--text-primary)', fontWeight: 600 }}>
               {currentPage} / {totalPages}
             </span>
 
@@ -1473,6 +1495,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
             </button>
             <button
               type="button"
+              className="sheet-viewer-pag-edge-btn"
               onClick={() => goToPage(totalPages)}
               disabled={currentPage === totalPages || loading}
               title="Last Page"
@@ -1499,6 +1522,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
       {/* ── DELETE ROW CONFIRMATION MODAL ── */}
       {rowToDelete && (
         <div
+          className="sheet-viewer-submodal-overlay"
           style={{
             position: 'fixed',
             inset: 0,
@@ -1513,6 +1537,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           onClick={() => !isDeleting && setRowToDelete(null)}
         >
           <div
+            className="sheet-viewer-submodal-dialog sheet-viewer-submodal-delete"
             style={{
               width: '460px',
               maxWidth: '100%',
@@ -1587,7 +1612,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               </div>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+            <div className="sheet-viewer-submodal-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
               <button
                 type="button"
                 disabled={isDeleting}
@@ -1641,6 +1666,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
       {/* ── EDIT ROW MODAL ── */}
       {rowToEdit && (
         <div
+          className="sheet-viewer-submodal-overlay"
           style={{
             position: 'fixed',
             inset: 0,
@@ -1655,6 +1681,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           onClick={() => !isSavingEdit && setRowToEdit(null)}
         >
           <div
+            className="sheet-viewer-submodal-dialog"
             style={{
               width: '640px',
               maxWidth: '100%',
@@ -1671,6 +1698,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           >
             {/* Modal Header */}
             <div
+              className="sheet-viewer-submodal-header"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1722,6 +1750,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
             {/* Modal Body - Scrollable Form */}
             <div
+              className="sheet-viewer-edit-grid"
               style={{
                 padding: '1.25rem',
                 overflowY: 'auto',
@@ -1838,6 +1867,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
             {/* Modal Footer */}
             <div
+              className="sheet-viewer-submodal-actions sheet-viewer-submodal-footer"
               style={{
                 display: 'flex',
                 alignItems: 'center',

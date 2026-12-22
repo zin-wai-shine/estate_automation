@@ -260,6 +260,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     }, 240);
   };
 
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  const contentWrapRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     return () => {
       if (navHoverTimeoutRef.current) {
@@ -268,12 +272,68 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     };
   }, []);
 
+  // Reset scroll offsets across route transitions so mobile headers never end up scrolled under the status bar
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const resetOuterScroll = () => {
+      if (window.scrollY !== 0 || window.scrollX !== 0) {
+        window.scrollTo(0, 0);
+      }
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      if (appShellRef.current) appShellRef.current.scrollTop = 0;
+      if (contentWrapRef.current) contentWrapRef.current.scrollTop = 0;
+    };
+    resetOuterScroll();
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+    const rafId = requestAnimationFrame(resetOuterScroll);
+    return () => cancelAnimationFrame(rafId);
+  }, [location.pathname, location.search, isCurrentlyInCanvas, isMobile]);
+
+  // Snap iOS PWA viewport back after keyboard dismiss / accidental window scroll
+  useEffect(() => {
+    if (!isMobile || typeof window === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const snapBack = () => {
+      const ae = document.activeElement as HTMLElement | null;
+      const isEditing = Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
+      if (!isEditing && window.scrollY > 0) {
+        window.scrollTo(0, 0);
+      }
+      if (appShellRef.current && appShellRef.current.scrollTop > 0) {
+        appShellRef.current.scrollTop = 0;
+      }
+    };
+    const onFocusOut = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(snapBack, 80);
+    };
+    const onWinScroll = () => {
+      const ae = document.activeElement as HTMLElement | null;
+      const isEditing = Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
+      if (!isEditing && window.scrollY > 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+    window.addEventListener('focusout', onFocusOut);
+    window.addEventListener('scroll', onWinScroll, { passive: true });
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('focusout', onFocusOut);
+      window.removeEventListener('scroll', onWinScroll);
+    };
+  }, [isMobile]);
+
   return (
     <div
+      ref={appShellRef}
+      className="ea-app-shell"
       style={{
         minHeight: isMobile ? '100dvh' : '100vh',
         height: isMobile ? '100dvh' : 'auto',
-        overflow: isMobile ? 'hidden' : 'visible',
+        overflow: isMobile ? 'clip' : 'visible',
         display: 'flex',
         flexDirection: 'column',
         backgroundColor: 'var(--bg-main)',
@@ -304,24 +364,26 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         </div>
       )}
 
-      {/* Top Navigation Bar (In-flow on mobile list to prevent iOS top scroll-edge blur; fixed slide on desktop) */}
+      {/* Top Navigation Bar (Floating frosted gradient header on mobile; fixed slide on desktop) */}
       <header
+        className={isMobile ? 'ea-mobile-app-header' : undefined}
         style={{
-          height: isMobile ? 'calc(58px + env(safe-area-inset-top, 0px))' : '56px',
+          height: isMobile ? 'calc(84px + env(safe-area-inset-top, 0px))' : '56px',
           width: '100%',
           flexShrink: 0,
-          backgroundColor: 'var(--bg-secondary)',
-          borderBottom: '1px solid var(--border-color)',
+          backgroundColor: isMobile ? 'transparent' : 'var(--bg-secondary)',
+          borderBottom: isMobile ? 'none' : '1px solid var(--border-color)',
           display: isMobile && isCurrentlyInCanvas ? 'none' : 'flex',
           alignItems: 'center',
-          position: isMobile ? 'relative' : 'fixed',
-          top: isMobile ? 'auto' : 0,
-          left: isMobile ? 'auto' : 0,
-          right: isMobile ? 'auto' : 0,
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
           zIndex: 42,
-          paddingTop: isMobile ? 'calc(10px + env(safe-area-inset-top, 0px))' : 0,
-          paddingLeft: isMobile ? 'max(0.875rem, env(safe-area-inset-left, 0px))' : 0,
-          paddingRight: isMobile ? 'max(0.875rem, env(safe-area-inset-right, 0px))' : 0,
+          paddingTop: isMobile ? 'calc(20px + env(safe-area-inset-top, 0px))' : 0,
+          paddingBottom: isMobile ? '8px' : 0,
+          paddingLeft: isMobile ? 'max(14px, env(safe-area-inset-left, 0px))' : 0,
+          paddingRight: isMobile ? 'max(14px, env(safe-area-inset-right, 0px))' : 0,
           boxSizing: 'border-box',
           transform: !isMobile && isCurrentlyInCanvas ? 'translateY(-100%)' : 'none',
           opacity: !isMobile && isCurrentlyInCanvas ? 0 : 1,
@@ -331,32 +393,35 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       >
           {isMobile ? (
             /* Mobile Top Bar with Drawer Menu + Non-crushing Action Portal */
-            <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', overflow: 'hidden' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
+            <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
                 <button
                   type="button"
+                  className="ea-mobile-menu-btn"
                   onClick={() => setIsMobileOpen(!isMobileOpen)}
                   style={{
-                    background: 'transparent',
+                    backgroundColor: 'transparent',
                     border: 'none',
                     color: 'var(--text-primary)',
-                    fontSize: '1.55rem',
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    width: '38px',
-                    height: '38px',
-                    marginLeft: '-4px',
-                    borderRadius: '999px',
+                    width: '44px',
+                    height: '44px',
+                    minWidth: '44px',
+                    minHeight: '44px',
+                    marginLeft: '-8px',
+                    borderRadius: '9999px',
                     flexShrink: 0,
+                    padding: 0,
                   }}
                   aria-label="Toggle Navigation Drawer"
                 >
-                  {isMobileOpen ? <FiX /> : <FiMenu />}
+                  {isMobileOpen ? <FiX size={28} /> : <FiMenu size={28} />}
                 </button>
 
-                <h1 style={{ fontSize: '1.0625rem', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)', margin: 0, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                <h1 style={{ fontSize: '1.125rem', fontWeight: 700, letterSpacing: '-0.022em', color: 'var(--text-primary)', margin: 0, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
                   {currentNav.label}
                 </h1>
               </div>
@@ -366,9 +431,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
+                  gap: '8px',
                   flex: '0 1 auto',
-                  maxWidth: '58vw',
+                  maxWidth: '64vw',
                   overflowX: 'auto',
                   scrollbarWidth: 'none',
                 }}
@@ -475,7 +540,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           onClick={() => setIsMobileOpen(false)}
           style={{
             position: 'fixed',
-            top: 'calc(56px + env(safe-area-inset-top, 0px))',
+            top: 'calc(84px + env(safe-area-inset-top, 0px))',
             left: 0,
             right: 0,
             bottom: 0,
@@ -489,23 +554,28 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
       {/* Sidebar Navigation */}
       <aside
+        className={isMobile ? 'ea-mobile-nav-drawer' : undefined}
         style={{
-          width: isMobile ? '250px' : (isCanvasSidebarVisible ? '56px' : (isCollapsed ? '56px' : '250px')),
-          backgroundColor: 'var(--bg-secondary)',
-          borderRight: (isCurrentlyInCanvas && !isCanvasSidebarVisible) ? 'none' : '1px solid var(--border-color)',
+          width: isMobile ? '100%' : (isCanvasSidebarVisible ? '56px' : (isCollapsed ? '56px' : '250px')),
+          backgroundColor: isMobile ? (isDark ? '#1C1C1E' : '#F2F2F7') : 'var(--bg-secondary)',
+          borderRight: isMobile ? 'none' : ((isCurrentlyInCanvas && !isCanvasSidebarVisible) ? 'none' : '1px solid var(--border-color)'),
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
           position: 'fixed',
-          top: isCurrentlyInCanvas
-            ? (isCanvasSidebarVisible ? 0 : 'calc(56px + env(safe-area-inset-top, 0px))')
-            : (isMobile ? 'calc(56px + env(safe-area-inset-top, 0px))' : '56px'),
+          top: isMobile
+            ? 0
+            : (isCurrentlyInCanvas
+              ? (isCanvasSidebarVisible ? 0 : 'calc(84px + env(safe-area-inset-top, 0px))')
+              : '56px'),
           bottom: 0,
           left: 0,
+          right: isMobile ? 0 : 'auto',
           paddingLeft: isMobile ? 'env(safe-area-inset-left, 0px)' : 0,
-          paddingBottom: isMobile ? 'env(safe-area-inset-bottom, 0px)' : 0,
+          paddingRight: isMobile ? 'env(safe-area-inset-right, 0px)' : 0,
+          paddingBottom: 0,
           boxSizing: 'border-box',
-          zIndex: 30,
+          zIndex: isMobile ? 200 : 30,
           transform: isMobile
             ? (isMobileOpen ? 'translateX(0)' : 'translateX(-100%)')
             : (isCurrentlyInCanvas && !isCanvasSidebarVisible ? 'translateX(-100%)' : 'translateX(0)'),
@@ -515,24 +585,75 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           pointerEvents: isMobile
             ? (isMobileOpen ? 'auto' : 'none')
             : (isCurrentlyInCanvas && !isCanvasSidebarVisible ? 'none' : 'auto'),
-          transition: 'width 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: isMobile
+            ? 'transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease'
+            : 'width 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
           willChange: 'transform, opacity',
           overflow: 'hidden',
         }}
       >
-        <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
+        {/* Mobile Full-Page Apple Header with Close Button */}
+        {isMobile && (
+          <div className="ea-mobile-nav-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+              <div className="ea-mobile-nav-brand-icon">
+                <GoWorkflow size={18} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: '1.125rem',
+                    fontWeight: 700,
+                    letterSpacing: '-0.022em',
+                    color: isDark ? '#F5F5F7' : '#1C1C1E',
+                    lineHeight: 1.15,
+                  }}
+                >
+                  Bave
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="ea-mobile-nav-close-btn"
+              aria-label="Close navigation menu"
+              onClick={() => setIsMobileOpen(false)}
+            >
+              <FiX size={18} />
+            </button>
+          </div>
+        )}
+
+        <div
+          className={isMobile ? 'ea-mobile-nav-scroll' : undefined}
+          style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', WebkitOverflowScrolling: isMobile ? 'touch' : undefined }}
+        >
           {/* Menu Sections */}
-          <nav style={{ padding: isCollapsed ? '0.625rem 0.25rem' : '0.875rem 0.625rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <nav
+            style={{
+              padding: isMobile
+                ? '0 16px max(36px, calc(env(safe-area-inset-bottom, 0px) + 20px))'
+                : (isCollapsed ? '0.625rem 0.25rem' : '0.875rem 0.625rem'),
+              display: 'flex',
+              flexDirection: 'column',
+              gap: isMobile ? '20px' : '0.75rem',
+            }}
+          >
             {navSections.map((section, sIdx) => (
-              <div key={section.title} style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+              <div key={section.title} style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '6px' : '0.25rem' }}>
                 {/* Section Title */}
                 {!isCollapsed ? (
                   <span
+                    className={isMobile ? 'ea-mobile-nav-section-title' : undefined}
                     style={{
-                      fontSize: '0.6875rem',
+                      fontSize: isMobile ? '0.75rem' : '0.6875rem',
                       fontWeight: 600,
-                      color: 'var(--text-muted)',
-                      padding: '0.5rem 0.625rem 0.25rem',
+                      color: isMobile
+                        ? (isDark ? 'rgba(235, 235, 245, 0.55)' : 'rgba(60, 60, 67, 0.6)')
+                        : 'var(--text-muted)',
+                      padding: isMobile ? '0 6px' : '0.5rem 0.625rem 0.25rem',
+                      letterSpacing: isMobile ? '0.02em' : 'normal',
+                      textTransform: isMobile ? 'uppercase' : 'none',
                     }}
                   >
                     {section.title}
@@ -543,136 +664,153 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                   )
                 )}
 
-                {/* Section Items */}
-                {section.items.map((item) => {
-                  const isActive = activeTab === item.id;
+                {/* Section Items (Grouped iOS card on mobile, flat list on desktop) */}
+                <div className={isMobile ? 'ea-mobile-nav-group' : undefined} style={!isMobile ? { display: 'flex', flexDirection: 'column', gap: '0.25rem' } : undefined}>
+                  {section.items.map((item, itemIdx) => {
+                    const isActive = activeTab === item.id;
 
-                  // Colors cleanly adapted for both light and dark mode with ZERO glow
-                  const activeBg = isDark
-                    ? '#326EE6'
-                    : 'rgba(37, 99, 235, 0.1)';
-                  const activeBorder = isDark
-                    ? '1px solid #326EE6'
-                    : '1px solid rgba(37, 99, 235, 0.25)';
-                  const activeTextColor = isDark
-                    ? '#FFFFFF'
-                    : '#1D4ED8';
+                    // Colors cleanly adapted for both light and dark mode with ZERO glow
+                    const activeBg = isDark
+                      ? (isMobile ? 'rgba(10, 132, 255, 0.16)' : '#326EE6')
+                      : (isMobile ? 'rgba(0, 122, 255, 0.1)' : 'rgba(37, 99, 235, 0.1)');
+                    const activeBorder = isMobile
+                      ? 'none'
+                      : (isDark ? '1px solid #326EE6' : '1px solid rgba(37, 99, 235, 0.25)');
+                    const activeTextColor = isMobile
+                      ? (isDark ? '#FFFFFF' : '#007AFF')
+                      : (isDark ? '#FFFFFF' : '#1D4ED8');
 
-                  const iconColor = isActive
-                    ? (isDark ? '#FFFFFF' : '#1D4ED8')
-                    : 'var(--text-secondary)';
+                    const iconColor = isMobile
+                      ? (isActive ? '#FFFFFF' : (isDark ? 'rgba(235, 235, 245, 0.9)' : '#1C1C1E'))
+                      : (isActive ? (isDark ? '#FFFFFF' : '#1D4ED8') : 'var(--text-secondary)');
 
-                  return (
-                    <a
-                      key={item.id}
-                      href={`/${item.id}`}
-                      target={isCurrentlyInCanvas && item.id !== 'create-workflow' ? '_blank' : undefined}
-                      rel={isCurrentlyInCanvas && item.id !== 'create-workflow' ? 'noopener noreferrer' : undefined}
-                      onClick={(e) => handleNavClick(e, item.id)}
-                      aria-label={isCollapsed ? item.label : undefined}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: isCollapsed ? 'center' : 'space-between',
-                        width: isCollapsed ? '36px' : '100%',
-                        height: isCollapsed ? '36px' : undefined,
-                        margin: isCollapsed ? '0 auto' : undefined,
-                        padding: isCollapsed ? 0 : '0.5rem 0.625rem',
-                        borderRadius: isCollapsed ? '8px' : '0.625rem',
-                        fontSize: '0.8125rem',
-                        fontWeight: isActive ? 600 : 500,
-                        color: isActive ? activeTextColor : 'var(--text-secondary)',
-                        backgroundColor: isActive ? activeBg : 'transparent',
-                        border: isActive ? activeBorder : '1px solid transparent',
-                        cursor: 'pointer',
-                        transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
-                        textDecoration: 'none',
-                        boxSizing: 'border-box',
-                        position: 'relative',
-                      }}
-                      onMouseEnter={(e) => {
-                        if (isCollapsed) {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          setNavTip({ label: item.label, top: r.top + r.height / 2, left: r.right + 10 });
-                        }
-                        if (!isActive) {
-                          e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)';
-                          e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
-                          e.currentTarget.style.color = 'var(--text-primary)';
-                          const iconSpan = e.currentTarget.querySelector('.nav-item-icon') as HTMLElement | null;
-                          if (iconSpan) iconSpan.style.color = 'var(--text-primary)';
-                        }
-                      }}
-                      onMouseLeave={(e) => {
-                        setNavTip(null);
-                        if (!isActive) {
-                          e.currentTarget.style.backgroundColor = 'transparent';
-                          e.currentTarget.style.borderColor = 'transparent';
-                          e.currentTarget.style.color = 'var(--text-secondary)';
-                          const iconSpan = e.currentTarget.querySelector('.nav-item-icon') as HTMLElement | null;
-                          if (iconSpan) iconSpan.style.color = 'var(--text-secondary)';
-                        }
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', minWidth: 0 }}>
-                        <span
-                          className="nav-item-icon"
-                          style={{
-                            width: '20px',
-                            height: '20px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '1.125rem',
-                            flexShrink: 0,
-                            color: iconColor,
-                            transition: 'color 0.15s ease',
-                          }}
-                        >
-                          {item.icon}
-                        </span>
-
-                        {!isCollapsed && (
-                          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {item.label}
+                    return (
+                      <a
+                        key={item.id}
+                        href={`/${item.id}`}
+                        target={isCurrentlyInCanvas && item.id !== 'create-workflow' ? '_blank' : undefined}
+                        rel={isCurrentlyInCanvas && item.id !== 'create-workflow' ? 'noopener noreferrer' : undefined}
+                        onClick={(e) => handleNavClick(e, item.id)}
+                        aria-label={isCollapsed ? item.label : undefined}
+                        className={isMobile ? `ea-mobile-nav-item${isActive ? ' is-active' : ''}` : undefined}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: isCollapsed ? 'center' : 'space-between',
+                          width: isCollapsed ? '36px' : '100%',
+                          height: isMobile ? '54px' : (isCollapsed ? '36px' : undefined),
+                          margin: isCollapsed ? '0 auto' : undefined,
+                          padding: isMobile ? '0 14px' : (isCollapsed ? 0 : '0.5rem 0.625rem'),
+                          borderRadius: isMobile ? 0 : (isCollapsed ? '8px' : '0.625rem'),
+                          fontSize: isMobile ? '0.9375rem' : '0.8125rem',
+                          fontWeight: isActive ? 600 : 500,
+                          letterSpacing: isMobile ? '-0.015em' : 'normal',
+                          color: isActive ? activeTextColor : (isMobile ? (isDark ? '#F5F5F7' : '#1C1C1E') : 'var(--text-secondary)'),
+                          backgroundColor: isActive ? activeBg : 'transparent',
+                          border: isActive ? activeBorder : (isMobile ? 'none' : '1px solid transparent'),
+                          borderTop: isMobile && itemIdx > 0
+                            ? (isDark ? '0.5px solid rgba(255, 255, 255, 0.08)' : '0.5px solid rgba(60, 60, 67, 0.12)')
+                            : undefined,
+                          cursor: 'pointer',
+                          transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
+                          textDecoration: 'none',
+                          boxSizing: 'border-box',
+                          position: 'relative',
+                        }}
+                        onMouseEnter={(e) => {
+                          if (isMobile) return;
+                          if (isCollapsed) {
+                            const r = e.currentTarget.getBoundingClientRect();
+                            setNavTip({ label: item.label, top: r.top + r.height / 2, left: r.right + 10 });
+                          }
+                          if (!isActive) {
+                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)';
+                            e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
+                            e.currentTarget.style.color = 'var(--text-primary)';
+                            const iconSpan = e.currentTarget.querySelector('.nav-item-icon') as HTMLElement | null;
+                            if (iconSpan) iconSpan.style.color = 'var(--text-primary)';
+                          }
+                        }}
+                        onMouseLeave={(e) => {
+                          if (isMobile) return;
+                          setNavTip(null);
+                          if (!isActive) {
+                            e.currentTarget.style.backgroundColor = 'transparent';
+                            e.currentTarget.style.borderColor = 'transparent';
+                            e.currentTarget.style.color = 'var(--text-secondary)';
+                            const iconSpan = e.currentTarget.querySelector('.nav-item-icon') as HTMLElement | null;
+                            if (iconSpan) iconSpan.style.color = 'var(--text-secondary)';
+                          }
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '12px' : '0.625rem', minWidth: 0 }}>
+                          <span
+                            className={isMobile ? `nav-item-icon ea-mobile-nav-squircle${isActive ? ' is-active' : ''}` : 'nav-item-icon'}
+                            style={{
+                              width: isMobile ? '34px' : '20px',
+                              height: isMobile ? '34px' : '20px',
+                              borderRadius: isMobile ? '9px' : undefined,
+                              backgroundColor: isMobile
+                                ? (isActive
+                                  ? '#0A84FF'
+                                  : (isDark ? 'rgba(120, 120, 128, 0.24)' : 'rgba(120, 120, 128, 0.12)'))
+                                : undefined,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: isMobile ? '1.125rem' : '1.125rem',
+                              flexShrink: 0,
+                              color: iconColor,
+                              transition: 'color 0.15s ease',
+                            }}
+                          >
+                            {item.icon}
                           </span>
-                        )}
-                      </div>
 
-                      {/* Right Elements (Badge & Chevron) */}
-                      {!isCollapsed && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                          {item.badge !== undefined && (
-                            <span
-                              style={{
-                                padding: '1px 6px',
-                                borderRadius: '999px',
-                                fontSize: '0.6875rem',
-                                fontWeight: 700,
-                                backgroundColor: isActive
-                                  ? (isDark ? 'rgba(59, 130, 246, 0.3)' : 'rgba(37, 99, 235, 0.15)')
-                                  : (isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)'),
-                                color: isActive
-                                  ? (isDark ? '#93C5FD' : '#1D4ED8')
-                                  : 'var(--text-secondary)',
-                              }}
-                            >
-                              {item.badge}
+                          {!isCollapsed && (
+                            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {item.label}
                             </span>
                           )}
-                          {isActive && (
-                            <FiChevronRight
-                              style={{
-                                fontSize: '0.75rem',
-                                color: isDark ? '#60A5FA' : '#2563EB',
-                              }}
-                            />
-                          )}
                         </div>
-                      )}
-                    </a>
-                  );
-                })}
+
+                        {/* Right Elements (Badge & Chevron) */}
+                        {!isCollapsed && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                            {item.badge !== undefined && (
+                              <span
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 700,
+                                  backgroundColor: isActive
+                                    ? (isDark ? 'rgba(10, 132, 255, 0.28)' : 'rgba(0, 122, 255, 0.15)')
+                                    : (isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)'),
+                                  color: isActive
+                                    ? (isDark ? '#64D2FF' : '#007AFF')
+                                    : 'var(--text-secondary)',
+                                }}
+                              >
+                                {item.badge}
+                              </span>
+                            )}
+                            {(isActive || isMobile) && (
+                              <FiChevronRight
+                                style={{
+                                  fontSize: isMobile ? '1rem' : '0.75rem',
+                                  color: isMobile
+                                    ? (isActive ? (isDark ? '#64D2FF' : '#007AFF') : (isDark ? 'rgba(235, 235, 245, 0.35)' : 'rgba(60, 60, 67, 0.35)'))
+                                    : (isDark ? '#60A5FA' : '#2563EB'),
+                                }}
+                              />
+                            )}
+                          </div>
+                        )}
+                      </a>
+                    );
+                  })}
+                </div>
               </div>
             ))}
           </nav>
@@ -729,6 +867,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
       {/* Main Right Content Area */}
       <div
+        ref={contentWrapRef}
         style={{
           flex: 1,
           marginLeft: isMobile ? 0 : currentSidebarWidth,
@@ -738,16 +877,17 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           display: 'flex',
           flexDirection: 'column',
           minWidth: 0,
-          overflow: isMobile ? 'hidden' : (isCurrentlyInCanvas ? 'hidden' : 'visible'),
+          overflow: isMobile ? 'clip' : (isCurrentlyInCanvas ? 'hidden' : 'visible'),
           transition: 'margin-left 0.26s cubic-bezier(0.4, 0, 0.2, 1), margin-top 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
         <main
+          ref={mainRef}
           style={{
             flex: 1,
-            paddingTop: isCurrentlyInCanvas ? 0 : (isMobile ? '0.875rem' : '1.25rem'),
+            paddingTop: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(92px + env(safe-area-inset-top, 0px))' : '1.25rem'),
             paddingRight: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-right, 0px))' : '1.25rem'),
-            paddingBottom: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' : '1.25rem'),
+            paddingBottom: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' : '1.25rem'),
             paddingLeft: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-left, 0px))' : '1.25rem'),
             maxWidth: isCurrentlyInCanvas ? '100%' : '1400px',
             width: '100%',

@@ -1821,6 +1821,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       {/* Active Format & Image Source Overview Card with Settings Shortcut */}
       <div
+        className="ea-crop-summary-card"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1833,6 +1834,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
           <span
+            className="ea-crop-aspect-badge"
             style={{
               fontSize: '0.75rem',
               fontWeight: 700,
@@ -2299,6 +2301,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
           <div ref={downloadDropdownRef} style={{ position: 'relative', marginTop: '4px' }}>
             <button
               type="button"
+              className="ea-crop-download-btn"
               disabled={isDownloading}
               onClick={() => setIsDownloadDropdownOpen((prev) => !prev)}
               style={{
@@ -2492,6 +2495,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
             </label>
             <button
               type="button"
+              className="ea-crop-upload-btn"
               onClick={() => fileInputRef.current?.click()}
               disabled={isProcessingCrop}
               title="Upload photo manually"
@@ -2524,6 +2528,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
           </div>
 
           <div
+            className="ea-crop-empty-card"
             onDragOver={(e) => {
               e.preventDefault();
               setIsDraggingOver(true);
@@ -2564,6 +2569,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
           >
             {/* Mini Pipeline Connection Visual */}
             <div
+              className="ea-crop-flow-pill"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2611,6 +2617,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
 
             {/* Subtle Dropzone Action */}
             <div
+              className="ea-crop-drop-btn"
               onClick={(e) => {
                 e.stopPropagation();
                 if (!isProcessingCrop) fileInputRef.current?.click();
@@ -2657,6 +2664,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
           </div>
 
           <div
+            className="ea-crop-empty-card"
             onDragOver={(e) => {
               e.preventDefault();
               setIsDraggingOver(true);

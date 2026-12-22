@@ -36,13 +36,21 @@ export function apiUrl(path: string): string {
 
 export function resolveMediaUrl(path: string): string {
   if (!path) return '';
-  if (!isLocalClientHost() && /^https?:\/\/(localhost|127\.0\.0\.1):8085\//i.test(path)) {
-    return path.replace(/^https?:\/\/(localhost|127\.0\.0\.1):8085/i, '');
+  const trimmed = path.trim();
+  if (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('file:')
+  ) {
+    return trimmed;
   }
-  if (path.startsWith('http://') || path.startsWith('https://')) {
-    return path;
+  if (!isLocalClientHost() && /^https?:\/\/(localhost|127\.0\.0\.1):8085\//i.test(trimmed)) {
+    return trimmed.replace(/^https?:\/\/(localhost|127\.0\.0\.1):8085/i, '');
   }
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   const base = getApiBaseUrl();
   return `${base}${cleanPath}`;
 }

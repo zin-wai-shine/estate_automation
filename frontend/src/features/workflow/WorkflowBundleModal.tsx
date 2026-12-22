@@ -240,6 +240,8 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
 
   const renderCheckPill = (checked: boolean) => (
     <span
+      className="ea-bundle-check"
+      data-checked={checked ? 'true' : 'false'}
       style={{
         width: '14px',
         height: '14px',
@@ -259,9 +261,15 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
   );
 
   return (
-    <div
-      ref={windowRef}
-      onClick={(e) => e.stopPropagation()}
+    <>
+      <div
+        className="ea-bundle-backdrop"
+        onClick={onClose}
+      />
+      <div
+        ref={windowRef}
+        className="ea-bundle-modal"
+        onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
@@ -281,8 +289,10 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
         userSelect: isDraggingWin ? 'none' : 'auto',
       }}
     >
+      <div className="ea-bundle-drag-handle" aria-hidden="true" />
       {/* Compact Draggable macOS-style Titlebar */}
       <div
+        className="ea-bundle-titlebar"
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest('button')) return;
           dragOffsetRef.current = { dx: e.clientX - winPos.x, dy: e.clientY - winPos.y };
@@ -303,6 +313,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
             type="button"
+            className="ea-bundle-red-dot"
             onClick={onClose}
             title="Close"
             style={{
@@ -316,13 +327,14 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               flexShrink: 0,
             }}
           />
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, letterSpacing: '-0.01em' }}>
+          <span className="ea-bundle-title" style={{ fontSize: '0.75rem', fontWeight: 600, letterSpacing: '-0.01em' }}>
             Workflow Bundle
           </span>
         </div>
 
         {/* Compact Segmented Switcher */}
         <div
+          className="ea-bundle-tabs"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -334,6 +346,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
         >
           <button
             type="button"
+            data-active={activeTab === 'export' ? 'true' : 'false'}
             onClick={() => setActiveTab('export')}
             style={{
               height: '22px',
@@ -351,6 +364,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
           </button>
           <button
             type="button"
+            data-active={activeTab === 'import' ? 'true' : 'false'}
             onClick={() => setActiveTab('import')}
             style={{
               height: '22px',
@@ -370,6 +384,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
 
         <button
           type="button"
+          className="ea-bundle-close-btn"
           onClick={onClose}
           title="Close"
           style={{
@@ -391,6 +406,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
 
       {/* Body — fixed minHeight so Export and Import tabs stay the exact same size */}
       <div
+        className="ea-bundle-body"
         style={{
           padding: '14px',
           minHeight: '236px',
@@ -403,8 +419,10 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
         {activeTab === 'export' ? (
           <>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div className="ea-bundle-cards" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <label
+                  className="ea-bundle-row"
+                  data-selected={includeWorkflow ? 'true' : 'false'}
                   style={rowStyle(includeWorkflow)}
                   onClick={() => setIncludeWorkflow((v) => !v)}
                 >
@@ -419,6 +437,8 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
                 </label>
 
                 <label
+                  className="ea-bundle-row"
+                  data-selected={includePromptTemplates ? 'true' : 'false'}
                   style={rowStyle(includePromptTemplates)}
                   onClick={() => setIncludePromptTemplates((v) => !v)}
                 >
@@ -433,6 +453,8 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
                 </label>
 
                 <label
+                  className="ea-bundle-row"
+                  data-selected={includeCropFormats ? 'true' : 'false'}
                   style={rowStyle(includeCropFormats)}
                   onClick={() => setIncludeCropFormats((v) => !v)}
                 >
@@ -448,6 +470,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               </div>
 
               <div
+                className="ea-bundle-input-wrap"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -484,6 +507,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
             </div>
 
             <div
+              className="ea-bundle-footer"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -510,6 +534,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               </span>
               <button
                 type="button"
+                className="ea-bundle-submit-btn"
                 disabled={isExporting || (!includeWorkflow && !includePromptTemplates && !includeCropFormats)}
                 onClick={handleExport}
                 style={{
@@ -545,6 +570,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               />
 
               <div
+                className="ea-bundle-dropzone"
                 onClick={() => fileInputRef.current?.click()}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
@@ -657,6 +683,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
             </div>
 
             <div
+              className="ea-bundle-footer"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -671,6 +698,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               </span>
               <button
                 type="button"
+                className="ea-bundle-submit-btn"
                 disabled={
                   !parsedBundle ||
                   isImporting ||
@@ -705,6 +733,7 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
           </>
         )}
       </div>
-    </div>
+      </div>
+    </>
   );
 };
