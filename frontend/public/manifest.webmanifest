@@ -1,0 +1,15 @@
+{
+  "name": "BoltHaven Mobile Ops",
+  "short_name": "BoltHaven",
+  "start_url": "/mobile",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/watermarks/site_logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

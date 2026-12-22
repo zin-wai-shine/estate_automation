@@ -707,7 +707,7 @@ export const PromptTemplatesView: React.FC = () => {
 
       {/* Filter Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: '280px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: 'min(280px, 100%)', flexWrap: 'wrap' }}>
           {/* Search Bar */}
           <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
             <FiSearch style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)', fontSize: '0.875rem' }} />

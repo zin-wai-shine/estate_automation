@@ -22,6 +22,8 @@ import {
   FiSearch,
   FiCompass,
   FiSliders,
+  FiSmartphone,
+  FiCpu,
 } from 'react-icons/fi';
 import { getRemainingPostsCount, subscribeRemainingPosts } from '../../features/remaining-posts/remainingPostsStorage';
 
@@ -157,6 +159,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       title: 'Automation & AI',
       items: [
         { id: 'create-workflow', label: 'Workflows', icon: <GoWorkflow /> },
+        { id: 'mobile', label: 'Mobile Ops', icon: <FiSmartphone /> },
         { id: 'portal-properties', label: 'Properties List', icon: <LuBuilding2 /> },
         { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
@@ -179,7 +182,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   ];
 
   const allNavItems = navSections.flatMap((section) => section.items);
-  const currentNav = allNavItems.find((item) => item.id === activeTab) || allNavItems[0];
+  const currentNav =
+    allNavItems.find((item) => item.id === activeTab) ||
+    (activeTab === 'ai-models' ? { id: 'ai-models', label: 'AI Models & History', icon: <FiCpu /> } : allNavItems[0]);
 
   const isCurrentlyInCanvas = Boolean(isCanvasMode || isWorkflowCanvasRoute());
 
@@ -305,24 +310,24 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         }}
       >
           {isMobile ? (
-            /* Mobile Top Bar */
-            <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.375rem', overflow: 'hidden' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, overflow: 'hidden' }}>
+            /* Mobile Top Bar with Drawer Menu + Non-crushing Action Portal */
+            <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
                 <button
                   type="button"
                   onClick={() => setIsMobileOpen(!isMobileOpen)}
                   style={{
-                    background: 'transparent',
+                    background: 'var(--bg-surface)',
                     border: '1px solid var(--border-color)',
                     color: 'var(--text-primary)',
-                    fontSize: '1.125rem',
+                    fontSize: '1.05rem',
                     cursor: 'pointer',
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    padding: '0.375rem',
-                    borderRadius: '0.5rem',
-                    backgroundColor: 'var(--bg-surface)',
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
                     flexShrink: 0,
                   }}
                   aria-label="Toggle Navigation Drawer"
@@ -330,17 +335,26 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                   {isMobileOpen ? <FiX /> : <FiMenu />}
                 </button>
 
-                <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
-                    <h1 style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {currentNav.label}
-                    </h1>
-                    <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Bave</span>
-                  </div>
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
+                  <h1 style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {currentNav.label}
+                  </h1>
+                  <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Bave</span>
                 </div>
               </div>
 
-              <div id="header-action-portal" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }} />
+              <div
+                id="header-action-portal"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  flex: '0 1 auto',
+                  maxWidth: '58vw',
+                  overflowX: 'auto',
+                  scrollbarWidth: 'none',
+                }}
+              />
             </div>
           ) : (
             /* Desktop Top Bar */

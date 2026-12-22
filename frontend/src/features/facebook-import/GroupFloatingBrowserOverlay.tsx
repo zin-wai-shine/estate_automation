@@ -163,6 +163,14 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
   const getFittedBounds = () => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+    if (vw < 768) {
+      return {
+        x: 8,
+        y: 12,
+        width: Math.max(300, vw - 16),
+        height: Math.max(360, vh - 24),
+      };
+    }
     const width = Math.min(1060, Math.max(560, vw - 140));
     const height = Math.min(760, Math.max(420, vh - 120));
     const defaultX = Math.max(24, Math.round((vw - width) / 2));
@@ -2223,6 +2231,12 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 {activeNativeTab?.statusMessage || 'Running behind active window — click to focus'}
               </span>
             </div>
+          ) : bridge?.isCloudBridge && !isOccluded ? (
+            <iframe
+              src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
+              title="VPS Group Browser"
+              style={{ width: '100%', height: '100%', border: 'none', display: 'block', backgroundColor: '#0B0F17' }}
+            />
           ) : (
             <div style={{ color: errorMsg ? '#F87171' : '#64748B', fontSize: '0.75rem', padding: '1rem', textAlign: 'center' }}>
               {errorMsg || (isLoading ? 'Launching parallel group tabs...' : '')}

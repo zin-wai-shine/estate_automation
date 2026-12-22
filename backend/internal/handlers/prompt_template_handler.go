@@ -162,6 +162,8 @@ func SavePromptTemplates(c *fiber.Ctx) error {
 		})
 	}
 
+	mirrorJSONToCloudTarget(c, "/api/prompt-templates/", data)
+
 	return c.JSON(fiber.Map{
 		"success":   true,
 		"message":   "Prompt templates persisted successfully",

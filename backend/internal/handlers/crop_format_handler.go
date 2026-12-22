@@ -252,6 +252,8 @@ func SaveCropFormats(c *fiber.Ctx) error {
 		})
 	}
 
+	mirrorJSONToCloudTarget(c, "/api/crop-formats/", data)
+
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "Crop studio formats persisted successfully",

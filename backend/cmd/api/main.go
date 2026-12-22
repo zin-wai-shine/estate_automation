@@ -74,6 +74,7 @@ func main() {
 	socialFB.Post("/test", handlers.TestSocialBrowserConnection)
 	socialFB.Post("/reconnect", handlers.ReconnectSocialBrowser)
 	socialFB.Post("/switch-account", handlers.SwitchSocialBrowserAccount)
+	socialFB.Post("/switch-synced", handlers.SwitchSyncedSocialBrowserAccount)
 	socialFB.Post("/disconnect", handlers.DisconnectSocialBrowser)
 	socialFB.Get("/live-session", handlers.GetLiveSessionStream)
 	socialFB.Get("/health", handlers.GetBrowserWorkerHealth)
@@ -200,6 +201,21 @@ func main() {
 	wf.Get("/config", handlers.GetWorkflowConfig)
 	wf.Post("/config", handlers.SaveWorkflowConfig)
 
+	// Mobile & Cloud Server Workflow Runner Routes
+	mobile := app.Group("/api/mobile")
+	mobile.Get("/workflows", handlers.GetMobileWorkflows)
+	mobile.Get("/runs", handlers.ListMobileRuns)
+	mobile.Post("/runs", handlers.StartMobileWorkflowRun)
+	mobile.Get("/runs/:id", handlers.GetMobileRun)
+	mobile.Post("/runs/:id/publish", handlers.PublishFromMobileRun)
+	mobile.Get("/profiles", handlers.ListMobileBrowserProfiles)
+	mobile.Post("/profiles/open", handlers.OpenMobileBrowserProfile)
+	mobile.Post("/profiles/import-cookies", handlers.ImportMobileBrowserCookies)
+	mobile.Get("/profiles/screenshot", handlers.GetMobileBrowserProfileScreenshot)
+	mobile.Post("/worker/exec", handlers.ProxyInsiteWorkerExec)
+	mobile.Post("/worker/jobs", handlers.StartAsyncWorkerJob)
+	mobile.Get("/worker/jobs/:jobId", handlers.GetAsyncWorkerJob)
+
 	// Prompt Templates File-based Persistence Routes (no DB touch)
 	promptsGroup := app.Group("/api/prompt-templates")
 	promptsGroup.Get("/", handlers.GetPromptTemplates)
@@ -224,6 +240,14 @@ func main() {
 	cropFormatsGroup := app.Group("/api/crop-formats")
 	cropFormatsGroup.Get("/", handlers.GetCropFormats)
 	cropFormatsGroup.Post("/", handlers.SaveCropFormats)
+
+	// AI Models, Credentials, Routing & History Server Sync Routes
+	aiModelsGroup := app.Group("/api/ai-models")
+	aiModelsGroup.Get("/config", handlers.GetAIModelsConfig)
+	aiModelsGroup.Post("/config", handlers.SaveAIModelsConfig)
+
+	// Browser Worker Proxy (forwards remote live-screenshot / extract-progress / nav to :9223)
+	app.All("/api/browser-worker/*", handlers.ProxyBrowserWorker)
 
 	// Google Sheets Integration Routes
 	sheetsGroup := app.Group("/api/google-sheets")

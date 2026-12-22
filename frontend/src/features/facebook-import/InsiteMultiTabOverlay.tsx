@@ -122,6 +122,14 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
   const getInitialBounds = () => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+    if (vw < 768) {
+      return {
+        x: 8,
+        y: 12,
+        width: Math.max(300, vw - 16),
+        height: Math.max(360, vh - 24),
+      };
+    }
     const width = Math.min(1160, Math.max(580, vw - 110));
     const height = Math.min(760, Math.max(420, vh - 110));
     return {
@@ -1698,7 +1706,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         </div>
       )}
 
-      {/* Native WebContentsView sits in this viewport area */}
+      {/* Native WebContentsView or VPS noVNC sits in this viewport area */}
       <div
         style={{
           flex: 1,
@@ -1708,9 +1716,21 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           justifyContent: 'center',
           color: textMuted,
           fontSize: '0.8125rem',
+          position: 'relative',
+          overflow: 'hidden',
         }}
       >
-        {!hasNative ? 'Insite Multi-Tab Browser requires the BoltHaven Electron Desktop App.' : 'Loading Insite tab viewport...'}
+        {bridge?.isCloudBridge ? (
+          <iframe
+            src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
+            title="VPS Insite Browser"
+            style={{ width: '100%', height: '100%', border: 'none', display: 'block', backgroundColor: '#0b0f17' }}
+          />
+        ) : !hasNative ? (
+          'Insite Multi-Tab Browser requires the BoltHaven Electron Desktop App.'
+        ) : (
+          'Loading Insite tab viewport...'
+        )}
       </div>
 
       {/* Bottom Corner Resize Handle Strip */}

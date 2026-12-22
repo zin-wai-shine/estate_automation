@@ -492,8 +492,9 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
       </div>
 
       {/* Category Filter Pills (Sub-nav Tabs matching Image 3 Theme) */}
-      <div style={{ marginBottom: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
+      <div style={{ marginBottom: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', width: '100%' }}>
         <div
+          className="mobile-scroll-tabs"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -1659,7 +1660,7 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
           >
             <h3 style={{ fontSize: '0.875rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)' }}>AI Processing Provider</h3>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
               <div>
                 <label style={labelStyle}>Provider</label>
                 <select
@@ -1727,7 +1728,7 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
               <span>Enable Telegram Bot Notifications</span>
             </label>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
               <div>
                 <label style={labelStyle}>Telegram Bot Token</label>
                 <input

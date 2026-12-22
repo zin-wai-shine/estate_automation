@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { apiUrl } from '../../services/apiClient';
 import { useTheme } from '../../context/ThemeContext';
 import type { ThemeMode, AccentColor } from '../../context/ThemeContext';
 import { Button } from '../../components/ui/Button';
@@ -48,6 +49,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const { user, logout } = useAuth();
   const { theme, setTheme, actualTheme, accentColor, setAccentColor } = useTheme();
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const [activeSection, setActiveSection] = useState<SettingsSection>(() => {
     if (initialSection) return initialSection;
@@ -81,7 +91,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     const checkFbStatus = async () => {
       try {
-        const res = await fetch('http://localhost:8085/api/social/facebook/browser/status');
+        const res = await fetch(apiUrl('/api/social/facebook/browser/status'));
         const data = await res.json();
         if (data.is_connected !== undefined) {
           setIsFbConnected(Boolean(data.is_connected));
@@ -124,7 +134,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsLoading(true);
     setStatusMessage('Verifying synced Facebook session...');
     try {
-      const res = await fetch('http://localhost:8085/api/social/facebook/browser/test', { method: 'POST' });
+      const res = await fetch(apiUrl('/api/social/facebook/browser/test'), { method: 'POST' });
       const data = await res.json().catch(() => null);
       const connectedNow = Boolean(data?.is_connected ?? isFbConnected);
       setIsFbConnected(connectedNow);
@@ -147,7 +157,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setShowDisconnectConfirm(false);
     setIsLoading(true);
     try {
-      await fetch('http://localhost:8085/api/social/facebook/browser/disconnect', { method: 'POST' }).catch(() => {});
+      await fetch(apiUrl('/api/social/facebook/browser/disconnect'), { method: 'POST' }).catch(() => {});
     } catch (e) {}
     setIsFbConnected(false);
     setFbSessionLabel('');
@@ -201,14 +211,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div
       style={{
         display: 'flex',
+        flexDirection: isMobile ? 'column' : 'row',
         width: '100%',
-        height: 'calc(100vh - 96px)',
-        minHeight: '520px',
+        height: isMobile ? 'auto' : 'calc(100vh - 96px)',
+        minHeight: isMobile ? 'calc(100vh - 88px)' : '520px',
         margin: 0,
         borderRadius: '0.875rem',
         border: '1px solid var(--border-color)',
         backgroundColor: 'var(--bg-main)',
-        overflow: 'hidden',
+        overflow: isMobile ? 'visible' : 'hidden',
         boxSizing: 'border-box',
         boxShadow: isDark ? '0 12px 32px rgba(0, 0, 0, 0.35)' : 'var(--shadow-sm)',
       }}
@@ -216,20 +227,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Left Navigation Panel (Lighter Charcoal Surface) */}
       <aside
         style={{
-          width: '256px',
+          width: isMobile ? '100%' : '256px',
           flexShrink: 0,
-          height: '100%',
-          overflowY: 'auto',
+          height: isMobile ? 'auto' : '100%',
+          overflowY: isMobile ? 'visible' : 'auto',
           backgroundColor: 'var(--bg-secondary)',
-          borderRight: '1px solid var(--border-color)',
-          padding: '1.375rem 0.875rem',
+          borderRight: isMobile ? 'none' : '1px solid var(--border-color)',
+          borderBottom: isMobile ? '1px solid var(--border-color)' : 'none',
+          padding: isMobile ? '0.875rem 0.75rem' : '1.375rem 0.875rem',
           display: 'flex',
           flexDirection: 'column',
-          gap: '1.25rem',
+          gap: isMobile ? '0.75rem' : '1.25rem',
           boxSizing: 'border-box',
         }}
       >
-        <div style={{ padding: '0 0.5rem' }}>
+        <div style={{ padding: isMobile ? '0 0.125rem' : '0 0.5rem' }}>
           <span
             style={{
               display: 'inline-block',
@@ -241,14 +253,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               color: 'var(--accent-primary)',
               textTransform: 'uppercase',
               letterSpacing: '0.07em',
-              marginBottom: '0.5rem',
+              marginBottom: isMobile ? '0.35rem' : '0.5rem',
             }}
           >
             System Configuration
           </span>
           <h2
             style={{
-              fontSize: '1.0625rem',
+              fontSize: isMobile ? '0.95rem' : '1.0625rem',
               fontWeight: 700,
               color: 'var(--text-primary)',
               margin: 0,
@@ -257,23 +269,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             Settings & Preferences
           </h2>
-          <p
-            style={{
-              fontSize: '0.75rem',
-              color: 'var(--text-muted)',
-              margin: '0.25rem 0 0 0',
-              lineHeight: 1.4,
-            }}
-          >
-            Integrations, AI routing, and workspace controls.
-          </p>
+          {!isMobile && (
+            <p
+              style={{
+                fontSize: '0.75rem',
+                color: 'var(--text-muted)',
+                margin: '0.25rem 0 0 0',
+                lineHeight: 1.4,
+              }}
+            >
+              Integrations, AI routing, and workspace controls.
+            </p>
+          )}
         </div>
 
         <nav
+          className="no-scrollbar"
           style={{
             display: 'flex',
-            flexDirection: 'column',
-            gap: '0.25rem',
+            flexDirection: isMobile ? 'row' : 'column',
+            gap: isMobile ? '0.375rem' : '0.25rem',
+            overflowX: isMobile ? 'auto' : undefined,
+            paddingBottom: isMobile ? '0.125rem' : undefined,
           }}
         >
           {sections.map((sec) => {
@@ -288,11 +305,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 onClick={() => setActiveSection(sec.id)}
                 style={{
-                  width: '100%',
+                  width: isMobile ? 'auto' : '100%',
+                  flexShrink: isMobile ? 0 : undefined,
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.625rem',
-                  padding: '0.5rem 0.625rem',
+                  gap: isMobile ? '0.45rem' : '0.625rem',
+                  padding: isMobile ? '0.45rem 0.75rem' : '0.5rem 0.625rem',
                   borderRadius: '0.625rem',
                   border: isActive ? activeBorder : '1px solid transparent',
                   backgroundColor: isActive ? activeBg : 'transparent',
@@ -347,10 +365,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         style={{
           flex: 1,
           minWidth: 0,
-          height: '100%',
-          overflowY: activeSection === 'shortcuts' ? 'hidden' : 'auto',
+          height: isMobile ? 'auto' : '100%',
+          overflowY: isMobile ? 'visible' : (activeSection === 'shortcuts' ? 'hidden' : 'auto'),
           backgroundColor: 'var(--bg-main)',
-          padding: '1.375rem 1.75rem',
+          padding: isMobile ? '1rem' : '1.375rem 1.75rem',
           display: 'flex',
           flexDirection: 'column',
           gap: '1.125rem',
@@ -718,7 +736,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
                     padding: '0.25rem',
                     borderRadius: '0.625rem',
                     backgroundColor: 'var(--bg-secondary)',
@@ -896,7 +914,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Section 6: Canvas Shortcuts */}
         {activeSection === 'shortcuts' && (
-          <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div style={{ width: '100%', flex: 1, minHeight: isMobile ? '460px' : 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <CanvasShortcutsManager isDark={isDark} />
           </div>
         )}

@@ -21,7 +21,13 @@ echo "[Browser Worker] Starting fluxbox window manager..."
 fluxbox &
 
 echo "[Browser Worker] Starting x11vnc on port 5900..."
-x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -listen 0.0.0.0 &
+if [ -n "$VNC_PASSWORD" ]; then
+  mkdir -p /root/.vnc
+  x11vnc -storepasswd "$VNC_PASSWORD" /root/.vnc/passwd
+  x11vnc -display :99 -forever -shared -rfbauth /root/.vnc/passwd -rfbport 5900 -listen 0.0.0.0 &
+else
+  x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -listen 0.0.0.0 &
+fi
 
 echo "[Browser Worker] Starting websockify / noVNC on port 6080..."
 websockify --web=/usr/share/novnc 6080 localhost:5900 &

@@ -40,6 +40,7 @@ import {
   restoreDefaultWorkflowFormats,
   ensureIsolatedWorkflowConfig,
   ensureFormatsAreIsolated,
+  isDefaultSeedWorkflowList,
   getSavedWorkflowGroups,
   saveWorkflowGroups,
   type WorkflowFormat,
@@ -9984,6 +9985,15 @@ export const CreateWorkflowView: React.FC = () => {
   const [headerTitleEl, setHeaderTitleEl] = useState<HTMLElement | null>(null);
   const [headerCenterEl, setHeaderCenterEl] = useState<HTMLElement | null>(null);
   const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
+  const [isMobileView, setIsMobileView] = useState<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobileView(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     const b = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
@@ -10156,7 +10166,7 @@ export const CreateWorkflowView: React.FC = () => {
               const localRaw = localStorage.getItem('estate_saved_workflow_formats_v2');
               if (localRaw) {
                 const localParsed = JSON.parse(localRaw);
-                if (Array.isArray(localParsed)) {
+                if (Array.isArray(localParsed) && !isDefaultSeedWorkflowList(localParsed)) {
                   if (localParsed.length > data.workflow_formats.length) {
                     saveWorkflowFormatsList(localParsed, true);
                     return;
@@ -10600,13 +10610,13 @@ export const CreateWorkflowView: React.FC = () => {
         !isCanvasOpen &&
         formats.length > 0 &&
         createPortal(
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: isMobileView ? '6px' : '8px' }}>
             <button
               type="button"
               onClick={() => setIsListDrawerOpen(true)}
               style={{
                 height: '32px',
-                padding: '0 12px',
+                padding: isMobileView ? '0 9px' : '0 12px',
                 borderRadius: '7px',
                 border: runningCountBadge > 0
                   ? '1px solid rgba(16, 185, 129, 0.45)'
@@ -10626,61 +10636,66 @@ export const CreateWorkflowView: React.FC = () => {
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
+                gap: '5px',
+                whiteSpace: 'nowrap',
               }}
             >
               <GoWorkflow size={13} />
-              <span>{runningCountBadge > 0 ? `Running (${runningCountBadge})` : 'Canvas List'}</span>
+              <span>{runningCountBadge > 0 ? `Running (${runningCountBadge})` : (isMobileView ? 'List' : 'Canvas List')}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                borderRadius: '7px',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                color: 'var(--text-primary)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <FiUpload size={13} /> Import Project
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setGroupModalName('');
-                setIsGroupModalOpen(true);
-              }}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                borderRadius: '7px',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                color: 'var(--text-primary)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <FiFolderPlus size={13} /> New Group
-            </button>
+            {!isMobileView && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
+                  style={{
+                    height: '32px',
+                    padding: '0 12px',
+                    borderRadius: '7px',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <FiUpload size={13} /> Import Project
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGroupModalName('');
+                    setIsGroupModalOpen(true);
+                  }}
+                  style={{
+                    height: '32px',
+                    padding: '0 12px',
+                    borderRadius: '7px',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <FiFolderPlus size={13} /> New Group
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={handleCreateNewFormat}
               style={{
                 height: '32px',
-                padding: '0 12px',
+                padding: isMobileView ? '0 10px' : '0 12px',
                 borderRadius: '7px',
                 border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
                 backgroundColor: isDark ? '#2D333B' : '#0F172A',
@@ -10690,10 +10705,11 @@ export const CreateWorkflowView: React.FC = () => {
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
+                gap: '5px',
+                whiteSpace: 'nowrap',
               }}
             >
-              <FiPlus size={13} /> New Workflow
+              <FiPlus size={13} /> {isMobileView ? 'New' : 'New Workflow'}
             </button>
           </div>,
           headerActionEl
@@ -10769,8 +10785,8 @@ export const CreateWorkflowView: React.FC = () => {
               <GoWorkflow />
             </div>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <h2 style={{ fontSize: '1.125rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <h2 style={{ fontSize: isMobileView ? '1rem' : '1.125rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
                   Workflow Formats
                 </h2>
                 <span
@@ -10786,41 +10802,45 @@ export const CreateWorkflowView: React.FC = () => {
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   {formats.length} {formats.length === 1 ? 'Format' : 'Formats'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setIsListDrawerOpen(true)}
-                  title="Open Canvas Runner List"
-                  style={{
-                    height: '26px',
-                    padding: '0 10px',
-                    borderRadius: '6px',
-                    backgroundColor: runningCountBadge > 0
-                      ? 'rgba(16, 185, 129, 0.14)'
-                      : isDark
-                      ? 'var(--bg-surface)'
-                      : '#FFFFFF',
-                    border: runningCountBadge > 0
-                      ? '1px solid rgba(16, 185, 129, 0.4)'
-                      : isDark
-                      ? '1px solid var(--border-color)'
-                      : '1px solid #E2E8F0',
-                    color: runningCountBadge > 0 ? '#10B981' : (isDark ? '#E6EDF3' : '#0F172A'),
-                    fontSize: '0.72rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '5px',
-                  }}
-                >
-                  <GoWorkflow size={12} />
-                  <span>{runningCountBadge > 0 ? `${runningCountBadge} Running` : 'Canvas List'}</span>
-                </button>
+                {!isMobileView && (
+                  <button
+                    type="button"
+                    onClick={() => setIsListDrawerOpen(true)}
+                    title="Open Canvas Runner List"
+                    style={{
+                      height: '26px',
+                      padding: '0 10px',
+                      borderRadius: '6px',
+                      backgroundColor: runningCountBadge > 0
+                        ? 'rgba(16, 185, 129, 0.14)'
+                        : isDark
+                        ? 'var(--bg-surface)'
+                        : '#FFFFFF',
+                      border: runningCountBadge > 0
+                        ? '1px solid rgba(16, 185, 129, 0.4)'
+                        : isDark
+                        ? '1px solid var(--border-color)'
+                        : '1px solid #E2E8F0',
+                      color: runningCountBadge > 0 ? '#10B981' : (isDark ? '#E6EDF3' : '#0F172A'),
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <GoWorkflow size={12} />
+                    <span>{runningCountBadge > 0 ? `${runningCountBadge} Running` : 'Canvas List'}</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -11599,7 +11619,54 @@ export const CreateWorkflowView: React.FC = () => {
         );
 
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: isMobileView ? '1.25rem' : '2rem' }}>
+            {isMobileView && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
+                  style={{
+                    height: '32px',
+                    padding: '0 11px',
+                    borderRadius: '7px',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <FiUpload size={13} /> Import Project
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGroupModalName('');
+                    setIsGroupModalOpen(true);
+                  }}
+                  style={{
+                    height: '32px',
+                    padding: '0 11px',
+                    borderRadius: '7px',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <FiFolderPlus size={13} /> New Group
+                </button>
+              </div>
+            )}
             {/* Pinned Group */}
             {pinnedFormats.length > 0 && (
               <div>
@@ -11607,7 +11674,7 @@ export const CreateWorkflowView: React.FC = () => {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
                     gap: '0.75rem',
                   }}
                 >
@@ -11759,7 +11826,7 @@ export const CreateWorkflowView: React.FC = () => {
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
                         gap: '0.75rem',
                       }}
                     >
@@ -11794,7 +11861,7 @@ export const CreateWorkflowView: React.FC = () => {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
                     gap: '0.75rem',
                   }}
                 >

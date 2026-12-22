@@ -1405,6 +1405,7 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       {/* ===================================================================== */}
       {activePlatformTab === 'meta' && (
         <div
+          className="mobile-stack-grid"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
@@ -1446,14 +1447,16 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                 border: '1px solid var(--border-color)',
                 padding: '1rem 1.25rem',
                 display: 'flex',
+                flexWrap: 'wrap',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: '10px',
                 cursor: 'pointer',
                 userSelect: 'none',
               }}
             >
               {/* Left: Logo & Name */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: '1 1 180px' }}>
                 <PageAvatar
                   src={getMetaPageLogo(page)}
                   name={page.name}
@@ -1461,8 +1464,8 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                   platform="facebook"
                   isConnected={page.has_token}
                 />
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                     <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                       {page.name}
                     </h3>
@@ -1479,14 +1482,14 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                       Slot {page.slot}
                     </span>
                   </div>
-                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                     Page ID: {page.page_id}
                   </span>
                 </div>
               </div>
 
               {/* Right: Status Pill, Switch Toggle & Arrow */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
                 <span
                   style={{
                     fontSize: '0.6875rem',
@@ -1524,6 +1527,7 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       {/* ===================================================================== */}
       {activePlatformTab === 'tiktok' && (
         <div
+          className="mobile-stack-grid"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
@@ -1540,14 +1544,16 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                 border: '1px solid var(--border-color)',
                 padding: '1rem 1.25rem',
                 display: 'flex',
+                flexWrap: 'wrap',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: '10px',
                 cursor: 'pointer',
                 userSelect: 'none',
               }}
             >
               {/* Left: Logo & Name */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: '1 1 180px' }}>
                 <PageAvatar
                   src={getTikTokAvatar(account)}
                   name={account.name}
@@ -1693,6 +1699,7 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
             </div>
           ) : (
             <div
+              className="mobile-stack-grid"
               style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
@@ -1708,13 +1715,15 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                     border: '1px solid var(--border-color)',
                     padding: '1rem 1.25rem',
                     display: 'flex',
+                    flexWrap: 'wrap',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    gap: '10px',
                     userSelect: 'none',
                   }}
                 >
                   {/* Left: Logo & Name */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: '1 1 180px' }}>
                     <div
                       style={{
                         width: '40px',

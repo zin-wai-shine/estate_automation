@@ -6,8 +6,9 @@ import type {
   JobEvent,
   DownloadManagerStatus,
 } from './types';
+import { apiUrl, isLocalClientHost } from '../../services/apiClient';
 
-const API_BASE = 'http://localhost:8085/api/browser';
+const API_BASE = apiUrl('/api/browser');
 
 const dedupeBrowserProfiles = (list: BrowserProfile[]): BrowserProfile[] => {
   const byKey = new Map<string, BrowserProfile>();
@@ -42,13 +43,15 @@ export const fetchBrowserProfiles = async (): Promise<BrowserProfile[]> => {
   } catch (err) {
     console.warn('Backend /profiles unavailable, falling back to companion (:9224):', err);
   }
-  try {
-    const compRes = await fetch('http://127.0.0.1:9224/profiles');
-    if (compRes.ok) {
-      const compData = await compRes.json();
-      return dedupeBrowserProfiles(compData.profiles || []);
-    }
-  } catch (_) {}
+  if (isLocalClientHost()) {
+    try {
+      const compRes = await fetch('http://127.0.0.1:9224/profiles');
+      if (compRes.ok) {
+        const compData = await compRes.json();
+        return dedupeBrowserProfiles(compData.profiles || []);
+      }
+    } catch (_) {}
+  }
   return [];
 };
 
@@ -110,8 +113,8 @@ export const openBrowserProfile = async (
     console.warn('Backend profile launch failed, trying direct local companion fallback...', err);
   }
 
-  // 2. Direct fallback: call Mac companion on host 127.0.0.1:9224 directly from frontend
-  if (profileKey) {
+  // 2. Direct fallback: call Mac companion on host 127.0.0.1:9224 directly from local frontend
+  if (profileKey && isLocalClientHost()) {
     try {
       const compRes = await fetch('http://127.0.0.1:9224/open-profile', {
         method: 'POST',
@@ -150,8 +153,8 @@ export const openBrowserTab = async (
     console.warn('Backend open-url failed, trying direct local companion fallback...', err);
   }
 
-  // 2. Direct fallback: call Mac companion on host 127.0.0.1:9224 directly from frontend
-  if (profileKey) {
+  // 2. Direct fallback: call Mac companion on host 127.0.0.1:9224 directly from local frontend
+  if (profileKey && isLocalClientHost()) {
     try {
       const compRes = await fetch('http://127.0.0.1:9224/open-url', {
         method: 'POST',

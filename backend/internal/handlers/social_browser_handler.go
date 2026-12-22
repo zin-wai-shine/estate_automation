@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -20,6 +24,183 @@ import (
 )
 
 var currentSessionState = models.SessionLoginRequired
+
+var (
+	syncedFBSessionsMu sync.Mutex
+	fbKeyCleanRe       = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+)
+
+type syncedFBProfileRecord struct {
+	ProfileKey         string            `json:"profile_key"`
+	CanonicalKey       string            `json:"canonical_key"`
+	ProfileName        string            `json:"profile_name"`
+	Email              string            `json:"email,omitempty"`
+	CUser              string            `json:"c_user"`
+	AccountDisplayName string            `json:"account_display_name"`
+	Cookies            []json.RawMessage `json:"cookies"`
+	SyncedAt           time.Time         `json:"synced_at"`
+}
+
+type syncedFBSessionsStore struct {
+	ActiveProfileKey string                           `json:"active_profile_key"`
+	Profiles         map[string]syncedFBProfileRecord `json:"profiles"`
+}
+
+func canonicalFBProfileKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	for _, prefix := range []string{"persist:insite-", "persist_insite-", "chrome_sync:"} {
+		if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+			s = s[len(prefix):]
+			break
+		}
+	}
+	s = fbKeyCleanRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), "_")
+	s = strings.Trim(s, "_")
+	if s == "" {
+		return "default"
+	}
+	return s
+}
+
+func getSyncedFBSessionsPath() string {
+	dataDir := os.Getenv("DATA_DIR")
+	if dataDir == "" {
+		dataDir = "./data"
+	}
+	_ = os.MkdirAll(dataDir, 0755)
+	return filepath.Join(dataDir, "fb_synced_sessions.json")
+}
+
+func loadSyncedFBSessionsLocked() syncedFBSessionsStore {
+	store := syncedFBSessionsStore{
+		Profiles: make(map[string]syncedFBProfileRecord),
+	}
+	raw, err := os.ReadFile(getSyncedFBSessionsPath())
+	if err != nil || len(raw) == 0 {
+		return store
+	}
+	_ = json.Unmarshal(raw, &store)
+	if store.Profiles == nil {
+		store.Profiles = make(map[string]syncedFBProfileRecord)
+	}
+	return store
+}
+
+func saveSyncedFBSessionsLocked(store syncedFBSessionsStore) {
+	if store.Profiles == nil {
+		store.Profiles = make(map[string]syncedFBProfileRecord)
+	}
+	if b, err := json.MarshalIndent(store, "", "  "); err == nil {
+		_ = os.WriteFile(getSyncedFBSessionsPath(), b, 0600)
+	}
+}
+
+func summarizeSyncedFBSessions(store syncedFBSessionsStore) []fiber.Map {
+	keys := make([]string, 0, len(store.Profiles))
+	for k := range store.Profiles {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]fiber.Map, 0, len(keys))
+	for _, k := range keys {
+		rec := store.Profiles[k]
+		if len(rec.Cookies) == 0 || rec.CUser == "" {
+			continue
+		}
+		out = append(out, fiber.Map{
+			"profile_key":          rec.ProfileKey,
+			"canonical_key":        rec.CanonicalKey,
+			"profile_name":         rec.ProfileName,
+			"email":                rec.Email,
+			"c_user":               rec.CUser,
+			"account_display_name": rec.AccountDisplayName,
+			"cookie_count":         len(rec.Cookies),
+			"synced_at":            rec.SyncedAt,
+		})
+	}
+	return out
+}
+
+func upsertBrowserSessionRecord(profileKey, displayName string) models.BrowserSession {
+	var savedSession models.BrowserSession
+	if database.DB == nil {
+		return savedSession
+	}
+	now := time.Now()
+	profileIdent := "/data/browser-profiles/facebook/1"
+	if strings.TrimSpace(profileKey) != "" {
+		profileIdent = fmt.Sprintf("chrome_sync:%s", strings.TrimSpace(profileKey))
+	}
+	if err := database.DB.Where("user_id = ?", 1).First(&savedSession).Error; err == nil {
+		savedSession.Provider = "CHROME_PROFILE_SYNC"
+		savedSession.AccountDisplayName = displayName
+		savedSession.ProfileIdentifier = profileIdent
+		savedSession.SessionStatus = models.SessionConnected
+		savedSession.LastConnectedAt = &now
+		savedSession.LastVerifiedAt = &now
+		database.DB.Save(&savedSession)
+	} else {
+		savedSession = models.BrowserSession{
+			UserID:             1,
+			Provider:           "CHROME_PROFILE_SYNC",
+			AccountDisplayName: displayName,
+			ProfileIdentifier:  profileIdent,
+			SessionStatus:      models.SessionConnected,
+			LastConnectedAt:    &now,
+			LastVerifiedAt:     &now,
+		}
+		database.DB.Create(&savedSession)
+	}
+	return savedSession
+}
+
+func pushCookiesToWorker(profileKey string, cookies []json.RawMessage) (bool, string, int, string) {
+	if len(cookies) == 0 {
+		return false, "", 0, "No cookies available"
+	}
+	ensureBrowserWorkerRunning()
+	workerHost := getBrowserWorkerHost()
+
+	forwardPayload, _ := json.Marshal(fiber.Map{"cookies": cookies})
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.Post(fmt.Sprintf("http://%s:9223/import-cookies", workerHost), "application/json", bytes.NewReader(forwardPayload))
+	if err != nil {
+		return false, "", 0, fmt.Sprintf("Failed to forward cookies to browser worker: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var workerRes struct {
+		Success       bool   `json:"success"`
+		IsConnected   bool   `json:"is_connected"`
+		CUser         string `json:"c_user"`
+		ImportedCount int    `json:"imported_count"`
+		Error         string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&workerRes); err != nil || !workerRes.Success {
+		errMsg := workerRes.Error
+		if errMsg == "" && err != nil {
+			errMsg = err.Error()
+		}
+		return false, "", 0, errMsg
+	}
+
+	// Also inject cookies directly into the matching Playwright Insite profile directory
+	targetKey := strings.TrimSpace(profileKey)
+	if targetKey == "" {
+		targetKey = "Default"
+	}
+	insitePayload, _ := json.Marshal(fiber.Map{
+		"profileKey": targetKey,
+		"cookies":    cookies,
+	})
+	insiteReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s:9223/insite/profile/import-cookies", workerHost), bytes.NewReader(insitePayload))
+	insiteReq.Header.Set("Content-Type", "application/json")
+	if insiteResp, insiteErr := (&http.Client{Timeout: 15 * time.Second}).Do(insiteReq); insiteErr == nil {
+		_ = insiteResp.Body.Close()
+	}
+
+	return workerRes.IsConnected, workerRes.CUser, workerRes.ImportedCount, ""
+}
 
 func getBrowserWorkerHost() string {
 	return utils.GetBrowserWorkerHost()
@@ -250,6 +431,13 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 		}
 	}
 
+	syncedFBSessionsMu.Lock()
+	store := loadSyncedFBSessionsLocked()
+	syncedSummary := summarizeSyncedFBSessions(store)
+	activeCanon := canonicalFBProfileKey(store.ActiveProfileKey)
+	activeRecord, hasActiveSynced := store.Profiles[activeCanon]
+	syncedFBSessionsMu.Unlock()
+
 	client := &http.Client{Timeout: 4 * time.Second}
 	resp, err := client.Get(statusURL)
 	if err == nil && resp.StatusCode == 200 {
@@ -261,17 +449,31 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 			LockActive   bool   `json:"lock_active"`
 		}
 		if jsonErr := json.NewDecoder(resp.Body).Decode(&statusRes); jsonErr == nil {
+			// If browser-worker restarted and lost RAM context, transparently re-hydrate from saved synced cookies
+			if !statusRes.IsConnected && hasActiveSynced && len(activeRecord.Cookies) > 0 && activeRecord.CUser != "" {
+				if ok, cUser, _, _ := pushCookiesToWorker(activeRecord.ProfileKey, activeRecord.Cookies); ok {
+					statusRes.IsConnected = true
+					statusRes.SessionState = string(models.SessionConnected)
+					if cUser != "" {
+						statusRes.CUser = cUser
+					} else {
+						statusRes.CUser = activeRecord.CUser
+					}
+				}
+			}
+
 			if statusRes.IsConnected {
 				currentSessionState = models.SessionConnected
 			} else if statusRes.SessionState != "" {
 				currentSessionState = models.SessionStatus(statusRes.SessionState)
 			}
 			out := fiber.Map{
-				"status":        "success",
-				"is_connected":  statusRes.IsConnected,
-				"session_state": statusRes.SessionState,
-				"c_user":        statusRes.CUser,
-				"lock_active":   statusRes.LockActive,
+				"status":          "success",
+				"is_connected":    statusRes.IsConnected,
+				"session_state":   statusRes.SessionState,
+				"c_user":          statusRes.CUser,
+				"lock_active":     statusRes.LockActive,
+				"synced_profiles": syncedSummary,
 			}
 			if hasDBSession {
 				out["session"] = dbSession
@@ -280,18 +482,31 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 		}
 	}
 
+	if hasActiveSynced && len(activeRecord.Cookies) > 0 && activeRecord.CUser != "" {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":          "success",
+			"is_connected":    true,
+			"session_state":   models.SessionConnected,
+			"c_user":          activeRecord.CUser,
+			"session":         dbSession,
+			"synced_profiles": syncedSummary,
+		})
+	}
+
 	if hasDBSession {
 		return c.Status(http.StatusOK).JSON(fiber.Map{
-			"status":       "success",
-			"is_connected": dbSession.SessionStatus == models.SessionConnected,
-			"session":      dbSession,
+			"status":          "success",
+			"is_connected":    dbSession.SessionStatus == models.SessionConnected,
+			"session":         dbSession,
+			"synced_profiles": syncedSummary,
 		})
 	}
 
 	return c.Status(http.StatusOK).JSON(fiber.Map{
-		"status":        "success",
-		"is_connected":  currentSessionState == models.SessionConnected,
-		"session_state": currentSessionState,
+		"status":          "success",
+		"is_connected":    currentSessionState == models.SessionConnected,
+		"session_state":   currentSessionState,
+		"synced_profiles": syncedSummary,
 	})
 }
 
@@ -464,10 +679,6 @@ func GetBrowserWorkerHealth(c *fiber.Ctx) error {
 
 // ImportSocialBrowserCookies imports authenticated Facebook cookies from a Chrome Sync profile or Electron window into the Playwright browser worker
 func ImportSocialBrowserCookies(c *fiber.Ctx) error {
-	ensureBrowserWorkerRunning()
-	workerHost := getBrowserWorkerHost()
-	importURL := fmt.Sprintf("http://%s:9223/import-cookies", workerHost)
-
 	var reqMeta struct {
 		Cookies            []json.RawMessage `json:"cookies"`
 		ProfileKey         string            `json:"profile_key"`
@@ -477,100 +688,167 @@ func ImportSocialBrowserCookies(c *fiber.Ctx) error {
 	}
 	_ = json.Unmarshal(c.Body(), &reqMeta)
 
-	forwardPayload, _ := json.Marshal(fiber.Map{
-		"cookies": reqMeta.Cookies,
-	})
-	if len(reqMeta.Cookies) == 0 {
-		forwardPayload = c.Body()
+	profileKey := strings.TrimSpace(reqMeta.ProfileKey)
+	if profileKey == "" {
+		profileKey = "Default"
 	}
+	profileName := strings.TrimSpace(reqMeta.ProfileName)
 
-	client := &http.Client{Timeout: 12 * time.Second}
-	resp, err := client.Post(importURL, "application/json", bytes.NewReader(forwardPayload))
-	if err != nil {
+	isConnected, cUser, importedCount, errMsg := pushCookiesToWorker(profileKey, reqMeta.Cookies)
+	if errMsg != "" {
 		return c.Status(http.StatusBadGateway).JSON(fiber.Map{
-			"status":  "error",
-			"message": fmt.Sprintf("Failed to forward cookies to browser worker: %v", err),
-		})
-	}
-	defer resp.Body.Close()
-
-	var workerRes struct {
-		Success       bool   `json:"success"`
-		IsConnected   bool   `json:"is_connected"`
-		CUser         string `json:"c_user"`
-		State         string `json:"state"`
-		ImportedCount int    `json:"imported_count"`
-		Error         string `json:"error"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&workerRes); err != nil || !workerRes.Success {
-		errMsg := workerRes.Error
-		if errMsg == "" && err != nil {
-			errMsg = err.Error()
-		}
-		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
 			"status":  "error",
 			"message": errMsg,
 		})
 	}
 
-	profileKey := strings.TrimSpace(reqMeta.ProfileKey)
-	profileName := strings.TrimSpace(reqMeta.ProfileName)
 	displayName := strings.TrimSpace(reqMeta.AccountDisplayName)
 	if displayName == "" {
 		if profileName != "" && profileKey != "" {
 			displayName = fmt.Sprintf("%s (%s)", profileName, profileKey)
 		} else if profileName != "" {
 			displayName = profileName
-		} else if profileKey != "" {
-			displayName = profileKey
 		} else {
-			displayName = "Facebook Connected Session"
+			displayName = profileKey
 		}
-		if workerRes.CUser != "" {
-			displayName = fmt.Sprintf("%s · FB #%s", displayName, workerRes.CUser)
+		if cUser != "" {
+			displayName = fmt.Sprintf("%s · FB #%s", displayName, cUser)
 		}
-	}
-	profileIdent := "/data/browser-profiles/facebook/1"
-	if profileKey != "" {
-		profileIdent = fmt.Sprintf("chrome_sync:%s", profileKey)
 	}
 
 	var savedSession models.BrowserSession
-	if workerRes.IsConnected {
+	var syncedSummary []fiber.Map
+	if isConnected {
 		currentSessionState = models.SessionConnected
-		if database.DB != nil {
-			now := time.Now()
-			if err := database.DB.Where("user_id = ?", 1).First(&savedSession).Error; err == nil {
-				savedSession.Provider = "CHROME_PROFILE_SYNC"
-				savedSession.AccountDisplayName = displayName
-				savedSession.ProfileIdentifier = profileIdent
-				savedSession.SessionStatus = models.SessionConnected
-				savedSession.LastConnectedAt = &now
-				savedSession.LastVerifiedAt = &now
-				database.DB.Save(&savedSession)
-			} else {
-				savedSession = models.BrowserSession{
-					UserID:             1,
-					Provider:           "CHROME_PROFILE_SYNC",
-					AccountDisplayName: displayName,
-					SessionStatus:      models.SessionConnected,
-					ProfileIdentifier:  profileIdent,
-					LastConnectedAt:    &now,
-					LastVerifiedAt:     &now,
-				}
-				database.DB.Create(&savedSession)
-			}
+		savedSession = upsertBrowserSessionRecord(profileKey, displayName)
+
+		syncedFBSessionsMu.Lock()
+		store := loadSyncedFBSessionsLocked()
+		canon := canonicalFBProfileKey(profileKey)
+		store.ActiveProfileKey = profileKey
+		store.Profiles[canon] = syncedFBProfileRecord{
+			ProfileKey:         profileKey,
+			CanonicalKey:       canon,
+			ProfileName:        profileName,
+			Email:              strings.TrimSpace(reqMeta.Email),
+			CUser:              cUser,
+			AccountDisplayName: displayName,
+			Cookies:            reqMeta.Cookies,
+			SyncedAt:           time.Now(),
 		}
+		saveSyncedFBSessionsLocked(store)
+		syncedSummary = summarizeSyncedFBSessions(store)
+		syncedFBSessionsMu.Unlock()
+
+		// Mirror synced Facebook session to remote VPS when running locally with CLOUD_SYNC_TARGET_URL set
+		mirrorJSONToCloudTarget(c, "/api/social/facebook/browser/import-cookies", c.Body())
 	} else {
 		currentSessionState = models.SessionLoginRequired
 	}
 
 	return c.Status(http.StatusOK).JSON(fiber.Map{
-		"status":         "success",
-		"is_connected":   workerRes.IsConnected,
-		"c_user":         workerRes.CUser,
-		"imported_count": workerRes.ImportedCount,
-		"session_state":  currentSessionState,
-		"session":        savedSession,
+		"status":          "success",
+		"is_connected":    isConnected,
+		"c_user":          cUser,
+		"imported_count":  importedCount,
+		"session_state":   currentSessionState,
+		"session":         savedSession,
+		"synced_profiles": syncedSummary,
 	})
+}
+
+// SwitchSyncedSocialBrowserAccount activates an already-synced profile session stored on the server
+// so mobile clients can switch or reuse Mac-synced Facebook accounts without re-extracting cookies.
+func SwitchSyncedSocialBrowserAccount(c *fiber.Ctx) error {
+	var body struct {
+		ProfileKey string `json:"profile_key"`
+	}
+	_ = c.BodyParser(&body)
+	canon := canonicalFBProfileKey(body.ProfileKey)
+
+	syncedFBSessionsMu.Lock()
+	store := loadSyncedFBSessionsLocked()
+	rec, ok := store.Profiles[canon]
+	if ok && len(rec.Cookies) > 0 && rec.CUser != "" {
+		store.ActiveProfileKey = rec.ProfileKey
+		saveSyncedFBSessionsLocked(store)
+	}
+	syncedSummary := summarizeSyncedFBSessions(store)
+	syncedFBSessionsMu.Unlock()
+
+	if !ok || len(rec.Cookies) == 0 || rec.CUser == "" {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{
+			"status":          "error",
+			"is_connected":    false,
+			"message":         "This profile does not have a Mac-synced Facebook session on the server yet.",
+			"synced_profiles": syncedSummary,
+		})
+	}
+
+	isConnected, cUser, importedCount, errMsg := pushCookiesToWorker(rec.ProfileKey, rec.Cookies)
+	if errMsg != "" || !isConnected {
+		return c.Status(http.StatusBadGateway).JSON(fiber.Map{
+			"status":       "error",
+			"is_connected": false,
+			"message":      errMsg,
+		})
+	}
+
+	currentSessionState = models.SessionConnected
+	savedSession := upsertBrowserSessionRecord(rec.ProfileKey, rec.AccountDisplayName)
+
+	return c.Status(http.StatusOK).JSON(fiber.Map{
+		"status":          "success",
+		"is_connected":    true,
+		"c_user":          cUser,
+		"imported_count":  importedCount,
+		"session_state":   currentSessionState,
+		"session":         savedSession,
+		"synced_profiles": syncedSummary,
+	})
+}
+
+// ProxyBrowserWorker forwards HTTP calls (live-screenshot, facebook-extract-progress, test-navigation, restart-browser)
+// from remote/mobile browsers to the internal Playwright browser-worker (:9223).
+func ProxyBrowserWorker(c *fiber.Ctx) error {
+	subPath := strings.TrimPrefix(c.Params("*"), "/")
+	workerHost := getBrowserWorkerHost()
+	targetURL := fmt.Sprintf("http://%s:9223/%s", workerHost, subPath)
+	if rawQ := string(c.Request().URI().QueryString()); rawQ != "" {
+		targetURL += "?" + rawQ
+	}
+
+	var reqBody io.Reader
+	if len(c.Body()) > 0 {
+		reqBody = bytes.NewReader(c.Body())
+	}
+	req, err := http.NewRequest(c.Method(), targetURL, reqBody)
+	if err != nil {
+		return c.Status(http.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+	}
+	if ct := c.Get("Content-Type"); ct != "" {
+		req.Header.Set("Content-Type", ct)
+	} else if c.Method() == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return c.Status(http.StatusBadGateway).JSON(fiber.Map{
+			"error": fmt.Sprintf("Browser worker unreachable: %v", err),
+		})
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return c.Status(http.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		c.Set("Content-Type", ct)
+	} else {
+		c.Set("Content-Type", "application/json")
+	}
+	return c.Status(resp.StatusCode).Send(bodyBytes)
 }

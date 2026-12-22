@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Select } from '../../components/ui/Select';
+import { apiUrl, isLocalClientHost } from '../../services/apiClient';
 import {
   fetchBrowserProfiles,
   syncBrowserProfiles,
@@ -63,6 +64,8 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
   const [notification, setNotification] = useState('');
   const [accountEmail, setAccountEmail] = useState('');
   const [syncedCookieCount, setSyncedCookieCount] = useState<number>(0);
+  const [syncedProfiles, setSyncedProfiles] = useState<Array<{ profile_key: string; profile_name?: string; c_user?: string; account_display_name?: string; cookie_count?: number }>>([]);
+  const [showCloudVnc, setShowCloudVnc] = useState<boolean>(false);
 
   const matchedProfile = profiles.find((p) => p.profile_key === selectedProfileKey) || profiles[0] || null;
   const activeProfileKey = selectedProfileKey || matchedProfile?.profile_key || 'Default';
@@ -111,8 +114,11 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
 
   const checkCurrentSessionStatus = useCallback(async () => {
     try {
-      const res = await fetch('http://localhost:8085/api/social/facebook/browser/status');
+      const res = await fetch(apiUrl('/api/social/facebook/browser/status'));
       const data = await res.json();
+      if (Array.isArray(data.synced_profiles)) {
+        setSyncedProfiles(data.synced_profiles);
+      }
       if (data.is_connected) {
         setStep(4);
         const displayName =
@@ -155,6 +161,29 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
     setSyncError('');
     setNotification(`Opening Chrome profile "${activeProfileName}" (${activeProfileKey}) at Facebook...`);
     try {
+      if (!isLocalClientHost()) {
+        // Remote / Mobile browser: launch profile in VPS Cloud Browser and stream live noVNC viewport
+        const cloudRes = await fetch(apiUrl('/api/mobile/worker/exec'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: '/insite/profile/open',
+            payload: { profileKey: activeProfileKey, url: 'https://www.facebook.com/' },
+          }),
+        });
+        const cloudData = await cloudRes.json().catch(() => null);
+        if (cloudRes.ok && cloudData?.success !== false) {
+          setShowCloudVnc(true);
+          setNotification(
+            `Opened "${activeProfileName}" in Cloud Browser below. Sign in to Facebook if needed, then tap "Sync Facebook from ${activeProfileName}".`
+          );
+        } else {
+          setSyncError(cloudData?.error || 'Could not open profile in Cloud VPS Browser.');
+          setNotification('');
+        }
+        return;
+      }
+
       const res = await openBrowserTab(
         matchedProfile?.id || 0,
         'https://www.facebook.com/',
@@ -186,13 +215,127 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
 
     try {
       let syncRes: any = null;
+      let fbCookies: any[] = [];
 
-      if (bridge?.insiteTabsSyncCookies) {
+      if (bridge?.isElectron && bridge?.insiteTabsSyncCookies) {
         syncRes = await bridge.insiteTabsSyncCookies({
           profileKey: activeProfileKey,
           profileName: activeProfileName,
           targetUrl: 'https://www.facebook.com/',
         });
+        if (!syncRes?.ok) {
+          const errMsg = syncRes?.extensionMissing
+            ? `BoltHaven Chrome extension is missing in "${activeProfileName}" (${activeProfileKey}). Path copied — open chrome://extensions → Developer mode → Load unpacked → Cmd+V, then click Sync again.`
+            : syncRes?.error || 'Could not sync browser cookies from the selected Chrome profile.';
+          setSyncError(errMsg);
+          setNotification('');
+          return;
+        }
+        let allCookies: any[] = Array.isArray(syncRes?.cookies) ? syncRes.cookies : [];
+        if (allCookies.length === 0) {
+          const pcRes = await fetch(
+            `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(activeProfileKey)}&profileName=${encodeURIComponent(activeProfileName)}`
+          );
+          const pcData = await pcRes.json().catch(() => null);
+          if (Array.isArray(pcData?.cookies)) {
+            allCookies = pcData.cookies;
+          }
+        }
+        fbCookies = allCookies.filter((c: any) => {
+          const dom = String(c?.domain || '').toLowerCase();
+          return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
+        });
+      } else if (!isLocalClientHost()) {
+        // Remote / Mobile path:
+        // 1. Check if this profile already has a Mac-synced session saved on the server!
+        const switchRes = await fetch(apiUrl('/api/social/facebook/browser/switch-synced'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profile_key: activeProfileKey }),
+        }).catch(() => null);
+        const switchData = await switchRes?.json().catch(() => null);
+        if (switchRes?.ok && switchData?.is_connected) {
+          if (Array.isArray(switchData.synced_profiles)) {
+            setSyncedProfiles(switchData.synced_profiles);
+          }
+          setSyncedCookieCount(Number(switchData.imported_count || 0));
+          setAccountEmail(switchData?.session?.account_display_name || `${activeProfileName} (${activeProfileKey})`);
+          setShowCloudVnc(false);
+          setStep(4);
+          setSyncError('');
+          setNotification(`Connected "${activeProfileName}" using your synced account on the server!`);
+          return;
+        }
+
+        // 2. Inspect VPS Cloud Browser Playwright profile cookies
+        const vpsRes = await fetch(apiUrl('/api/mobile/worker/exec'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: '/insite/profile/export-fb-cookies',
+            payload: { profileKey: activeProfileKey },
+          }),
+        });
+        const vpsData = await vpsRes.json().catch(() => null);
+        if (vpsRes.ok && vpsData?.is_connected && Array.isArray(vpsData?.cookies)) {
+          fbCookies = vpsData.cookies;
+        }
+
+        // Optional desktop fallback if viewing remote domain on Mac Chrome with local Companion running
+        const isMobileUA = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+        if (fbCookies.length === 0 && !isMobileUA) {
+          try {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), 1800) : null;
+            const compRes = await fetch('http://127.0.0.1:9224/sync-profile-cookies', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                profileKey: activeProfileKey,
+                profileName: activeProfileName,
+                targetUrl: 'https://www.facebook.com/',
+              }),
+              signal: ctrl?.signal,
+            }).catch(() => null);
+            if (timer) clearTimeout(timer);
+            const compData = await compRes?.json().catch(() => null);
+            if (compData?.ok && Array.isArray(compData?.cookies)) {
+              fbCookies = compData.cookies.filter((c: any) => {
+                const dom = String(c?.domain || '').toLowerCase();
+                return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
+              });
+              // Persist those Mac cookies up into the VPS profile too
+              if (fbCookies.length > 0) {
+                await fetch(apiUrl('/api/mobile/worker/exec'), {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    endpoint: '/insite/profile/import-cookies',
+                    payload: { profileKey: activeProfileKey, cookies: fbCookies },
+                  }),
+                }).catch(() => {});
+              }
+            }
+          } catch {}
+        }
+
+        if (fbCookies.length === 0 || !fbCookies.some((c: any) => c?.name === 'c_user' && c?.value) || !fbCookies.some((c: any) => c?.name === 'xs' && c?.value)) {
+          // Automatically open Facebook in live VPS Cloud Browser so user can sign in from phone
+          setShowCloudVnc(true);
+          setSyncError(
+            `Profile "${activeProfileName}" is not logged in to Facebook on the VPS yet. Sign in inside the live Cloud Browser below, then tap "Sync Facebook from ${activeProfileName}".`
+          );
+          setNotification('');
+          fetch(apiUrl('/api/mobile/worker/exec'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpoint: '/insite/profile/open',
+              payload: { profileKey: activeProfileKey, url: 'https://www.facebook.com/' },
+            }),
+          }).catch(() => {});
+          return;
+        }
       } else {
         const compRes = await fetch('http://127.0.0.1:9224/sync-profile-cookies', {
           method: 'POST',
@@ -204,33 +347,31 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
           }),
         });
         syncRes = await compRes.json().catch(() => null);
-      }
 
-      if (!syncRes?.ok) {
-        const errMsg = syncRes?.extensionMissing
-          ? `BoltHaven Chrome extension is missing in "${activeProfileName}" (${activeProfileKey}). Path copied — open chrome://extensions → Developer mode → Load unpacked → Cmd+V, then click Sync again.`
-          : syncRes?.error || 'Could not sync browser cookies from the selected Chrome profile.';
-        setSyncError(errMsg);
-        setNotification('');
-        return;
-      }
-
-      // Retrieve the synced cookie jar from response or companion store
-      let allCookies: any[] = Array.isArray(syncRes?.cookies) ? syncRes.cookies : [];
-      if (allCookies.length === 0) {
-        const pcRes = await fetch(
-          `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(activeProfileKey)}&profileName=${encodeURIComponent(activeProfileName)}`
-        );
-        const pcData = await pcRes.json().catch(() => null);
-        if (Array.isArray(pcData?.cookies)) {
-          allCookies = pcData.cookies;
+        if (!syncRes?.ok) {
+          const errMsg = syncRes?.extensionMissing
+            ? `BoltHaven Chrome extension is missing in "${activeProfileName}" (${activeProfileKey}). Path copied — open chrome://extensions → Developer mode → Load unpacked → Cmd+V, then click Sync again.`
+            : syncRes?.error || 'Could not sync browser cookies from the selected Chrome profile.';
+          setSyncError(errMsg);
+          setNotification('');
+          return;
         }
-      }
 
-      const fbCookies = allCookies.filter((c: any) => {
-        const dom = String(c?.domain || '').toLowerCase();
-        return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
-      });
+        let allCookies: any[] = Array.isArray(syncRes?.cookies) ? syncRes.cookies : [];
+        if (allCookies.length === 0) {
+          const pcRes = await fetch(
+            `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(activeProfileKey)}&profileName=${encodeURIComponent(activeProfileName)}`
+          );
+          const pcData = await pcRes.json().catch(() => null);
+          if (Array.isArray(pcData?.cookies)) {
+            allCookies = pcData.cookies;
+          }
+        }
+        fbCookies = allCookies.filter((c: any) => {
+          const dom = String(c?.domain || '').toLowerCase();
+          return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
+        });
+      }
 
       const cUserCookie = fbCookies.find((c: any) => c?.name === 'c_user' && c?.value);
       const xsCookie = fbCookies.find((c: any) => c?.name === 'xs' && c?.value);
@@ -238,7 +379,7 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
 
       if (!cUser || !xsCookie) {
         setSyncError(
-          `Chrome profile "${activeProfileName}" synced (${allCookies.length} cookies), but no logged-in Facebook session was found in that profile. Click "Open Chrome Profile", sign in to Facebook inside Chrome, and click Sync again.`
+          `Chrome profile "${activeProfileName}" does not have an active Facebook login yet. Click "Open Chrome Profile", sign in to Facebook inside Chrome, and click Sync again.`
         );
         setNotification('');
         return;
@@ -253,7 +394,7 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
       }
 
       // Import extracted Facebook cookies into backend Playwright session store
-      const importRes = await fetch('http://localhost:8085/api/social/facebook/browser/import-cookies', {
+      const importRes = await fetch(apiUrl('/api/social/facebook/browser/import-cookies'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -274,11 +415,15 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
 
       setSyncedCookieCount(fbCookies.length);
       setAccountEmail(importData?.session?.account_display_name || displayLabel);
+      if (Array.isArray(importData?.synced_profiles)) {
+        setSyncedProfiles(importData.synced_profiles);
+      }
+      setShowCloudVnc(false);
       setStep(4);
       setSyncError('');
       setNotification(`Facebook connected from Chrome profile "${activeProfileName}" (${fbCookies.length} FB cookies synced)!`);
     } catch (err: any) {
-      setSyncError(err?.message || 'Chrome profile sync failed. Ensure Mac Companion (port 9224) is running.');
+      setSyncError(err?.message || 'Chrome profile sync failed. Ensure Mac Companion or Cloud Browser is available.');
       setNotification('');
     } finally {
       setIsSyncingBrowser(false);
@@ -291,7 +436,7 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
     setNotification('Verifying synced Facebook session health...');
 
     try {
-      const res = await fetch('http://localhost:8085/api/social/facebook/browser/test', { method: 'POST' });
+      const res = await fetch(apiUrl('/api/social/facebook/browser/test'), { method: 'POST' });
       const data = await res.json();
       setIsSubmitting(false);
       if (data.is_connected || step === 4) {
@@ -312,7 +457,7 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
   const handleDisconnect = async () => {
     setIsSubmitting(true);
     try {
-      await fetch('http://localhost:8085/api/social/facebook/browser/disconnect', { method: 'POST' });
+      await fetch(apiUrl('/api/social/facebook/browser/disconnect'), { method: 'POST' });
     } catch {}
     setIsSubmitting(false);
     setStep(2);
@@ -391,7 +536,7 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(340px, 100%), 1fr))',
           gap: '1.25rem',
           alignItems: 'start',
         }}
@@ -679,6 +824,66 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
                     placeholder="Choose a Chrome Profile..."
                     isDisabled={isSyncingBrowser}
                   />
+
+                  {syncedProfiles.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.25rem' }}>
+                      <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#10B981' }}>
+                        Already Synced on Server (Ready on Phone &amp; Desktop):
+                      </span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
+                        {syncedProfiles.map((sp) => {
+                          const isCur = sp.profile_key.toLowerCase() === activeProfileKey.toLowerCase();
+                          return (
+                            <button
+                              key={sp.profile_key}
+                              type="button"
+                              disabled={isSyncingBrowser}
+                              onClick={async () => {
+                                handleSelectProfile(sp.profile_key);
+                                setIsSyncingBrowser(true);
+                                setSyncError('');
+                                try {
+                                  const r = await fetch(apiUrl('/api/social/facebook/browser/switch-synced'), {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ profile_key: sp.profile_key }),
+                                  });
+                                  const d = await r.json().catch(() => null);
+                                  if (r.ok && d?.is_connected) {
+                                    setSyncedCookieCount(Number(d.imported_count || sp.cookie_count || 0));
+                                    setAccountEmail(d?.session?.account_display_name || sp.account_display_name || sp.profile_key);
+                                    setShowCloudVnc(false);
+                                    setStep(4);
+                                    setNotification(`Activated synced account "${sp.profile_name || sp.profile_key}" without re-syncing!`);
+                                  } else {
+                                    setSyncError(d?.message || 'Could not activate saved session.');
+                                  }
+                                } finally {
+                                  setIsSyncingBrowser(false);
+                                }
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                padding: '0.3rem 0.6rem',
+                                borderRadius: '999px',
+                                fontSize: '0.72rem',
+                                fontWeight: 600,
+                                border: isCur ? '1px solid #10B981' : '1px solid rgba(16, 185, 129, 0.35)',
+                                backgroundColor: isCur ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.07)',
+                                color: '#34D399',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <FiCheckCircle size={12} />
+                              <span>{sp.account_display_name || sp.profile_name || sp.profile_key}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {syncError && (
@@ -750,6 +955,54 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
                     {isOpeningChrome ? 'Opening Chrome Profile...' : `Open Chrome Profile (${activeProfileKey})`}
                   </Button>
                 </div>
+
+                {showCloudVnc && !isLocalClientHost() && (
+                  <div
+                    style={{
+                      width: '100%',
+                      marginTop: '0.5rem',
+                      borderRadius: '0.625rem',
+                      overflow: 'hidden',
+                      border: '1px solid var(--border-color)',
+                      backgroundColor: '#0B0F17',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0.5rem 0.75rem',
+                        backgroundColor: 'var(--bg-secondary)',
+                        borderBottom: '1px solid var(--border-color)',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <span>Live Cloud Browser ({activeProfileKey})</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowCloudVnc(false)}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--text-muted)',
+                          fontSize: '0.75rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Hide
+                      </button>
+                    </div>
+                    <iframe
+                      title="VPS Cloud Browser Login"
+                      src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
+                      style={{ width: '100%', height: '380px', border: 'none', display: 'block' }}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -6312,7 +6312,10 @@ app.whenReady().then(async () => {
         const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
         try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) { }
         const wcId = webContents && !webContents.isDestroyed() ? webContents.id : null;
-        const pending = wcId ? pendingInsiteDownloads.get(wcId) : null;
+        const hostWcId = webContents && !webContents.isDestroyed() && webContents.hostWebContents ? webContents.hostWebContents.id : null;
+        let pending = wcId ? pendingInsiteDownloads.get(wcId) : null;
+        if (!pending && hostWcId) pending = pendingInsiteDownloads.get(hostWcId);
+        if (!pending && pendingInsiteDownloads.size === 1) pending = Array.from(pendingInsiteDownloads.values())[0];
         const origName = item.getFilename() || `insite_${Date.now()}.png`;
         const cleanName = String((pending && pending.targetName) || origName).replace(/[\/\\]/g, '_');
         const savePath = path.join(outDir, cleanName);
@@ -6653,13 +6656,370 @@ app.whenReady().then(async () => {
       });
     };
 
-    const saveResultImage = async (imgSrc, explicitName, explicitListing) => {
+    // Secondary download process strictly for ChatGPT Code-Interpreter / Canvas image file outputs (e.g. *.png card or right-side preview drawer)
+    const triggerArtifactImageDownload = async (hintName, artifactFile) => {
+      if (!wc || wc.isDestroyed()) return null;
+      const logArtifactDebug = (msg) => {
+        try {
+          const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
+          fs.mkdirSync(outDir, { recursive: true });
+          fs.appendFileSync(path.join(outDir, 'artifact-debug.log'), `[${new Date().toISOString()}] ${msg}\n`);
+        } catch (_) {}
+      };
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (pendingInsiteDownloads.get(wc.id)?.resolve === finish) {
+            pendingInsiteDownloads.delete(wc.id);
+          }
+          logArtifactDebug(`finish ok=${Boolean(val?.ok)} path=${val?.localPath || ''}`);
+          resolve(val);
+        };
+        const timer = setTimeout(() => {
+          logArtifactDebug('timeout waiting for will-download');
+          finish(null);
+        }, 20000);
+        pendingInsiteDownloads.set(wc.id, { targetName: hintName, resolve: finish });
+
+        const ensureFocusEmulation = async () => {
+          try {
+            if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+            await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => { });
+            await wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => { });
+          } catch (_) {}
+        };
+
+        const sendTrustedHover = async (x, y) => {
+          const rx = Math.round(x);
+          const ry = Math.round(y);
+          try { wc.sendInputEvent({ type: 'mouseMove', x: rx, y: ry }); } catch (_) {}
+          try {
+            if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseMoved',
+              x: rx,
+              y: ry,
+              button: 'none',
+              pointerType: 'mouse',
+            }).catch(() => { });
+          } catch (_) {}
+        };
+
+        const sendTrustedClick = async (x, y) => {
+          const rx = Math.round(x);
+          const ry = Math.round(y);
+          await sendTrustedHover(rx, ry);
+          await new Promise((r) => setTimeout(r, 90));
+          try {
+            if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mousePressed',
+              x: rx,
+              y: ry,
+              button: 'left',
+              clickCount: 1,
+              pointerType: 'mouse',
+            });
+            await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseReleased',
+              x: rx,
+              y: ry,
+              button: 'left',
+              clickCount: 1,
+              pointerType: 'mouse',
+            });
+            return true;
+          } catch (e) {
+            logArtifactDebug(`sendTrustedClick err: ${e?.message || e}`);
+            return false;
+          }
+        };
+
+        const checkRightPaneAndDownload = async () => {
+          if (settled || wc.isDestroyed()) return true;
+          const paneState = await wc.executeJavaScript(`
+            (() => {
+              const allRightBtns = Array.from(document.querySelectorAll('button, a')).filter((el) => {
+                const r = el.getBoundingClientRect();
+                if (r.width < 20 || r.height < 20 || r.width > 64 || r.height > 64) return false;
+                if (r.top < 0 || r.top > 135 || r.left < window.innerWidth * 0.42) return false;
+                if (el.closest('nav')) return false;
+                const aria = (el.getAttribute('aria-label') || el.getAttribute('title') || '').toLowerCase();
+                if (aria.includes('close') || aria.includes('more') || aria.includes('expand') || aria.includes('setting') || aria.includes('share') || aria.includes('copy') || aria.includes('edit')) return false;
+                return true;
+              });
+              const explicit = allRightBtns.find((el) => {
+                const a = (el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('data-testid') || '').toLowerCase();
+                return a.includes('download') || a.includes('save') || el.hasAttribute('download');
+              });
+              if (explicit) {
+                const r = explicit.getBoundingClientRect();
+                return { exact: { x: r.left + r.width / 2, y: r.top + r.height / 2 }, probe: [] };
+              }
+              return {
+                exact: null,
+                probe: allRightBtns.map((el) => {
+                  const r = el.getBoundingClientRect();
+                  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                }),
+              };
+            })()
+          `).catch(() => ({ exact: null, probe: [] }));
+
+          if (paneState?.exact) {
+            logArtifactDebug(`right-pane explicit Download at (${Math.round(paneState.exact.x)}, ${Math.round(paneState.exact.y)})`);
+            await sendTrustedClick(paneState.exact.x, paneState.exact.y);
+            return true;
+          }
+          for (const pt of (paneState?.probe || [])) {
+            if (settled || wc.isDestroyed()) return true;
+            await sendTrustedHover(pt.x, pt.y);
+            await new Promise((r) => setTimeout(r, 100));
+            const matchedTip = await wc.executeJavaScript(`
+              (() => {
+                const tip = Array.from(document.querySelectorAll('[role="tooltip"], [data-radix-popper-content-wrapper], div, span')).find((t) => {
+                  const tr = t.getBoundingClientRect();
+                  if (tr.width <= 0 || tr.height <= 0 || tr.top > 180 || tr.left < window.innerWidth * 0.4) return false;
+                  const txt = (t.innerText || '').trim().toLowerCase();
+                  return txt === 'download' || txt === 'save image';
+                });
+                return Boolean(tip);
+              })()
+            `).catch(() => false);
+            if (matchedTip) {
+              logArtifactDebug(`right-pane tooltip Download at (${Math.round(pt.x)}, ${Math.round(pt.y)})`);
+              await sendTrustedClick(pt.x, pt.y);
+              return true;
+            }
+          }
+          return false;
+        };
+
+        (async () => {
+          try {
+            await ensureFocusEmulation();
+            logArtifactDebug(`start hint=${hintName} artifact=${JSON.stringify(artifactFile || {})}`);
+
+            // 1. If right-side preview drawer is already open, click its Download button directly
+            if (await checkRightPaneAndDownload()) return;
+
+            // 2. Scroll the file box cleanly into viewport center, wait for scroll settle, and read exact coordinates
+            const artifactName = artifactFile?.fileName || '';
+            await wc.executeJavaScript(`
+              (() => {
+                const artifactName = ${JSON.stringify(artifactName)};
+                const imgFileRe = /[^\\s\\/\\\\]+\\.(?:png|jpe?g|webp)(?:$|[^a-z0-9_])/i;
+                const matchImgName = (el) => {
+                  const raw = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim();
+                  const spaced = raw.replace(/\\s+/g, ' ').trim();
+                  const unwrapped = raw.replace(/[\\r\\n]+/g, '').trim();
+                  if (!spaced || spaced.length > 260) return '';
+                  if (artifactName && (spaced.includes(artifactName) || unwrapped.includes(artifactName))) return artifactName;
+                  const m = spaced.match(imgFileRe) || unwrapped.match(imgFileRe);
+                  return m ? m[0].replace(/[^a-z0-9._-]+$/i, '') : '';
+                };
+                const cards = Array.from(document.querySelectorAll('div, a, button, [role="button"]')).filter((el) => {
+                  if (el.closest('header, nav, aside, pre, code')) return false;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < 150 || r.height < 32 || r.height > 125) return false;
+                  if (!el.querySelector('svg')) return false;
+                  return Boolean(matchImgName(el));
+                });
+                const card = cards.length > 0 ? cards[cards.length - 1] : null;
+                if (card) card.scrollIntoView({ block: 'center', behavior: 'instant' });
+              })()
+            `).catch(() => { });
+            await new Promise((r) => setTimeout(r, 220));
+
+            const cardBox = await wc.executeJavaScript(`
+              (() => {
+                const artifactName = ${JSON.stringify(artifactName)};
+                const imgFileRe = /[^\\s\\/\\\\]+\\.(?:png|jpe?g|webp)(?:$|[^a-z0-9_])/i;
+                const matchImgName = (el) => {
+                  const raw = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim();
+                  const spaced = raw.replace(/\\s+/g, ' ').trim();
+                  const unwrapped = raw.replace(/[\\r\\n]+/g, '').trim();
+                  if (!spaced || spaced.length > 260) return '';
+                  if (artifactName && (spaced.includes(artifactName) || unwrapped.includes(artifactName))) return artifactName;
+                  const m = spaced.match(imgFileRe) || unwrapped.match(imgFileRe);
+                  return m ? m[0].replace(/[^a-z0-9._-]+$/i, '') : '';
+                };
+                const cards = Array.from(document.querySelectorAll('div, a, button, [role="button"]')).filter((el) => {
+                  if (el.closest('header, nav, aside, pre, code')) return false;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < 150 || r.height < 32 || r.height > 125) return false;
+                  if (!el.querySelector('svg')) return false;
+                  return Boolean(matchImgName(el));
+                });
+                const card = cards.length > 0 ? cards[cards.length - 1] : null;
+                if (card) {
+                  let searchRoot = card;
+                  if (card.parentElement && card.parentElement.getBoundingClientRect().height <= 135) searchRoot = card.parentElement;
+                  if (searchRoot.parentElement && searchRoot.parentElement.getBoundingClientRect().height <= 135 && searchRoot.parentElement.getBoundingClientRect().width >= searchRoot.getBoundingClientRect().width) {
+                    searchRoot = searchRoot.parentElement;
+                  }
+                  const r = searchRoot.getBoundingClientRect();
+                  return {
+                    found: true,
+                    kind: 'card',
+                    w: Math.round(r.width),
+                    h: Math.round(r.height),
+                    cx: r.left + r.width * 0.4,
+                    midX: r.left + r.width * 0.72,
+                    cy: r.top + r.height / 2,
+                    rightX: Math.max(r.left + 20, r.right - 26),
+                    rightY: r.top + r.height / 2,
+                  };
+                }
+                const links = Array.from(document.querySelectorAll('a, button, [role="button"]')).filter((el) => {
+                  if (el.closest('header, nav, aside, pre, code')) return false;
+                  const r = el.getBoundingClientRect();
+                  if (r.width <= 0 || r.height <= 0) return false;
+                  return Boolean(matchImgName(el));
+                });
+                if (links.length > 0) {
+                  const lc = links[links.length - 1];
+                  lc.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  const r = lc.getBoundingClientRect();
+                  return { found: true, kind: 'link', w: Math.round(r.width), h: Math.round(r.height), cx: r.left + r.width / 2, midX: r.left + r.width / 2, cy: r.top + r.height / 2, rightX: r.left + r.width / 2, rightY: r.top + r.height / 2 };
+                }
+                return null;
+              })()
+            `).catch(() => null);
+
+            logArtifactDebug(`cardBox=${JSON.stringify(cardBox)}`);
+            if (!cardBox?.found) {
+              finish(null);
+              return;
+            }
+
+            // 3. Sweep real Chromium mouse + synthetic hover across the box so CSS :hover / group-hover reveals [↓] on the right
+            await wc.executeJavaScript(`
+              (() => {
+                const el = document.elementFromPoint(${Math.round(cardBox.cx)}, ${Math.round(cardBox.cy)});
+                let p = el;
+                for (let d = 0; d < 4 && p && p !== document.body; d++) {
+                  try {
+                    p.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+                    p.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
+                    p.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+                    p.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+                  } catch (_) {}
+                  p = p.parentElement;
+                }
+              })()
+            `).catch(() => { });
+            await sendTrustedHover(cardBox.cx, cardBox.cy);
+            await new Promise((r) => setTimeout(r, 140));
+            await sendTrustedHover(cardBox.midX, cardBox.cy);
+            await new Promise((r) => setTimeout(r, 140));
+            await sendTrustedHover(cardBox.rightX, cardBox.rightY);
+            await new Promise((r) => setTimeout(r, 240));
+
+            // 4. Locate the revealed [↓] download button OR right-side <svg> icon inside that hovered box row
+            const revealedBtn = await wc.executeJavaScript(`
+              (() => {
+                const artifactName = ${JSON.stringify(artifactName)};
+                const imgFileRe = /[^\\s\\/\\\\]+\\.(?:png|jpe?g|webp)(?:$|[^a-z0-9_])/i;
+                const dlSelector = 'button[aria-label*="Download" i], a[download], button[data-testid*="download" i], a[aria-label*="Download" i], button[title*="Download" i], a[title*="Download" i], button[aria-label*="Save" i]';
+                const matchImgName = (el) => {
+                  const raw = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim();
+                  const spaced = raw.replace(/\\s+/g, ' ').trim();
+                  const unwrapped = raw.replace(/[\\r\\n]+/g, '').trim();
+                  if (!spaced || spaced.length > 260) return '';
+                  if (artifactName && (spaced.includes(artifactName) || unwrapped.includes(artifactName))) return artifactName;
+                  const m = spaced.match(imgFileRe) || unwrapped.match(imgFileRe);
+                  return m ? m[0].replace(/[^a-z0-9._-]+$/i, '') : '';
+                };
+                const cards = Array.from(document.querySelectorAll('div, a, button, [role="button"]')).filter((el) => {
+                  if (el.closest('header, nav, aside, pre, code')) return false;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < 150 || r.height < 32 || r.height > 125) return false;
+                  if (!el.querySelector('svg')) return false;
+                  return Boolean(matchImgName(el));
+                });
+                const card = cards.length > 0 ? cards[cards.length - 1] : null;
+                if (!card) return null;
+                let searchRoot = card;
+                if (card.parentElement && card.parentElement.getBoundingClientRect().height <= 135) searchRoot = card.parentElement;
+                if (searchRoot.parentElement && searchRoot.parentElement.getBoundingClientRect().height <= 135 && searchRoot.parentElement.getBoundingClientRect().width >= searchRoot.getBoundingClientRect().width) {
+                  searchRoot = searchRoot.parentElement;
+                }
+                const rowRect = searchRoot.getBoundingClientRect();
+                const explicit = searchRoot.querySelector(dlSelector) || card.querySelector(dlSelector);
+                if (explicit) {
+                  const tr = explicit.getBoundingClientRect();
+                  if (tr.width > 0 && tr.height > 0) return { x: tr.left + tr.width / 2, y: tr.top + tr.height / 2, source: 'explicit' };
+                }
+                const rightAction = Array.from(searchRoot.querySelectorAll('button, a, [role="button"], span, div')).filter((el) => {
+                  if (el === searchRoot || el === card) return false;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < 14 || r.height < 14 || r.width > 72 || r.height > 72) return false;
+                  if (!el.querySelector('svg')) return false;
+                  return r.left >= rowRect.left + rowRect.width * 0.6 && r.top >= rowRect.top - 12 && r.bottom <= rowRect.bottom + 12;
+                }).pop();
+                if (rightAction) {
+                  const tr = rightAction.getBoundingClientRect();
+                  return { x: tr.left + tr.width / 2, y: tr.top + tr.height / 2, source: 'rightAction:' + rightAction.tagName };
+                }
+                const rightSvg = Array.from(searchRoot.querySelectorAll('svg')).filter((svg) => {
+                  const r = svg.getBoundingClientRect();
+                  return r.width >= 10 && r.height >= 10 && r.width <= 48 && r.left >= rowRect.left + rowRect.width * 0.6;
+                }).pop();
+                if (rightSvg) {
+                  const clickTarget = rightSvg.closest('button, a, [role="button"]') || rightSvg.parentElement || rightSvg;
+                  const tr = clickTarget.getBoundingClientRect();
+                  if (tr.width > 0 && tr.height > 0) return { x: tr.left + tr.width / 2, y: tr.top + tr.height / 2, source: 'rightSvg:' + clickTarget.tagName };
+                }
+                return null;
+              })()
+            `).catch(() => null);
+
+            logArtifactDebug(`revealedBtn=${JSON.stringify(revealedBtn)}`);
+            if (revealedBtn) {
+              const ok = await sendTrustedClick(revealedBtn.x, revealedBtn.y);
+              await new Promise((r) => setTimeout(r, 450));
+              if (!settled && (!ok || !wc.isDestroyed())) {
+                await wc.executeJavaScript(`
+                  (() => {
+                    const el = document.elementFromPoint(${Math.round(revealedBtn.x)}, ${Math.round(revealedBtn.y)});
+                    const btn = el?.closest('button, a, [role="button"]') || el;
+                    if (btn && typeof btn.click === 'function') btn.click();
+                  })()
+                `).catch(() => { });
+              }
+            } else {
+              logArtifactDebug(`fallback click rightX=${Math.round(cardBox.rightX)} rightY=${Math.round(cardBox.rightY)}`);
+              await sendTrustedClick(cardBox.rightX, cardBox.rightY);
+            }
+
+            // 5. Wait cleanly across 3 checkpoints; if clicking opened the right-side preview drawer, click its top-right [↓] button
+            for (const waitMs of [950, 1200, 1600]) {
+              await new Promise((r) => setTimeout(r, waitMs));
+              if (settled || wc.isDestroyed()) return;
+              if (await checkRightPaneAndDownload()) return;
+            }
+          } catch (e) {
+            logArtifactDebug(`error: ${e?.message || e}`);
+            finish(null);
+          }
+        })();
+      });
+    };
+
+    const saveResultImage = async (imgSrc, explicitName, explicitListing, artifactFile) => {
       const cleanName = String(explicitName || filenameHint || `insite_${Date.now()}.png`).replace(/[\/\\]/g, '_');
       let dataUrl = '';
       let localPath = '';
 
       // 1. Prefer direct ChatGPT native Download button inside this Insite site session (full PNG resolution)
-      const dlRes = await triggerNativeSiteDownload(cleanName, imgSrc).catch(() => null);
+      //    Or use secondary artifact download process if output came as a file card / side preview drawer
+      const dlRes = artifactFile
+        ? await triggerArtifactImageDownload(cleanName, artifactFile).catch(() => null)
+        : await triggerNativeSiteDownload(cleanName, imgSrc).catch(() => null);
       if (dlRes?.ok && dlRes.localPath && fs.existsSync(dlRes.localPath)) {
         try {
           const buf = fs.readFileSync(dlRes.localPath);
@@ -6669,6 +7029,22 @@ app.whenReady().then(async () => {
             dataUrl = `data:${ext};base64,${buf.toString('base64')}`;
           }
         } catch (_) { }
+      }
+
+      // If artifact click opened the side preview drawer without triggering will-download, read its rendered <img> src
+      if (artifactFile && !dataUrl && (!imgSrc || imgSrc.startsWith('sandbox:'))) {
+        imgSrc = await wc.executeJavaScript(`
+          (() => {
+            const imgs = Array.from(document.querySelectorAll('img')).filter((img) => {
+              if (!img.complete) return false;
+              const r = img.getBoundingClientRect();
+              if (r.width < 120 || r.height < 120 || r.left < window.innerWidth * 0.42) return false;
+              const s = (img.currentSrc || img.src || '').toLowerCase();
+              return s && !s.includes('avatar') && !s.includes('profile') && !s.includes('icon') && !s.includes('emoji') && !s.includes('logo');
+            });
+            return imgs.length > 0 ? (imgs[imgs.length - 1].currentSrc || imgs[imgs.length - 1].src || '') : '';
+          })()
+        `).catch(() => '');
       }
 
       // 2. Fallback: in-page authenticated fetch (supports blob:, relative /backend-api/estuary/..., and CDN URLs with cookies)
@@ -6729,20 +7105,42 @@ app.whenReady().then(async () => {
         }
       }
 
-      // 4. Fallback: render from live <img> element onto canvas
-      if (!dataUrl && imgSrc) {
+      // 4. Fallback: render from live <img> element (plus right-pane preview <img> / <canvas> for artifact outputs)
+      if (!dataUrl && (imgSrc || artifactFile)) {
         dataUrl = await wc.executeJavaScript(`
           (async () => {
-            const src = ${JSON.stringify(imgSrc)};
-            const img = Array.from(document.querySelectorAll('img')).find((i) => i.src === src || i.currentSrc === src);
-            if (!img || !img.naturalWidth) return '';
-            try {
-              const c = document.createElement('canvas');
-              c.width = img.naturalWidth;
-              c.height = img.naturalHeight;
-              c.getContext('2d').drawImage(img, 0, 0);
-              return c.toDataURL('image/png');
-            } catch (_) { return ''; }
+            const src = ${JSON.stringify(imgSrc || '')};
+            let img = src ? Array.from(document.querySelectorAll('img')).find((i) => i.src === src || i.currentSrc === src) : null;
+            if (!img && ${Boolean(artifactFile)}) {
+              const rightImgs = Array.from(document.querySelectorAll('img')).filter((i) => {
+                if (!i.complete || !i.naturalWidth) return false;
+                const r = i.getBoundingClientRect();
+                const s = (i.currentSrc || i.src || '').toLowerCase();
+                return r.width >= 120 && r.height >= 120 && r.left >= window.innerWidth * 0.42 && !s.includes('avatar') && !s.includes('icon');
+              });
+              if (rightImgs.length > 0) img = rightImgs[rightImgs.length - 1];
+            }
+            if (img && img.naturalWidth) {
+              try {
+                const c = document.createElement('canvas');
+                c.width = img.naturalWidth;
+                c.height = img.naturalHeight;
+                c.getContext('2d').drawImage(img, 0, 0);
+                return c.toDataURL('image/png');
+              } catch (_) {}
+            }
+            if (${Boolean(artifactFile)}) {
+              const canvases = Array.from(document.querySelectorAll('canvas')).filter((cv) => {
+                const r = cv.getBoundingClientRect();
+                return r.width >= 120 && r.height >= 120 && r.left >= window.innerWidth * 0.42 && cv.width >= 120 && cv.height >= 120;
+              });
+              if (canvases.length > 0) {
+                try {
+                  return canvases[canvases.length - 1].toDataURL('image/png');
+                } catch (_) {}
+              }
+            }
+            return '';
           })()
         `).catch(() => '');
       }
@@ -7495,6 +7893,7 @@ app.whenReady().then(async () => {
       // 4. Poll assistant turn completion strictly excluding pre-run elements & anchoring after the just-sent turn
       const pollStart = Date.now();
       let resultImageSrc = '';
+      let resultArtifactFile = null;
       let resultText = '';
       let sawStreaming = false;
       let retryableErr = '';
@@ -7653,7 +8052,86 @@ app.whenReady().then(async () => {
               return null;
             };
 
+            const findGeneratedArtifactFile = () => {
+              const imgFileRe = /[^\\s\\/\\\\]+\\.(?:png|jpe?g|webp)(?:$|[^a-z0-9_])/i;
+              const matchFileInEl = (el) => {
+                if (!el) return null;
+                const raw = (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('download') || '').trim();
+                const spaced = raw.replace(/\\s+/g, ' ').trim();
+                const unwrapped = raw.replace(/[\\r\\n]+/g, '').trim();
+                if (!spaced || spaced.length > 260) return null;
+                const m = spaced.match(imgFileRe) || unwrapped.match(imgFileRe);
+                if (!m) return null;
+                const rawHref = (el.getAttribute && el.getAttribute('href')) || '';
+                return {
+                  found: true,
+                  fileName: m[0].replace(/[^a-z0-9._-]+$/i, ''),
+                  href: rawHref.startsWith('sandbox:') ? '' : rawHref,
+                };
+              };
+              const freshTurns = Array.from(document.querySelectorAll('div[data-message-author-role="assistant"], [data-turn="assistant"], div[data-testid*="conversation-turn"], article[data-testid*="conversation-turn"], article'))
+                .filter((turn) => {
+                  if (isPreRunNode(turn)) return false;
+                  const role = turn.getAttribute('data-message-author-role') || turn.getAttribute('data-turn') || '';
+                  if (role === 'user') return false;
+                  if (turn.querySelector('[data-message-author-role="user"], [data-turn="user"]')) return false;
+                  return !sentUserEl || isNodeAfterSentTurn(turn);
+                });
+              for (let i = freshTurns.length - 1; i >= 0; i--) {
+                const turn = freshTurns[i];
+                const cardCandidates = Array.from(turn.querySelectorAll('div, a, button, [role="button"]')).filter((el) => {
+                  if (el.closest('pre, code')) return false;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < 150 || r.height < 32 || r.height > 125) return false;
+                  if (!el.querySelector('svg')) return false;
+                  return Boolean(matchFileInEl(el));
+                });
+                if (cardCandidates.length > 0) {
+                  return matchFileInEl(cardCandidates[cardCandidates.length - 1]);
+                }
+                const candidates = Array.from(turn.querySelectorAll('a, button, [role="button"]')).filter((el) => {
+                  if (el.closest('pre, code')) return false;
+                  const r = el.getBoundingClientRect();
+                  if (r.width <= 0 || r.height <= 0) return false;
+                  const dlAttr = el.getAttribute('download') || '';
+                  const href = el.getAttribute('href') || '';
+                  if (el.hasAttribute('download') && (imgFileRe.test(dlAttr) || href.includes('sandbox') || href.includes('estuary') || href.includes('file'))) return true;
+                  return Boolean(matchFileInEl(el));
+                });
+                if (candidates.length > 0) {
+                  return matchFileInEl(candidates[candidates.length - 1]) || { found: true, fileName: '', href: '' };
+                }
+              }
+              // Document-wide fallback (if ChatGPT wrapped assistant artifact card outside standard turn selectors)
+              const docCards = Array.from(document.querySelectorAll('div, a, button, [role="button"]')).filter((el) => {
+                if (isPreRunNode(el)) return false;
+                if (el.closest('header, nav, aside, pre, code, form, [data-message-author-role="user"], [data-turn="user"]')) return false;
+                if (sentUserEl && !isNodeAfterSentTurn(el)) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 150 || r.height < 32 || r.height > 125) return false;
+                if (!el.querySelector('svg')) return false;
+                return Boolean(matchFileInEl(el));
+              });
+              if (docCards.length > 0) {
+                return matchFileInEl(docCards[docCards.length - 1]);
+              }
+              const rightPaneImg = Array.from(document.querySelectorAll('img')).filter((img) => {
+                if (!img || !img.complete || isPreRunNode(img) || isUserAttachmentImg(img)) return false;
+                const r = img.getBoundingClientRect();
+                if (r.width < 120 || r.height < 120 || r.left < window.innerWidth * 0.42) return false;
+                const src = img.currentSrc || img.src || '';
+                if (!src || preUrls.has(src) || preUrls.has(src.split('?')[0])) return false;
+                const s = src.toLowerCase();
+                return !s.includes('avatar') && !s.includes('profile') && !s.includes('icon') && !s.includes('emoji') && !s.includes('logo');
+              }).pop();
+              if (rightPaneImg) {
+                return { found: true, fileName: '', href: rightPaneImg.currentSrc || rightPaneImg.src || '' };
+              }
+              return null;
+            };
+
             const genImg = findGeneratedImg();
+            const artifactFile = !genImg ? findGeneratedArtifactFile() : null;
             const turns = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], [data-turn="assistant"], article[data-testid*="conversation-turn"]'))
               .filter((t) => {
                 const role = t.getAttribute('data-message-author-role') || t.getAttribute('data-turn') || '';
@@ -7690,6 +8168,7 @@ app.whenReady().then(async () => {
               hasSentAnchor: Boolean(sentUserEl),
               hasImg: Boolean(lastImg),
               lastImg,
+              artifactFile,
               text,
               accountChanged,
               retryBtns,
@@ -7704,14 +8183,19 @@ app.whenReady().then(async () => {
 
         if (!probe) continue;
         if (pollIter === 1 || pollIter % 15 === 0) {
-          console.log(`[INSITE PROBE ${filenameHint || 'tab'} t=${pollIter}s] stream=${probe.streaming} anchor=${probe.hasSentAnchor} turns=${probe.turnCount}(+${probe.freshTurnsCount}) markers=${probe.freshGenMarkers} hasImg=${probe.hasImg}`);
+          console.log(`[INSITE PROBE ${filenameHint || 'tab'} t=${pollIter}s] stream=${probe.streaming} anchor=${probe.hasSentAnchor} turns=${probe.turnCount}(+${probe.freshTurnsCount}) markers=${probe.freshGenMarkers} hasImg=${probe.hasImg} artifact=${probe.artifactFile?.fileName || ''}`);
+          try {
+            const outDir = path.join(os.homedir(), '.bolthaven-insite-outputs');
+            fs.mkdirSync(outDir, { recursive: true });
+            fs.appendFileSync(path.join(outDir, 'artifact-debug.log'), `[${new Date().toISOString()}] probe t=${pollIter}s stream=${probe.streaming} anchor=${probe.hasSentAnchor} turns=${probe.turnCount}(+${probe.freshTurnsCount}) hasImg=${probe.hasImg} artifact=${JSON.stringify(probe.artifactFile || null)}\n`);
+          } catch (_) {}
         }
-        if (probe.accountChanged || (probe.retryBtns && !probe.streaming && !probe.hasImg)) {
+        if (probe.accountChanged || (probe.retryBtns && !probe.streaming && !probe.hasImg && !probe.artifactFile?.found)) {
           retryableErr = probe.accountChanged ? 'ChatGPT session rotated ("Your account changed")' : 'ChatGPT requested Retry';
           console.warn(`[INSITE TAB] Retryable ChatGPT error on ${filenameHint || 'prompt'}: ${retryableErr}`);
           break;
         }
-        if ((probe.hasStoppedNotice || probe.hasResumeBtn) && !probe.streaming && !probe.hasImg) {
+        if ((probe.hasStoppedNotice || probe.hasResumeBtn) && !probe.streaming && !probe.hasImg && !probe.artifactFile?.found) {
           if (!stoppedNoticeSince) stoppedNoticeSince = Date.now();
           if (probe.hasResumeBtn && resumeAttempts < 2 && Date.now() - lastResumeClickAt > 4000) {
             resumeAttempts += 1;
@@ -7754,12 +8238,17 @@ app.whenReady().then(async () => {
             probe.freshTurnsCount > 0 ||
             probe.turnCount > (baseline.assistantTurns || 0) ||
             (probe.freshGenMarkers > 0 && elapsed >= 15000);
-          if (probe.hasImg && probe.lastImg && hasTurnOrStreamEvidence && elapsed >= 6000) {
+          const hasArtifactFile = Boolean(probe.artifactFile?.found);
+          if (((probe.hasImg && probe.lastImg) || hasArtifactFile) && hasTurnOrStreamEvidence && elapsed >= 6000) {
             calmChecks += 1;
             if (calmChecks >= 2) {
-              resultImageSrc = probe.lastImg;
+              resultImageSrc = probe.lastImg || probe.artifactFile?.href || '';
+              resultArtifactFile = probe.hasImg ? null : (probe.artifactFile || null);
               resultText = probe.text;
-              console.log(`[INSITE IMAGE] Detected generated image for ${filenameHint || 'image'}:`, resultImageSrc.slice(0, 90));
+              console.log(
+                `[INSITE IMAGE] Detected generated ${resultArtifactFile ? 'artifact file' : 'image'} for ${filenameHint || 'image'}:`,
+                (resultImageSrc || resultArtifactFile?.fileName || '').slice(0, 90)
+              );
               break;
             }
           } else {
@@ -7780,12 +8269,12 @@ app.whenReady().then(async () => {
       }
 
       if (expectImage) {
-        if (!resultImageSrc) {
+        if (!resultImageSrc && !resultArtifactFile) {
           tabObj.status = 'error';
           emitInsiteTabsState();
           return { ok: false, retryable: true, error: 'Timed out waiting for ChatGPT image generation inside Insite tab' };
         }
-        const saved = await saveResultImage(resultImageSrc, filenameHint, listingCode);
+        const saved = await saveResultImage(resultImageSrc, filenameHint, listingCode, resultArtifactFile);
         if (!saved.dataUrl && !saved.savedUrl) {
           tabObj.status = 'error';
           emitInsiteTabsState();

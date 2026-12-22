@@ -2444,7 +2444,7 @@ export const WatermarkView: React.FC = () => {
             title="Open Studio Canvas workspace"
           >
             <FiSliders size={13} />
-            <span>Studio Canvas</span>
+            <span>Studio<span className="hide-on-mobile"> Canvas</span></span>
           </button>
           <button
             type="button"
@@ -2467,7 +2467,7 @@ export const WatermarkView: React.FC = () => {
             }}
           >
             <FiPlus size={13} strokeWidth={2.5} />
-            <span>Create New Format</span>
+            <span><span className="hide-on-mobile">Create </span>New Format</span>
           </button>
         </div>
       ) : (
@@ -3007,7 +3007,7 @@ export const WatermarkView: React.FC = () => {
                 borderRadius: '8px',
                 border: '1px solid var(--border-color)',
                 backgroundColor: 'var(--bg-secondary)',
-                minWidth: '280px',
+                minWidth: 'min(280px, 100%)',
                 flex: 1,
                 maxWidth: '420px',
               }}

@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { chromium } = require('playwright');
+const { handleInsiteRequest } = require('./insite_vps_runner');
 
 const PORT = 9223;
 const PROFILES_DIR = process.env.BROWSER_PROFILES_DIR || path.join(__dirname, '..', 'browser-profiles');
@@ -356,8 +357,50 @@ async function _launchPersistentBrowserImpl(userId = '1', options = {}) {
       require('child_process').exec(`osascript -e 'tell application "Google Chrome" to activate'`, () => {});
     }
 
-    const cookies = await currentBrowserContext.cookies().catch(() => []);
-    const hasAuthCookie = cookies.some((c) => c.name === 'c_user' || c.name === 'xs');
+    let cookies = await currentBrowserContext.cookies().catch(() => []);
+    let hasAuthCookie = cookies.some((c) => c.name === 'c_user' && c.value) && cookies.some((c) => c.name === 'xs' && c.value);
+
+    // Auto-hydrate from saved server synced session store if profile context isn't signed in yet
+    if (!hasAuthCookie) {
+      try {
+        const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+        const syncedFile = path.join(dataDir, 'fb_synced_sessions.json');
+        if (fs.existsSync(syncedFile)) {
+          const store = JSON.parse(fs.readFileSync(syncedFile, 'utf8') || '{}');
+          const profiles = store && store.profiles ? store.profiles : {};
+          const activeRaw = String(store.active_profile_key || 'Default').toLowerCase().replace(/[^a-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+          const rec = profiles[activeRaw] || Object.values(profiles).find((p) => p && Array.isArray(p.cookies) && p.cookies.length > 0);
+          if (rec && Array.isArray(rec.cookies) && rec.cookies.length > 0) {
+            const norm = rec.cookies
+              .filter((c) => c && c.name && c.value !== undefined)
+              .map((c) => {
+                const rawSS = String(c.sameSite || '').toLowerCase().trim();
+                const sameSite = rawSS === 'no_restriction' || rawSS === 'none' ? 'None' : rawSS === 'strict' ? 'Strict' : 'Lax';
+                const item = {
+                  name: String(c.name),
+                  value: String(c.value),
+                  domain: c.domain || '.facebook.com',
+                  path: c.path || '/',
+                  secure: sameSite === 'None' ? true : c.secure !== false,
+                  httpOnly: Boolean(c.httpOnly),
+                  sameSite,
+                };
+                const exp = Number(c.expirationDate ?? c.expires);
+                if (Number.isFinite(exp) && exp > 0) item.expires = exp;
+                return item;
+              });
+            await currentBrowserContext.addCookies(norm).catch(() => {});
+            cookies = await currentBrowserContext.cookies().catch(() => []);
+            hasAuthCookie = cookies.some((c) => c.name === 'c_user' && c.value) && cookies.some((c) => c.name === 'xs' && c.value);
+            if (hasAuthCookie) {
+              console.log(`[OPENCLAW] Auto-hydrated synced Facebook session (${rec.account_display_name || rec.profile_key})`);
+            }
+          }
+        }
+      } catch (hydErr) {
+        console.warn('[OPENCLAW] Synced session auto-hydration skipped:', hydErr.message);
+      }
+    }
 
     if (hasAuthCookie) {
       sessionState = 'CONNECTED';
@@ -4321,6 +4364,10 @@ const server = http.createServer(async (req, res) => {
     sessionState = 'DISCONNECTED';
     res.writeHead(200);
     res.end(JSON.stringify({ success: true, state: 'DISCONNECTED' }));
+    return;
+  }
+
+  if (handleInsiteRequest(req, res, url, parsedReqUrl)) {
     return;
   }
 

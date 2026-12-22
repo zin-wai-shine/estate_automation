@@ -96,7 +96,37 @@ func SaveWorkflowConfig(c *fiber.Ctx) error {
 	}
 
 	// Merge incoming payload into existing configuration so keys like workflow_formats and facebook_import_workflow never wipe each other
+	isOnlyDefaultSeedFormats := func(v interface{}) bool {
+		arr, ok := v.([]interface{})
+		if !ok || len(arr) == 0 || len(arr) > 4 {
+			return false
+		}
+		seedIDs := map[string]bool{
+			"format-standard-rental": true,
+			"format-condo-sale":      true,
+			"format-media-only":      true,
+			"format-content-only":    true,
+		}
+		for _, item := range arr {
+			m, ok := item.(map[string]interface{})
+			if !ok {
+				return false
+			}
+			idStr, _ := m["id"].(string)
+			if !seedIDs[idStr] {
+				return false
+			}
+		}
+		return true
+	}
+
 	for k, v := range payload {
+		if k == "workflow_formats" {
+			if existingFormats, hasExisting := mergedConfig["workflow_formats"]; hasExisting && !isOnlyDefaultSeedFormats(existingFormats) && isOnlyDefaultSeedFormats(v) {
+				// Prevent fresh browser default seeds from overwriting real custom workflows
+				continue
+			}
+		}
 		mergedConfig[k] = v
 	}
 
@@ -115,6 +145,8 @@ func SaveWorkflowConfig(c *fiber.Ctx) error {
 			"error": "Failed to save workflow config file",
 		})
 	}
+
+	mirrorJSONToCloudTarget(c, "/api/workflow/config", data)
 
 	return c.JSON(fiber.Map{
 		"success": true,

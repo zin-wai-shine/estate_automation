@@ -31,6 +31,7 @@ const PostHistoryView = lazyNamed(() => import('./features/autopost/PostHistoryV
 const AuthManagerView = lazyNamed(() => import('./features/autopost/AuthManagerView'), 'AuthManagerView');
 const WatermarkView = lazyNamed(() => import('./features/watermark/WatermarkView'), 'WatermarkView');
 const PropertiesListView = lazyNamed(() => import('./features/portal-properties/PropertiesListView'), 'PropertiesListView');
+const MobileOperatorView = lazyNamed(() => import('./features/mobile/MobileOperatorView'), 'MobileOperatorView');
 
 const initialProperties: Property[] = [
   {
@@ -161,6 +162,14 @@ const MainApp: React.FC = () => {
 
   if (location.pathname === '/login') {
     return <Navigate to="/add-url" replace />;
+  }
+
+  if (location.pathname === '/mobile' || location.pathname.startsWith('/mobile/')) {
+    return (
+      <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />}>
+        <MobileOperatorView />
+      </Suspense>
+    );
   }
 
   const handleAddProperty = (sourceUrl: string, extractedData?: Partial<Property>) => {

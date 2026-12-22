@@ -71,8 +71,8 @@ export const INITIAL_DEFAULT_FORMATS: WorkflowFormat[] = [
     name: 'Standard Rental Listing (Thai & English)',
     description: 'Extracts caption and HD photos, generates dual-language rental copy and TikTok script',
     isDefault: true,
-    createdAt: Date.now() - 3600000 * 24,
-    updatedAt: Date.now(),
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
     config: {
       ...DEFAULT_FB_WORKFLOW_CONFIG,
       getContent: {
@@ -383,7 +383,13 @@ export const ensureIsolatedWorkflowConfig = (
  * If a duplicate or copied format is detected with overlapping node IDs, it is automatically
  * remapped to isolated unique IDs.
  */
-export const ensureFormatsAreIsolated = (formats: WorkflowFormat[]): WorkflowFormat[] => {
+export const isDefaultSeedWorkflowList = (list: WorkflowFormat[]): boolean => {
+  if (!Array.isArray(list) || list.length === 0) return false;
+  const seedIds = new Set(['format-standard-rental', 'format-condo-sale', 'format-media-only', 'format-content-only']);
+  return list.every((f) => f && seedIds.has(String(f.id || '')));
+};
+
+export const ensureFormatsAreIsolated = (formats: WorkflowFormat[], persistToStorage = true): WorkflowFormat[] => {
   if (!Array.isArray(formats) || formats.length <= 1) return formats;
 
   const seenBoxIds = new Set<string>();
@@ -415,7 +421,7 @@ export const ensureFormatsAreIsolated = (formats: WorkflowFormat[]): WorkflowFor
     }
   });
 
-  if (hasModified) {
+  if (hasModified && persistToStorage) {
     try {
       localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(isolated));
     } catch {}
@@ -440,7 +446,7 @@ export const getSavedWorkflowFormats = (): WorkflowFormat[] => {
             config: sanitizeAndResolveCollisions(format.config, format.id),
           };
         });
-        return ensureFormatsAreIsolated(formatted);
+        return ensureFormatsAreIsolated(formatted, true);
       }
     }
   } catch (e) {
@@ -451,7 +457,8 @@ export const getSavedWorkflowFormats = (): WorkflowFormat[] => {
       ...f,
       isPinned: f.isPinned !== undefined ? Boolean(f.isPinned) : (pinnedId ? f.id === pinnedId : false),
       config: sanitizeAndResolveCollisions(f.config, f.id),
-    }))
+    })),
+    false
   );
 };
 

@@ -43,6 +43,7 @@ import {
   removeChildFromCustomAIGroup,
   findCustomAIModelById,
   getCustomExternalImageModelsForGroup,
+  syncAIModelsConfigFromServer,
   isExternalChildImageCapable,
   isTextOnlyOrVisionLLMId,
   isExplicitImageGenerationModelId,
@@ -84,6 +85,9 @@ const formatRemainingCountdown = (expiresAt?: string): { daysText: string; dateT
 };
 
 export const AIModelsSettingsSection: React.FC = () => {
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
   const [activeSubTab, setActiveSubTab] = useState<'credentials' | 'routing' | 'history'>('credentials');
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
   const [history, setHistory] = useState<AIHistoryEntry[]>([]);
@@ -125,14 +129,25 @@ export const AIModelsSettingsSection: React.FC = () => {
   const [groupQuotaRefSlugMap, setGroupQuotaRefSlugMap] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
     setProviders(getAIProviders());
     setHistory(getAIHistory());
     const unsub = subscribeCustomRunwareModels(() => {
       setCustomModels(getCustomRunwareModels());
       setExtGroups(getCustomAIModelGroups());
       setProviders(getAIProviders());
-      setCopywriterModel(getModelRoutingPrefs().copywriterModel);
+      setHistory(getAIHistory());
+      const prefs = getModelRoutingPrefs();
+      setCopywriterModel(prefs.copywriterModel);
+      setImageEnhanceModel(prefs.imageEnhanceModel);
+      setHeroModel(prefs.heroModel);
     });
+    void syncAIModelsConfigFromServer(true);
     return unsub;
   }, []);
 
@@ -1147,7 +1162,7 @@ export const AIModelsSettingsSection: React.FC = () => {
               onSubmit={handleAddCustomModel}
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'minmax(180px, 1.2fr) minmax(160px, 1fr) 170px auto',
+                gridTemplateColumns: isMobile ? '1fr' : 'minmax(180px, 1.2fr) minmax(160px, 1fr) 170px auto',
                 gap: '0.625rem',
                 alignItems: 'end',
               }}
@@ -1204,7 +1219,7 @@ export const AIModelsSettingsSection: React.FC = () => {
                   Purpose
                 </label>
                 <Select
-                  width="170px"
+                  width={isMobile ? '100%' : '170px'}
                   height="36px"
                   isSearchable={false}
                   value={newModelPurpose}
@@ -1396,7 +1411,7 @@ export const AIModelsSettingsSection: React.FC = () => {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'minmax(200px, 1.3fr) 200px auto',
+                  gridTemplateColumns: isMobile ? '1fr' : 'minmax(200px, 1.3fr) 200px auto',
                   gap: '0.625rem',
                   alignItems: 'end',
                 }}
@@ -1429,7 +1444,7 @@ export const AIModelsSettingsSection: React.FC = () => {
                     API Engine
                   </label>
                   <Select
-                    width="200px"
+                    width={isMobile ? '100%' : '200px'}
                     height="36px"
                     isSearchable={false}
                     value={newGroupEngine}
@@ -1496,7 +1511,7 @@ export const AIModelsSettingsSection: React.FC = () => {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: newGroupEngine === 'custom_openai' ? 'minmax(200px, 1.1fr) minmax(180px, 1fr)' : '1fr',
+                  gridTemplateColumns: isMobile ? '1fr' : (newGroupEngine === 'custom_openai' ? 'minmax(200px, 1.1fr) minmax(180px, 1fr)' : '1fr'),
                   gap: '0.625rem',
                 }}
               >
@@ -2039,7 +2054,7 @@ export const AIModelsSettingsSection: React.FC = () => {
                           onSubmit={(e) => handleAddExternalChild(e, group.id, group.title)}
                           style={{
                             display: 'grid',
-                            gridTemplateColumns: 'minmax(160px, 1.2fr) minmax(150px, 1fr) 170px auto',
+                            gridTemplateColumns: isMobile ? '1fr' : 'minmax(160px, 1.2fr) minmax(150px, 1fr) 170px auto',
                             gap: '0.5rem',
                             alignItems: 'end',
                           }}
@@ -2106,7 +2121,7 @@ export const AIModelsSettingsSection: React.FC = () => {
                               Purpose
                             </label>
                             <Select
-                              width="170px"
+                              width={isMobile ? '100%' : '170px'}
                               height="32px"
                               isSearchable={false}
                               value={draft.purpose}

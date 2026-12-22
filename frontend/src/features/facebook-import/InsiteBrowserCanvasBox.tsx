@@ -156,6 +156,18 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
       try {
         webviewRef.current.loadURL(next);
       } catch (_) {}
+    } else if (!isElectron) {
+      const bridge = (window as any).electronInsiteBridge;
+      if (bridge?.isCloudBridge && bridge?.insiteTabsOpen) {
+        bridge.insiteTabsOpen({
+          profileKey: box.browserProfileKey || 'Default',
+          profileName: box.browserProfileName || box.title || 'Default',
+          boxId: box.id,
+          boxLabel: box.title,
+          tabUrls: [next],
+          visible: true,
+        }).catch?.(() => {});
+      }
     }
   };
 
@@ -553,6 +565,12 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
                 allowpopups: 'true',
                 style: { width: '100%', height: '100%', display: 'flex', border: 'none' },
               })
+            ) : (window as any)?.electronInsiteBridge?.isCloudBridge ? (
+              <iframe
+                src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
+                title={`VPS Browser (${box.title})`}
+                style={{ width: '100%', height: '100%', border: 'none', display: 'block', backgroundColor: '#0B0F17' }}
+              />
             ) : (
               <div
                 style={{

@@ -5420,6 +5420,17 @@ export const FacebookWorkflowCanvas = forwardRef<
     }, [Boolean(canvasContextMenu)]);
     const [panStart, setPanStart] = useState({ x: 0, y: 0 });
     const panStartRef = useRef({ x: 0, y: 0 });
+    const touchPanRef = useRef<{
+        active: boolean;
+        startX: number;
+        startY: number;
+        panX: number;
+        panY: number;
+        pinchDist?: number;
+        pinchZoom?: number;
+        midX?: number;
+        midY?: number;
+    }>({ active: false, startX: 0, startY: 0, panX: 0, panY: 0 });
     const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
     const draggedNodeIdRef = useRef<string | null>(null);
     const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
@@ -5523,6 +5534,9 @@ export const FacebookWorkflowCanvas = forwardRef<
     const [isSimulating, setIsSimulating] = useState(false);
     const [draggedGetImageIdx, setDraggedGetImageIdx] = useState<number | null>(null);
     const [dragOverGetImageIdx, setDragOverGetImageIdx] = useState<number | null>(null);
+    const [isUploadingGetImages, setIsUploadingGetImages] = useState<boolean>(false);
+    const [isDraggingGetImageFiles, setIsDraggingGetImageFiles] = useState<boolean>(false);
+    const getImagesUploadInputRef = useRef<HTMLInputElement | null>(null);
     const [canvasShortcuts, setCanvasShortcuts] = useState<CanvasShortcutItem[]>(() => loadCanvasShortcuts());
     const [isKeyboardShortcutsModalOpen, setIsKeyboardShortcutsModalOpen] = useState(false);
     const [shortcutsWindowPos, setShortcutsWindowPos] = useState<{ x: number; y: number }>(() => ({
@@ -7439,6 +7453,98 @@ export const FacebookWorkflowCanvas = forwardRef<
         }
         setCompanionEnhancedMap(nextComp);
         persistCompanionEnhancedMap(nextComp);
+    };
+
+    const handleUploadGetImages = async (files: FileList | null) => {
+        if (!files || files.length === 0 || !onReorderImages) return;
+        const imageFiles = Array.from(files).filter(
+            (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(f.name)
+        );
+        if (imageFiles.length === 0) return;
+
+        setIsUploadingGetImages(true);
+        try {
+            let uploadedRaw: any[] = [];
+            const uploadTargets = ['/api/facebook-import/upload-photos', 'http://localhost:8085/api/facebook-import/upload-photos'];
+            for (const uploadEndpoint of uploadTargets) {
+                try {
+                    const fd = new FormData();
+                    imageFiles.forEach((f) => fd.append('photos', f, f.name));
+                    const res = await fetch(uploadEndpoint, { method: 'POST', body: fd });
+                    const data = await res.json().catch(() => null);
+                    if (res.ok && data?.success && Array.isArray(data.images) && data.images.length > 0) {
+                        uploadedRaw = data.images;
+                        break;
+                    }
+                } catch {
+                    // Try next endpoint / DataURL fallback below
+                }
+            }
+
+            let newItems: any[] = [];
+            if (uploadedRaw.length > 0) {
+                newItems = uploadedRaw.map((up, idx) => {
+                    const rawPath = String(up.stored_url || up.source_url || up.url || '').trim();
+                    const finalUrl = rawPath.startsWith('/storage') ? `http://localhost:8085${rawPath}` : rawPath;
+                    return {
+                        index: rawExtractedImages.length + idx + 1,
+                        facebook_photo_id: `upload-photo-${Date.now()}-${idx}`,
+                        source_url: finalUrl,
+                        stored_url: rawPath || finalUrl,
+                        finalUrl,
+                        width: up.width,
+                        height: up.height,
+                        status: 'verified',
+                        filename: up.filename || imageFiles[idx]?.name || `uploaded-${idx + 1}.jpg`,
+                    };
+                });
+            } else {
+                newItems = await Promise.all(
+                    imageFiles.map(
+                        (file, idx) =>
+                            new Promise<any>((resolve) => {
+                                const reader = new FileReader();
+                                reader.onload = (ev) => {
+                                    const dataUrl = String(ev.target?.result || '');
+                                    resolve({
+                                        index: rawExtractedImages.length + idx + 1,
+                                        facebook_photo_id: `upload-photo-${Date.now()}-${idx}`,
+                                        source_url: dataUrl,
+                                        stored_url: dataUrl,
+                                        finalUrl: dataUrl,
+                                        status: 'verified',
+                                        filename: file.name || `uploaded-${idx + 1}.jpg`,
+                                    });
+                                };
+                                reader.readAsDataURL(file);
+                            })
+                    )
+                );
+            }
+
+            const updatedList = [...rawExtractedImages, ...newItems.filter((it) => it.finalUrl || it.stored_url || it.source_url)];
+            if (isManualTrigger && config.trigger?.manualImages && config.trigger.manualImages.length > 0) {
+                const updatedManual = updatedList.map((img: any, idx: number) => ({
+                    url: img.stored_url || img.source_url || img.finalUrl || '',
+                    filename: img.filename || `Photo #${idx + 1}`,
+                }));
+                updateConfig({
+                    ...config,
+                    trigger: {
+                        ...config.trigger,
+                        manualImages: updatedManual,
+                    },
+                });
+            }
+            onReorderImages(updatedList);
+        } catch (err: any) {
+            triggerMacNotification('Upload Failed', err?.message || 'Could not upload selected images', 'danger');
+        } finally {
+            setIsUploadingGetImages(false);
+            if (getImagesUploadInputRef.current) {
+                getImagesUploadInputRef.current.value = '';
+            }
+        }
     };
 
     const compiledImages: CompiledImageItem[] = useMemo(() => {
@@ -15735,6 +15841,65 @@ export const FacebookWorkflowCanvas = forwardRef<
                 onMouseDown={handleCanvasMouseDown}
                 onMouseMove={handleCanvasMouseMove}
                 onMouseUp={handleCanvasMouseUp}
+                onTouchStart={(e) => {
+                    const targetEl = e.target as HTMLElement;
+                    if (
+                        targetEl.closest('.canvas-node') ||
+                        targetEl.closest('.canvas-control') ||
+                        targetEl.closest('.quick-add-popover') ||
+                        targetEl.closest('.workflow-sidebar') ||
+                        targetEl.closest('aside')
+                    ) {
+                        return;
+                    }
+                    if (isCanvasLocked) return;
+                    if (e.touches.length === 1) {
+                        const t = e.touches[0];
+                        touchPanRef.current = {
+                            active: true,
+                            startX: t.clientX,
+                            startY: t.clientY,
+                            panX: config.panOffset.x,
+                            panY: config.panOffset.y,
+                        };
+                    } else if (e.touches.length === 2) {
+                        const [a, b] = [e.touches[0], e.touches[1]];
+                        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+                        touchPanRef.current = {
+                            active: true,
+                            startX: (a.clientX + b.clientX) / 2,
+                            startY: (a.clientY + b.clientY) / 2,
+                            panX: config.panOffset.x,
+                            panY: config.panOffset.y,
+                            pinchDist: Math.max(1, dist),
+                            pinchZoom: config.zoom,
+                            midX: (a.clientX + b.clientX) / 2,
+                            midY: (a.clientY + b.clientY) / 2,
+                        };
+                    }
+                }}
+                onTouchMove={(e) => {
+                    if (!touchPanRef.current.active) return;
+                    if (e.touches.length === 1 && !touchPanRef.current.pinchDist) {
+                        const t = e.touches[0];
+                        const nx = touchPanRef.current.panX + (t.clientX - touchPanRef.current.startX);
+                        const ny = touchPanRef.current.panY + (t.clientY - touchPanRef.current.startY);
+                        setConfig((prev) => ({ ...prev, panOffset: { x: nx, y: ny } }));
+                    } else if (e.touches.length === 2 && touchPanRef.current.pinchDist && touchPanRef.current.pinchZoom) {
+                        const [a, b] = [e.touches[0], e.touches[1]];
+                        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+                        const nextZoom = Math.min(2.2, Math.max(0.25, touchPanRef.current.pinchZoom * (dist / touchPanRef.current.pinchDist)));
+                        const midX = (a.clientX + b.clientX) / 2;
+                        const midY = (a.clientY + b.clientY) / 2;
+                        const nx = touchPanRef.current.panX + (midX - (touchPanRef.current.midX ?? midX));
+                        const ny = touchPanRef.current.panY + (midY - (touchPanRef.current.midY ?? midY));
+                        setConfig((prev) => ({ ...prev, zoom: Number(nextZoom.toFixed(3)), panOffset: { x: nx, y: ny } }));
+                    }
+                }}
+                onTouchEnd={() => {
+                    touchPanRef.current.active = false;
+                    touchPanRef.current.pinchDist = undefined;
+                }}
                 onClick={handleCanvasClick}
                 onContextMenu={(e) => {
                     if (
@@ -15763,6 +15928,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     border: 'none',
                     borderRadius: 0,
                     overflow: 'hidden',
+                    touchAction: 'none',
                     cursor: isPanning ? 'grabbing' : isSelecting ? 'crosshair' : 'default',
                     userSelect: 'none',
                     boxShadow: 'none',
@@ -25372,16 +25538,50 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             <>
                                                 {/* Media Gallery Execution Result Card */}
                                                 <div
+                                                    onDragOver={(e) => {
+                                                        if (draggedGetImageIdx !== null || !onReorderImages) return;
+                                                        if (Array.from(e.dataTransfer?.types || []).includes('Files')) {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            if (!isDraggingGetImageFiles) setIsDraggingGetImageFiles(true);
+                                                        }
+                                                    }}
+                                                    onDragLeave={(e) => {
+                                                        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                                                        setIsDraggingGetImageFiles(false);
+                                                    }}
+                                                    onDrop={(e) => {
+                                                        if (draggedGetImageIdx !== null || !onReorderImages) return;
+                                                        if (e.dataTransfer?.files?.length) {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            setIsDraggingGetImageFiles(false);
+                                                            handleUploadGetImages(e.dataTransfer.files);
+                                                        }
+                                                    }}
                                                     style={{
                                                         display: 'flex',
                                                         flexDirection: 'column',
                                                         borderRadius: '8px',
-                                                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                                                        backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                                        border: isDraggingGetImageFiles
+                                                            ? '1px dashed #10B981'
+                                                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0'),
+                                                        backgroundColor: isDraggingGetImageFiles
+                                                            ? (isDark ? 'rgba(16, 185, 129, 0.08)' : '#ECFDF5')
+                                                            : (isDark ? '#25282B' : '#FFFFFF'),
                                                         overflow: 'hidden',
                                                         marginTop: '0.25rem',
+                                                        transition: 'border-color 0.15s ease, background-color 0.15s ease',
                                                     }}
                                                 >
+                                                    <input
+                                                        ref={getImagesUploadInputRef}
+                                                        type="file"
+                                                        accept="image/*"
+                                                        multiple
+                                                        style={{ display: 'none' }}
+                                                        onChange={(e) => handleUploadGetImages(e.target.files)}
+                                                    />
                                                     {/* Header Bar */}
                                                     <div
                                                         style={{
@@ -25461,31 +25661,61 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 </span>
                                                             )}
                                                         </div>
-                                                        {rawExtractedImages.length > 1 && onReorderImages && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setShowGetImagesOrderModal(true)}
-                                                                title={`Adjust images order (${formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_image_order')?.key || 'j')})`}
-                                                                style={{
-                                                                    height: '24px',
-                                                                    padding: '0 8px',
-                                                                    fontSize: '0.6875rem',
-                                                                    fontWeight: 500,
-                                                                    borderRadius: '5px',
-                                                                    border: '1px solid rgba(59, 130, 246, 0.35)',
-                                                                    backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                                                                    color: '#60A5FA',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: '4px',
-                                                                    cursor: 'pointer',
-                                                                    whiteSpace: 'nowrap',
-                                                                    flexShrink: 0,
-                                                                }}
-                                                            >
-                                                                <span>⇅ Order</span>
-                                                            </button>
-                                                        )}
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                                            {onReorderImages && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isUploadingGetImages}
+                                                                    onClick={() => getImagesUploadInputRef.current?.click()}
+                                                                    title="Upload additional images from your computer"
+                                                                    style={{
+                                                                        height: '24px',
+                                                                        padding: '0 8px',
+                                                                        fontSize: '0.6875rem',
+                                                                        fontWeight: 500,
+                                                                        borderRadius: '5px',
+                                                                        border: isDark ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid #A7F3D0',
+                                                                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.12)' : '#ECFDF5',
+                                                                        color: isDark ? '#34D399' : '#059669',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '4px',
+                                                                        cursor: isUploadingGetImages ? 'wait' : 'pointer',
+                                                                        opacity: isUploadingGetImages ? 0.65 : 1,
+                                                                        whiteSpace: 'nowrap',
+                                                                        flexShrink: 0,
+                                                                    }}
+                                                                >
+                                                                    <FiUpload size={11} />
+                                                                    <span>{isUploadingGetImages ? 'Uploading...' : 'Upload'}</span>
+                                                                </button>
+                                                            )}
+                                                            {rawExtractedImages.length > 1 && onReorderImages && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setShowGetImagesOrderModal(true)}
+                                                                    title={`Adjust images order (${formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_image_order')?.key || 'j')})`}
+                                                                    style={{
+                                                                        height: '24px',
+                                                                        padding: '0 8px',
+                                                                        fontSize: '0.6875rem',
+                                                                        fontWeight: 500,
+                                                                        borderRadius: '5px',
+                                                                        border: '1px solid rgba(59, 130, 246, 0.35)',
+                                                                        backgroundColor: 'rgba(59, 130, 246, 0.12)',
+                                                                        color: '#60A5FA',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '4px',
+                                                                        cursor: 'pointer',
+                                                                        whiteSpace: 'nowrap',
+                                                                        flexShrink: 0,
+                                                                    }}
+                                                                >
+                                                                    <span>⇅ Order</span>
+                                                                </button>
+                                                            )}
+                                                        </div>
                                                     </div>
 
                                                     {rawExtractedImages.length > 0 ? (
@@ -25688,8 +25918,21 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             All photos removed — none will be passed to connected nodes. Restore any photo below.
                                                         </div>
                                                     ) : (
-                                                        <div style={{ padding: '24px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                                            Run the workflow with a post link to view extracted photos here.
+                                                        <div
+                                                            onClick={() => onReorderImages && getImagesUploadInputRef.current?.click()}
+                                                            style={{
+                                                                padding: '22px 14px',
+                                                                textAlign: 'center',
+                                                                fontSize: '0.75rem',
+                                                                color: 'var(--text-muted)',
+                                                                display: 'flex',
+                                                                flexDirection: 'column',
+                                                                alignItems: 'center',
+                                                                gap: '6px',
+                                                                cursor: onReorderImages ? 'pointer' : 'default',
+                                                            }}
+                                                        >
+                                                            <span>Run the workflow with a post link, or drag / upload images here.</span>
                                                         </div>
                                                     )}
                                                 </div>

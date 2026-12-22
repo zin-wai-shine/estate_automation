@@ -79,6 +79,14 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
   const getFittedBounds = () => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+    if (vw < 768) {
+      return {
+        x: 8,
+        y: 12,
+        width: Math.max(300, vw - 16),
+        height: Math.max(360, vh - 24),
+      };
+    }
     const width = Math.min(1160, Math.max(560, vw - 80));
     const height = Math.min(780, Math.max(440, vh - 80));
     return {
@@ -901,8 +909,16 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
         </div>
       </div>
 
-      {/* Native Embedded Browser Viewport Host */}
-      <div style={{ flex: 1, backgroundColor: bgMain }} />
+      {/* Native Embedded Browser Viewport Host or VPS noVNC */}
+      <div style={{ flex: 1, backgroundColor: bgMain, position: 'relative', overflow: 'hidden' }}>
+        {bridge?.isCloudBridge && (
+          <iframe
+            src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
+            title="VPS Marketplace Browser"
+            style={{ width: '100%', height: '100%', border: 'none', display: 'block', backgroundColor: '#0b0f17' }}
+          />
+        )}
+      </div>
 
       {/* Resize Strip */}
       {!isMaximized && (

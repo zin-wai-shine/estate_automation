@@ -3,6 +3,9 @@
 .env.local
 *.env
 backend/data/google_service_account.json
+backend/data/ai_models_config.json
+backend/data/fb_synced_sessions.json
+backend/data/mobile_runs.json
 
 # Dependency directories
 node_modules/

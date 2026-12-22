@@ -1,6 +1,7 @@
 /**
  * AI Model Credentials & Generation History Storage
  */
+import { apiUrl } from '../../services/apiClient';
 
 export interface AIHistoryEntry {
   id: string;
@@ -155,6 +156,7 @@ export const addAIHistoryEntry = (
   try {
     localStorage.setItem(STORAGE_KEY_AI_HISTORY, JSON.stringify(updated));
     window.dispatchEvent(new Event('estate_ai_history_updated'));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to save AI history:', err);
   }
@@ -167,6 +169,7 @@ export const deleteAIHistoryEntry = (id: string): void => {
   try {
     localStorage.setItem(STORAGE_KEY_AI_HISTORY, JSON.stringify(updated));
     window.dispatchEvent(new Event('estate_ai_history_updated'));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to delete history item:', err);
   }
@@ -176,6 +179,7 @@ export const clearAIHistory = (): void => {
   try {
     localStorage.setItem(STORAGE_KEY_AI_HISTORY, JSON.stringify([]));
     window.dispatchEvent(new Event('estate_ai_history_updated'));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to clear AI history:', err);
   }
@@ -225,6 +229,7 @@ export const saveAIProvider = (provider: AIProviderConfig): void => {
   try {
     localStorage.setItem(STORAGE_KEY_AI_PROVIDERS, JSON.stringify(updated));
     window.dispatchEvent(new Event('estate_ai_providers_updated'));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to save AI provider:', err);
   }
@@ -311,6 +316,7 @@ export const addCustomRunwareModel = (model: Omit<CustomRunwareModel, 'createdAt
   try {
     localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(next));
     window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to save custom Runware model:', err);
   }
@@ -326,6 +332,7 @@ export const toggleCustomRunwareModelActive = (id: string, active?: boolean): Cu
   try {
     localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(next));
     window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to toggle custom Runware model:', err);
   }
@@ -337,6 +344,7 @@ export const removeCustomRunwareModel = (id: string): CustomRunwareModel[] => {
   try {
     localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(next));
     window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to remove custom Runware model:', err);
   }
@@ -538,6 +546,7 @@ const persistCustomAIModelGroups = (next: CustomAIModelGroup[]): CustomAIModelGr
   try {
     localStorage.setItem(STORAGE_KEY_CUSTOM_AI_GROUPS, JSON.stringify(next));
     window.dispatchEvent(new Event(CUSTOM_AI_GROUPS_EVENT));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to save custom non-Runware AI groups:', err);
   }
@@ -1056,8 +1065,123 @@ export const saveModelRoutingPrefs = (prefs: Partial<ModelRoutingPrefs>): ModelR
   try {
     localStorage.setItem(STORAGE_KEY_MODEL_ROUTING, JSON.stringify(next));
     window.dispatchEvent(new Event(MODEL_ROUTING_UPDATED_EVENT));
+    scheduleAIModelsConfigSync();
   } catch (err) {
     console.warn('Failed to save model routing prefs:', err);
   }
   return next;
 };
+
+// ─── Server Sync (Mac Browser / Electron <-> VPS / Phone) ──────────────────
+
+let aiSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let isApplyingServerAISync = false;
+let initialServerSyncPromise: Promise<void> | null = null;
+
+function buildAIModelsConfigPayload() {
+  return {
+    providers: getAIProviders(),
+    custom_runware_models: getCustomRunwareModels(),
+    custom_external_groups: getCustomAIModelGroups(),
+    routing: getModelRoutingPrefs(),
+    history: getAIHistory().slice(0, 100),
+  };
+}
+
+function hasCustomLocalAIConfig(): boolean {
+  try {
+    const provRaw = localStorage.getItem(STORAGE_KEY_AI_PROVIDERS);
+    if (provRaw) {
+      const provs = JSON.parse(provRaw);
+      if (Array.isArray(provs) && provs.some((p: any) => (p?.apiKey && String(p.apiKey).trim()) || p?.provider === 'google_ai' && p?.enabled === true)) {
+        return true;
+      }
+    }
+    const groupsRaw = localStorage.getItem(STORAGE_KEY_CUSTOM_AI_GROUPS);
+    if (groupsRaw) {
+      const groups = JSON.parse(groupsRaw);
+      if (Array.isArray(groups) && groups.length > 0) return true;
+    }
+    const rwRaw = localStorage.getItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS);
+    if (rwRaw) {
+      const rw = JSON.parse(rwRaw);
+      if (Array.isArray(rw) && (rw.length > 1 || (rw.length === 1 && rw[0]?.id !== 'topazlabs:wonder@3.5'))) return true;
+    }
+    if (localStorage.getItem(STORAGE_KEY_MODEL_ROUTING)) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+export async function pushAIModelsConfigToServer(): Promise<void> {
+  if (isApplyingServerAISync || typeof window === 'undefined') return;
+  try {
+    await fetch(apiUrl('/api/ai-models/config'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildAIModelsConfigPayload()),
+    });
+  } catch (err) {
+    console.warn('Failed to push AI models config to server:', err);
+  }
+}
+
+export function scheduleAIModelsConfigSync(): void {
+  if (isApplyingServerAISync || typeof window === 'undefined') return;
+  if (aiSyncTimer) clearTimeout(aiSyncTimer);
+  aiSyncTimer = setTimeout(() => {
+    aiSyncTimer = null;
+    void pushAIModelsConfigToServer();
+  }, 250);
+}
+
+export function syncAIModelsConfigFromServer(force = false): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (!force && initialServerSyncPromise) return initialServerSyncPromise;
+
+  const run = async () => {
+    try {
+      const res = await fetch(apiUrl('/api/ai-models/config'));
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data) return;
+
+      if (data.has_saved_config) {
+        isApplyingServerAISync = true;
+        try {
+          if (Array.isArray(data.providers) && data.providers.length > 0) {
+            localStorage.setItem(STORAGE_KEY_AI_PROVIDERS, JSON.stringify(data.providers));
+            window.dispatchEvent(new Event('estate_ai_providers_updated'));
+          }
+          if (Array.isArray(data.custom_runware_models)) {
+            localStorage.setItem(STORAGE_KEY_CUSTOM_RUNWARE_MODELS, JSON.stringify(data.custom_runware_models));
+            window.dispatchEvent(new Event(CUSTOM_RUNWARE_MODELS_EVENT));
+          }
+          if (Array.isArray(data.custom_external_groups)) {
+            localStorage.setItem(STORAGE_KEY_CUSTOM_AI_GROUPS, JSON.stringify(data.custom_external_groups));
+            window.dispatchEvent(new Event(CUSTOM_AI_GROUPS_EVENT));
+          }
+          if (data.routing && typeof data.routing === 'object') {
+            localStorage.setItem(STORAGE_KEY_MODEL_ROUTING, JSON.stringify(data.routing));
+            window.dispatchEvent(new Event(MODEL_ROUTING_UPDATED_EVENT));
+          }
+          if (Array.isArray(data.history)) {
+            localStorage.setItem(STORAGE_KEY_AI_HISTORY, JSON.stringify(data.history));
+            window.dispatchEvent(new Event('estate_ai_history_updated'));
+          }
+        } finally {
+          isApplyingServerAISync = false;
+        }
+      } else if (hasCustomLocalAIConfig()) {
+        // First-time bootstrap: upload existing local Mac browser AI models & credentials to server
+        await pushAIModelsConfigToServer();
+      }
+    } catch (err) {
+      console.warn('AI models server sync skipped:', err);
+    }
+  };
+
+  initialServerSyncPromise = run();
+  return initialServerSyncPromise;
+}

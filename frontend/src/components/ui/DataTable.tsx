@@ -355,16 +355,7 @@ export function DataTable<TData>({
                     showRowAvatar={skeletonRowAvatar}
                   />
                 </>
-              ) : pageRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={tableColumns.length}
-                    style={{ padding: '3.25rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem' }}
-                  >
-                    {emptyContent || 'No matching records found.'}
-                  </td>
-                </tr>
-              ) : (
+              ) : pageRows.length === 0 ? null : (
                 pageRows.map((row) => {
                   const isSel = row.getIsSelected();
                   return (
@@ -403,6 +394,12 @@ export function DataTable<TData>({
             </tbody>
           </table>
         </div>
+
+        {!isLoading && pageRows.length === 0 && (
+          <div style={{ padding: '3.25rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem', width: '100%', boxSizing: 'border-box' }}>
+            {emptyContent || 'No matching records found.'}
+          </div>
+        )}
 
         {/* Pagination Footer */}
         <div
