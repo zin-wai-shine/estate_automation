@@ -18,6 +18,12 @@ for i in $(seq 1 30); do
 done
 
 echo "[Browser Worker] Starting fluxbox window manager..."
+mkdir -p /root/.fluxbox
+cat <<'EOF' > /root/.fluxbox/init
+session.screen0.toolbar.visible: false
+session.screen0.slit.autoHide: true
+session.screen0.workspaces: 1
+EOF
 fluxbox &
 
 echo "[Browser Worker] Starting x11vnc on port 5900..."

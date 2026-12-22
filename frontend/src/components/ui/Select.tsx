@@ -256,6 +256,7 @@ export const Select: React.FC<SelectProps> = ({
     <ReactSelect<SelectOption, false, GroupBase<SelectOption>>
       id={id}
       className={className}
+      classNamePrefix="ea-select"
       value={selectedOption}
       onChange={(opt) => {
         if (opt) onChange(opt.value);

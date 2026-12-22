@@ -203,10 +203,12 @@ export const LineQuickShareSettingsPanel: React.FC<LineQuickShareProps> = ({
         >
           <div>
             <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: textPrimary }}>Node Status</div>
-            <div style={{ fontSize: '0.6875rem', color: textMuted }}>Active data receiver on canvas</div>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: textMuted }}>Active data receiver on canvas</div>
           </div>
           <button
             type="button"
+            role="switch"
+            aria-checked={isEnabled}
             onClick={onToggleEnabled}
             style={{
               display: 'inline-flex',
@@ -221,6 +223,8 @@ export const LineQuickShareSettingsPanel: React.FC<LineQuickShareProps> = ({
               {isEnabled ? '• Active' : 'Paused'}
             </span>
             <div
+              className="ea-apple-switch-track"
+              data-checked={isEnabled ? 'true' : 'false'}
               style={{
                 width: '36px',
                 height: '20px',
@@ -231,7 +235,7 @@ export const LineQuickShareSettingsPanel: React.FC<LineQuickShareProps> = ({
                 justifyContent: isEnabled ? 'flex-end' : 'flex-start',
               }}
             >
-              <div style={{ width: '16px', height: '16px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
+              <div className="ea-apple-switch-knob" style={{ width: '16px', height: '16px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
             </div>
           </button>
         </div>
@@ -561,9 +565,10 @@ export const LineQuickShareSettingsPanel: React.FC<LineQuickShareProps> = ({
         >
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: textPrimary }}>
-              Auto-Send in Open LINE Chat
+              <span className="ea-desktop-only">Auto-Send in Open LINE Chat</span>
+              <span className="ea-mobile-only">Auto-Send</span>
             </div>
-            <div style={{ fontSize: '0.6875rem', color: textMuted }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: textMuted }}>
               Press Enter automatically after pasting photos &amp; caption
             </div>
           </div>
@@ -587,6 +592,8 @@ export const LineQuickShareSettingsPanel: React.FC<LineQuickShareProps> = ({
               {autoSend ? 'Auto' : 'Review'}
             </span>
             <div
+              className="ea-apple-switch-track"
+              data-checked={autoSend ? 'true' : 'false'}
               style={{
                 width: '36px',
                 height: '20px',
@@ -599,7 +606,7 @@ export const LineQuickShareSettingsPanel: React.FC<LineQuickShareProps> = ({
                 transition: 'background-color 0.18s ease',
               }}
             >
-              <div style={{ width: '16px', height: '16px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
+              <div className="ea-apple-switch-knob" style={{ width: '16px', height: '16px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
             </div>
           </button>
         </div>

@@ -117,7 +117,7 @@ export const CollectImagesSidebox: React.FC<CollectImagesSideboxProps> = ({
         >
           <div>
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>Node Status</div>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
               {boxConfig.enabled !== false ? 'Executing during workflow run' : 'Node is bypassed'}
             </div>
           </div>

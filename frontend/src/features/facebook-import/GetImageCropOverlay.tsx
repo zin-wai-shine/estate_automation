@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FiCheck, FiRotateCcw, FiScissors, FiX } from 'react-icons/fi';
+import { isLocalClientHost, resolveMediaUrl } from '../../services/apiClient';
 
 export interface CropRectNorm {
   x: number;
@@ -52,17 +53,16 @@ function normalizeToProxyOrSameOrigin(rawUrl: string): string[] {
   if (!s) return [];
   if (s.startsWith('data:') || s.startsWith('blob:')) return [s];
   const candidates: string[] = [];
-  if (s.startsWith('http://localhost:8085/storage/')) {
-    candidates.push(s.replace('http://localhost:8085', ''));
-  } else if (s.startsWith('http://127.0.0.1:8085/storage/')) {
-    candidates.push(s.replace('http://127.0.0.1:8085', ''));
-  }
-  candidates.push(s);
-  if (!s.includes('/proxy-image') && (s.startsWith('http://') || s.startsWith('https://'))) {
-    candidates.push(`http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(s)}`);
+  const resolved = resolveMediaUrl(s);
+  if (resolved) candidates.push(resolved);
+  if (s !== resolved) candidates.push(s);
+  if (!s.includes('/proxy-image') && (s.startsWith('http://') || s.startsWith('https://')) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/)/i.test(s)) {
+    if (isLocalClientHost()) {
+      candidates.push(`http://127.0.0.1:9224/proxy-image?url=${encodeURIComponent(s)}`);
+    }
     candidates.push(`/api/facebook-import/proxy-image?url=${encodeURIComponent(s)}`);
   }
-  return candidates;
+  return Array.from(new Set(candidates));
 }
 
 /**
@@ -88,6 +88,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
   const imgRef = useRef<HTMLImageElement | null>(null);
   const dragStateRef = useRef<{
     handle: DragHandle;
+    pointerId: number;
     startClientX: number;
     startClientY: number;
     startCrop: CropRectNorm;
@@ -179,6 +180,8 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
       const ds = dragStateRef.current;
       const stage = stageRef.current;
       if (!ds || !stage) return;
+      if (e.pointerId !== ds.pointerId) return;
+      if (e.cancelable) e.preventDefault();
       const rect = stage.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
@@ -263,21 +266,32 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
       }
     };
 
-    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
   }, [aspectId, naturalSize.w, naturalSize.h]);
 
   const startHandleDrag = (handle: DragHandle, e: React.PointerEvent) => {
+    // On touch screens, prevent tapping/slipping outside the crop box from wiping out the selection
+    if (handle === 'draw' && e.pointerType === 'touch') {
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
+    try { window.getSelection()?.removeAllRanges(); } catch {}
     const stage = stageRef.current;
     const rect = stage?.getBoundingClientRect();
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {}
     dragStateRef.current = {
       handle,
+      pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
       startCrop: crop,
@@ -362,19 +376,20 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
   };
 
   const handleSize = 11;
-  const handles: Array<{ id: DragHandle; style: React.CSSProperties; cursor: string }> = [
-    { id: 'nw', cursor: 'nwse-resize', style: { top: -5, left: -5 } },
-    { id: 'n', cursor: 'ns-resize', style: { top: -5, left: '50%', transform: 'translateX(-50%)' } },
-    { id: 'ne', cursor: 'nesw-resize', style: { top: -5, right: -5 } },
-    { id: 'e', cursor: 'ew-resize', style: { top: '50%', right: -5, transform: 'translateY(-50%)' } },
-    { id: 'se', cursor: 'nwse-resize', style: { bottom: -5, right: -5 } },
-    { id: 's', cursor: 'ns-resize', style: { bottom: -5, left: '50%', transform: 'translateX(-50%)' } },
-    { id: 'sw', cursor: 'nesw-resize', style: { bottom: -5, left: -5 } },
-    { id: 'w', cursor: 'ew-resize', style: { top: '50%', left: -5, transform: 'translateY(-50%)' } },
+  const handles: Array<{ id: DragHandle; posStyle: React.CSSProperties; cursor: string }> = [
+    { id: 'nw', cursor: 'nwse-resize', posStyle: { top: '0%', left: '0%' } },
+    { id: 'n', cursor: 'ns-resize', posStyle: { top: '0%', left: '50%' } },
+    { id: 'ne', cursor: 'nesw-resize', posStyle: { top: '0%', left: '100%' } },
+    { id: 'e', cursor: 'ew-resize', posStyle: { top: '50%', left: '100%' } },
+    { id: 'se', cursor: 'nwse-resize', posStyle: { top: '100%', left: '100%' } },
+    { id: 's', cursor: 'ns-resize', posStyle: { top: '100%', left: '50%' } },
+    { id: 'sw', cursor: 'nesw-resize', posStyle: { top: '100%', left: '0%' } },
+    { id: 'w', cursor: 'ew-resize', posStyle: { top: '50%', left: '0%' } },
   ];
 
   return (
     <div
+      className="ea-crop-overlay"
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'absolute',
@@ -387,10 +402,14 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
         justifyContent: 'space-between',
         padding: '18px 24px 22px',
         userSelect: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
+        touchAction: 'none',
       }}
     >
       {/* Top Bar */}
       <div
+        className="ea-crop-topbar"
         style={{
           width: '100%',
           maxWidth: '960px',
@@ -401,8 +420,9 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
           <div
+            className="ea-crop-topbar-icon"
             style={{
               width: '32px',
               height: '32px',
@@ -413,15 +433,17 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
             <FiScissors size={15} />
           </div>
-          <div>
-            <div style={{ fontSize: '0.875rem', fontWeight: 700, color: '#F8FAFC' }}>
-              Crop &amp; Cut New Image (Photo #{imageIndex + 1})
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontSize: '0.875rem', fontWeight: 700, color: '#F8FAFC', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <span className="ea-desktop-only">Crop &amp; Cut New Image (Photo #{imageIndex + 1})</span>
+              <span className="ea-mobile-only">Crop Photo #{imageIndex + 1}</span>
             </div>
-            <div style={{ fontSize: '0.72rem', color: '#94A3B8' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.72rem', color: '#94A3B8' }}>
               Drag box or handles to cut the area you want — original photo #{imageIndex + 1} stays unchanged.
             </div>
           </div>
@@ -429,6 +451,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
 
         <button
           type="button"
+          className="ea-crop-cancel-btn"
           onClick={onCancel}
           style={{
             height: '34px',
@@ -443,6 +466,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
             display: 'inline-flex',
             alignItems: 'center',
             gap: '6px',
+            flexShrink: 0,
           }}
         >
           <FiX size={14} />
@@ -459,7 +483,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: '16px 0',
+          padding: '12px 0',
         }}
       >
         {isLoadingImg ? (
@@ -467,6 +491,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
         ) : (
           <div
             ref={stageRef}
+            className="ea-crop-stage"
             onPointerDown={(e) => startHandleDrag('draw', e)}
             style={{
               position: 'relative',
@@ -482,7 +507,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
           >
             <img
               ref={imgRef}
-              src={safeObjectUrl || imageUrl}
+              src={safeObjectUrl || resolveMediaUrl(imageUrl)}
               alt={`Crop preview #${imageIndex + 1}`}
               crossOrigin="anonymous"
               draggable={false}
@@ -512,6 +537,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
                 border: '1.5px solid #FFFFFF',
                 boxSizing: 'border-box',
                 cursor: 'move',
+                touchAction: 'none',
               }}
             >
               {/* Rule of thirds guides */}
@@ -528,23 +554,38 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
                 }}
               />
 
-              {/* 8 Resize Handles */}
+              {/* 8 Resize Handles with 40x40 invisible touch hit zones so pressing one side never misses into 'move' */}
               {handles.map((h) => (
                 <div
                   key={h.id}
                   onPointerDown={(e) => startHandleDrag(h.id, e)}
                   style={{
                     position: 'absolute',
-                    width: `${handleSize}px`,
-                    height: `${handleSize}px`,
-                    borderRadius: '3px',
-                    backgroundColor: '#FFFFFF',
-                    border: '1.5px solid #0F172A',
-                    boxShadow: '0 1px 4px rgba(0,0,0,0.45)',
+                    width: '40px',
+                    height: '40px',
+                    transform: 'translate(-50%, -50%)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                     cursor: h.cursor,
-                    ...h.style,
+                    touchAction: 'none',
+                    zIndex: 6,
+                    ...h.posStyle,
                   }}
-                />
+                >
+                  <div
+                    className="ea-crop-handle-dot"
+                    style={{
+                      width: `${handleSize}px`,
+                      height: `${handleSize}px`,
+                      borderRadius: '3px',
+                      backgroundColor: '#FFFFFF',
+                      border: '1.5px solid #0F172A',
+                      boxShadow: '0 1px 4px rgba(0,0,0,0.45)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
               ))}
             </div>
           </div>
@@ -559,6 +600,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
 
       {/* Bottom Action & Ratio Controls (Clean Site Monochrome Pill) */}
       <div
+        className="ea-crop-bottom-bar"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -574,6 +616,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
         }}
       >
         <div
+          className="ea-crop-presets-group"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -609,16 +652,25 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
           })}
         </div>
 
-        <div style={{ width: '1px', height: '18px', backgroundColor: 'rgba(255,255,255,0.14)' }} />
+        <div className="ea-crop-divider" style={{ width: '1px', height: '18px', backgroundColor: 'rgba(255,255,255,0.14)' }} />
 
         {outW > 0 && outH > 0 && (
-          <span style={{ fontSize: '0.72rem', color: '#A1A1AA', fontVariantNumeric: 'tabular-nums' }}>
+          <span className="ea-crop-dims" style={{ fontSize: '0.72rem', color: '#A1A1AA', fontVariantNumeric: 'tabular-nums' }}>
             {outW} × {outH} px
           </span>
         )}
 
         <button
           type="button"
+          className="ea-mobile-only ea-crop-mobile-cancel-btn"
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          className="ea-crop-reset-btn"
           onClick={() => {
             setAspectId('free');
             setCrop({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
@@ -646,6 +698,7 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
 
         <button
           type="button"
+          className="ea-crop-save-btn"
           disabled={isSaving || isLoadingImg || naturalSize.w === 0}
           onClick={handleConfirmExtract}
           style={{
@@ -667,7 +720,8 @@ export const GetImageCropOverlay: React.FC<GetImageCropOverlayProps> = ({
           onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = '#FFFFFF'; }}
         >
           <FiCheck size={13} />
-          <span>{isSaving ? 'Saving...' : 'Save Crop'}</span>
+          <span className="ea-desktop-only">{isSaving ? 'Saving...' : 'Save Crop'}</span>
+          <span className="ea-mobile-only">{isSaving ? 'Saving...' : 'Save'}</span>
         </button>
       </div>
     </div>

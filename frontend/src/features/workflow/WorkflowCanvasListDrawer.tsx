@@ -469,9 +469,9 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
         aria-hidden={!isOpen}
         style={{
           position: 'fixed',
-          top: '12px',
-          bottom: '12px',
-          left: '12px',
+          top: 'calc(12px + env(safe-area-inset-top, 0px))',
+          bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+          left: 'max(12px, env(safe-area-inset-left, 0px))',
           width: '296px',
           maxWidth: 'calc(100vw - 24px)',
           zIndex: 99999,

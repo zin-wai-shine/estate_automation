@@ -15,6 +15,107 @@ fs.mkdirSync(GENERATED_DIR, { recursive: true });
 
 const profileContexts = new Map();
 const profileLaunchPromises = new Map();
+const tabPages = new Map(); // tabId -> { page, ctx, cleanKey }
+const cdpSessions = new WeakMap();
+const desiredPageDims = new WeakMap();
+
+async function getCdpSession(ctx, page) {
+  let cdp = cdpSessions.get(page);
+  if (!cdp && ctx && typeof ctx.newCDPSession === 'function') {
+    cdp = await ctx.newCDPSession(page).catch(() => null);
+    if (cdp) cdpSessions.set(page, cdp);
+  }
+  return cdp;
+}
+
+async function applyExactViewport(ctx, page, w, h) {
+  const prev = desiredPageDims.get(page);
+  if (prev && Math.abs(prev.width - w) <= 6 && Math.abs(prev.height - h) <= 6) {
+    return prev;
+  }
+  await page.setViewportSize({ width: w, height: h }).catch(() => {});
+  const cdp = await getCdpSession(ctx, page);
+  if (cdp) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: w,
+      height: h,
+      deviceScaleFactor: 1,
+      mobile: false,
+    }).catch(() => {});
+  }
+  const dims = { width: w, height: h };
+  desiredPageDims.set(page, dims);
+  return dims;
+}
+
+async function captureFastPageFrame(ctx, page) {
+  const dims = desiredPageDims.get(page) || page.viewportSize() || { width: 1080, height: 720 };
+  const cdp = await getCdpSession(ctx, page);
+  if (cdp) {
+    try {
+      const { data } = await cdp.send('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: 68,
+        clip: { x: 0, y: 0, width: dims.width, height: dims.height, scale: 1 },
+      });
+      if (data) return { screenshot: `data:image/jpeg;base64,${data}`, ...dims };
+    } catch (_) {
+      cdpSessions.delete(page);
+    }
+  }
+  const buf = await page.screenshot({ type: 'jpeg', quality: 68, animations: 'allow' });
+  return { screenshot: `data:image/jpeg;base64,${buf.toString('base64')}`, ...dims };
+}
+
+function getCookieBackupPath(cleanKey) {
+  return path.join(PROFILES_DIR, `insite_cookies_${cleanKey}.json`);
+}
+
+function isBlockedGoogleCookieDomain(domain) {
+  const dom = String(domain || '').toLowerCase();
+  return /(^|\.)(google\.|youtube\.|youtu\.be|gstatic\.|googleapis\.|googleusercontent\.|gmail\.|1e100\.|doubleclick\.|googleadservices\.)/.test(dom);
+}
+
+function isFacebookCookieDomain(domain) {
+  const dom = String(domain || '').toLowerCase();
+  return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
+}
+
+function shouldSkipDatacenterFbCookies() {
+  if (process.platform === 'darwin') return false;
+  if (String(process.env.ALLOW_DATACENTER_FB_COOKIE_SYNC || '').toLowerCase() === 'true') return false;
+  return !Boolean(String(process.env.BROWSER_PROXY_SERVER || '').trim());
+}
+
+function loadBackedUpCookies(cleanKey) {
+  try {
+    const p = getCookieBackupPath(cleanKey);
+    if (!fs.existsSync(p)) return [];
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf8') || '[]');
+    if (!Array.isArray(parsed)) return [];
+    const skipFb = shouldSkipDatacenterFbCookies();
+    return parsed.filter((c) => c && !isBlockedGoogleCookieDomain(c.domain) && (!skipFb || !isFacebookCookieDomain(c.domain)));
+  } catch (_) {
+    return [];
+  }
+}
+
+async function addCookiesResilient(ctx, cookiesList) {
+  if (!ctx || !Array.isArray(cookiesList) || cookiesList.length === 0) return 0;
+  let importedCount = 0;
+  try {
+    await ctx.addCookies(cookiesList);
+    importedCount = cookiesList.length;
+  } catch (_) {
+    for (const ck of cookiesList) {
+      try {
+        await ctx.addCookies([ck]);
+        importedCount++;
+      } catch (_) {}
+    }
+  }
+  return importedCount;
+}
 
 function sanitizeKey(raw) {
   let s = String(raw || 'Default').trim();
@@ -49,17 +150,29 @@ function loadSyncedCookiesForProfile(cleanKey) {
 }
 
 function normalizeCookiesList(cookies) {
+  const skipFb = shouldSkipDatacenterFbCookies();
   return (Array.isArray(cookies) ? cookies : [])
-    .filter((c) => c && c.name && c.value !== undefined)
+    .filter((c) => {
+      if (!c || !c.name || c.value === undefined) return false;
+      if (isBlockedGoogleCookieDomain(c.domain)) return false;
+      if (skipFb && isFacebookCookieDomain(c.domain)) return false;
+      return true;
+    })
     .map((c) => {
+      const name = String(c.name);
       const rawSS = String(c.sameSite || '').toLowerCase();
       const sameSite = rawSS === 'no_restriction' || rawSS === 'none' ? 'None' : rawSS === 'strict' ? 'Strict' : 'Lax';
+      let dom = String(c.domain || '.facebook.com').trim();
+      if (name.startsWith('__Host-')) dom = dom.replace(/^\./, '');
+      const secure = name.startsWith('__Host-') || name.startsWith('__Secure-') || sameSite === 'None'
+        ? true
+        : c.secure !== false;
       const out = {
-        name: String(c.name),
+        name,
         value: String(c.value),
-        domain: c.domain || '.facebook.com',
-        path: c.path || '/',
-        secure: sameSite === 'None' ? true : c.secure !== false,
+        domain: dom,
+        path: name.startsWith('__Host-') ? '/' : (c.path || '/'),
+        secure,
         httpOnly: Boolean(c.httpOnly),
         sameSite,
       };
@@ -113,7 +226,8 @@ async function getOrLaunchProfileContext(profileKey = 'Default') {
 
     const launchArgs = [
       '--test-type',
-      '--window-size=1366,860',
+      '--window-position=0,0',
+      '--window-size=1280,800',
       '--disable-profile-error-dialogs',
       '--disable-session-crashed-bubble',
       '--hide-crash-restore-bubble',
@@ -131,29 +245,47 @@ async function getOrLaunchProfileContext(profileKey = 'Default') {
     const opts = {
       headless: false,
       acceptDownloads: true,
-      viewport: { width: 1366, height: 860 },
+      viewport: { width: 1080, height: 720 },
       args: launchArgs,
       ignoreDefaultArgs: ['--enable-automation'],
       userAgent:
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
     };
     const proxy = getProxyConfig();
     if (proxy) opts.proxy = proxy;
 
     const ctx = await chromium.launchPersistentContext(profilePath, opts);
-    // Auto-hydrate saved Mac-synced Facebook cookies if this VPS Playwright profile doesn't have c_user+xs yet
+    await ctx.addInitScript(() => {
+      try {
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+        if (!window.chrome) window.chrome = { runtime: {} };
+        Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en', 'th'] });
+      } catch (_) {}
+    }).catch(() => {});
+    // Restore safe persisted workflow cookies (never Google cookies, never datacenter-replayed FB cookies without proxy)
     try {
-      const curCookies = await ctx.cookies(['https://www.facebook.com']).catch(() => []);
-      const hasFBAuth = curCookies.some((c) => c.name === 'c_user' && c.value) && curCookies.some((c) => c.name === 'xs' && c.value);
-      if (!hasFBAuth) {
-        const savedCookies = loadSyncedCookiesForProfile(cleanKey);
-        if (savedCookies.length > 0) {
-          await ctx.addCookies(normalizeCookiesList(savedCookies)).catch(() => {});
+      const backedUp = loadBackedUpCookies(cleanKey);
+      if (backedUp.length > 0) {
+        await addCookiesResilient(ctx, backedUp);
+      }
+      if (!shouldSkipDatacenterFbCookies()) {
+        const curCookies = await ctx.cookies(['https://www.facebook.com']).catch(() => []);
+        const hasFBAuth = curCookies.some((c) => c.name === 'c_user' && c.value) && curCookies.some((c) => c.name === 'xs' && c.value);
+        if (!hasFBAuth) {
+          const savedCookies = loadSyncedCookiesForProfile(cleanKey);
+          if (savedCookies.length > 0) {
+            await addCookiesResilient(ctx, normalizeCookiesList(savedCookies));
+          }
         }
       }
     } catch (_) {}
     ctx.on('close', () => {
       profileContexts.delete(cleanKey);
+      for (const [tid, entry] of tabPages.entries()) {
+        if (entry.cleanKey === cleanKey || entry.ctx === ctx) {
+          tabPages.delete(tid);
+        }
+      }
     });
     profileContexts.set(cleanKey, ctx);
     return ctx;
@@ -167,21 +299,65 @@ async function getOrLaunchProfileContext(profileKey = 'Default') {
   }
 }
 
-async function getProfilePage(profileKey, targetUrl) {
-  const ctx = await getOrLaunchProfileContext(profileKey);
-  const pages = ctx.pages();
-  let page = pages.find((pg) => !pg.isClosed()) || null;
-  if (!page) {
-    page = await ctx.newPage();
+async function getOrCreateTabPage(profileKey, opts = {}) {
+  const { tabId = '', targetUrl = '', openIfMissing = true, forceNavigate = false } = opts || {};
+  const cleanTabId = String(tabId || '').trim();
+  const cleanKey = sanitizeKey(profileKey);
+
+  if (cleanTabId && tabPages.has(cleanTabId)) {
+    const existing = tabPages.get(cleanTabId);
+    if (existing?.page && !existing.page.isClosed()) {
+      await existing.page.bringToFront().catch(() => {});
+      const cur = existing.page.url() || '';
+      if (targetUrl && (forceNavigate || !cur || cur === 'about:blank')) {
+        await existing.page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      }
+      return { ctx: existing.ctx, page: existing.page, tabId: cleanTabId };
+    }
+    tabPages.delete(cleanTabId);
   }
+
+  const ctx = await getOrLaunchProfileContext(profileKey);
+  const livePages = ctx.pages().filter((pg) => !pg.isClosed());
+  const boundPages = new Set(Array.from(tabPages.values()).map((e) => e.page));
+
+  let page = null;
+  if (cleanTabId) {
+    // Reuse a blank unbound page first (e.g. Chromium initial about:blank tab) before spawning another
+    page = livePages.find((pg) => !boundPages.has(pg) && (pg.url() || 'about:blank') === 'about:blank') || null;
+    if (!page && openIfMissing) {
+      page = await ctx.newPage();
+    }
+    if (!page) {
+      page = livePages[0] || await ctx.newPage();
+    }
+    tabPages.set(cleanTabId, { page, ctx, cleanKey });
+    page.on('close', () => {
+      if (tabPages.get(cleanTabId)?.page === page) {
+        tabPages.delete(cleanTabId);
+      }
+    });
+  } else {
+    page = livePages[0] || (await ctx.newPage());
+  }
+
   await page.bringToFront().catch(() => {});
   if (targetUrl) {
     const cur = page.url() || '';
-    if (!cur || cur === 'about:blank' || !cur.startsWith(targetUrl.split('?')[0].slice(0, 28))) {
+    if (forceNavigate || !cur || cur === 'about:blank') {
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
     }
   }
-  return { ctx, page };
+  return { ctx, page, tabId: cleanTabId };
+}
+
+async function getProfilePage(profileKey, targetUrl, tabId = '') {
+  return getOrCreateTabPage(profileKey, {
+    tabId,
+    targetUrl,
+    openIfMissing: true,
+    forceNavigate: false,
+  });
 }
 
 function readJsonBody(req) {
@@ -297,19 +473,24 @@ async function inspectProfileSession(profileKey) {
   let fbConnected = false;
   let chatgptConnected = false;
   let activeUrl = '';
+  const cookiesSource = [];
   if (ctx) {
     try {
-      const cookies = await ctx.cookies();
-      const hasCUser = cookies.some((c) => c.domain.includes('facebook.com') && c.name === 'c_user' && c.value);
-      const hasXs = cookies.some((c) => c.domain.includes('facebook.com') && c.name === 'xs' && c.value);
-      fbConnected = hasCUser && hasXs;
-      chatgptConnected = cookies.some(
-        (c) => (c.domain.includes('chatgpt.com') || c.domain.includes('openai.com')) &&
-               (c.name.includes('session-token') || c.name === 'oai-did') && c.value
-      );
+      cookiesSource.push(...(await ctx.cookies()));
       const livePage = ctx.pages().find((p) => !p.isClosed());
       activeUrl = livePage ? livePage.url() : '';
     } catch (_) {}
+  } else {
+    cookiesSource.push(...loadBackedUpCookies(cleanKey));
+  }
+  if (cookiesSource.length > 0) {
+    const hasCUser = cookiesSource.some((c) => String(c.domain || '').includes('facebook.com') && c.name === 'c_user' && c.value);
+    const hasXs = cookiesSource.some((c) => String(c.domain || '').includes('facebook.com') && c.name === 'xs' && c.value);
+    fbConnected = hasCUser && hasXs;
+    chatgptConnected = cookiesSource.some(
+      (c) => (String(c.domain || '').includes('chatgpt.com') || String(c.domain || '').includes('openai.com')) &&
+             (String(c.name || '').includes('session-token') || c.name === 'oai-did') && c.value
+    );
   }
   return {
     profileKey: cleanKey,
@@ -534,15 +715,17 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
   if (url === '/insite/profiles' && (req.method === 'GET' || req.method === 'POST')) {
     (async () => {
       try {
-        const keys = new Set(['Default', 'Profile 7', 'Profile 15']);
+        const keys = new Set(['default', 'profile_7', 'profile_15']);
         if (fs.existsSync(PROFILES_DIR)) {
           for (const entry of fs.readdirSync(PROFILES_DIR)) {
-            if (entry.startsWith('insite_')) {
-              keys.add(entry.slice('insite_'.length));
+            if (entry.startsWith('insite_cookies_') && entry.endsWith('.json')) {
+              keys.add(sanitizeKey(entry.slice('insite_cookies_'.length, -5)));
+            } else if (entry.startsWith('insite_')) {
+              keys.add(sanitizeKey(entry.slice('insite_'.length)));
             }
           }
         }
-        for (const k of profileContexts.keys()) keys.add(k);
+        for (const k of profileContexts.keys()) keys.add(sanitizeKey(k));
         const profiles = [];
         for (const k of keys) {
           profiles.push(await inspectProfileSession(k));
@@ -561,13 +744,98 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
       try {
         const body = await readJsonBody(req);
         const profileKey = body.profileKey || 'Default';
+        const tabsInput = Array.isArray(body.tabs) ? body.tabs : null;
+        if (tabsInput && tabsInput.length > 0) {
+          let activePage = null;
+          for (let idx = 0; idx < tabsInput.length; idx++) {
+            const t = tabsInput[idx] || {};
+            const resTab = await getOrCreateTabPage(t.profileKey || profileKey, {
+              tabId: t.tabId || t.id || '',
+              targetUrl: t.url || 'https://www.facebook.com',
+              openIfMissing: true,
+              forceNavigate: Boolean(t.forceNavigate),
+            });
+            if (idx === 0 || t.active) activePage = resTab.page;
+          }
+          if (activePage) await activePage.bringToFront().catch(() => {});
+          const info = await inspectProfileSession(profileKey);
+          return sendJson(res, 200, {
+            success: true,
+            ok: true,
+            url: activePage ? activePage.url() : '',
+            title: activePage ? await activePage.title().catch(() => '') : '',
+            profile: info,
+          });
+        }
         const targetUrl = body.url || 'https://www.facebook.com';
-        const { page } = await getProfilePage(profileKey, targetUrl);
-        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        const tabId = String(body.tabId || '').trim();
+        const forceNavigate = body.forceNavigate !== undefined ? Boolean(body.forceNavigate) : !tabId;
+        const { page } = await getOrCreateTabPage(profileKey, {
+          tabId,
+          targetUrl,
+          openIfMissing: true,
+          forceNavigate,
+        });
         const info = await inspectProfileSession(profileKey);
-        sendJson(res, 200, { success: true, profile: info });
+        sendJson(res, 200, {
+          success: true,
+          ok: true,
+          url: page.url(),
+          title: await page.title().catch(() => ''),
+          profile: info,
+        });
       } catch (e) {
-        sendJson(res, 500, { success: false, error: e.message });
+        sendJson(res, 500, { success: false, ok: false, error: e.message });
+      }
+    })();
+    return true;
+  }
+
+  // POST /insite/profile/switch
+  if (url === '/insite/profile/switch' && req.method === 'POST') {
+    (async () => {
+      try {
+        const body = await readJsonBody(req);
+        const profileKey = body.profileKey || 'Default';
+        const tabId = String(body.tabId || '').trim();
+        const targetUrl = String(body.url || '').trim();
+        const { page } = await getOrCreateTabPage(profileKey, {
+          tabId,
+          targetUrl,
+          openIfMissing: true,
+          forceNavigate: false,
+        });
+        const info = await inspectProfileSession(profileKey);
+        sendJson(res, 200, {
+          success: true,
+          ok: true,
+          url: page.url(),
+          title: await page.title().catch(() => ''),
+          profile: info,
+        });
+      } catch (e) {
+        sendJson(res, 500, { success: false, ok: false, error: e.message });
+      }
+    })();
+    return true;
+  }
+
+  // POST /insite/profile/close-tab
+  if (url === '/insite/profile/close-tab' && req.method === 'POST') {
+    (async () => {
+      try {
+        const body = await readJsonBody(req);
+        const tabId = String(body.tabId || '').trim();
+        const entry = tabId ? tabPages.get(tabId) : null;
+        if (entry) {
+          tabPages.delete(tabId);
+          if (entry.page && !entry.page.isClosed()) {
+            await entry.page.close().catch(() => {});
+          }
+        }
+        sendJson(res, 200, { success: true, ok: true, tabId });
+      } catch (e) {
+        sendJson(res, 500, { success: false, ok: false, error: e.message });
       }
     })();
     return true;
@@ -584,29 +852,63 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
           return sendJson(res, 400, { success: false, error: 'cookies array required' });
         }
         const ctx = await getOrLaunchProfileContext(profileKey);
-        const normalized = cookies
-          .filter((c) => c && c.name && c.value !== undefined)
-          .map((c) => {
-            const rawSS = String(c.sameSite || '').toLowerCase();
-            const sameSite = rawSS === 'no_restriction' || rawSS === 'none' ? 'None' : rawSS === 'strict' ? 'Strict' : 'Lax';
-            const out = {
-              name: String(c.name),
-              value: String(c.value),
-              domain: c.domain || '.facebook.com',
-              path: c.path || '/',
-              secure: sameSite === 'None' ? true : c.secure !== false,
-              httpOnly: Boolean(c.httpOnly),
-              sameSite,
-            };
-            const exp = Number(c.expirationDate ?? c.expires);
-            if (Number.isFinite(exp) && exp > 0) out.expires = exp;
-            return out;
-          });
-        await ctx.addCookies(normalized);
+        const normalized = normalizeCookiesList(cookies);
+        const cleanKey = sanitizeKey(profileKey);
+        const importedCount = await addCookiesResilient(ctx, normalized);
+        try {
+          fs.writeFileSync(getCookieBackupPath(cleanKey), JSON.stringify(normalized), 'utf8');
+        } catch (_) {}
         const info = await inspectProfileSession(profileKey);
-        sendJson(res, 200, { success: true, importedCount: normalized.length, profile: info });
+        sendJson(res, 200, { success: true, importedCount, profile: info });
       } catch (e) {
         sendJson(res, 500, { success: false, error: e.message });
+      }
+    })();
+    return true;
+  }
+
+  // POST /insite/profile/rehydrate — Re-applies backed-up synced Chrome cookies (ChatGPT, TikTok, FB, Google) to the live VPS tab
+  if (url === '/insite/profile/rehydrate' && req.method === 'POST') {
+    (async () => {
+      try {
+        const body = await readJsonBody(req);
+        const profileKey = body.profileKey || 'Default';
+        const cleanKey = sanitizeKey(profileKey);
+        const tabId = String(body.tabId || '').trim();
+        const ctx = await getOrLaunchProfileContext(profileKey);
+        let cookiesToApply = loadBackedUpCookies(cleanKey);
+        if (cookiesToApply.length === 0) {
+          const fbFallback = loadSyncedCookiesForProfile(cleanKey);
+          if (fbFallback.length > 0) cookiesToApply = normalizeCookiesList(fbFallback);
+        }
+        if (cookiesToApply.length === 0) {
+          const info = await inspectProfileSession(profileKey);
+          return sendJson(res, 200, {
+            success: false,
+            ok: false,
+            count: 0,
+            error: `No synced cookies saved for ${cleanKey} on server yet. Sync this profile on Mac Chrome first.`,
+            profile: info,
+          });
+        }
+        const appliedCount = await addCookiesResilient(ctx, cookiesToApply);
+        const liveEntry = (tabId && tabPages.get(tabId)) || null;
+        const page = (liveEntry && !liveEntry.page.isClosed())
+          ? liveEntry.page
+          : (ctx.pages().find((p) => !p.isClosed()) || null);
+        if (page && page.url() && page.url() !== 'about:blank') {
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+        }
+        const info = await inspectProfileSession(profileKey);
+        sendJson(res, 200, {
+          success: true,
+          ok: true,
+          count: appliedCount,
+          url: page ? page.url() : '',
+          profile: info,
+        });
+      } catch (e) {
+        sendJson(res, 500, { success: false, ok: false, error: e.message });
       }
     })();
     return true;
@@ -662,20 +964,110 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
     return true;
   }
 
+  // GET /insite/profile/frame — Fast CDP JPEG stream for interactive Cloud Viewport (no noVNC)
+  if (url === '/insite/profile/frame' && req.method === 'GET') {
+    (async () => {
+      try {
+        const profileKey = parsedReqUrl.searchParams.get('profileKey') || 'Default';
+        const tabId = String(parsedReqUrl.searchParams.get('tabId') || '').trim();
+        const reqW = Number(parsedReqUrl.searchParams.get('width') || 0);
+        const reqH = Number(parsedReqUrl.searchParams.get('height') || 0);
+        const { ctx, page } = await getOrCreateTabPage(profileKey, {
+          tabId,
+          openIfMissing: true,
+          forceNavigate: false,
+        });
+        if (reqW > 0 && reqH > 0) {
+          const w = Math.max(480, Math.min(1600, Math.round(reqW)));
+          const h = Math.max(360, Math.min(1400, Math.round(reqH)));
+          await applyExactViewport(ctx, page, w, h);
+        }
+        const frame = await captureFastPageFrame(ctx, page);
+        const title = await page.title().catch(() => '');
+        sendJson(res, 200, {
+          ok: true,
+          screenshot: frame.screenshot,
+          url: page.url(),
+          title,
+          width: frame.width,
+          height: frame.height,
+        });
+      } catch (e) {
+        sendJson(res, 500, { ok: false, error: e.message });
+      }
+    })();
+    return true;
+  }
+
+  // POST /insite/profile/interact — Forwards touch tap/scroll, mouse click/wheel & keyboard input to Playwright page
+  if (url === '/insite/profile/interact' && req.method === 'POST') {
+    (async () => {
+      try {
+        const body = await readJsonBody(req);
+        const profileKey = body.profileKey || 'Default';
+        const tabId = String(body.tabId || '').trim();
+        const type = String(body.type || '').toLowerCase();
+        const { ctx, page } = await getOrCreateTabPage(profileKey, {
+          tabId,
+          openIfMissing: true,
+          forceNavigate: false,
+        });
+        if (type === 'click') {
+          await page.mouse.click(Number(body.x) || 0, Number(body.y) || 0).catch(() => {});
+        } else if (type === 'wheel') {
+          await page.mouse.wheel(Number(body.deltaX) || 0, Number(body.deltaY) || 0).catch(() => {});
+        } else if (type === 'type' && typeof body.text === 'string') {
+          await page.keyboard.insertText(body.text).catch(() => {});
+        } else if (type === 'key' && body.key) {
+          await page.keyboard.press(String(body.key)).catch(() => {});
+        } else if (type === 'goto' && body.url) {
+          let next = String(body.url).trim();
+          if (!/^https?:\/\//i.test(next)) next = `https://${next}`;
+          await page.goto(next, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        } else if (type === 'back') {
+          await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+        } else if (type === 'forward') {
+          await page.goForward({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+        } else if (type === 'reload') {
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        } else if (type === 'resize') {
+          const w = Math.max(480, Math.min(1600, Math.round(Number(body.width) || 1080)));
+          const h = Math.max(360, Math.min(1400, Math.round(Number(body.height) || 720)));
+          await applyExactViewport(ctx, page, w, h);
+        }
+        const frame = await captureFastPageFrame(ctx, page).catch(() => ({ screenshot: '', width: 1080, height: 720 }));
+        const title = await page.title().catch(() => '');
+        sendJson(res, 200, {
+          ok: true,
+          screenshot: frame.screenshot,
+          url: page.url(),
+          title,
+          width: frame.width,
+          height: frame.height,
+        });
+      } catch (e) {
+        sendJson(res, 500, { ok: false, error: e.message });
+      }
+    })();
+    return true;
+  }
+
   // POST /insite/profile/nav-action
   if (url === '/insite/profile/nav-action' && req.method === 'POST') {
     (async () => {
       try {
         const body = await readJsonBody(req);
         const profileKey = body.profileKey || 'Default';
+        const tabId = String(body.tabId || '').trim();
         const type = String(body.type || '').toLowerCase();
         const targetUrl = String(body.url || '').trim();
-        const { page } = await getProfilePage(profileKey);
+        const { page } = await getOrCreateTabPage(profileKey, { tabId, openIfMissing: true, forceNavigate: false });
         if (type === 'back') await page.goBack({ timeout: 15000 }).catch(() => {});
         else if (type === 'forward') await page.goForward({ timeout: 15000 }).catch(() => {});
         else if (type === 'reload') await page.reload({ timeout: 30000 }).catch(() => {});
         else if (type === 'goto' && targetUrl) {
-          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+          const normalized = /^https?:\/\//i.test(targetUrl) ? targetUrl : `https://${targetUrl}`;
+          await page.goto(normalized, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
         }
         const info = await inspectProfileSession(profileKey);
         sendJson(res, 200, { success: true, ok: true, url: page.url(), title: await page.title().catch(() => ''), profile: info });
@@ -693,7 +1085,14 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
         const body = await readJsonBody(req);
         const cleanKey = sanitizeKey(body.profileKey || 'Default');
         const ctx = profileContexts.get(cleanKey);
+        if (body.clearCookies) {
+          try {
+            const bp = getCookieBackupPath(cleanKey);
+            if (fs.existsSync(bp)) fs.unlinkSync(bp);
+          } catch (_) {}
+        }
         if (ctx) {
+          if (body.clearCookies) await ctx.clearCookies().catch(() => {});
           await ctx.close().catch(() => {});
           profileContexts.delete(cleanKey);
         }
@@ -716,17 +1115,25 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
         const images = Array.isArray(body.images) ? body.images : [];
         const prompt = body.prompt || 'Enhance this real estate photo with natural balanced lighting and crisp clarity.';
         const tabUrls = Array.isArray(body.tabUrls) && body.tabUrls.length ? body.tabUrls : ['https://chatgpt.com'];
+        const tabIds = Array.isArray(body.tabIds) ? body.tabIds : (body.tabId ? [body.tabId] : []);
 
         const filePaths = await materializeInputFiles(images, workDir, 'src');
         if (filePaths.length === 0) {
           return sendJson(res, 400, { success: false, error: 'No source images could be loaded' });
         }
 
-        const ctx = await getOrLaunchProfileContext(profileKey);
         const results = [];
         const photosMap = {};
         const enhancedList = [];
-        const page = await ctx.newPage();
+        let ownTempPage = false;
+        let page = null;
+        if (tabIds.length > 0) {
+          const bound = await getOrCreateTabPage(profileKey, { tabId: tabIds[0], targetUrl: tabUrls[0], openIfMissing: true });
+          page = bound.page;
+        } else {
+          const bound = await getOrCreateTabPage(profileKey, { tabId: `enhance_${runId}`, targetUrl: tabUrls[0], openIfMissing: true });
+          page = bound.page;
+        }
         try {
           for (let i = 0; i < filePaths.length; i++) {
             const imgMeta = images[i];
@@ -734,6 +1141,10 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
             const origPos = Math.max(0, posNum - 1);
             const itemPrompt = imgMeta?.resolved_prompt || prompt;
             const tabUrl = tabUrls[i % tabUrls.length] || 'https://chatgpt.com';
+            const assignedTabId = tabIds.length > 0 ? tabIds[i % tabIds.length] : `enhance_${runId}_${i % Math.max(1, tabUrls.length)}`;
+            const tabRes = await getOrCreateTabPage(profileKey, { tabId: assignedTabId, targetUrl: tabUrl, openIfMissing: true });
+            page = tabRes.page;
+            await page.bringToFront().catch(() => {});
             const resItem = await runChatGptPromptOnPage(page, {
               tabUrl,
               filePaths: [filePaths[i]],
@@ -766,7 +1177,7 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
             }
           }
         } finally {
-          await page.close().catch(() => {});
+          if (ownTempPage && page) await page.close().catch(() => {});
         }
 
         const okCount = Object.keys(photosMap).length;
@@ -797,59 +1208,67 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
         const profileKey = body.profileKey || 'Profile 15';
         const runId = body.runId || `hero_${Date.now()}`;
         const tabUrls = Array.isArray(body.tabUrls) && body.tabUrls.length ? body.tabUrls : ['https://chatgpt.com'];
+        const tabIds = Array.isArray(body.tabIds) ? body.tabIds : (body.tabId ? [body.tabId] : []);
         const referenceImage = body.referenceImage || '';
         const images = Array.isArray(body.images) ? body.images : [];
         const initialPrompt = body.initialPrompt || '';
         const skipTab1 = Boolean(body.skipTab1);
         const prefix = sanitizeKey(body.prefix || 'hero');
 
-        const ctx = await getOrLaunchProfileContext(profileKey);
-        const page = await ctx.newPage();
-        try {
-          let stage2Prompt = initialPrompt;
-          if (!skipTab1 && initialPrompt && tabUrls.length >= 2) {
-            const t1 = await runChatGptPromptOnPage(page, {
-              tabUrl: tabUrls[0],
-              filePaths: [],
-              prompt: initialPrompt,
-              expectImage: false,
-              timeoutMs: 90000,
-              runId,
-            });
-            if (!t1.ok && (t1.errorCode === 'LOGIN_REQUIRED' || t1.errorCode === 'CHALLENGE_REQUIRED')) {
-              return sendJson(res, 200, { success: false, errorCode: t1.errorCode, error: t1.error, screenshotUrl: t1.screenshotUrl });
-            }
-            if (t1.ok && t1.text) stage2Prompt = t1.text;
-          }
-
-          const inputItems = referenceImage ? [referenceImage, ...images] : images;
-          const filePaths = await materializeInputFiles(inputItems, workDir, prefix);
-          const targetTabUrl = tabUrls.length >= 2 ? tabUrls[1] : tabUrls[0];
-          const t2 = await runChatGptPromptOnPage(page, {
-            tabUrl: targetTabUrl,
-            filePaths,
-            prompt: stage2Prompt,
-            expectImage: true,
+        let stage2Prompt = initialPrompt;
+        if (!skipTab1 && initialPrompt && tabUrls.length >= 2) {
+          const tab1Bound = await getOrCreateTabPage(profileKey, {
+            tabId: tabIds[0] || `hero_${runId}_t1`,
+            targetUrl: tabUrls[0],
+            openIfMissing: true,
+          });
+          await tab1Bound.page.bringToFront().catch(() => {});
+          const t1 = await runChatGptPromptOnPage(tab1Bound.page, {
+            tabUrl: tabUrls[0],
+            filePaths: [],
+            prompt: initialPrompt,
+            expectImage: false,
+            timeoutMs: 90000,
             runId,
-            outputName: `${prefix}_${Date.now()}.png`,
           });
-
-          sendJson(res, 200, {
-            ok: Boolean(t2.ok),
-            success: Boolean(t2.ok),
-            imageUrl: t2.storageUrl || '',
-            downloaded_image_url: t2.storageUrl || '',
-            downloaded_data_url: t2.storageUrl || '',
-            filename: `${prefix}_${Date.now()}.png`,
-            localPath: t2.storageUrl || '',
-            errorCode: t2.errorCode || '',
-            error: t2.error || '',
-            screenshotUrl: t2.screenshotUrl || '',
-            promptUsed: stage2Prompt,
-          });
-        } finally {
-          await page.close().catch(() => {});
+          if (!t1.ok && (t1.errorCode === 'LOGIN_REQUIRED' || t1.errorCode === 'CHALLENGE_REQUIRED')) {
+            return sendJson(res, 200, { success: false, errorCode: t1.errorCode, error: t1.error, screenshotUrl: t1.screenshotUrl });
+          }
+          if (t1.ok && t1.text) stage2Prompt = t1.text;
         }
+
+        const inputItems = referenceImage ? [referenceImage, ...images] : images;
+        const filePaths = await materializeInputFiles(inputItems, workDir, prefix);
+        const targetTabUrl = tabUrls.length >= 2 ? tabUrls[1] : tabUrls[0];
+        const targetTabId = tabIds.length >= 2 ? tabIds[1] : (tabIds[0] || `hero_${runId}_t2`);
+        const tab2Bound = await getOrCreateTabPage(profileKey, {
+          tabId: targetTabId,
+          targetUrl: targetTabUrl,
+          openIfMissing: true,
+        });
+        await tab2Bound.page.bringToFront().catch(() => {});
+        const t2 = await runChatGptPromptOnPage(tab2Bound.page, {
+          tabUrl: targetTabUrl,
+          filePaths,
+          prompt: stage2Prompt,
+          expectImage: true,
+          runId,
+          outputName: `${prefix}_${Date.now()}.png`,
+        });
+
+        sendJson(res, 200, {
+          ok: Boolean(t2.ok),
+          success: Boolean(t2.ok),
+          imageUrl: t2.storageUrl || '',
+          downloaded_image_url: t2.storageUrl || '',
+          downloaded_data_url: t2.storageUrl || '',
+          filename: `${prefix}_${Date.now()}.png`,
+          localPath: t2.storageUrl || '',
+          errorCode: t2.errorCode || '',
+          error: t2.error || '',
+          screenshotUrl: t2.screenshotUrl || '',
+          promptUsed: stage2Prompt,
+        });
       } catch (e) {
         sendJson(res, 500, { success: false, error: e.message });
       } finally {
@@ -859,42 +1278,198 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
     return true;
   }
 
-  // POST /insite/facebook/publish
+  // POST /insite/facebook/publish (handles TikTok Studio, Meta Business Suite, Facebook Group & Marketplace)
   if (url === '/insite/facebook/publish' && req.method === 'POST') {
     (async () => {
       const workDir = `/tmp/insite-fb-${Date.now()}`;
       try {
         const body = await readJsonBody(req);
         const profileKey = body.profileKey || 'Default';
-        const targetUrl = body.targetUrl || 'https://www.facebook.com';
+        const tabId = String(body.tabId || '').trim();
+        const rawTargetUrl = String(body.targetUrl || '').trim();
         const runId = body.runId || `fb_${Date.now()}`;
-        const caption = String(body.caption || '');
+        const title = String(body.title || '').trim();
+        const description = String(body.description || '').trim();
+        const hashtags = Array.isArray(body.hashtags) ? body.hashtags.map((h) => String(h || '').trim()).filter(Boolean) : [];
+        const caption = String(body.caption || [description, hashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ')].filter(Boolean).join('\n\n'));
         const images = Array.isArray(body.images) ? body.images : [];
+        const batchSize = Math.max(1, Math.min(35, Number(body.batchSize) || 5));
         const autoPublish = Boolean(body.autoPublish);
-        const mode = body.mode || 'group'; // 'group' | 'marketplace'
+        const rawMode = String(body.mode || body.platform || 'group').toLowerCase();
         const listing = body.listing || {};
+        const targetUrl = rawTargetUrl || (
+          rawMode === 'tiktok'
+            ? 'https://www.tiktok.com/tiktokstudio/upload'
+            : rawMode === 'meta'
+              ? 'https://business.facebook.com/latest/composer'
+              : rawMode === 'marketplace'
+                ? 'https://www.facebook.com/marketplace/create/rental'
+                : 'https://www.facebook.com'
+        );
+        const effMode =
+          rawMode === 'tiktok' || targetUrl.toLowerCase().includes('tiktok.com')
+            ? 'tiktok'
+            : rawMode === 'marketplace' || targetUrl.toLowerCase().includes('/marketplace')
+              ? 'marketplace'
+              : rawMode === 'meta' || targetUrl.toLowerCase().includes('business.facebook.com')
+                ? 'meta'
+                : 'group';
 
-        const { page } = await getProfilePage(profileKey, targetUrl);
-        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-        await page.waitForTimeout(3000);
-
-        const isLoginWall = await page.evaluate(() => {
-          const u = location.href;
-          return u.includes('/login') || Boolean(document.querySelector('input[name="email"][type="text"], input#email'));
+        const { page } = await getOrCreateTabPage(profileKey, {
+          tabId,
+          targetUrl,
+          openIfMissing: true,
+          forceNavigate: false,
         });
+        await page.bringToFront().catch(() => {});
+
+        const currentUrl = page.url() || '';
+        const shouldNavigate =
+          !currentUrl ||
+          currentUrl === 'about:blank' ||
+          (!body.reuseCurrentTab && !currentUrl.startsWith(targetUrl.split('?')[0].slice(0, 30)));
+        if (shouldNavigate) {
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+          await page.waitForTimeout(2500);
+        } else {
+          await page.waitForTimeout(800);
+        }
+
+        // Handle TikTok / Meta / Facebook login wall clearly while keeping page open for user sign-in
+        const isLoginWall = await page.evaluate((modeStr) => {
+          const u = (location.href || '').toLowerCase();
+          if (modeStr === 'tiktok') {
+            return u.includes('/login') || Boolean(document.querySelector('a[href*="/login"], button[data-e2e="top-login-button"]'));
+          }
+          return u.includes('/login') || Boolean(document.querySelector('input[name="email"][type="text"], input#email'));
+        }, effMode);
         if (isLoginWall) {
-          const shot = await savePageScreenshot(page, runId, `fb_login_${Date.now()}.png`);
+          const shot = await savePageScreenshot(page, runId, `login_${Date.now()}.png`);
           return sendJson(res, 200, {
             success: false,
             errorCode: 'LOGIN_REQUIRED',
-            error: 'Facebook login required on VPS profile. Open Remote Browser (/vnc/) to log in once.',
+            error: `Sign in inside the browser tab (${effMode}), then click Fill again.`,
             screenshotUrl: shot,
           });
         }
 
-        const filePaths = await materializeInputFiles(images, workDir, 'fb');
+        const filePaths = await materializeInputFiles(images, workDir, effMode === 'tiktok' ? 'tt' : 'fb');
 
-        if (mode === 'marketplace') {
+        if (effMode === 'tiktok') {
+          if (!(page.url() || '').includes('/upload')) {
+            const uploadUrl = targetUrl.includes('/upload') ? targetUrl : 'https://www.tiktok.com/tiktokstudio/upload';
+            await page.goto(uploadUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+            await page.waitForTimeout(2200);
+          }
+
+          let attachedCount = 0;
+          if (filePaths.length > 0) {
+            const photosTab = page.locator('button:has-text("Photos"), div[role="tab"]:has-text("Photos"), span:has-text("Photos")').first();
+            if (await photosTab.isVisible().catch(() => false)) {
+              await photosTab.click().catch(() => {});
+              await page.waitForTimeout(500);
+            }
+            for (let b = 0; b < filePaths.length; b += batchSize) {
+              const batch = filePaths.slice(b, b + batchSize);
+              let fileInp = page.locator('input[type="file"][accept*="image"]').first();
+              if (!(await fileInp.count().catch(() => 0))) {
+                fileInp = page.locator('input[type="file"]').first();
+              }
+              await fileInp.setInputFiles(batch).catch(() => {});
+              attachedCount += batch.length;
+              await page.waitForTimeout(Math.min(10000, 1800 + batch.length * 600));
+            }
+          }
+
+          if (title) {
+            const titleInp = page.locator('input[placeholder*="title" i], textarea[placeholder*="title" i]').first();
+            if (await titleInp.isVisible().catch(() => false)) {
+              await titleInp.fill(title.slice(0, 90)).catch(() => {});
+              await page.waitForTimeout(250);
+            }
+          }
+
+          let textFilled = false;
+          const descEditor = page.locator('[contenteditable="true"]').first();
+          if (await descEditor.isVisible().catch(() => false)) {
+            await descEditor.click().catch(() => {});
+            await page.waitForTimeout(150);
+            if (description) {
+              await page.keyboard.insertText(description);
+            }
+            if (hashtags.length > 0) {
+              await page.keyboard.press('Enter');
+              await page.keyboard.press('Enter');
+              for (let hi = 0; hi < hashtags.length; hi++) {
+                const tag = `#${hashtags[hi].replace(/^#+/, '')}`;
+                if (hi > 0) await page.keyboard.type(' ');
+                await page.keyboard.type(tag, { delay: 20 });
+                await page.waitForTimeout(450);
+                await page.keyboard.press('Enter');
+                await page.waitForTimeout(200);
+              }
+            } else if (!description && caption) {
+              await page.keyboard.insertText(caption);
+            }
+            textFilled = true;
+          }
+
+          if (autoPublish) {
+            const postBtn = page.locator('button:has-text("Post"), button:has-text("Publish")').last();
+            if (await postBtn.isVisible().catch(() => false)) {
+              await postBtn.click().catch(() => {});
+              await page.waitForTimeout(3500);
+            }
+          }
+
+          const shot = await savePageScreenshot(page, runId, `tiktok_done_${Date.now()}.png`);
+          return sendJson(res, 200, {
+            success: Boolean(textFilled || attachedCount > 0),
+            attachedCount,
+            textFilled,
+            published: autoPublish,
+            url: page.url(),
+            screenshotUrl: shot,
+          });
+        }
+
+        if (effMode === 'meta') {
+          let attachedCount = 0;
+          if (filePaths.length > 0) {
+            const fileInput = page.locator('[data-surface*="media"] input[type="file"], input[type="file"][accept*="image"], input[type="file"]').first();
+            if (await fileInput.count().catch(() => 0)) {
+              await fileInput.setInputFiles(filePaths.slice(0, 20)).catch(() => {});
+              attachedCount = Math.min(filePaths.length, 20);
+              await page.waitForTimeout(2500);
+            }
+          }
+          let textFilled = false;
+          const textbox = page.locator('[data-surface*="post_details"] [contenteditable="true"], div[role="textbox"][contenteditable="true"]').first();
+          if (await textbox.isVisible().catch(() => false)) {
+            await textbox.click().catch(() => {});
+            await page.keyboard.insertText(caption);
+            textFilled = true;
+            await page.waitForTimeout(600);
+          }
+          if (autoPublish) {
+            const pubBtn = page.locator('div[role="button"]:has-text("Publish"), button:has-text("Publish")').last();
+            if (await pubBtn.isVisible().catch(() => false)) {
+              await pubBtn.click().catch(() => {});
+              await page.waitForTimeout(3500);
+            }
+          }
+          const shot = await savePageScreenshot(page, runId, `meta_done_${Date.now()}.png`);
+          return sendJson(res, 200, {
+            success: Boolean(textFilled || attachedCount > 0),
+            attachedCount,
+            textFilled,
+            published: autoPublish,
+            url: page.url(),
+            screenshotUrl: shot,
+          });
+        }
+
+        if (effMode === 'marketplace') {
           if (filePaths.length > 0) {
             const fileInput = page.locator('input[type="file"][accept*="image"], input[type="file"]').first();
             await fileInput.setInputFiles(filePaths.slice(0, 20)).catch(() => {});
@@ -935,7 +1510,7 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
             }
           }
           const finalShot = await savePageScreenshot(page, runId, `fb_marketplace_done_${Date.now()}.png`);
-          return sendJson(res, 200, { success: true, published: autoPublish, screenshotUrl: finalShot || shot });
+          return sendJson(res, 200, { success: true, attachedCount: filePaths.length, published: autoPublish, url: page.url(), screenshotUrl: finalShot || shot });
         }
 
         // Standard Group / Page Composer fill
@@ -970,7 +1545,7 @@ function handleInsiteRequest(req, res, url, parsedReqUrl) {
         }
 
         const shot = await savePageScreenshot(page, runId, `fb_group_done_${Date.now()}.png`);
-        sendJson(res, 200, { success: true, published: autoPublish, screenshotUrl: shot });
+        sendJson(res, 200, { success: true, attachedCount: filePaths.length, published: autoPublish, url: page.url(), screenshotUrl: shot });
       } catch (e) {
         sendJson(res, 500, { success: false, error: e.message });
       } finally {

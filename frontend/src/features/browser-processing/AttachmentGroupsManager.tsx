@@ -920,6 +920,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
       <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
         <span style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B', whiteSpace: 'nowrap', flexShrink: 0 }}>Attach:</span>
         <div
+          className="ea-stepper-wrap"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -932,6 +933,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
         >
           <button
             type="button"
+            className="ea-stepper-btn"
             disabled={s.count <= 1}
             onClick={() => {
               const newCount = Math.max(1, s.count - 1);
@@ -959,6 +961,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           </button>
           <input
             type="text"
+            className="ea-stepper-input"
             inputMode="numeric"
             pattern="[0-9]*"
             value={s.count}
@@ -987,6 +990,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           />
           <button
             type="button"
+            className="ea-stepper-btn"
             disabled={isAtMax}
             onClick={() => {
               if (s.count < maxAllowed) {
@@ -1025,6 +1029,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
   return (
     <div
+      className="ea-attach-root"
       style={
         flat
           ? {
@@ -1094,7 +1099,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                 {totalCondoImagesCount}/10
               </span>
             </div>
-            <div style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
               {subtitle}
             </div>
           </div>
@@ -1118,6 +1123,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
             return (
               <div
                 key={step.id}
+                className="ea-attach-group"
                 draggable={allowReorder && steps.length > 1}
                 onDragStart={(e) => {
                   if (!allowReorder || steps.length <= 1) return;
@@ -1244,6 +1250,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                       </span>
                     ) : (
                       <div
+                        className="ea-attach-tabs"
                         style={{
                           display: 'inline-flex',
                           padding: '2px',
@@ -1304,6 +1311,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {!isMainBox && (
                       <div
+                        className="ea-attach-subbox"
                         style={{
                           display: 'flex',
                           flexDirection: 'column',
@@ -1346,7 +1354,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 color: (step.folderSourceType || 'local') === 'local' ? '#FFFFFF' : 'var(--text-secondary)',
                               }}
                             >
-                              Local Folder
+                              <span className="ea-desktop-only">Local Folder</span>
+                              <span className="ea-mobile-only">Local</span>
                             </button>
                             <button
                               type="button"
@@ -1377,7 +1386,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 color: step.folderSourceType === 'gdrive' ? '#FFFFFF' : 'var(--text-secondary)',
                               }}
                             >
-                              Google Drive Link
+                              <span className="ea-desktop-only">Google Drive Link</span>
+                              <span className="ea-mobile-only">Google Drive</span>
                             </button>
                           </div>
                         </div>
@@ -1385,7 +1395,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                         {step.folderSourceType === 'gdrive' ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                             <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
-                              Google Drive Public Folder URL / ID
+                              <span className="ea-desktop-only">Google Drive Public Folder URL / ID</span>
+                              <span className="ea-mobile-only">Drive Folder URL</span>
                             </label>
                             <input
                               type="text"
@@ -1413,7 +1424,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 outline: 'none',
                               }}
                             />
-                            <span style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : '#64748B', lineHeight: 1.35 }}>
+                            <span className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : '#64748B', lineHeight: 1.35 }}>
                               Share your root Drive folder as &quot;Anyone with the link can view&quot;. Subfolders inherit access automatically.
                             </span>
                           </div>
@@ -1496,8 +1507,9 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                         {/* Condo Name Lookup Source (Manual vs Workflow Output Text) */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
-                              Condo Name Folder Search
+                            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                              <span className="ea-desktop-only">Condo Name Folder Search</span>
+                              <span className="ea-mobile-only">Folder Search</span>
                             </label>
                             {(() => {
                               const activeSrcId = (step.folderLookupSourceId || '').trim();
@@ -1569,11 +1581,12 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                       </div>
                     )}
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, width: '100%' }}>
                       {isMainBox ? (
                         <div
                           style={{
                             flex: 1,
+                            minWidth: 0,
                             height: '30px',
                             padding: '0 10px',
                             borderRadius: '6px',
@@ -1617,9 +1630,10 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                           : stepFolders.slice(0, 25);
 
                         return (
-                          <div style={{ position: 'relative', flex: 1 }}>
+                          <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
                             <button
                               type="button"
+                              className="ea-folder-trigger-btn"
                               onClick={() => {
                                 const nextOpen = activeFolderDropdownStepId === step.id ? null : step.id;
                                 setActiveFolderDropdownStepId(nextOpen);
@@ -1639,16 +1653,18 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'space-between',
+                                gap: '8px',
                                 cursor: 'pointer',
+                                minWidth: 0,
                               }}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1, overflow: 'hidden' }}>
                                 <FiFolder size={11} style={{ color: '#58A6FF', flexShrink: 0 }} />
                                 <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
                                   {step.folderName || (step.folderSourceType === 'gdrive' ? 'Root Drive Folder (or pick subfolder)...' : 'Select folder...')}
                                 </span>
                               </div>
-                              <FiChevronDown size={11} style={{ color: isDark ? '#8B949E' : '#64748B' }} />
+                              <FiChevronDown size={11} style={{ color: isDark ? '#8B949E' : '#64748B', flexShrink: 0 }} />
                             </button>
 
                             {activeFolderDropdownStepId === step.id && (
@@ -1762,6 +1778,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                         return (
                           <button
                             type="button"
+                            className="ea-folder-refresh-btn"
                             disabled={isStepLoading}
                             onClick={async () => {
                               if (isStepLoading) return;
@@ -1843,7 +1860,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                               {stepFolderErr}
                             </div>
                           )}
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                          <div className="ea-attach-status-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
                               {isStepLoading ? (
                                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: isDark ? '#60A5FA' : '#2563EB' }}>
@@ -1913,9 +1930,14 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                   >
                                     <FiCheckSquare size={13} color={isManuallyChosen ? (isDark ? '#93C5FD' : '#1D4ED8') : 'var(--text-secondary)'} style={{ flexShrink: 0 }} />
                                     <span style={{ whiteSpace: 'nowrap' }}>
-                                      {isManuallyChosen
-                                        ? `Manual: ${validChosen.length} Chosen`
-                                        : 'Manual Choose'}
+                                      {isManuallyChosen ? (
+                                        <>
+                                          <span className="ea-desktop-only">{`Manual: ${validChosen.length} Chosen`}</span>
+                                          <span className="ea-mobile-only">{`Manual (${validChosen.length})`}</span>
+                                        </>
+                                      ) : (
+                                        'Manual Choose'
+                                      )}
                                     </span>
                                   </button>
                                 );
@@ -2461,7 +2483,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                     )}
 
                     {/* Sub-bar with count & Manual Choose button */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div className="ea-attach-status-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
                         <span style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {sourceImages.length > 0
@@ -2503,9 +2525,14 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             >
                               <FiCheckSquare size={13} color={isManuallyChosen ? (isDark ? '#93C5FD' : '#1D4ED8') : 'var(--text-secondary)'} style={{ flexShrink: 0 }} />
                               <span style={{ whiteSpace: 'nowrap' }}>
-                                {isManuallyChosen
-                                  ? `Manual: ${validChosen.length} Chosen`
-                                  : 'Manual Choose'}
+                                {isManuallyChosen ? (
+                                  <>
+                                    <span className="ea-desktop-only">{`Manual: ${validChosen.length} Chosen`}</span>
+                                    <span className="ea-mobile-only">{`Manual (${validChosen.length})`}</span>
+                                  </>
+                                ) : (
+                                  'Manual Choose'
+                                )}
                               </span>
                             </button>
                           );
@@ -2826,6 +2853,7 @@ const ManualChoosePhotosDialog: React.FC<ManualChoosePhotosDialogProps> = ({
 
   return (
     <div
+      className="ea-attach-root"
       style={{
         position: 'fixed',
         inset: 0,

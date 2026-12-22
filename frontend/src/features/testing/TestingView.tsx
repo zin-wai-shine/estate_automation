@@ -2881,6 +2881,8 @@ export const TestingView: React.FC = () => {
                   </span>
                   {/* Apple iOS Track */}
                   <div
+                    className="ea-apple-switch-track"
+                    data-checked={autoTransformEnabled ? 'true' : 'false'}
                     style={{
                       width: '34px',
                       height: '18px',
@@ -2894,6 +2896,7 @@ export const TestingView: React.FC = () => {
                     }}
                   >
                     <div
+                      className="ea-apple-switch-knob"
                       style={{
                         width: '14px',
                         height: '14px',
@@ -3667,6 +3670,8 @@ export const TestingView: React.FC = () => {
                       </span>
                       {/* Apple iOS Track */}
                       <div
+                        className="ea-apple-switch-track"
+                        data-checked={photoTargetMode === 'auto' ? 'true' : 'false'}
                         style={{
                           width: '40px',
                           height: '22px',
@@ -3680,6 +3685,7 @@ export const TestingView: React.FC = () => {
                         }}
                       >
                         <div
+                          className="ea-apple-switch-knob"
                           style={{
                             width: '18px',
                             height: '18px',
@@ -6161,6 +6167,8 @@ export const TestingView: React.FC = () => {
                           </span>
                           {/* Switch Track */}
                           <div
+                            className="ea-apple-switch-track"
+                            data-checked={enableSecondaryPrompt ? 'true' : 'false'}
                             style={{
                               width: '36px',
                               height: '20px',
@@ -6174,6 +6182,7 @@ export const TestingView: React.FC = () => {
                           >
                             {/* Switch Knob */}
                             <div
+                              className="ea-apple-switch-knob"
                               style={{
                                 position: 'absolute',
                                 top: '2px',

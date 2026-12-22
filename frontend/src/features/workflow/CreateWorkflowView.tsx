@@ -7,6 +7,7 @@ import { Modal } from '../../components/ui/Modal';
 import { ConfirmSafetyCheckbox, ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { ImageOrderModal } from '../../components/ui/ImageOrderModal';
 import { showMacNotification } from '../../components/ui/MacNotification';
+import { WorkflowListSkeleton, WorkflowCanvasSkeleton } from '../../components/ui/Skeleton';
 import {
   CANVAS_SHORTCUTS_UPDATED_EVENT,
   formatShortcutKey,
@@ -31,7 +32,11 @@ import { saveRemainingPost, checkSocialPlatform } from '../remaining-posts/remai
 import { saveAutoPostItem } from '../autopost/autoPostStorage';
 import { addAIHistoryEntry, isAIProviderActive, findCustomAIModelById, resolveExternalModelCredentials, buildEnhanceImageRequestPayload } from '../ai-models/aiModelStorage';
 import {
+  INITIAL_DEFAULT_FORMATS,
   getSavedWorkflowFormats,
+  hasCachedWorkflowFormats,
+  isCompactWorkflowCache,
+  setCachedWorkflowFormatsLocal,
   saveWorkflowFormatsList,
   getActiveWorkflowFormatId,
   setActiveWorkflowFormatId,
@@ -92,6 +97,7 @@ import {
   FiDownload,
   FiUpload,
   FiMoreVertical,
+  FiMoreHorizontal,
   FiCopy,
   FiTrash2,
   FiCheck,
@@ -1083,6 +1089,7 @@ const resolveCurrentFormatId = () => {
 interface WorkflowCanvasSessionProps {
   format: WorkflowFormat;
   isVisible: boolean;
+  isMobileView: boolean;
   isFormatActive: boolean;
   isDark: boolean;
   otherRunningCount: number;
@@ -1108,6 +1115,7 @@ interface WorkflowCanvasSessionProps {
 const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
   format,
   isVisible,
+  isMobileView,
   isFormatActive,
   isDark,
   otherRunningCount,
@@ -1165,6 +1173,27 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
   };
 
   const [isGeneralSettingsOpen, setIsGeneralSettingsOpen] = useState(false);
+  const [isMobileFabOpen, setIsMobileFabOpen] = useState(false);
+  const mobileFabRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isMobileFabOpen) return;
+    const handleOutside = (e: Event) => {
+      if (mobileFabRef.current && !mobileFabRef.current.contains(e.target as Node)) {
+        setIsMobileFabOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [isMobileFabOpen]);
+
+  useEffect(() => {
+    if (!isVisible) setIsMobileFabOpen(false);
+  }, [isVisible]);
   const [showManualImagesOrderModal, setShowManualImagesOrderModal] = useState(false);
   const [undoStack, setUndoStack] = useState<FacebookWorkflowConfig[]>([]);
   const [isRunModalOpen, setIsRunModalOpen] = useState(false);
@@ -8220,12 +8249,313 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           overflow: 'hidden',
         }}
       >
-          {/* Floating Top-Left Controls: Circular Back Button & Canvas Runner List Button */}
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            position: 'relative',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          {isMobileView ? (() => {
+            const glassCircleStyle: React.CSSProperties = {
+              width: '44px',
+              height: '44px',
+              flexShrink: 0,
+              borderRadius: '50%',
+              backgroundColor: isDark ? 'rgba(30, 34, 42, 0.78)' : 'rgba(255, 255, 255, 0.88)',
+              backdropFilter: 'blur(20px) saturate(180%)',
+              WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+              border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid rgba(15, 23, 42, 0.1)',
+              boxShadow: isDark
+                ? '0 4px 16px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+                : '0 4px 14px rgba(15, 23, 42, 0.1)',
+              color: isDark ? '#F0F6FC' : '#0F172A',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              padding: 0,
+            };
+
+            const hasContinueReady =
+              !isRunningWorkflow &&
+              executionState?.hasError &&
+              (executionState.failedNodeIds?.length || 0) > 0 &&
+              !executionState.failedNodeIds?.includes('trigger');
+
+            return (
+              <>
+                {/* Mobile-only Top-Left: Single Apple HIG 44px Back Button */}
+                <button
+                  type="button"
+                  className="mobile-canvas-topbar"
+                  onClick={onBackToList}
+                  aria-label="Back to workflows"
+                  style={{
+                    ...glassCircleStyle,
+                    position: 'absolute',
+                    top: 'calc(30px + env(safe-area-inset-top, 0px))',
+                    left: 'max(16px, env(safe-area-inset-left, 0px))',
+                    zIndex: 90,
+                  }}
+                >
+                  <FiArrowLeft size={18} />
+                </button>
+
+                {/* Subtle read-only workflow title at bottom-left */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 'calc(32px + env(safe-area-inset-bottom, 0px))',
+                    left: 'max(16px, env(safe-area-inset-left, 0px))',
+                    right: 'max(80px, env(safe-area-inset-right, 0px))',
+                    zIndex: 25,
+                    pointerEvents: 'none',
+                    userSelect: 'none',
+                    opacity: 0.48,
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    letterSpacing: '0.01em',
+                    color: isDark ? '#CBD5E1' : '#334155',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {modalFormatName || editingFormat?.name || 'Untitled Workflow'}
+                </div>
+
+                {/* Mobile-only Bottom-Right Expandable Vertical Menu (Uniform 44px HIG circles, 12px gaps) */}
+                <div
+                  ref={mobileFabRef}
+                  className="mobile-canvas-fab"
+                  style={{
+                    position: 'absolute',
+                    bottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
+                    right: 'max(16px, env(safe-area-inset-right, 0px))',
+                    zIndex: 95,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '12px',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {/* Vertical Stack of Icon-Only Controls */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '12px',
+                      opacity: isMobileFabOpen ? 1 : 0,
+                      transform: isMobileFabOpen ? 'translateY(0) scale(1)' : 'translateY(14px) scale(0.88)',
+                      pointerEvents: isMobileFabOpen ? 'auto' : 'none',
+                      transition: 'opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+                    }}
+                  >
+                    {/* Clear Data (Icon only) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileFabOpen(false);
+                        setShowClearConfirmModal(true);
+                      }}
+                      aria-label="Clear Data"
+                      style={{
+                        ...glassCircleStyle,
+                        border: isDark ? '1px solid rgba(255, 69, 58, 0.3)' : '1px solid rgba(220, 38, 38, 0.22)',
+                        color: isDark ? '#FF6961' : '#DC2626',
+                      }}
+                    >
+                      <FiTrash2 size={18} />
+                    </button>
+
+                    {/* Reset Layout (Icon only) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileFabOpen(false);
+                        canvasRef.current?.resetLayout();
+                      }}
+                      aria-label="Reset Layout"
+                      style={glassCircleStyle}
+                    >
+                      <FiCrosshair size={18} />
+                    </button>
+
+                    {/* General Workflow Settings (Icon only) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileFabOpen(false);
+                        setIsGeneralSettingsOpen((prev) => !prev);
+                      }}
+                      aria-label="Workflow Settings"
+                      style={{
+                        ...glassCircleStyle,
+                        backgroundColor: isGeneralSettingsOpen
+                          ? '#0A84FF'
+                          : glassCircleStyle.backgroundColor,
+                        border: isGeneralSettingsOpen
+                          ? '1px solid rgba(255, 255, 255, 0.24)'
+                          : glassCircleStyle.border,
+                        color: isGeneralSettingsOpen ? '#FFFFFF' : glassCircleStyle.color,
+                      }}
+                    >
+                      <FiSliders size={18} />
+                    </button>
+
+                    {/* Canvases List Drawer (Icon only + count badge) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileFabOpen(false);
+                        onToggleListDrawer();
+                      }}
+                      aria-label="Canvases"
+                      style={{
+                        ...glassCircleStyle,
+                        position: 'relative',
+                        border: runningCountBadge > 0
+                          ? '1px solid rgba(52, 211, 153, 0.5)'
+                          : glassCircleStyle.border,
+                        color: runningCountBadge > 0 ? '#34D399' : glassCircleStyle.color,
+                      }}
+                    >
+                      <GoWorkflow size={18} />
+                      {runningCountBadge > 0 && (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '-3px',
+                            right: '-3px',
+                            minWidth: '17px',
+                            height: '17px',
+                            padding: '0 4px',
+                            borderRadius: '999px',
+                            backgroundColor: '#10B981',
+                            color: '#FFFFFF',
+                            fontSize: '0.625rem',
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            border: `2px solid ${isDark ? '#0D1117' : '#FFFFFF'}`,
+                            boxSizing: 'border-box',
+                          }}
+                        >
+                          {runningCountBadge}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Run / Continue / Stop (Icon only, no text) */}
+                    {isRunningWorkflow ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMobileFabOpen(false);
+                          handleStopWorkflow();
+                        }}
+                        aria-label="Stop Workflow"
+                        style={{
+                          ...glassCircleStyle,
+                          backgroundColor: '#EF4444',
+                          border: '1px solid rgba(255, 255, 255, 0.22)',
+                          boxShadow: '0 4px 14px rgba(220, 38, 38, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                          color: '#FFFFFF',
+                        }}
+                      >
+                        <FiSquare size={15} style={{ fill: '#FFFFFF', color: '#FFFFFF' }} />
+                      </button>
+                    ) : hasContinueReady ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMobileFabOpen(false);
+                          handleContinueWorkflow(executionState.failedNodeIds?.[0]);
+                        }}
+                        aria-label="Continue Workflow"
+                        style={{
+                          ...glassCircleStyle,
+                          backgroundColor: '#10B981',
+                          border: '1px solid rgba(255, 255, 255, 0.22)',
+                          boxShadow: '0 4px 14px rgba(16, 185, 129, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                          color: '#FFFFFF',
+                        }}
+                      >
+                        <FiPlay size={17} style={{ fill: '#FFFFFF', color: '#FFFFFF', marginLeft: '2px' }} />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMobileFabOpen(false);
+                          setIsRunModalOpen(true);
+                        }}
+                        aria-label="Run Workflow"
+                        style={{
+                          ...glassCircleStyle,
+                          backgroundColor: '#16A34A',
+                          border: '1px solid rgba(255, 255, 255, 0.22)',
+                          boxShadow: '0 4px 14px rgba(22, 163, 74, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                          color: '#FFFFFF',
+                        }}
+                      >
+                        <FiPlay size={17} style={{ fill: '#FFFFFF', color: '#FFFFFF', marginLeft: '2px' }} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Main Bottom-Right Trigger Button */}
+                  <button
+                    type="button"
+                    className="mobile-canvas-fab-trigger"
+                    onClick={() => setIsMobileFabOpen((prev) => !prev)}
+                    aria-label={isMobileFabOpen ? 'Close Canvas Menu' : 'Open Canvas Menu'}
+                    style={{
+                      ...glassCircleStyle,
+                      position: 'relative',
+                      pointerEvents: 'auto',
+                      backgroundColor: isMobileFabOpen
+                        ? (isDark ? 'rgba(51, 65, 85, 0.92)' : 'rgba(226, 232, 240, 0.96)')
+                        : glassCircleStyle.backgroundColor,
+                      border: isMobileFabOpen
+                        ? (isDark ? '1px solid rgba(255, 255, 255, 0.26)' : '1px solid rgba(15, 23, 42, 0.22)')
+                        : glassCircleStyle.border,
+                    }}
+                  >
+                    {isMobileFabOpen ? <FiX size={19} /> : <FiMoreHorizontal size={20} />}
+                    {!isMobileFabOpen && (isRunningWorkflow || runningCountBadge > 0) && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: '1px',
+                          right: '1px',
+                          width: '10px',
+                          height: '10px',
+                          borderRadius: '50%',
+                          backgroundColor: '#10B981',
+                          border: `2px solid ${isDark ? '#0D1117' : '#FFFFFF'}`,
+                        }}
+                      />
+                    )}
+                  </button>
+                </div>
+              </>
+            );
+          })() : (
+            <>
+              {/* Floating Top-Left Controls: Circular Back Button & Canvas Runner List Button */}
           <div
             style={{
               position: 'absolute',
-              top: '16px',
-              left: '16px',
+              top: 'calc(16px + env(safe-area-inset-top, 0px))',
+              left: 'max(16px, env(safe-area-inset-left, 0px))',
               zIndex: 90,
               display: 'flex',
               alignItems: 'center',
@@ -8353,8 +8683,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           <div
             style={{
               position: 'absolute',
-              bottom: '18px',
-              left: '18px',
+              bottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
+              left: 'max(18px, env(safe-area-inset-left, 0px))',
               zIndex: 25,
               pointerEvents: 'none',
               userSelect: 'none',
@@ -8373,8 +8703,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           <div
             style={{
               position: 'absolute',
-              top: '16px',
-              right: '16px',
+              top: 'calc(16px + env(safe-area-inset-top, 0px))',
+              right: 'max(16px, env(safe-area-inset-right, 0px))',
               zIndex: 90,
               display: 'flex',
               flexDirection: 'column',
@@ -8553,6 +8883,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               <FiTrash2 size={15} />
             </button>
           </div>
+            </>
+          )}
 
           <BatchLinksFloatingBar
             items={batchItems}
@@ -8752,6 +9084,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             onOpenClearModal={() => setShowClearConfirmModal(true)}
             onClearManualData={handleClearManualData}
           />
+        </div>
       </div>
       {/* Run Workflow Facebook Link Prompt Modal */}
       {isRunModalOpen && (
@@ -9865,9 +10198,11 @@ export const CreateWorkflowView: React.FC = () => {
   const isDark = actualTheme === 'dark';
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [formats, setFormats] = useState<WorkflowFormat[]>(() => getSavedWorkflowFormats());
+  const [formats, setFormats] = useState<WorkflowFormat[]>(() => getSavedWorkflowFormats(false));
   const formatsRef = useRef<WorkflowFormat[]>(formats);
   formatsRef.current = formats;
+  const [isLoadingFormats, setIsLoadingFormats] = useState<boolean>(() => !hasCachedWorkflowFormats());
+  const [loadFormatsError, setLoadFormatsError] = useState<string | null>(null);
   const [activeFormatId, setActiveId] = useState<string>(() => getActiveWorkflowFormatId());
   const [isCanvasOpen, setIsCanvasOpen] = useState<boolean>(() => {
     try {
@@ -9879,19 +10214,20 @@ export const CreateWorkflowView: React.FC = () => {
     }
   });
   const [visibleFormatId, setVisibleFormatId] = useState<string | null>(() => {
-    const list = getSavedWorkflowFormats();
+    const list = getSavedWorkflowFormats(false);
     const sp = new URLSearchParams(window.location.search);
     const urlId = sp.get('id') || sp.get('format');
-    const id = urlId || getActiveWorkflowFormatId();
-    return (list.find((f) => f.id === id) || list[0])?.id || null;
+    if (urlId) return urlId;
+    const id = getActiveWorkflowFormatId();
+    return (list.find((f) => f.id === id) || list[0])?.id || id || null;
   });
   const editingFormat = useMemo(
-    () => formats.find((f) => f.id === visibleFormatId) || formats[0] || null,
+    () => (visibleFormatId ? formats.find((f) => f.id === visibleFormatId) : undefined) || formats[0] || null,
     [formats, visibleFormatId]
   );
   const [mountedSessionIds, setMountedSessionIds] = useState<string[]>(() => {
     try {
-      const list = getSavedWorkflowFormats();
+      const list = getSavedWorkflowFormats(false);
       const validSet = new Set(list.map((f) => f.id));
       let savedOpen: string[] = [];
       try {
@@ -9899,20 +10235,24 @@ export const CreateWorkflowView: React.FC = () => {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
-            savedOpen = parsed.filter((id): id is string => typeof id === 'string' && validSet.has(id));
+            savedOpen = parsed.filter(
+              (id): id is string => typeof id === 'string' && (list.length === 0 || validSet.has(id))
+            );
           }
         }
       } catch {}
 
       const sp = new URLSearchParams(window.location.search);
+      const urlId = sp.get('id') || sp.get('format');
       const canvasOpenOnInit =
-        Boolean(sp.get('id') || sp.get('format') || sp.get('canvas') === 'true') ||
+        Boolean(urlId || sp.get('canvas') === 'true') ||
         localStorage.getItem('ea_workflow_canvas_open') === 'true';
       if (!canvasOpenOnInit) return savedOpen;
-      const id = sp.get('id') || sp.get('format') || getActiveWorkflowFormatId();
-      const initial = list.find((f) => f.id === id) || list[0];
-      if (initial?.id && !savedOpen.includes(initial.id)) {
-        return [...savedOpen, initial.id];
+      const targetInitId = urlId || getActiveWorkflowFormatId();
+      const matched = list.find((f) => f.id === targetInitId) || list[0];
+      const idToMount = matched?.id || targetInitId;
+      if (idToMount && !savedOpen.includes(idToMount)) {
+        return [...savedOpen, idToMount];
       }
       return savedOpen;
     } catch {
@@ -9920,10 +10260,11 @@ export const CreateWorkflowView: React.FC = () => {
     }
   });
   useEffect(() => {
+    if (isLoadingFormats) return;
     try {
       localStorage.setItem('ea_open_workflow_canvas_ids', JSON.stringify(mountedSessionIds));
     } catch {}
-  }, [mountedSessionIds]);
+  }, [mountedSessionIds, isLoadingFormats]);
   const [sessionStatuses, setSessionStatuses] = useState<Record<string, CanvasSessionStatus>>({});
   const [isListDrawerOpen, setIsListDrawerOpen] = useState(false);
   const [runModalRequestIds, setRunModalRequestIds] = useState<Record<string, number>>({});
@@ -10158,21 +10499,29 @@ export const CreateWorkflowView: React.FC = () => {
       );
 
     const syncFromBackend = () => {
+      setLoadFormatsError(null);
       fetch('/api/workflow/config')
-        .then((res) => res.json())
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
         .then((data) => {
           if (data && Array.isArray(data.workflow_formats) && data.workflow_formats.length > 0) {
             try {
               const localRaw = localStorage.getItem('estate_saved_workflow_formats_v2');
-              if (localRaw) {
+              if (localRaw && !isCompactWorkflowCache()) {
                 const localParsed = JSON.parse(localRaw);
                 if (Array.isArray(localParsed) && !isDefaultSeedWorkflowList(localParsed)) {
                   if (localParsed.length > data.workflow_formats.length) {
+                    setFormats(applyPersistedEnabledToFormats(localParsed));
+                    setIsLoadingFormats(false);
                     saveWorkflowFormatsList(localParsed, true);
                     return;
                   }
                   const maxLocalUpdated = Math.max(...localParsed.map((f: any) => f.updatedAt || 0), 0);
                   if (data.timestamp && maxLocalUpdated > data.timestamp) {
+                    setFormats(applyPersistedEnabledToFormats(localParsed));
+                    setIsLoadingFormats(false);
                     saveWorkflowFormatsList(localParsed, true);
                     return;
                   }
@@ -10182,22 +10531,33 @@ export const CreateWorkflowView: React.FC = () => {
 
             const syncedFormats = applyPersistedEnabledToFormats(data.workflow_formats);
             setFormats(syncedFormats);
-            try {
-              localStorage.setItem('estate_saved_workflow_formats_v2', JSON.stringify(syncedFormats));
-            } catch {
-              try {
-                const compact = syncedFormats.map((f) =>
-                  f.config ? { ...f, config: stripLargeBase64FromWorkflowConfig(f.config) } : f
-                );
-                localStorage.setItem('estate_saved_workflow_formats_v2', JSON.stringify(compact));
-              } catch {}
-            }
+            setIsLoadingFormats(false);
+            setCachedWorkflowFormatsLocal(syncedFormats);
           } else if (data && (!data.workflow_formats || data.workflow_formats.length === 0)) {
-            const local = getSavedWorkflowFormats();
-            if (local.length > 0) saveWorkflowFormatsList(local, true);
+            const rawLocal = localStorage.getItem('estate_saved_workflow_formats_v2');
+            if (rawLocal === '[]') {
+              setFormats([]);
+              setIsLoadingFormats(false);
+              return;
+            }
+            const local = getSavedWorkflowFormats(true);
+            setFormats(local);
+            setIsLoadingFormats(false);
+            if (local.length > 0 && !isDefaultSeedWorkflowList(local)) {
+              saveWorkflowFormatsList(local, true);
+            } else if (local.length === 0) {
+              setFormats(INITIAL_DEFAULT_FORMATS);
+            }
+          } else {
+            setIsLoadingFormats(false);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          setIsLoadingFormats(false);
+          if (formatsRef.current.length === 0) {
+            setLoadFormatsError('Failed to load workflows from server. Please check your connection and retry.');
+          }
+        });
     };
 
     syncFromBackend();
@@ -10238,31 +10598,55 @@ export const CreateWorkflowView: React.FC = () => {
     };
   }, [anySessionRunning]);
 
-  // Synchronize when URL searchParams change
+  // Synchronize when URL searchParams OR loaded formats change (ensures deep links & reloads always mount the right canvas)
   useEffect(() => {
     const urlId = searchParams.get('id') || searchParams.get('format');
     const canvasFlag = searchParams.get('canvas') === 'true';
     if (urlId) {
-      const found = formatsRef.current.find((f) => f.id === urlId);
+      const found = formats.find((f) => f.id === urlId);
       if (found) {
         setVisibleFormatId(found.id);
         setActiveId(found.id);
         setActiveWorkflowFormatId(found.id);
         setMountedSessionIds((prev) => (prev.includes(found.id) ? prev : [...prev, found.id]));
+      } else if (!isLoadingFormats && formats.length > 0) {
+        const fallback = formats.find((f) => f.id === activeFormatId) || formats[0];
+        if (fallback) {
+          setVisibleFormatId(fallback.id);
+          setActiveId(fallback.id);
+          setActiveWorkflowFormatId(fallback.id);
+          setMountedSessionIds((prev) => (prev.includes(fallback.id) ? prev : [...prev, fallback.id]));
+        }
       }
       setIsCanvasOpen(true);
       try {
         localStorage.setItem('ea_workflow_canvas_open', 'true');
       } catch {}
       window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
-    } else if (!canvasFlag) {
+    } else if (canvasFlag) {
+      if (formats.length > 0) {
+        const target =
+          (visibleFormatId ? formats.find((f) => f.id === visibleFormatId) : undefined) ||
+          formats.find((f) => f.id === activeFormatId) ||
+          formats[0];
+        if (target) {
+          if (visibleFormatId !== target.id) setVisibleFormatId(target.id);
+          setMountedSessionIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
+        }
+      }
+      setIsCanvasOpen(true);
+      try {
+        localStorage.setItem('ea_workflow_canvas_open', 'true');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
+    } else {
       setIsCanvasOpen(false);
       try {
         localStorage.removeItem('ea_workflow_canvas_open');
       } catch {}
       window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
     }
-  }, [searchParams]);
+  }, [searchParams, formats, isLoadingFormats]);
 
   // Sync canvas mode with AppLayout & tell Electron which canvas owns the visible viewport
   useEffect(() => {
@@ -10596,8 +10980,8 @@ export const CreateWorkflowView: React.FC = () => {
         display: 'flex',
         flexDirection: 'column',
         flex: isCanvasOpen ? 1 : 'initial',
-        height: isCanvasOpen ? '100vh' : (formats.length === 0 ? 'calc(100vh - 6rem)' : 'auto'),
-        minHeight: isCanvasOpen ? '100vh' : (formats.length === 0 ? '620px' : 'auto'),
+        height: isCanvasOpen ? (isMobileView ? '100dvh' : '100vh') : (formats.length === 0 ? 'calc(100vh - 6rem)' : 'auto'),
+        minHeight: isCanvasOpen ? (isMobileView ? '100dvh' : '100vh') : (formats.length === 0 ? '620px' : 'auto'),
         width: '100%',
         boxSizing: 'border-box',
         gap: !isCanvasOpen && formats.length > 0 ? '1.25rem' : 0,
@@ -10610,16 +10994,18 @@ export const CreateWorkflowView: React.FC = () => {
         !isCanvasOpen &&
         formats.length > 0 &&
         createPortal(
-          <div style={{ display: 'flex', alignItems: 'center', gap: isMobileView ? '6px' : '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: isMobileView ? '8px' : '8px' }}>
             <button
               type="button"
               onClick={() => setIsListDrawerOpen(true)}
               style={{
-                height: '32px',
-                padding: isMobileView ? '0 9px' : '0 12px',
-                borderRadius: '7px',
+                height: isMobileView ? '36px' : '32px',
+                padding: isMobileView ? '0 13px' : '0 12px',
+                borderRadius: isMobileView ? '999px' : '7px',
                 border: runningCountBadge > 0
                   ? '1px solid rgba(16, 185, 129, 0.45)'
+                  : isMobileView
+                  ? 'none'
                   : isDark
                   ? '1px solid var(--border-color)'
                   : '1px solid #CBD5E1',
@@ -10627,20 +11013,22 @@ export const CreateWorkflowView: React.FC = () => {
                   ? isDark
                     ? 'rgba(16, 185, 129, 0.14)'
                     : 'rgba(16, 185, 129, 0.1)'
+                  : isMobileView
+                  ? (isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9')
                   : isDark
                   ? 'var(--bg-surface)'
                   : '#FFFFFF',
                 color: runningCountBadge > 0 ? '#10B981' : 'var(--text-primary)',
-                fontSize: '0.75rem',
+                fontSize: isMobileView ? '0.8125rem' : '0.75rem',
                 fontWeight: 600,
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '5px',
+                gap: isMobileView ? '6px' : '5px',
                 whiteSpace: 'nowrap',
               }}
             >
-              <GoWorkflow size={13} />
+              <GoWorkflow size={isMobileView ? 17 : 13} />
               <span>{runningCountBadge > 0 ? `Running (${runningCountBadge})` : (isMobileView ? 'List' : 'Canvas List')}</span>
             </button>
             {!isMobileView && (
@@ -10694,65 +11082,126 @@ export const CreateWorkflowView: React.FC = () => {
               type="button"
               onClick={handleCreateNewFormat}
               style={{
-                height: '32px',
-                padding: isMobileView ? '0 10px' : '0 12px',
-                borderRadius: '7px',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
-                backgroundColor: isDark ? '#2D333B' : '#0F172A',
+                height: isMobileView ? '36px' : '32px',
+                padding: isMobileView ? '0 14px' : '0 12px',
+                borderRadius: isMobileView ? '999px' : '7px',
+                border: isMobileView ? 'none' : (isDark ? '1px solid var(--border-color)' : '1px solid #0F172A'),
+                backgroundColor: isMobileView
+                  ? (isDark ? 'rgba(255, 255, 255, 0.12)' : '#0F172A')
+                  : (isDark ? '#2D333B' : '#0F172A'),
                 color: '#FFFFFF',
-                fontSize: '0.75rem',
+                fontSize: isMobileView ? '0.8125rem' : '0.75rem',
                 fontWeight: 600,
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '5px',
+                gap: isMobileView ? '6px' : '5px',
                 whiteSpace: 'nowrap',
               }}
             >
-              <FiPlus size={13} /> {isMobileView ? 'New' : 'New Workflow'}
+              <FiPlus size={isMobileView ? 17 : 13} /> {isMobileView ? 'New' : 'New Workflow'}
             </button>
           </div>,
           headerActionEl
         )}
 
-      {/* Active & Background Parallel Canvas Sessions (only the visible canvas mounts DOM/SVG; background runs render null) */}
-      {mountedSessionIds.map((sessId) => {
-        const sessFormat = formats.find((f) => f.id === sessId);
-        if (!sessFormat) return null;
-        const isSessVisible = isCanvasOpen && visibleFormatId === sessFormat.id;
-        const thisRunning = Boolean(sessionStatuses[sessId]?.isRunning);
-        const otherRunningCount = Math.max(0, runningCountBadge - (thisRunning ? 1 : 0));
-        return (
-          <WorkflowCanvasSession
-            key={sessFormat.id}
-            format={sessFormat}
-            isVisible={isSessVisible}
-            isFormatActive={activeFormatId === sessFormat.id}
-            isDark={isDark}
-            otherRunningCount={otherRunningCount}
-            runningCountBadge={runningCountBadge}
-            runShortcutLabel={runShortcutLabel}
-            clearShortcutLabel={clearShortcutLabel}
-            resetLayoutShortcutLabel={resetLayoutShortcutLabel}
-            backShortcutLabel={backShortcutLabel}
-            canvasListShortcutLabel={canvasListShortcutLabel}
-            runModalRequestId={runModalRequestIds[sessFormat.id] || 0}
-            stopRequestId={stopRequestIds[sessFormat.id] || 0}
-            onUpdateFormatConfig={handleUpdateFormatConfig}
-            onSaveFormat={handleSaveFormatFromSession}
-            onActivateFormat={handleActivateFormatFromSession}
-            onStatusChange={handleSessionStatusChange}
-            onBackToList={handleCloseCanvas}
-            onToggleListDrawer={() => setIsListDrawerOpen((prev) => !prev)}
-            onOpenExportBundle={(fmt) => setBundleModalState({ open: true, tab: 'export', targetFormat: fmt })}
-            onOpenImportBundle={() => setBundleModalState({ open: true, tab: 'import', targetFormat: sessFormat })}
-            onUseInFacebookImport={(fid) => handleUseInFacebookImport(fid)}
-          />
-        );
-      })}
+      {/* Loading skeleton or error state while initial backend workflows load (never flash fake default workflows first) */}
+      {isLoadingFormats && formats.length === 0 ? (
+        isCanvasOpen ? (
+          <WorkflowCanvasSkeleton />
+        ) : (
+          <div style={{ padding: isMobileView ? '0.5rem 0' : '0.25rem 0' }}>
+            <WorkflowListSkeleton />
+          </div>
+        )
+      ) : loadFormatsError && formats.length === 0 ? (
+        <div
+          style={{
+            margin: '3rem auto',
+            maxWidth: '420px',
+            padding: '1.5rem',
+            borderRadius: '12px',
+            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+            backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
+            textAlign: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '0.75rem',
+          }}
+        >
+          <FiAlertTriangle size={28} color="#F59E0B" />
+          <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+            Unable to load workflows
+          </div>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            {loadFormatsError}
+          </div>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              height: '34px',
+              padding: '0 14px',
+              borderRadius: '8px',
+              border: '1px solid var(--border-color)',
+              backgroundColor: '#2563EB',
+              color: '#FFFFFF',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Reload Page
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* Active & Background Parallel Canvas Sessions (only the visible canvas mounts DOM/SVG; background runs render null) */}
+          {(() => {
+            const sessionIdsToRender =
+              isCanvasOpen && editingFormat && !mountedSessionIds.includes(editingFormat.id)
+                ? [...mountedSessionIds, editingFormat.id]
+                : mountedSessionIds;
+            return sessionIdsToRender.map((sessId) => {
+              const sessFormat = formats.find((f) => f.id === sessId);
+              if (!sessFormat) return null;
+              const isSessVisible = isCanvasOpen && visibleFormatId === sessFormat.id;
+              const thisRunning = Boolean(sessionStatuses[sessId]?.isRunning);
+              const otherRunningCount = Math.max(0, runningCountBadge - (thisRunning ? 1 : 0));
+              return (
+                <WorkflowCanvasSession
+                  key={sessFormat.id}
+                  format={sessFormat}
+                  isVisible={isSessVisible}
+                  isMobileView={isMobileView}
+                  isFormatActive={activeFormatId === sessFormat.id}
+                  isDark={isDark}
+                  otherRunningCount={otherRunningCount}
+                  runningCountBadge={runningCountBadge}
+                  runShortcutLabel={runShortcutLabel}
+                  clearShortcutLabel={clearShortcutLabel}
+                  resetLayoutShortcutLabel={resetLayoutShortcutLabel}
+                  backShortcutLabel={backShortcutLabel}
+                  canvasListShortcutLabel={canvasListShortcutLabel}
+                  runModalRequestId={runModalRequestIds[sessFormat.id] || 0}
+                  stopRequestId={stopRequestIds[sessFormat.id] || 0}
+                  onUpdateFormatConfig={handleUpdateFormatConfig}
+                  onSaveFormat={handleSaveFormatFromSession}
+                  onActivateFormat={handleActivateFormatFromSession}
+                  onStatusChange={handleSessionStatusChange}
+                  onBackToList={handleCloseCanvas}
+                  onToggleListDrawer={() => setIsListDrawerOpen((prev) => !prev)}
+                  onOpenExportBundle={(fmt) => setBundleModalState({ open: true, tab: 'export', targetFormat: fmt })}
+                  onOpenImportBundle={() => setBundleModalState({ open: true, tab: 'import', targetFormat: sessFormat })}
+                  onUseInFacebookImport={(fid) => handleUseInFacebookImport(fid)}
+                />
+              );
+            });
+          })()}
 
-      {/* Workflow Formats List View (shown when no canvas is currently in view) */}
-      {(!isCanvasOpen || !editingFormat) && (
+          {/* Workflow Formats List View (shown when no canvas is currently in view) */}
+          {(!isCanvasOpen || !editingFormat) && (
         <>
           {/* Page Header: Shown when workflows exist */}
           {formats.length > 0 && (
@@ -10766,7 +11215,7 @@ export const CreateWorkflowView: React.FC = () => {
             paddingBottom: '0.25rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <div className="ea-workflows-list-header" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div
               style={{
                 width: '34px',
@@ -10965,6 +11414,465 @@ export const CreateWorkflowView: React.FC = () => {
         const pinnedFormats = formats.filter((f) => Boolean(f.isPinned));
         const unpinnedFormats = formats.filter((f) => !f.isPinned);
 
+        const openCardMenu = (e: React.MouseEvent<HTMLButtonElement>, format: WorkflowFormat) => {
+          e.stopPropagation();
+          setCardMenuGroupSubmenuId(null);
+          setCardMenuGroupSubmenuPos(null);
+          if (cardMenuFormatId === format.id) {
+            setCardMenuFormatId(null);
+            setCardMenuPos(null);
+            return;
+          }
+          const rect = e.currentTarget.getBoundingClientRect();
+          const menuWidth = 172;
+          const estHeight = 250;
+          const spaceBelow = window.innerHeight - rect.bottom - 12;
+          const spaceAbove = rect.top - 12;
+          const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
+          const left = Math.min(window.innerWidth - menuWidth - 12, Math.max(12, rect.right - menuWidth));
+          setCardMenuPos(
+            openUp
+              ? {
+                  left,
+                  bottom: Math.max(12, window.innerHeight - rect.top + 6),
+                  maxHeight: Math.max(140, spaceAbove),
+                }
+              : {
+                  left,
+                  top: Math.max(12, rect.bottom + 6),
+                  maxHeight: Math.max(140, spaceBelow),
+                }
+          );
+          setCardMenuFormatId(format.id);
+        };
+
+        const renderCardMenuPortal = (format: WorkflowFormat, isPinned: boolean) => {
+          if (cardMenuFormatId !== format.id || !cardMenuPos) return null;
+          return createPortal(
+            <>
+              <div
+                data-workflow-card-menu="true"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  left: `${cardMenuPos.left}px`,
+                  ...(cardMenuPos.top !== undefined ? { top: `${cardMenuPos.top}px` } : {}),
+                  ...(cardMenuPos.bottom !== undefined ? { bottom: `${cardMenuPos.bottom}px` } : {}),
+                  minWidth: '166px',
+                  maxHeight: `${cardMenuPos.maxHeight}px`,
+                  overflowY: 'auto',
+                  padding: '4px',
+                  borderRadius: '8px',
+                  backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                  border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                  boxShadow: isDark
+                    ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
+                    : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
+                  zIndex: 9999,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '3px 9px 2px',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    color: isDark ? '#8B949E' : '#64748B',
+                  }}
+                >
+                  Workflow
+                </div>
+                <button
+                  type="button"
+                  className="ea-soft-menu-item"
+                  onClick={(e) => {
+                    setCardMenuFormatId(null);
+                    handleTogglePinFormat(format.id, e);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '6px 9px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  {isPinned ? <BsPinAngleFill size={12} /> : <BsPinAngle size={12} />}
+                  <span>{isPinned ? 'Unpin' : 'Pin to Top'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ea-soft-menu-item"
+                  onClick={() => {
+                    setCardMenuFormatId(null);
+                    setBundleModalState({ open: true, tab: 'export', targetFormat: format });
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '6px 9px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <FiDownload size={12} />
+                  <span>Export</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ea-soft-menu-item"
+                  onClick={(e) => {
+                    setCardMenuFormatId(null);
+                    handleDuplicateFormat(format, e);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '6px 9px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <FiCopy size={12} />
+                  <span>Duplicate</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ea-soft-menu-item"
+                  onClick={() => {
+                    setCardMenuFormatId(null);
+                    setInlineRenamingId(format.id);
+                    setInlineRenamingName(format.name);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '6px 9px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <FiEdit2 size={12} />
+                  <span>Rename</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ea-soft-menu-item"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (cardMenuGroupSubmenuId === format.id) {
+                      setCardMenuGroupSubmenuId(null);
+                      setCardMenuGroupSubmenuPos(null);
+                      return;
+                    }
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const submenuWidth = 185;
+                    const estSubHeight = Math.min(340, workflowGroups.length * 32 + (format.groupId ? 32 : 0) + 74);
+                    const spaceRight = window.innerWidth - rect.right - 12;
+                    const left =
+                      spaceRight >= submenuWidth
+                        ? rect.right + 6
+                        : Math.max(12, rect.left - submenuWidth - 6);
+                    const top = Math.max(
+                      12,
+                      Math.min(rect.top - 4, window.innerHeight - estSubHeight - 12)
+                    );
+                    setCardMenuGroupSubmenuPos({
+                      left,
+                      top,
+                      maxHeight: Math.max(140, window.innerHeight - top - 12),
+                    });
+                    setCardMenuGroupSubmenuId(format.id);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '6px 9px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor:
+                      cardMenuGroupSubmenuId === format.id
+                        ? (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9')
+                        : 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <FiFolder size={12} />
+                    <span>Group</span>
+                  </span>
+                  <FiChevronRight size={13} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+                </button>
+
+                <div
+                  style={{
+                    height: '1px',
+                    margin: '3px 4px',
+                    backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                  }}
+                />
+
+                <div
+                  style={{
+                    padding: '2px 9px',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    color: isDark ? '#8B949E' : '#64748B',
+                  }}
+                >
+                  Danger
+                </div>
+
+                <button
+                  type="button"
+                  className="ea-soft-menu-item ea-soft-menu-item--danger"
+                  onClick={(e) => {
+                    setCardMenuFormatId(null);
+                    setCardMenuPos(null);
+                    handleDeleteFormat(format.id, format.name, e);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '6px 9px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: '#F87171',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <FiTrash2 size={12} />
+                  <span>Delete</span>
+                </button>
+              </div>
+
+              {cardMenuGroupSubmenuId === format.id && cardMenuGroupSubmenuPos && (
+                <div
+                  data-workflow-card-menu="true"
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'fixed',
+                    left: `${cardMenuGroupSubmenuPos.left}px`,
+                    top: `${cardMenuGroupSubmenuPos.top}px`,
+                    minWidth: '175px',
+                    maxWidth: '220px',
+                    maxHeight: `${cardMenuGroupSubmenuPos.maxHeight}px`,
+                    overflowY: 'auto',
+                    padding: '4px',
+                    borderRadius: '8px',
+                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                    boxShadow: isDark
+                      ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
+                      : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
+                    zIndex: 10000,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: '3px 9px 2px',
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      color: isDark ? '#8B949E' : '#64748B',
+                    }}
+                  >
+                    Move to Group
+                  </div>
+
+                  {workflowGroups.map((group) => {
+                    const isInGroup = format.groupId === group.id;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        className="ea-soft-menu-item"
+                        onClick={() => {
+                          setCardMenuGroupSubmenuId(null);
+                          setCardMenuGroupSubmenuPos(null);
+                          setCardMenuFormatId(null);
+                          setCardMenuPos(null);
+                          handleMoveFormatToGroup(format.id, isInGroup ? undefined : group.id);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: isInGroup ? (isDark ? 'rgba(56, 139, 253, 0.12)' : 'rgba(37, 99, 235, 0.08)') : 'transparent',
+                          color: isInGroup ? (isDark ? '#79C0FF' : '#2563EB') : 'var(--text-primary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <FiFolder size={12} style={{ flexShrink: 0 }} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.name}</span>
+                        </span>
+                        {isInGroup && <FiCheck size={12} style={{ flexShrink: 0 }} />}
+                      </button>
+                    );
+                  })}
+
+                  <div
+                    style={{
+                      height: '1px',
+                      margin: '5px 4px',
+                      backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                    }}
+                  />
+
+                  <button
+                    type="button"
+                    className="ea-soft-menu-item"
+                    onClick={() => {
+                      setCardMenuGroupSubmenuId(null);
+                      setCardMenuGroupSubmenuPos(null);
+                      setCardMenuFormatId(null);
+                      setCardMenuPos(null);
+                      setGroupModalName('');
+                      setIsGroupModalOpen(true);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      width: '100%',
+                      padding: '6px 9px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: 'transparent',
+                      color: isDark ? '#8B949E' : '#64748B',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <FiFolderPlus size={12} />
+                    <span>New Group...</span>
+                  </button>
+
+                  {format.groupId && (
+                    <>
+                      <div
+                        style={{
+                          height: '1px',
+                          margin: '7px 4px',
+                          backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
+                        }}
+                      />
+
+                      <button
+                        type="button"
+                        className="ea-soft-menu-item ea-soft-menu-item--danger"
+                        onClick={() => {
+                          setCardMenuGroupSubmenuId(null);
+                          setCardMenuGroupSubmenuPos(null);
+                          setCardMenuFormatId(null);
+                          setCardMenuPos(null);
+                          handleMoveFormatToGroup(format.id, undefined);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '6px 9px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: 'transparent',
+                          color: isDark ? '#F87171' : '#DC2626',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <FiX size={12} />
+                        <span>Remove from Group</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </>,
+            document.body
+          );
+        };
+
+        const renderFormatsCollection = (list: WorkflowFormat[]) => (
+          <div
+            className="ea-workflows-collection"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: isMobileView ? '1fr' : 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
+              gap: isMobileView ? '0.625rem' : '0.75rem',
+            }}
+          >
+            {list.map(renderFormatCard)}
+          </div>
+        );
+
         const renderFormatCard = (format: WorkflowFormat) => {
           const isPinned = Boolean(format.isPinned);
           const cardStatus = sessionStatuses[format.id];
@@ -10973,6 +11881,7 @@ export const CreateWorkflowView: React.FC = () => {
           return (
             <div
               key={format.id}
+              className="ea-workflows-card"
               onClick={() => handleOpenCanvas(format)}
               style={{
                 backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
@@ -10981,9 +11890,9 @@ export const CreateWorkflowView: React.FC = () => {
                   : isDark
                   ? '1px solid var(--border-color)'
                   : '1px solid #E2E8F0',
-                borderRadius: '9px',
-                padding: '0.7rem 0.85rem',
-                minHeight: '96px',
+                borderRadius: isMobileView ? '10px' : '9px',
+                padding: isMobileView ? '0.65rem 0.85rem' : '0.7rem 0.85rem',
+                minHeight: isMobileView ? '76px' : '96px',
                 display: 'flex',
                 flexDirection: 'column',
                 cursor: 'pointer',
@@ -11001,7 +11910,10 @@ export const CreateWorkflowView: React.FC = () => {
             >
               {/* Card Top: Title & Actions */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', position: 'relative', zIndex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: 0 }}>
+                  <span className="ea-mobile-only ea-workflows-card-icon" aria-hidden="true">
+                    <GoWorkflow size={18} />
+                  </span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     {inlineRenamingId === format.id ? (
                       <div
@@ -11081,37 +11993,8 @@ export const CreateWorkflowView: React.FC = () => {
                   {/* Three-Dot Vertical Menu Button */}
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCardMenuGroupSubmenuId(null);
-                      setCardMenuGroupSubmenuPos(null);
-                      if (cardMenuFormatId === format.id) {
-                        setCardMenuFormatId(null);
-                        setCardMenuPos(null);
-                        return;
-                      }
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const menuWidth = 172;
-                      const estHeight = 250;
-                      const spaceBelow = window.innerHeight - rect.bottom - 12;
-                      const spaceAbove = rect.top - 12;
-                      const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
-                      const left = Math.min(window.innerWidth - menuWidth - 12, Math.max(12, rect.right - menuWidth));
-                      setCardMenuPos(
-                        openUp
-                          ? {
-                              left,
-                              bottom: Math.max(12, window.innerHeight - rect.top + 6),
-                              maxHeight: Math.max(140, spaceAbove),
-                            }
-                          : {
-                              left,
-                              top: Math.max(12, rect.bottom + 6),
-                              maxHeight: Math.max(140, spaceBelow),
-                            }
-                      );
-                      setCardMenuFormatId(format.id);
-                    }}
+                    className="ea-workflows-card-menu-btn"
+                    onClick={(e) => openCardMenu(e, format)}
                     title="Workflow actions"
                     style={{
                       padding: '4px',
@@ -11129,422 +12012,14 @@ export const CreateWorkflowView: React.FC = () => {
                     <FiMoreVertical size={15} />
                   </button>
 
-                  {cardMenuFormatId === format.id && cardMenuPos && createPortal(
-                    <>
-                      <div
-                        data-workflow-card-menu="true"
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                          position: 'fixed',
-                          left: `${cardMenuPos.left}px`,
-                          ...(cardMenuPos.top !== undefined ? { top: `${cardMenuPos.top}px` } : {}),
-                          ...(cardMenuPos.bottom !== undefined ? { bottom: `${cardMenuPos.bottom}px` } : {}),
-                          minWidth: '166px',
-                          maxHeight: `${cardMenuPos.maxHeight}px`,
-                          overflowY: 'auto',
-                          padding: '4px',
-                          borderRadius: '8px',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          boxShadow: isDark
-                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
-                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
-                          zIndex: 9999,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '2px',
-                        }}
-                      >
-                      <div
-                        style={{
-                          padding: '3px 9px 2px',
-                          fontSize: '0.6875rem',
-                          fontWeight: 600,
-                          color: isDark ? '#8B949E' : '#64748B',
-                        }}
-                      >
-                        Workflow
-                      </div>
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={(e) => {
-                          setCardMenuFormatId(null);
-                          handleTogglePinFormat(format.id, e);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        {isPinned ? <BsPinAngleFill size={12} /> : <BsPinAngle size={12} />}
-                        <span>{isPinned ? 'Unpin' : 'Pin to Top'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={() => {
-                          setCardMenuFormatId(null);
-                          setBundleModalState({ open: true, tab: 'export', targetFormat: format });
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiDownload size={12} />
-                        <span>Export</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={(e) => {
-                          setCardMenuFormatId(null);
-                          handleDuplicateFormat(format, e);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiCopy size={12} />
-                        <span>Duplicate</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={() => {
-                          setCardMenuFormatId(null);
-                          setInlineRenamingId(format.id);
-                          setInlineRenamingName(format.name);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiEdit2 size={12} />
-                        <span>Rename</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (cardMenuGroupSubmenuId === format.id) {
-                            setCardMenuGroupSubmenuId(null);
-                            setCardMenuGroupSubmenuPos(null);
-                            return;
-                          }
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          const submenuWidth = 185;
-                          const estSubHeight = Math.min(340, workflowGroups.length * 32 + (format.groupId ? 32 : 0) + 74);
-                          const spaceRight = window.innerWidth - rect.right - 12;
-                          const left =
-                            spaceRight >= submenuWidth
-                              ? rect.right + 6
-                              : Math.max(12, rect.left - submenuWidth - 6);
-                          const top = Math.max(
-                            12,
-                            Math.min(rect.top - 4, window.innerHeight - estSubHeight - 12)
-                          );
-                          setCardMenuGroupSubmenuPos({
-                            left,
-                            top,
-                            maxHeight: Math.max(140, window.innerHeight - top - 12),
-                          });
-                          setCardMenuGroupSubmenuId(format.id);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor:
-                            cardMenuGroupSubmenuId === format.id
-                              ? (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9')
-                              : 'transparent',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                          <FiFolder size={12} />
-                          <span>Group</span>
-                        </span>
-                        <FiChevronRight size={13} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
-                      </button>
-
-                      <div
-                        style={{
-                          height: '1px',
-                          margin: '3px 4px',
-                          backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                        }}
-                      />
-
-                      <div
-                        style={{
-                          padding: '2px 9px',
-                          fontSize: '0.6875rem',
-                          fontWeight: 600,
-                          color: isDark ? '#8B949E' : '#64748B',
-                        }}
-                      >
-                        Danger
-                      </div>
-
-                      <button
-                        type="button"
-                        className="ea-soft-menu-item ea-soft-menu-item--danger"
-                        onClick={(e) => {
-                          setCardMenuFormatId(null);
-                          setCardMenuPos(null);
-                          handleDeleteFormat(format.id, format.name, e);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '6px 9px',
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          color: '#F87171',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <FiTrash2 size={12} />
-                        <span>Delete</span>
-                      </button>
-                    </div>
-
-                    {cardMenuGroupSubmenuId === format.id && cardMenuGroupSubmenuPos && (
-                      <div
-                        data-workflow-card-menu="true"
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                          position: 'fixed',
-                          left: `${cardMenuGroupSubmenuPos.left}px`,
-                          top: `${cardMenuGroupSubmenuPos.top}px`,
-                          minWidth: '175px',
-                          maxWidth: '220px',
-                          maxHeight: `${cardMenuGroupSubmenuPos.maxHeight}px`,
-                          overflowY: 'auto',
-                          padding: '4px',
-                          borderRadius: '8px',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          boxShadow: isDark
-                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
-                            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
-                          zIndex: 10000,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '2px',
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: '3px 9px 2px',
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            color: isDark ? '#8B949E' : '#64748B',
-                          }}
-                        >
-                          Move to Group
-                        </div>
-
-                        {workflowGroups.map((group) => {
-                          const isInGroup = format.groupId === group.id;
-                          return (
-                            <button
-                              key={group.id}
-                              type="button"
-                              className="ea-soft-menu-item"
-                              onClick={() => {
-                                setCardMenuGroupSubmenuId(null);
-                                setCardMenuGroupSubmenuPos(null);
-                                setCardMenuFormatId(null);
-                                setCardMenuPos(null);
-                                handleMoveFormatToGroup(format.id, isInGroup ? undefined : group.id);
-                              }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: '8px',
-                                width: '100%',
-                                padding: '6px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                backgroundColor: isInGroup ? (isDark ? 'rgba(56, 139, 253, 0.12)' : 'rgba(37, 99, 235, 0.08)') : 'transparent',
-                                color: isInGroup ? (isDark ? '#79C0FF' : '#2563EB') : 'var(--text-primary)',
-                                fontSize: '0.75rem',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                <FiFolder size={12} style={{ flexShrink: 0 }} />
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.name}</span>
-                              </span>
-                              {isInGroup && <FiCheck size={12} style={{ flexShrink: 0 }} />}
-                            </button>
-                          );
-                        })}
-
-                        <div
-                          style={{
-                            height: '1px',
-                            margin: '5px 4px',
-                            backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                          }}
-                        />
-
-                        <button
-                          type="button"
-                          className="ea-soft-menu-item"
-                          onClick={() => {
-                            setCardMenuGroupSubmenuId(null);
-                            setCardMenuGroupSubmenuPos(null);
-                            setCardMenuFormatId(null);
-                            setCardMenuPos(null);
-                            setGroupModalName('');
-                            setIsGroupModalOpen(true);
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            width: '100%',
-                            padding: '6px 9px',
-                            borderRadius: '6px',
-                            border: 'none',
-                            backgroundColor: 'transparent',
-                            color: isDark ? '#8B949E' : '#64748B',
-                            fontSize: '0.75rem',
-                            fontWeight: 500,
-                            cursor: 'pointer',
-                            textAlign: 'left',
-                          }}
-                        >
-                          <FiFolderPlus size={12} />
-                          <span>New Group...</span>
-                        </button>
-
-                        {format.groupId && (
-                          <>
-                            <div
-                              style={{
-                                height: '1px',
-                                margin: '7px 4px',
-                                backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                              }}
-                            />
-
-                            <button
-                              type="button"
-                              className="ea-soft-menu-item ea-soft-menu-item--danger"
-                              onClick={() => {
-                                setCardMenuGroupSubmenuId(null);
-                                setCardMenuGroupSubmenuPos(null);
-                                setCardMenuFormatId(null);
-                                setCardMenuPos(null);
-                                handleMoveFormatToGroup(format.id, undefined);
-                              }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                width: '100%',
-                                padding: '6px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                backgroundColor: 'transparent',
-                                color: isDark ? '#F87171' : '#DC2626',
-                                fontSize: '0.75rem',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <FiX size={12} />
-                              <span>Remove from Group</span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    </>,
-                    document.body
-                  )}
+                  {renderCardMenuPortal(format, isPinned)}
                 </div>
               </div>
 
               {/* Centered Large Icon Watermark */}
               <div
                 aria-hidden="true"
+                className="ea-workflows-card-watermark"
                 style={{
                   flex: 1,
                   display: 'flex',
@@ -11555,7 +12030,7 @@ export const CreateWorkflowView: React.FC = () => {
                 }}
               >
                 <GoWorkflow
-                  size={38}
+                  size={isMobileView ? 30 : 38}
                   style={{
                     color: isDark ? '#E6EDF3' : '#334155',
                     opacity: isDark ? 0.12 : 0.1,
@@ -11619,16 +12094,16 @@ export const CreateWorkflowView: React.FC = () => {
         );
 
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: isMobileView ? '1.25rem' : '2rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: isMobileView ? '1.15rem' : '2rem' }}>
             {isMobileView && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div className="ea-workflows-action-row" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
                   style={{
-                    height: '32px',
-                    padding: '0 11px',
-                    borderRadius: '7px',
+                    height: '34px',
+                    padding: '0 12px',
+                    borderRadius: '8px',
                     border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                     backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                     color: 'var(--text-primary)',
@@ -11649,9 +12124,9 @@ export const CreateWorkflowView: React.FC = () => {
                     setIsGroupModalOpen(true);
                   }}
                   style={{
-                    height: '32px',
-                    padding: '0 11px',
-                    borderRadius: '7px',
+                    height: '34px',
+                    padding: '0 12px',
+                    borderRadius: '8px',
                     border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
                     backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
                     color: 'var(--text-primary)',
@@ -11671,15 +12146,7 @@ export const CreateWorkflowView: React.FC = () => {
             {pinnedFormats.length > 0 && (
               <div>
                 {renderSectionHeader(<BsPinAngleFill size={13} />, 'Pinned', pinnedFormats.length)}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
-                    gap: '0.75rem',
-                  }}
-                >
-                  {pinnedFormats.map(renderFormatCard)}
-                </div>
+                {renderFormatsCollection(pinnedFormats)}
               </div>
             )}
 
@@ -11823,15 +12290,7 @@ export const CreateWorkflowView: React.FC = () => {
                   </div>
 
                   {groupFormats.length > 0 ? (
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
-                        gap: '0.75rem',
-                      }}
-                    >
-                      {groupFormats.map(renderFormatCard)}
-                    </div>
+                    renderFormatsCollection(groupFormats)
                   ) : (
                     <div
                       style={{
@@ -11858,21 +12317,15 @@ export const CreateWorkflowView: React.FC = () => {
                   hasNamedSectionsAbove ? 'Other Workflows' : 'All Workflows',
                   unpinnedUngroupedFormats.length
                 )}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
-                    gap: '0.75rem',
-                  }}
-                >
-                  {unpinnedUngroupedFormats.map(renderFormatCard)}
-                </div>
+                {renderFormatsCollection(unpinnedUngroupedFormats)}
               </div>
             )}
           </div>
         );
       })()}
 
+        </>
+      )}
         </>
       )}
 

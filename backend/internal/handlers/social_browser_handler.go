@@ -183,6 +183,9 @@ func pushCookiesToWorker(profileKey string, cookies []json.RawMessage) (bool, st
 		}
 		return false, "", 0, errMsg
 	}
+	if !workerRes.IsConnected && workerRes.Error != "" {
+		return false, "", workerRes.ImportedCount, workerRes.Error
+	}
 
 	// Also inject cookies directly into the matching Playwright Insite profile directory
 	targetKey := strings.TrimSpace(profileKey)
@@ -450,7 +453,8 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 		}
 		if jsonErr := json.NewDecoder(resp.Body).Decode(&statusRes); jsonErr == nil {
 			// If browser-worker restarted and lost RAM context, transparently re-hydrate from saved synced cookies
-			if !statusRes.IsConnected && hasActiveSynced && len(activeRecord.Cookies) > 0 && activeRecord.CUser != "" {
+			// only when the session isn't already known to require reconnection.
+			if !statusRes.IsConnected && hasActiveSynced && len(activeRecord.Cookies) > 0 && activeRecord.CUser != "" && (!hasDBSession || dbSession.SessionStatus != models.SessionReconnectRequired) {
 				if ok, cUser, _, _ := pushCookiesToWorker(activeRecord.ProfileKey, activeRecord.Cookies); ok {
 					statusRes.IsConnected = true
 					statusRes.SessionState = string(models.SessionConnected)
@@ -459,6 +463,9 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 					} else {
 						statusRes.CUser = activeRecord.CUser
 					}
+				} else if database.DB != nil && hasDBSession {
+					database.DB.Model(&models.BrowserSession{}).Where("user_id = ?", 1).Update("session_status", models.SessionReconnectRequired)
+					dbSession.SessionStatus = models.SessionReconnectRequired
 				}
 			}
 
@@ -510,37 +517,56 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 	})
 }
 
-// TestSocialBrowserConnection verifies persistent browser session health
+// TestSocialBrowserConnection verifies persistent browser session health against live Facebook
 func TestSocialBrowserConnection(c *fiber.Ctx) error {
+	ensureBrowserWorkerRunning()
 	workerHost := getBrowserWorkerHost()
-	statusURL := fmt.Sprintf("http://%s:9223/status", workerHost)
+	verifyURL := fmt.Sprintf("http://%s:9223/verify-session", workerHost)
 
 	now := time.Now()
-	isConnected := currentSessionState == models.SessionConnected
+	isConnected := false
+	verifyMsg := "Could not verify active Facebook session."
 
-	client := &http.Client{Timeout: 4 * time.Second}
-	resp, err := client.Get(statusURL)
+	client := &http.Client{Timeout: 25 * time.Second}
+	resp, err := client.Post(verifyURL, "application/json", nil)
 	if err == nil && resp.StatusCode == 200 {
-		var statusRes struct {
+		defer resp.Body.Close()
+		var verifyRes struct {
 			SessionState string `json:"session_state"`
 			IsConnected  bool   `json:"is_connected"`
+			CUser        string `json:"c_user"`
+			Message      string `json:"message"`
 		}
-		if jsonErr := json.NewDecoder(resp.Body).Decode(&statusRes); jsonErr == nil {
-			isConnected = statusRes.IsConnected
+		if jsonErr := json.NewDecoder(resp.Body).Decode(&verifyRes); jsonErr == nil {
+			isConnected = verifyRes.IsConnected
+			if verifyRes.Message != "" {
+				verifyMsg = verifyRes.Message
+			}
+			if isConnected {
+				currentSessionState = models.SessionConnected
+			} else {
+				currentSessionState = models.SessionReconnectRequired
+			}
 		}
 	}
 
 	if database.DB != nil {
-		database.DB.Model(&models.BrowserSession{}).Where("user_id = ?", 1).Updates(map[string]interface{}{
+		updates := map[string]interface{}{
 			"last_verified_at": now,
-		})
+		}
+		if isConnected {
+			updates["session_status"] = models.SessionConnected
+		} else {
+			updates["session_status"] = models.SessionReconnectRequired
+		}
+		database.DB.Model(&models.BrowserSession{}).Where("user_id = ?", 1).Updates(updates)
 	}
 
 	return c.Status(http.StatusOK).JSON(fiber.Map{
 		"status":           "success",
 		"is_connected":     isConnected,
 		"session_state":    currentSessionState,
-		"message":          "Persistent Facebook browser session verified",
+		"message":          verifyMsg,
 		"last_verified_at": now,
 	})
 }
@@ -695,10 +721,14 @@ func ImportSocialBrowserCookies(c *fiber.Ctx) error {
 	profileName := strings.TrimSpace(reqMeta.ProfileName)
 
 	isConnected, cUser, importedCount, errMsg := pushCookiesToWorker(profileKey, reqMeta.Cookies)
-	if errMsg != "" {
-		return c.Status(http.StatusBadGateway).JSON(fiber.Map{
-			"status":  "error",
-			"message": errMsg,
+	if errMsg != "" && !isConnected {
+		if database.DB != nil {
+			database.DB.Model(&models.BrowserSession{}).Where("user_id = ?", 1).Update("session_status", models.SessionReconnectRequired)
+		}
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":       "error",
+			"is_connected": false,
+			"message":      errMsg,
 		})
 	}
 

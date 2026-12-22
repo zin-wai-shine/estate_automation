@@ -850,7 +850,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', paddingBottom: '12px', borderBottom: `1px solid ${borderCol}` }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: textPrimary }}>Node Status</div>
-            <div style={{ fontSize: '0.6875rem', color: textMuted, marginTop: '2px' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: textMuted, marginTop: '2px' }}>
               {isEnabled ? 'Active in workflow' : 'Bypassed during workflow run'}
             </div>
           </div>
@@ -865,8 +865,11 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
         {/* Auto-Run Toggle */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', paddingBottom: '12px', borderBottom: `1px solid ${borderCol}` }}>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: textPrimary }}>Auto-Run on Workflow</div>
-            <div style={{ fontSize: '0.6875rem', color: textMuted, marginTop: '2px', lineHeight: 1.35 }}>
+            <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: textPrimary }}>
+              <span className="ea-desktop-only">Auto-Run on Workflow</span>
+              <span className="ea-mobile-only">Auto-Run</span>
+            </div>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: textMuted, marginTop: '2px', lineHeight: 1.35 }}>
               {isAutoRun ? 'Opens & fills Marketplace automatically on run' : 'Manual mode — click Open & Fill button when ready'}
             </div>
           </div>
@@ -1336,16 +1339,22 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '4px' }}>
           <div>
-            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>Auto-Click Next</div>
-            <div style={{ fontSize: '0.65rem', color: textMuted }}>Advance from details to Publish step after filling</div>
+            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>
+              <span className="ea-desktop-only">Auto-Click Next</span>
+              <span className="ea-mobile-only">Auto Next</span>
+            </div>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.65rem', color: textMuted }}>Advance from details to Publish step after filling</div>
           </div>
           <ToggleSwitch checked={autoNext} onChange={(val) => onUpdateBox({ marketplaceAutoNext: val })} activeColor="#10B981" size="sm" />
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>Auto-Publish Listing</div>
-            <div style={{ fontSize: '0.65rem', color: textMuted }}>Click Publish automatically after Next (off = review first)</div>
+            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>
+              <span className="ea-desktop-only">Auto-Publish Listing</span>
+              <span className="ea-mobile-only">Auto-Publish</span>
+            </div>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.65rem', color: textMuted }}>Click Publish automatically after Next (off = review first)</div>
           </div>
           <ToggleSwitch checked={autoPublish} onChange={(val) => onUpdateBox({ marketplaceAutoPublish: val })} activeColor="#10B981" size="sm" />
         </div>
@@ -1367,8 +1376,11 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
               <FiShield size={13} color={box.marketplaceSafeMode !== false ? '#10B981' : textMuted} />
               <div>
-                <div style={{ fontSize: '0.74rem', fontWeight: 600, color: textPrimary }}>Safe Step Mode (Meta Protection)</div>
-                <div style={{ fontSize: '0.625rem', color: textMuted }}>Human delays, photo upload wait &amp; stops on Meta errors</div>
+                <div style={{ fontSize: '0.74rem', fontWeight: 600, color: textPrimary }}>
+                  <span className="ea-desktop-only">Safe Step Mode (Meta Protection)</span>
+                  <span className="ea-mobile-only">Safe Mode</span>
+                </div>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: textMuted }}>Human delays, photo upload wait &amp; stops on Meta errors</div>
               </div>
             </div>
             <ToggleSwitch

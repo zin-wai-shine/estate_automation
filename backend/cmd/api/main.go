@@ -215,6 +215,7 @@ func main() {
 	mobile.Post("/worker/exec", handlers.ProxyInsiteWorkerExec)
 	mobile.Post("/worker/jobs", handlers.StartAsyncWorkerJob)
 	mobile.Get("/worker/jobs/:jobId", handlers.GetAsyncWorkerJob)
+	mobile.Get("/vnc-config", middleware.Protected(), handlers.GetMobileVncConfig)
 
 	// Prompt Templates File-based Persistence Routes (no DB touch)
 	promptsGroup := app.Group("/api/prompt-templates")

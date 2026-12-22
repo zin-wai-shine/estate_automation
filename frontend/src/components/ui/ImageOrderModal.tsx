@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FiX } from 'react-icons/fi';
+import { FiArrowLeft, FiArrowRight, FiX } from 'react-icons/fi';
+import { LayoutGroup, motion } from 'framer-motion';
 import { LazyImage } from './LazyImage';
+import { resolveMediaUrl } from '../../services/apiClient';
 
 export interface OrderableImageItem {
   key: string | number;
@@ -22,6 +24,31 @@ interface ImageOrderModalProps {
   onSave: (reordered: OrderableImageItem[]) => void;
 }
 
+interface ActiveDragOverlay {
+  item: OrderableImageItem;
+  index: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface DragSession {
+  mode: 'mouse' | 'touch';
+  active: boolean;
+  key: string | number;
+  startX: number;
+  startY: number;
+  clientX: number;
+  clientY: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+  timerId: number | null;
+  dirty: boolean;
+}
+
 export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
   isOpen,
   isDark = true,
@@ -32,12 +59,25 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
   onSave,
 }) => {
   const [draft, setDraft] = useState<OrderableImageItem[]>(images);
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [draggingKey, setDraggingKey] = useState<string | number | null>(null);
+  const [dragOverlay, setDragOverlay] = useState<ActiveDragOverlay | null>(null);
+
+  const draftRef = useRef<OrderableImageItem[]>(draft);
+  draftRef.current = draft;
+
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const cardRefs = useRef<Map<string | number, HTMLDivElement>>(new Map());
+  const sessionRef = useRef<DragSession | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !sessionRef.current?.active) {
       setDraft(images);
-      setDragIdx(null);
+      draftRef.current = images;
+      setDraggingKey(null);
+      setDragOverlay(null);
     }
   }, [isOpen, images]);
 
@@ -53,21 +93,285 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [isOpen, draft, onClose, onSave]);
+  }, [isOpen, onClose]);
+
+  const stopAutoScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+  }, []);
+
+  const hitTestAndReorder = useCallback((clientX: number, clientY: number) => {
+    const sess = sessionRef.current;
+    const gridEl = gridRef.current;
+    if (!sess || !sess.active || !gridEl) return;
+
+    const gridRect = gridEl.getBoundingClientRect();
+    const xInGrid = clientX - gridRect.left + gridEl.scrollLeft;
+    const yInGrid = clientY - gridRect.top + gridEl.scrollTop;
+
+    const current = draftRef.current;
+    const fromIdx = current.findIndex((it) => it.key === sess.key);
+    if (fromIdx === -1) return;
+
+    let targetIdx: number | null = null;
+    for (let i = 0; i < current.length; i++) {
+      const el = cardRefs.current.get(current[i].key);
+      if (!el) continue;
+      const left = el.offsetLeft;
+      const top = el.offsetTop;
+      const right = left + el.offsetWidth;
+      const bottom = top + el.offsetHeight;
+      if (xInGrid >= left && xInGrid <= right && yInGrid >= top && yInGrid <= bottom) {
+        targetIdx = i;
+        break;
+      }
+    }
+
+    let finalIdx = fromIdx;
+    if (targetIdx !== null && targetIdx !== fromIdx) {
+      const next = [...current];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(targetIdx, 0, moved);
+      draftRef.current = next;
+      sess.dirty = true;
+      setDraft(next);
+      finalIdx = targetIdx;
+    }
+
+    const activeItem = draftRef.current[finalIdx];
+    if (activeItem) {
+      setDragOverlay({
+        item: activeItem,
+        index: finalIdx,
+        left: clientX - sess.offsetX,
+        top: clientY - sess.offsetY,
+        width: sess.width,
+        height: sess.height,
+      });
+    }
+  }, []);
+
+  const activateSession = useCallback((sess: DragSession) => {
+    if (sess.active) return;
+    sess.active = true;
+    if (sess.timerId !== null) {
+      window.clearTimeout(sess.timerId);
+      sess.timerId = null;
+    }
+    const idx = draftRef.current.findIndex((it) => it.key === sess.key);
+    const item = idx >= 0 ? draftRef.current[idx] : null;
+    if (!item) {
+      sessionRef.current = null;
+      return;
+    }
+    if (sess.mode === 'touch' && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(10);
+      } catch {
+        // Ignore vibration permission errors
+      }
+    }
+    setDraggingKey(sess.key);
+    setDragOverlay({
+      item,
+      index: idx,
+      left: sess.clientX - sess.offsetX,
+      top: sess.clientY - sess.offsetY,
+      width: sess.width,
+      height: sess.height,
+    });
+  }, []);
+
+  const endDragSession = useCallback((commit: boolean) => {
+    stopAutoScroll();
+    const sess = sessionRef.current;
+    if (!sess) return;
+    if (sess.timerId !== null) {
+      window.clearTimeout(sess.timerId);
+      sess.timerId = null;
+    }
+    const wasActiveAndDirty = sess.active && sess.dirty;
+    sessionRef.current = null;
+    setDraggingKey(null);
+    setDragOverlay(null);
+    if (commit && wasActiveAndDirty) {
+      onSaveRef.current(draftRef.current);
+    }
+  }, [stopAutoScroll]);
+
+  const scheduleAutoScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    const step = () => {
+      const sess = sessionRef.current;
+      const gridEl = gridRef.current;
+      if (!sess || !sess.active || !gridEl) {
+        scrollRafRef.current = null;
+        return;
+      }
+      const rect = gridEl.getBoundingClientRect();
+      let delta = 0;
+      const edgeTop = rect.top + 68;
+      const edgeBottom = rect.bottom - 88;
+      if (sess.clientY < edgeTop && gridEl.scrollTop > 0) {
+        delta = -Math.min(12, Math.max(3, Math.round((edgeTop - sess.clientY) / 5)));
+      } else if (sess.clientY > edgeBottom && gridEl.scrollTop < gridEl.scrollHeight - gridEl.clientHeight) {
+        delta = Math.min(12, Math.max(3, Math.round((sess.clientY - edgeBottom) / 5)));
+      }
+      if (delta !== 0) {
+        gridEl.scrollTop += delta;
+        hitTestAndReorder(sess.clientX, sess.clientY);
+        scrollRafRef.current = requestAnimationFrame(step);
+      } else {
+        scrollRafRef.current = null;
+      }
+    };
+    scrollRafRef.current = requestAnimationFrame(step);
+  }, [hitTestAndReorder]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      endDragSession(false);
+      return;
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      const sess = sessionRef.current;
+      if (!sess || sess.mode !== 'mouse') return;
+      sess.clientX = e.clientX;
+      sess.clientY = e.clientY;
+      if (!sess.active) {
+        if (Math.hypot(e.clientX - sess.startX, e.clientY - sess.startY) >= 5) {
+          activateSession(sess);
+        } else {
+          return;
+        }
+      }
+      e.preventDefault();
+      hitTestAndReorder(e.clientX, e.clientY);
+      scheduleAutoScroll();
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const sess = sessionRef.current;
+      if (!sess || sess.mode !== 'mouse') return;
+      if (e.type === 'pointerup') {
+        endDragSession(true);
+      } else {
+        endDragSession(true);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const sess = sessionRef.current;
+      if (!sess || sess.mode !== 'touch' || e.touches.length === 0) return;
+      const t = e.touches[0];
+      sess.clientX = t.clientX;
+      sess.clientY = t.clientY;
+      if (!sess.active) {
+        // User is scrolling vertically/flicking before hold threshold -> cancel hold so grid scrolls smoothly
+        if (Math.hypot(t.clientX - sess.startX, t.clientY - sess.startY) > 8) {
+          endDragSession(false);
+        }
+        return;
+      }
+      e.preventDefault();
+      hitTestAndReorder(t.clientX, t.clientY);
+      scheduleAutoScroll();
+    };
+
+    const onTouchEnd = () => {
+      const sess = sessionRef.current;
+      if (!sess || sess.mode !== 'touch') return;
+      endDragSession(true);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd);
+    window.addEventListener('touchcancel', onTouchEnd);
+
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [isOpen, activateSession, endDragSession, hitTestAndReorder, scheduleAutoScroll]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
   const moveDraft = (from: number, to: number) => {
-    if (to < 0 || to >= draft.length || from === to) return;
-    const next = [...draft];
+    const current = draftRef.current;
+    if (to < 0 || to >= current.length || from === to) return;
+    const next = [...current];
     const [moved] = next.splice(from, 1);
     next.splice(to, 0, moved);
+    draftRef.current = next;
     setDraft(next);
     onSave(next);
   };
 
+  const beginMouseSession = (e: React.PointerEvent<HTMLDivElement>, key: string | number) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    sessionRef.current = {
+      mode: 'mouse',
+      active: false,
+      key,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+      timerId: null,
+      dirty: false,
+    };
+  };
+
+  const beginTouchSession = (e: React.TouchEvent<HTMLDivElement>, key: string | number) => {
+    if (e.touches.length !== 1) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    const t = e.touches[0];
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (sessionRef.current?.timerId) {
+      window.clearTimeout(sessionRef.current.timerId);
+    }
+    const sess: DragSession = {
+      mode: 'touch',
+      active: false,
+      key,
+      startX: t.clientX,
+      startY: t.clientY,
+      clientX: t.clientX,
+      clientY: t.clientY,
+      offsetX: t.clientX - rect.left,
+      offsetY: t.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+      timerId: null,
+      dirty: false,
+    };
+    sess.timerId = window.setTimeout(() => {
+      if (sessionRef.current === sess) {
+        activateSession(sess);
+      }
+    }, 140);
+    sessionRef.current = sess;
+  };
+
   return createPortal(
     <div
+      className="ea-order-overlay"
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -82,6 +386,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
       }}
     >
       <div
+        className="ea-order-sheet"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
@@ -98,6 +403,7 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
       >
         {/* Header */}
         <div
+          className="ea-order-header"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -109,15 +415,18 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
         >
           <div>
             <div style={{ fontSize: '0.85rem', fontWeight: 700, color: isDark ? '#F0F6FC' : '#0F172A' }}>
-              {title} ({draft.length})
+              <span className="ea-desktop-only">{title} ({draft.length})</span>
+              <span className="ea-mobile-only">Reorder Photos ({draft.length})</span>
             </div>
-            <div style={{ fontSize: '0.68rem', color: isDark ? '#8B949E' : '#64748B' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.68rem', color: isDark ? '#8B949E' : '#64748B' }}>
               {subtitle}
             </div>
           </div>
           <button
             type="button"
+            className="ea-order-close-btn"
             onClick={onClose}
+            aria-label="Close"
             style={{
               width: '28px',
               height: '28px',
@@ -135,9 +444,12 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
           </button>
         </div>
 
-        {/* Scrollable 5-col Draggable Grid (prevents row squishing on 20+ photos) */}
+        {/* Scrollable Draggable Grid with live Framer Motion slot animations */}
         <div
+          ref={gridRef}
+          className={`ea-order-grid${draggingKey !== null ? ' is-reordering' : ''}`}
           style={{
+            position: 'relative',
             flex: 1,
             minHeight: 0,
             padding: '16px 18px',
@@ -149,135 +461,156 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
             gap: '10px',
           }}
         >
-          {draft.map((img, idx) => (
-            <div
-              key={img.key}
-              draggable
-              onDragStart={() => setDragIdx(idx)}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (dragIdx !== null && dragIdx !== idx) {
-                  moveDraft(dragIdx, idx);
-                }
-                setDragIdx(null);
-              }}
-              onDragEnd={() => setDragIdx(null)}
-              style={{
-                position: 'relative',
-                borderRadius: '8px',
-                overflow: 'hidden',
-                border: dragIdx === idx
-                  ? '2px solid #3B82F6'
-                  : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
-                backgroundColor: isDark ? '#25282B' : '#F8FAFC',
-                cursor: 'grab',
-                userSelect: 'none',
-                opacity: dragIdx === idx ? 0.6 : 1,
-              }}
-            >
-              <div style={{ width: '100%', height: '148px', position: 'relative', backgroundColor: '#181A1D', overflow: 'hidden' }}>
-                <LazyImage
-                  src={img.url}
-                  fallbackSrc={img.fallbackUrl}
-                  alt={img.label || `Photo #${img.originalNumber}`}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', pointerEvents: 'none' }}
-                />
-                {/* New slot badge */}
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '4px',
-                    left: '4px',
-                    padding: '1px 5px',
-                    borderRadius: '4px',
-                    backgroundColor: '#2563EB',
-                    color: '#FFFFFF',
-                    fontSize: '0.6rem',
-                    fontWeight: 700,
+          <LayoutGroup id="ea-order-grid-layout">
+            {draft.map((img, idx) => {
+              const isDragged = draggingKey === img.key;
+              return (
+                <motion.div
+                  key={img.key}
+                  ref={(el) => {
+                    if (el) cardRefs.current.set(img.key, el);
+                    else cardRefs.current.delete(img.key);
                   }}
-                >
-                  Pos {idx + 1}
-                </span>
-                {/* Original file number badge */}
-                <span
+                  layout="position"
+                  transition={{ type: 'spring', stiffness: 480, damping: 34, mass: 0.8 }}
+                  className={`ea-order-card${isDragged ? ' is-drag-placeholder' : ''}`}
+                  data-order-index={idx}
+                  draggable={false}
+                  onPointerDown={(e) => beginMouseSession(e, img.key)}
+                  onTouchStart={(e) => beginTouchSession(e, img.key)}
+                  onContextMenu={(e) => e.preventDefault()}
                   style={{
-                    position: 'absolute',
-                    top: '4px',
-                    right: '4px',
-                    padding: '1px 5px',
-                    borderRadius: '4px',
-                    backgroundColor: 'rgba(0,0,0,0.72)',
-                    color: '#E2E8F0',
-                    fontSize: '0.58rem',
-                    fontWeight: 600,
-                  }}
-                >
-                  #{img.originalNumber}
-                </span>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '3px 5px',
-                  gap: '2px',
-                }}
-              >
-                <button
-                  type="button"
-                  disabled={idx === 0}
-                  onClick={() => moveDraft(idx, idx - 1)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: idx === 0 ? 'var(--text-muted)' : (isDark ? '#E2E8F0' : '#334155'),
-                    opacity: idx === 0 ? 0.3 : 0.9,
-                    cursor: idx === 0 ? 'default' : 'pointer',
-                    fontSize: '0.68rem',
-                    padding: '0 3px',
-                  }}
-                >
-                  ←
-                </button>
-                <span
-                  style={{
-                    fontSize: '0.56rem',
-                    color: isDark ? '#8B949E' : '#64748B',
-                    whiteSpace: 'nowrap',
+                    position: 'relative',
+                    borderRadius: '8px',
                     overflow: 'hidden',
-                    textOverflow: 'ellipsis',
+                    border: isDragged
+                      ? '2px dashed #3B82F6'
+                      : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                    backgroundColor: isDark ? '#25282B' : '#F8FAFC',
+                    cursor: isDragged ? 'grabbing' : 'grab',
+                    userSelect: 'none',
+                    WebkitUserSelect: 'none',
+                    WebkitTouchCallout: 'none',
+                    opacity: isDragged ? 0.24 : 1,
                   }}
                 >
-                  {img.label || `Photo #${img.originalNumber}`}
-                </span>
-                <button
-                  type="button"
-                  disabled={idx === draft.length - 1}
-                  onClick={() => moveDraft(idx, idx + 1)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: idx === draft.length - 1 ? 'var(--text-muted)' : (isDark ? '#E2E8F0' : '#334155'),
-                    opacity: idx === draft.length - 1 ? 0.3 : 0.9,
-                    cursor: idx === draft.length - 1 ? 'default' : 'pointer',
-                    fontSize: '0.68rem',
-                    padding: '0 3px',
-                  }}
-                >
-                  →
-                </button>
-              </div>
-            </div>
-          ))}
+                  <div className="ea-order-thumb" style={{ width: '100%', height: '148px', position: 'relative', backgroundColor: '#181A1D', overflow: 'hidden' }}>
+                    <LazyImage
+                      src={resolveMediaUrl(img.url)}
+                      fallbackSrc={img.fallbackUrl ? resolveMediaUrl(img.fallbackUrl) : undefined}
+                      alt={img.label || `Photo #${img.originalNumber}`}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', pointerEvents: 'none' }}
+                    />
+                    {/* New slot badge */}
+                    <span
+                      className="ea-order-pos-badge"
+                      style={{
+                        position: 'absolute',
+                        top: '4px',
+                        left: '4px',
+                        padding: '1px 5px',
+                        borderRadius: '4px',
+                        backgroundColor: '#2563EB',
+                        color: '#FFFFFF',
+                        fontSize: '0.6rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <span className="ea-desktop-only">Pos {idx + 1}</span>
+                      <span className="ea-mobile-only">#{idx + 1}</span>
+                    </span>
+                    {/* Original file number badge */}
+                    <span
+                      className="ea-mobile-hide-hint"
+                      style={{
+                        position: 'absolute',
+                        top: '4px',
+                        right: '4px',
+                        padding: '1px 5px',
+                        borderRadius: '4px',
+                        backgroundColor: 'rgba(0,0,0,0.72)',
+                        color: '#E2E8F0',
+                        fontSize: '0.58rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      #{img.originalNumber}
+                    </span>
+                  </div>
+                  <div
+                    className="ea-order-card-controls"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '3px 5px',
+                      gap: '2px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      aria-label={`Move photo ${idx + 1} left`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        moveDraft(idx, idx - 1);
+                      }}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: idx === 0 ? 'var(--text-muted)' : (isDark ? '#E2E8F0' : '#334155'),
+                        opacity: idx === 0 ? 0.3 : 0.9,
+                        cursor: idx === 0 ? 'default' : 'pointer',
+                        fontSize: '0.68rem',
+                        padding: '0 3px',
+                      }}
+                    >
+                      <span className="ea-desktop-only">←</span>
+                      <FiArrowLeft size={15} className="ea-mobile-only" />
+                    </button>
+                    <span
+                      className="ea-mobile-hide-hint"
+                      style={{
+                        fontSize: '0.56rem',
+                        color: isDark ? '#8B949E' : '#64748B',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {img.label || `Photo #${img.originalNumber}`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={idx === draft.length - 1}
+                      aria-label={`Move photo ${idx + 1} right`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        moveDraft(idx, idx + 1);
+                      }}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: idx === draft.length - 1 ? 'var(--text-muted)' : (isDark ? '#E2E8F0' : '#334155'),
+                        opacity: idx === draft.length - 1 ? 0.3 : 0.9,
+                        cursor: idx === draft.length - 1 ? 'default' : 'pointer',
+                        fontSize: '0.68rem',
+                        padding: '0 3px',
+                      }}
+                    >
+                      <span className="ea-desktop-only">→</span>
+                      <FiArrowRight size={15} className="ea-mobile-only" />
+                    </button>
+                  </div>
+                </motion.div>
+              );
+            })}
+          </LayoutGroup>
         </div>
 
         {/* Footer */}
         <div
+          className="ea-order-footer"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -289,8 +622,10 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
         >
           <button
             type="button"
+            className="ea-order-reset-btn"
             onClick={() => {
               const resetList = [...draft].sort((a, b) => a.originalNumber - b.originalNumber);
+              draftRef.current = resetList;
               setDraft(resetList);
               onSave(resetList);
             }}
@@ -306,13 +641,66 @@ export const ImageOrderModal: React.FC<ImageOrderModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            Reset Original
+            <span className="ea-desktop-only">Reset Original</span>
+            <span className="ea-mobile-only">Reset</span>
           </button>
-          <span style={{ fontSize: '0.68rem', color: isDark ? '#6E7681' : '#94A3B8' }}>
+          <span className="ea-mobile-hide-hint" style={{ fontSize: '0.68rem', color: isDark ? '#6E7681' : '#94A3B8' }}>
             Changes are saved automatically
           </span>
+          <button
+            type="button"
+            className="ea-mobile-only ea-order-done-btn"
+            onClick={onClose}
+          >
+            Done
+          </button>
         </div>
       </div>
+
+      {/* Floating lifted drag preview following finger/cursor */}
+      {dragOverlay && createPortal(
+        <div
+          className="ea-order-drag-ghost"
+          style={{
+            position: 'fixed',
+            left: `${dragOverlay.left}px`,
+            top: `${dragOverlay.top}px`,
+            width: `${dragOverlay.width}px`,
+            height: `${dragOverlay.height}px`,
+            zIndex: 9999999,
+            pointerEvents: 'none',
+            transform: 'scale(1.05)',
+            borderRadius: '14px',
+            overflow: 'hidden',
+            boxShadow: '0 18px 42px rgba(0, 0, 0, 0.55)',
+            border: '2px solid rgba(255, 255, 255, 0.85)',
+            backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
+          }}
+        >
+          <img
+            src={resolveMediaUrl(dragOverlay.item.url)}
+            alt={dragOverlay.item.label || `Photo #${dragOverlay.item.originalNumber}`}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+          <span
+            className="ea-order-pos-badge"
+            style={{
+              position: 'absolute',
+              top: '8px',
+              left: '8px',
+              padding: '3px 9px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(10, 132, 255, 0.92)',
+              color: '#FFFFFF',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+            }}
+          >
+            #{dragOverlay.index + 1}
+          </span>
+        </div>,
+        document.body
+      )}
     </div>,
     document.body
   );

@@ -1229,6 +1229,7 @@ export const PromptTemplatesView: React.FC = () => {
                   type="button"
                   role="switch"
                   aria-checked={activePrompt.active}
+                  className="ea-apple-switch-pill-btn"
                   onClick={() => {
                     const updated = { ...activePrompt, active: !activePrompt.active };
                     setActivePrompt(updated);
@@ -1256,6 +1257,8 @@ export const PromptTemplatesView: React.FC = () => {
                   title={activePrompt.active ? 'Click to deactivate' : 'Click to activate'}
                 >
                   <div
+                    className="ea-apple-switch-track"
+                    data-checked={activePrompt.active ? 'true' : 'false'}
                     style={{
                       width: '28px',
                       height: '16px',
@@ -1267,6 +1270,7 @@ export const PromptTemplatesView: React.FC = () => {
                     }}
                   >
                     <div
+                      className="ea-apple-switch-knob"
                       style={{
                         position: 'absolute',
                         top: '2px',

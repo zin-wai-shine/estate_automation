@@ -1405,6 +1405,16 @@ let dispatchQueue = loadDispatchQueue();
 const PROFILE_COOKIES_FILE = path.join(defaultProcessingDir, '.profile_cookies.json');
 const profileCookiesStore = new Map(); // normalized key -> { profileKey, profileName, email, cookies, originStorage, updated_at, requestId }
 
+function isUnsafeGoogleDomain(domain) {
+  const dom = String(domain || '').toLowerCase();
+  return /(^|\.)(google\.|youtube\.|youtu\.be|gstatic\.|googleapis\.|googleusercontent\.|gmail\.|1e100\.|doubleclick\.|googleadservices\.)/.test(dom);
+}
+
+function isFacebookDomain(domain) {
+  const dom = String(domain || '').toLowerCase();
+  return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
+}
+
 function storeProfileCookieEntry(entry) {
   if (!entry || typeof entry !== 'object') return;
   const resolvedKey = normalizeProfileKey(entry.profileKey, entry.profileName, entry.email) || String(entry.profileKey || entry.profileName || '').trim();
@@ -1502,6 +1512,41 @@ const server = http.createServer(async (req, res) => {
         });
         saveProfileCookiesToDisk();
         console.log(`[COMPANION] ✓ Saved ${record?.cookies?.length || 0} cookies for profile "${record?.profileKey || data.profileKey}"`);
+        // Automatically mirror safe workflow cookies (ChatGPT, TikTok) to VPS; strip Google completely and skip live FB cookies unless proxy is configured
+        try {
+          let cloudTarget = String(process.env.CLOUD_SYNC_TARGET_URL || '').trim();
+          let vpsHasProxy = Boolean(String(process.env.BROWSER_PROXY_SERVER || '').trim());
+          const envPath = path.join(__dirname, '..', '..', '.env');
+          if (fs.existsSync(envPath)) {
+            const envText = fs.readFileSync(envPath, 'utf8');
+            if (!cloudTarget) {
+              const m = envText.match(/^CLOUD_SYNC_TARGET_URL=(.+)$/m);
+              if (m && m[1]) cloudTarget = m[1].trim().replace(/^["']|["']$/g, '');
+            }
+            if (!vpsHasProxy) {
+              const pm = envText.match(/^BROWSER_PROXY_SERVER=(.+)$/m);
+              if (pm && pm[1] && pm[1].trim()) vpsHasProxy = true;
+            }
+          }
+          const cloudSafeCookies = (record?.cookies || []).filter((c) => {
+            if (!c || isUnsafeGoogleDomain(c.domain)) return false;
+            if (!vpsHasProxy && isFacebookDomain(c.domain)) return false;
+            return true;
+          });
+          if (cloudTarget && cloudSafeCookies.length > 0) {
+            fetch(`${cloudTarget.replace(/\/+$/, '')}/api/mobile/profiles/import-cookies`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                profileKey: record.profileKey || data.profileKey || 'Default',
+                cookies: cloudSafeCookies,
+              }),
+              signal: AbortSignal.timeout(25000),
+            }).then((r) => {
+              if (r.ok) console.log(`[COMPANION] ☁ Mirrored ${cloudSafeCookies.length} safe workflow cookies for "${record.profileKey}" to VPS`);
+            }).catch(() => {});
+          }
+        } catch (_) {}
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, count: record?.cookies?.length || 0, profileKey: record?.profileKey || '' }));
       } catch (e) {

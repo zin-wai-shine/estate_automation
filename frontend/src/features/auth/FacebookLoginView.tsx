@@ -26,6 +26,7 @@ import {
   FiRepeat,
 } from 'react-icons/fi';
 import { FaChrome } from 'react-icons/fa';
+import { CloudInteractiveViewport } from '../../components/ui/CloudInteractiveViewport';
 
 interface FacebookLoginViewProps {
   onBack: () => void;
@@ -996,10 +997,10 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
                         Hide
                       </button>
                     </div>
-                    <iframe
-                      title="VPS Cloud Browser Login"
-                      src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
-                      style={{ width: '100%', height: '380px', border: 'none', display: 'block' }}
+                    <CloudInteractiveViewport
+                      profileKey={activeProfileKey}
+                      active={showCloudVnc}
+                      style={{ height: '380px' }}
                     />
                   </div>
                 )}

@@ -5414,6 +5414,31 @@ app.whenReady().then(async () => {
     return next;
   };
 
+  const forwardFacebookCookiesToBackend = (profileKey, profileName, allCookies = []) => {
+    try {
+      const fbCookies = (Array.isArray(allCookies) ? allCookies : []).filter((c) => {
+        const dom = String(c?.domain || '').toLowerCase();
+        return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
+      });
+      const cUser = fbCookies.find((c) => c?.name === 'c_user' && c?.value)?.value;
+      const xs = fbCookies.find((c) => c?.name === 'xs' && c?.value)?.value;
+      if (!cUser || !xs) return;
+      const pKey = String(profileKey || 'Default').trim() || 'Default';
+      const pName = String(profileName || pKey).trim() || pKey;
+      fetch('http://127.0.0.1:8085/api/social/facebook/browser/import-cookies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cookies: fbCookies,
+          profile_key: pKey,
+          profile_name: pName,
+          account_display_name: `${pName} (${pKey}) · FB #${cUser}`,
+        }),
+        signal: AbortSignal.timeout(12000),
+      }).catch(() => { });
+    } catch (_) { }
+  };
+
   const syncChromeProfileCookiesIfNeeded = async (profileKey, profileName, forceSync = false, targetUrl = '') => {
     const partition = getInsitePartition(profileKey);
     const ses = session.fromPartition(partition);
@@ -5447,6 +5472,7 @@ app.whenReady().then(async () => {
         if (cookies.length > 0 && (!hasSessionAuth || (remoteTs > 0 && remoteTs > prevAppliedTs))) {
           const applied = await applyPartitionCookies(ses, cookies);
           lastSyncedCookieTsByPartition.set(partition, remoteTs || Date.now());
+          forwardFacebookCookiesToBackend(data?.profileKey || profileKey, profileName, cookies);
           return { ok: true, count: applied || cookies.length, originStorage: data?.originStorage || null, reused: false };
         }
       } catch (_) { }
@@ -5470,6 +5496,7 @@ app.whenReady().then(async () => {
       if (data?.ok && Array.isArray(data.cookies) && data.cookies.length > 0) {
         const applied = await applyPartitionCookies(ses, data.cookies);
         lastSyncedCookieTsByPartition.set(partition, Number(data.updated_at || Date.now()));
+        forwardFacebookCookiesToBackend(data.profileKey || profileKey, profileName, data.cookies);
         return {
           ok: true,
           count: applied || data.cookies.length,

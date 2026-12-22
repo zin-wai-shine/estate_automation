@@ -21,6 +21,7 @@ import {
   useCanvasesDrawerOpen,
   clipNativeBoundsAroundCanvasesDrawer,
 } from '../workflow/WorkflowCanvasListDrawer';
+import { CloudInteractiveViewport } from '../../components/ui/CloudInteractiveViewport';
 
 export interface GroupPostRunQueue {
   urls: string[];
@@ -131,7 +132,7 @@ const loadSavedParallelTabs = (): number => {
   try {
     const raw = Number(localStorage.getItem(PARALLEL_TABS_STORAGE_KEY) || '3');
     if (Number.isFinite(raw) && raw >= 1 && raw <= 6) return Math.round(raw);
-  } catch (_) {}
+  } catch (_) { }
   return 3;
 };
 
@@ -274,7 +275,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
   const unmountedRef = useRef(false);
   const rrCursorRef = useRef(0);
   const pumpScheduledRef = useRef(false);
-  const pumpRunnerRef = useRef<() => void>(() => {});
+  const pumpRunnerRef = useRef<() => void>(() => { });
   // Worker slots that finished posting and can be reused in-place (preserving exact 1x/2x/Nx tab count)
   const recyclableTabsRef = useRef<Array<{ tabId: string; boxId: string }>>([]);
   const taskAttemptSeqRef = useRef(0);
@@ -310,9 +311,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     const winActive = session.windowId
       ? state?.activeTabIdByWindow?.[scopeWindowId] || ''
       : state?.activeTabIdByWindow?.[scopeWindowId] ||
-        (formatId ? state?.activeTabIdByCanvas?.[formatId] : '') ||
-        state.activeTabId ||
-        '';
+      (formatId ? state?.activeTabIdByCanvas?.[formatId] : '') ||
+      state.activeTabId ||
+      '';
     const resolvedActive = scopedTabs.some((t) => t.id === winActive)
       ? winActive
       : scopedTabs[0]?.id || '';
@@ -337,7 +338,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     resultsByBoxRef.current[task.boxId] = nextList;
     try {
       task.onResultsChange?.(nextList);
-    } catch (_) {}
+    } catch (_) { }
   };
 
   const fetchCookiesForBox = async (boxId: string): Promise<any[]> => {
@@ -369,7 +370,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     let unsubUrl: (() => void) | null = null;
     let unsubState: (() => void) | null = null;
 
-    bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => {});
+    bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => { });
 
     if (bridge?.onGroupViewState) {
       unsubState = bridge.onGroupViewState((st: any) => applyScopedNativeState(st));
@@ -386,7 +387,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       unmountedRef.current = true;
       if (unsubUrl) unsubUrl();
       if (unsubState) unsubState();
-      bridge.groupViewClose?.({ windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+      bridge.groupViewClose?.({ windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
     };
   }, [hasNativeView, formatId, scopeWindowId]);
 
@@ -497,14 +498,14 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
 
     // If recycling a tab from a DIFFERENT boxId (different isolated FB partition), close that old tab first so total open tabs never exceeds N
     let targetTabIdToReuse = '';
-      if (reuseTab?.tabId) {
-        if (reuseTab.boxId === task.boxId) {
-          targetTabIdToReuse = reuseTab.tabId;
-        } else {
-          await bridge?.groupViewCloseTab?.({ tabId: reuseTab.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
-          if (isStaleAttempt()) return;
-        }
+    if (reuseTab?.tabId) {
+      if (reuseTab.boxId === task.boxId) {
+        targetTabIdToReuse = reuseTab.tabId;
+      } else {
+        await bridge?.groupViewCloseTab?.({ tabId: reuseTab.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
+        if (isStaleAttempt()) return;
       }
+    }
 
     const clipped = isCanvasVisible
       ? clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(pos, size), canvasesDrawerOpen, 200).bounds
@@ -550,7 +551,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       task.tabId = openRes.tabId;
       task.status = 'filling';
       bumpTasks();
-      bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => {});
+      bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => { });
 
       if (!bridge?.groupViewFillCurrent) {
         consecutiveErrorsRef.current = 0;
@@ -718,10 +719,10 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
 
       const liveNativeTabs: NativeGroupTab[] = Array.isArray(latestState?.tabs)
         ? latestState.tabs.filter((t: any) =>
-            t?.windowId
-              ? String(t.windowId) === String(scopeWindowId)
-              : !formatId || !t?.canvasId || t.canvasId === formatId
-          )
+          t?.windowId
+            ? String(t.windowId) === String(scopeWindowId)
+            : !formatId || !t?.canvasId || t.canvasId === formatId
+        )
         : nativeTabs;
       const liveTabIdSet = new Set(liveNativeTabs.map((t) => t.id));
       recyclableTabsRef.current = recyclableTabsRef.current.filter((rt) => liveTabIdSet.has(rt.tabId));
@@ -764,7 +765,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         if (busyTabIds.size + picked.length + recyclableTabsRef.current.length < maxParallel) {
           recyclableTabsRef.current.push(leftover);
         } else if (!hasOpeningWithoutTabId && (leftover.tabId !== activeTabIdRef.current || maxParallel === 1)) {
-          bridge?.groupViewCloseTab?.({ tabId: leftover.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+          bridge?.groupViewCloseTab?.({ tabId: leftover.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
         }
       }
       bumpTasks();
@@ -872,11 +873,11 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
           if (activeTask && activeTask.status === 'posted') {
             const nextReady = tasksRef.current.find((t) => t.status === 'waiting_manual' && t.tabId);
             if (nextReady?.tabId) {
-              bridge?.groupViewSwitchTab?.({ tabId: nextReady.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+              bridge?.groupViewSwitchTab?.({ tabId: nextReady.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
             }
           }
         }
-      } catch (_) {}
+      } catch (_) { }
     }, 1300);
 
     return () => {
@@ -918,7 +919,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       if (!cancelled) {
         setIsLoading(false);
         if (!res?.ok) setErrorMsg(res?.error || 'Could not open browser tab');
-        else bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => {});
+        else bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => { });
       }
     })();
     return () => {
@@ -974,7 +975,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
           if (data.url && !urlFocusedRef.current) setUrlInput(data.url);
           setIsLoading(false);
         }
-      } catch (_) {}
+      } catch (_) { }
       if (active) {
         const recent = Date.now() - lastInteractionRef.current < 2000;
         timer = setTimeout(tick, recent ? 110 : 320);
@@ -1006,15 +1007,15 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         visible: isCanvasVisible,
         occluded: Boolean(isOccluded),
         zIndex: zIndex ?? 9900,
-      }).catch?.(() => {});
+      }).catch?.(() => { });
       return;
     }
     if (!isCanvasVisible || isOccluded) {
-      bridge.groupViewSetVisible?.(false, formatId || undefined, scopeWindowId).catch?.(() => {});
+      bridge.groupViewSetVisible?.(false, formatId || undefined, scopeWindowId).catch?.(() => { });
       return;
     }
-    bridge.groupViewSetBounds?.({ ...clipped.bounds, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
-    bridge.groupViewSetVisible?.(true, formatId || undefined, scopeWindowId).catch?.(() => {});
+    bridge.groupViewSetBounds?.({ ...clipped.bounds, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
+    bridge.groupViewSetVisible?.(true, formatId || undefined, scopeWindowId).catch?.(() => { });
   }, [pos.x, pos.y, size.width, size.height, hasNativeView, topChromeHeight, canvasesDrawerOpen, isCanvasVisible, isOccluded, zIndex, formatId, scopeWindowId]);
 
   // Periodically snapshot the active tab so occluded background windows also stay visually up-to-date in real time
@@ -1031,7 +1032,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         if (!cancelled && res?.ok && res.dataUrl) {
           setNativeSnapshot(res.dataUrl);
         }
-      } catch (_) {}
+      } catch (_) { }
     };
     const initTimer = setTimeout(captureOnce, isOccluded ? 900 : 450);
     const interval = setInterval(captureOnce, isOccluded ? 2200 : 1400);
@@ -1053,7 +1054,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
           ...(formatId ? { canvasId: formatId } : {}),
         });
         if (res?.url && !urlFocusedRef.current) setUrlInput(res.url);
-      } catch (_) {}
+      } catch (_) { }
       return;
     }
     try {
@@ -1065,7 +1066,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       const data = await res.json();
       if (data?.screenshot) setScreenshot(data.screenshot);
       if (data?.url && !urlFocusedRef.current) setUrlInput(data.url);
-    } catch (_) {}
+    } catch (_) { }
   };
 
   const flushWheel = async () => {
@@ -1201,7 +1202,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     // No pending tasks left -> focus next waiting_manual tab if any
     const nextReady = tasksRef.current.find((t) => t.status === 'waiting_manual' && t.tabId && t.tabId !== activeTab?.id);
     if (nextReady?.tabId) {
-      bridge?.groupViewSwitchTab?.({ tabId: nextReady.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+      bridge?.groupViewSwitchTab?.({ tabId: nextReady.tabId, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
     }
     bumpTasks();
   };
@@ -1253,7 +1254,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       pageId: session.pageId || '',
       pageName: session.pageName || '',
     });
-    bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => {});
+    bridge.groupViewGetState?.().then(applyScopedNativeState).catch?.(() => { });
   };
 
   const handleClearDoneTabs = async () => {
@@ -1264,66 +1265,102 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     });
     for (const dt of doneTabs) {
       recyclableTabsRef.current = recyclableTabsRef.current.filter((r) => r.tabId !== dt.id);
-      await bridge.groupViewCloseTab({ tabId: dt.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch(() => {});
+      await bridge.groupViewCloseTab({ tabId: dt.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch(() => { });
     }
   };
 
   const handleClose = () => {
     if (hasNativeView) {
-      bridge.groupViewClose?.({ windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+      bridge.groupViewClose?.({ windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
     } else {
       fetch('http://127.0.0.1:9224/group-post/interactive/close', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ boxId: session.boxId }),
-      }).catch(() => {});
+      }).catch(() => { });
     }
     onClose();
   };
 
-  const handleStartDrag = (e: React.MouseEvent) => {
+  const getOverlayPointerXY = (e: React.MouseEvent | React.TouchEvent | MouseEvent | TouchEvent) => {
+    if ('touches' in e) {
+      const t = e.touches[0] || e.changedTouches[0];
+      return t ? { x: t.clientX, y: t.clientY } : null;
+    }
+    return { x: e.clientX, y: e.clientY };
+  };
+
+  const handleStartDrag = (e: React.MouseEvent | React.TouchEvent) => {
     if ((e.target as HTMLElement).closest('input, button, select')) return;
-    e.preventDefault();
+    const pt = getOverlayPointerXY(e);
+    if (!pt) return;
+    if (!('touches' in e)) e.preventDefault();
     e.stopPropagation();
-    const startX = e.clientX;
-    const startY = e.clientY;
+    const startX = pt.x;
+    const startY = pt.y;
     const origX = pos.x;
     const origY = pos.y;
-    const onMove = (ev: MouseEvent) => {
-      const nextX = Math.max(12, Math.min(window.innerWidth - 200, origX + (ev.clientX - startX)));
-      const nextY = Math.max(12, Math.min(window.innerHeight - 100, origY + (ev.clientY - startY)));
+    const isMob = window.innerWidth < 768;
+    const onMove = (ev: MouseEvent | TouchEvent) => {
+      if ('touches' in ev && ev.cancelable) ev.preventDefault();
+      const cur = getOverlayPointerXY(ev);
+      if (!cur) return;
+      const maxX = isMob ? Math.max(8, window.innerWidth - size.width - 8) : Math.max(12, window.innerWidth - 200);
+      const nextX = Math.max(isMob ? 8 : 12, Math.min(maxX, origX + (cur.x - startX)));
+      const nextY = Math.max(12, Math.min(window.innerHeight - (isMob ? 64 : 100), origY + (cur.y - startY)));
       setPos({ x: nextX, y: nextY });
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onUp);
+      window.removeEventListener('touchcancel', onUp);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onUp);
+    window.addEventListener('touchcancel', onUp);
   };
 
-  const handleStartResize = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const handleStartResize = (e: React.MouseEvent | React.TouchEvent) => {
+    const pt = getOverlayPointerXY(e);
+    if (!pt) return;
+    if (!('touches' in e)) e.preventDefault();
     e.stopPropagation();
-    const startX = e.clientX;
-    const startY = e.clientY;
+    const startX = pt.x;
+    const startY = pt.y;
     const origW = size.width;
     const origH = size.height;
     let latestW = origW;
     let latestH = origH;
+    const isMob = window.innerWidth < 768;
+    const minW = isMob ? 260 : 520;
+    const minH = isMob ? 220 : 360;
 
-    const onMove = (ev: MouseEvent) => {
-      latestW = Math.max(520, Math.min(window.innerWidth - pos.x - 16, origW + (ev.clientX - startX)));
-      latestH = Math.max(360, Math.min(window.innerHeight - pos.y - 16, origH + (ev.clientY - startY)));
+    const onMove = (ev: MouseEvent | TouchEvent) => {
+      if ('touches' in ev && ev.cancelable) ev.preventDefault();
+      const cur = getOverlayPointerXY(ev);
+      if (!cur) return;
+      const margin = isMob ? 8 : 16;
+      latestW = Math.max(minW, Math.min(window.innerWidth - pos.x - margin, origW + (cur.x - startX)));
+      latestH = Math.max(minH, Math.min(window.innerHeight - pos.y - margin, origH + (cur.y - startY)));
       setSize({ width: latestW, height: latestH });
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      sendAction({ type: 'resize', width: Math.round(latestW), height: Math.max(260, Math.round(latestH - 44)) });
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onUp);
+      window.removeEventListener('touchcancel', onUp);
+      sendAction({ type: 'resize', width: Math.round(latestW), height: Math.max(200, Math.round(latestH - 44)) });
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onUp);
+    window.addEventListener('touchcancel', onUp);
   };
 
   const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1405,6 +1442,10 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         e.stopPropagation();
         onFocus?.();
       }}
+      onTouchStart={(e) => {
+        e.stopPropagation();
+        onFocus?.();
+      }}
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
@@ -1419,8 +1460,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             ? '1px solid rgba(255,255,255,0.24)'
             : '1px solid #94A3B8'
           : isDark
-          ? '1px solid rgba(255,255,255,0.09)'
-          : '1px solid #CBD5E1',
+            ? '1px solid rgba(255,255,255,0.09)'
+            : '1px solid #CBD5E1',
         boxShadow: isFocused
           ? '0 24px 64px rgba(0, 0, 0, 0.68)'
           : '0 12px 32px rgba(0, 0, 0, 0.42)',
@@ -1433,6 +1474,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       {/* Row 1: Sleek Draggable Top Chrome */}
       <div
         onMouseDown={handleStartDrag}
+        onTouchStart={handleStartDrag}
         style={{
           height: '42px',
           minHeight: '42px',
@@ -1443,6 +1485,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
           backgroundColor: isDark ? (isFocused ? '#1F2328' : '#181B20') : isFocused ? '#F1F5F9' : '#E2E8F0',
           borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #E2E8F0',
           cursor: 'grab',
+          touchAction: 'none',
           userSelect: 'none',
           opacity: isFocused ? 1 : 0.9,
         }}
@@ -1455,8 +1498,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             backgroundColor: errorMsg
               ? '#EF4444'
               : summary.running > 0
-              ? '#F59E0B'
-              : '#10B981',
+                ? '#F59E0B'
+                : '#10B981',
             flexShrink: 0,
           }}
         />
@@ -1623,12 +1666,12 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               st === 'posted' || st === 'done'
                 ? '#10B981'
                 : st === 'error'
-                ? '#EF4444'
-                : st === 'waiting_manual'
-                ? '#38BDF8'
-                : st === 'opening' || st === 'filling' || st === 'auto_posting'
-                ? '#F59E0B'
-                : '#64748B';
+                  ? '#EF4444'
+                  : st === 'waiting_manual'
+                    ? '#38BDF8'
+                    : st === 'opening' || st === 'filling' || st === 'auto_posting'
+                      ? '#F59E0B'
+                      : '#64748B';
             const prefix = effectiveJobs.length > 1 && t.boxTitle ? `${t.boxTitle.replace(/\s*Group\s*Post\s*/i, '').trim() || t.boxTitle} · ` : '';
             const label = `${prefix}${t.groupTitle || shortUrlLabel(t.url, 'Facebook')}`;
 
@@ -1636,7 +1679,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               <div
                 key={t.id}
                 onClick={() => {
-                  bridge?.groupViewSwitchTab?.({ tabId: t.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+                  bridge?.groupViewSwitchTab?.({ tabId: t.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
                 }}
                 title={`${t.boxTitle ? `[${t.boxTitle}] ` : ''}${t.statusMessage || t.url}`}
                 style={{
@@ -1654,8 +1697,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                       ? '#252A32'
                       : '#FFFFFF'
                     : isDark
-                    ? 'rgba(255,255,255,0.03)'
-                    : 'rgba(255,255,255,0.55)',
+                      ? 'rgba(255,255,255,0.03)'
+                      : 'rgba(255,255,255,0.55)',
                   border: isActive
                     ? isDark
                       ? '1px solid rgba(255, 255, 255, 0.22)'
@@ -1682,7 +1725,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   onClick={(e) => {
                     e.stopPropagation();
                     recyclableTabsRef.current = recyclableTabsRef.current.filter((r) => r.tabId !== t.id);
-                    bridge?.groupViewCloseTab?.({ tabId: t.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => {});
+                    bridge?.groupViewCloseTab?.({ tabId: t.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
                   }}
                   style={{
                     background: 'transparent',
@@ -1812,8 +1855,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                           ? '1px solid rgba(255, 255, 255, 0.35)'
                           : '1px solid #0F172A'
                         : isDark
-                        ? '1px solid rgba(255,255,255,0.09)'
-                        : '1px solid #CBD5E1',
+                          ? '1px solid rgba(255,255,255,0.09)'
+                          : '1px solid #CBD5E1',
                       backgroundColor: activeFilter
                         ? isDark
                           ? 'rgba(255,255,255,0.1)'
@@ -1824,8 +1867,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                           ? '#FFFFFF'
                           : '#0F172A'
                         : isDark
-                        ? '#A1A1AA'
-                        : '#475569',
+                          ? '#A1A1AA'
+                          : '#475569',
                       fontSize: '0.6875rem',
                       fontWeight: 500,
                       fontVariantNumeric: 'tabular-nums',
@@ -1848,12 +1891,12 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   summary.allDone
                     ? '#10B981'
                     : summary.errors > 0 && summary.running === 0
-                    ? isDark
-                      ? '#FCA5A5'
-                      : '#DC2626'
-                    : isDark
-                    ? '#A1A1AA'
-                    : '#475569',
+                      ? isDark
+                        ? '#FCA5A5'
+                        : '#DC2626'
+                      : isDark
+                        ? '#A1A1AA'
+                        : '#475569',
                 fontSize: '0.6875rem',
                 fontWeight: 500,
                 whiteSpace: 'nowrap',
@@ -1872,16 +1915,16 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 {summary.allDone
                   ? `Completed all ${summary.posted} group(s)`
                   : autoPauseReason
-                  ? autoPauseReason
-                  : summary.allFinished
-                  ? `${summary.posted}/${summary.total} posted (${summary.errors} failed${summary.skipped ? ` · ${summary.skipped} skipped` : ''})`
-                  : isPaused
-                  ? `Paused · ${summary.pending} left`
-                  : summary.running > 0
-                  ? `${Math.min(parallelTabs, summary.running + summary.waiting)}x Tabs · Filling ${summary.running} (${summary.waiting} ready · ${summary.pending} queued)`
-                  : summary.waiting > 0
-                  ? `${summary.waiting} tab${summary.waiting > 1 ? 's' : ''} ready to Post${summary.pending > 0 ? ` · ${summary.pending} next` : ''}`
-                  : `${summary.pending} queued`}
+                    ? autoPauseReason
+                    : summary.allFinished
+                      ? `${summary.posted}/${summary.total} posted (${summary.errors} failed${summary.skipped ? ` · ${summary.skipped} skipped` : ''})`
+                      : isPaused
+                        ? `Paused · ${summary.pending} left`
+                        : summary.running > 0
+                          ? `${Math.min(parallelTabs, summary.running + summary.waiting)}x Tabs · Filling ${summary.running} (${summary.waiting} ready · ${summary.pending} queued)`
+                          : summary.waiting > 0
+                            ? `${summary.waiting} tab${summary.waiting > 1 ? 's' : ''} ready to Post${summary.pending > 0 ? ` · ${summary.pending} next` : ''}`
+                            : `${summary.pending} queued`}
               </span>
             </span>
           </div>
@@ -1913,7 +1956,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   parallelTabsRef.current = val;
                   try {
                     localStorage.setItem(PARALLEL_TABS_STORAGE_KEY, String(val));
-                  } catch (_) {}
+                  } catch (_) { }
                   // Trim extra idle/posted tabs if user lowered tab count (e.g. 3x -> 1x or 2x)
                   if (nativeTabs.length > val && bridge?.groupViewCloseTab) {
                     const keepIds = new Set<string>();
@@ -1927,7 +1970,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                         const ntTask = tasksRef.current.find((t) => t.tabId === nt.id);
                         if (!ntTask || (ntTask.status !== 'opening' && ntTask.status !== 'filling' && ntTask.status !== 'auto_posting')) {
                           recyclableTabsRef.current = recyclableTabsRef.current.filter((r) => r.tabId !== nt.id);
-                          bridge.groupViewCloseTab({ tabId: nt.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch(() => {});
+                          bridge.groupViewCloseTab({ tabId: nt.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch(() => { });
                         }
                       }
                     }
@@ -1954,6 +1997,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             {/* Manual / Auto Post Switch */}
             <button
               type="button"
+              role="switch"
+              aria-checked={autoPostMode}
+              className="ea-apple-switch-pill-btn"
               onClick={handleToggleAutoPost}
               title={autoPostMode ? 'Auto Post is ON — automatically clicks Post and advances' : 'Manual Post — pre-fills parallel tabs for your review'}
               style={{
@@ -1973,6 +2019,8 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             >
               <span>{autoPostMode ? 'Auto' : 'Manual'}</span>
               <div
+                className="ea-apple-switch-track"
+                data-checked={autoPostMode ? 'true' : 'false'}
                 style={{
                   width: '24px',
                   height: '13px',
@@ -1985,7 +2033,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   transition: 'background-color 0.15s ease',
                 }}
               >
-                <div style={{ width: '9px', height: '9px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
+                <div className="ea-apple-switch-knob" style={{ width: '9px', height: '9px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
               </div>
             </button>
 
@@ -2109,22 +2157,22 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   border: isPaused
                     ? 'none'
                     : isDark
-                    ? '1px solid rgba(255,255,255,0.11)'
-                    : '1px solid #CBD5E1',
+                      ? '1px solid rgba(255,255,255,0.11)'
+                      : '1px solid #CBD5E1',
                   backgroundColor: isPaused
                     ? isDark
                       ? '#F4F4F5'
                       : '#0F172A'
                     : isDark
-                    ? '#22252A'
-                    : '#FFFFFF',
+                      ? '#22252A'
+                      : '#FFFFFF',
                   color: isPaused
                     ? isDark
                       ? '#111113'
                       : '#FFFFFF'
                     : isDark
-                    ? '#E4E4E7'
-                    : '#0F172A',
+                      ? '#E4E4E7'
+                      : '#0F172A',
                   fontSize: '0.6875rem',
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -2141,9 +2189,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
       {/* Interactive Live Browser Viewport */}
       <div
         tabIndex={0}
-        onClick={handleViewportClick}
-        onWheel={handleViewportWheel}
-        onKeyDown={handleViewportKeyDown}
+        onClick={!bridge?.isCloudBridge ? handleViewportClick : undefined}
+        onWheel={!bridge?.isCloudBridge ? handleViewportWheel : undefined}
+        onKeyDown={!bridge?.isCloudBridge ? handleViewportKeyDown : undefined}
         style={{
           flex: 1,
           position: 'relative',
@@ -2232,10 +2280,12 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               </span>
             </div>
           ) : bridge?.isCloudBridge && !isOccluded ? (
-            <iframe
-              src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
-              title="VPS Group Browser"
-              style={{ width: '100%', height: '100%', border: 'none', display: 'block', backgroundColor: '#0B0F17' }}
+            <CloudInteractiveViewport
+              profileKey={activeNativeTab?.id ? session.profileKey : (session.profileKey || 'Default')}
+              active={!isOccluded && isCanvasVisible}
+              onUrlChange={(nextUrl) => {
+                if (!urlFocusedRef.current && nextUrl) setUrlInput(nextUrl);
+              }}
             />
           ) : (
             <div style={{ color: errorMsg ? '#F87171' : '#64748B', fontSize: '0.75rem', padding: '1rem', textAlign: 'center' }}>
@@ -2265,14 +2315,16 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         {/* Bottom-right resize handle */}
         <div
           onMouseDown={handleStartResize}
+          onTouchStart={handleStartResize}
           title="Drag to resize"
           style={{
             position: 'absolute',
             right: '4px',
             bottom: '4px',
-            width: '18px',
-            height: '18px',
+            width: '28px',
+            height: '28px',
             cursor: 'nwse-resize',
+            touchAction: 'none',
             zIndex: 20,
             display: 'flex',
             alignItems: 'flex-end',

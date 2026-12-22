@@ -296,7 +296,7 @@ export const WorkflowListSkeleton: React.FC = () => (
  */
 export const WorkflowCanvasSkeleton: React.FC = () => (
   <div
-    className="ea-canvas-dot-bg"
+    className="ea-canvas-dot-bg ea-canvas-skeleton"
     style={{
       position: 'relative',
       width: '100%',
@@ -309,13 +309,17 @@ export const WorkflowCanvasSkeleton: React.FC = () => (
     }}
   >
     {/* Top-Left Floating Back Circle & Workflow Name Pill */}
-    <div style={{ position: 'absolute', top: '16px', left: '16px', display: 'flex', alignItems: 'center', gap: '10px', zIndex: 10 }}>
-      <Skeleton width="40px" height="40px" borderRadius="50%" />
-      <Skeleton width="186px" height="40px" borderRadius="20px" />
+    <div
+      className="ea-canvas-skeleton-top-left"
+      style={{ position: 'absolute', top: '16px', left: '16px', display: 'flex', alignItems: 'center', gap: '10px', zIndex: 10 }}
+    >
+      <Skeleton className="ea-canvas-skeleton-back-btn" width="40px" height="40px" borderRadius="50%" />
+      <Skeleton className="ea-canvas-skeleton-title-pill" width="186px" height="40px" borderRadius="20px" />
     </div>
 
     {/* Top-Right Vertical Circular Action Stack (Run / Center / Trash) */}
     <div
+      className="ea-canvas-skeleton-top-right"
       style={{
         position: 'absolute',
         top: '16px',
@@ -334,6 +338,7 @@ export const WorkflowCanvasSkeleton: React.FC = () => (
 
     {/* Right-Edge Vertical General Settings Handle */}
     <div
+      className="ea-canvas-skeleton-edge-tab"
       style={{
         position: 'absolute',
         top: '50%',
@@ -351,12 +356,18 @@ export const WorkflowCanvasSkeleton: React.FC = () => (
     </div>
 
     {/* Bottom-Right Zoom Indicator Pill */}
-    <div style={{ position: 'absolute', bottom: '16px', right: '16px', zIndex: 10 }}>
+    <div className="ea-canvas-skeleton-zoom" style={{ position: 'absolute', bottom: '16px', right: '16px', zIndex: 10 }}>
       <Skeleton width="58px" height="32px" borderRadius="999px" muted />
+    </div>
+
+    {/* Mobile-Only Bottom-Right SpeedDial FAB Skeleton */}
+    <div className="ea-canvas-skeleton-fab">
+      <Skeleton width="52px" height="52px" borderRadius="50%" />
     </div>
 
     {/* Centered Branching Workflow Graph Skeleton matching the real canvas */}
     <div
+      className="ea-canvas-skeleton-graph"
       style={{
         position: 'relative',
         width: '660px',

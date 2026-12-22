@@ -1113,3 +1113,14 @@ func GetAsyncWorkerJob(c *fiber.Ctx) error {
 	})
 }
 
+// GetMobileVncConfig returns authenticated noVNC connection credentials so embedded cloud browser
+// iframes connect directly without prompting logged-in users for a VNC password.
+func GetMobileVncConfig(c *fiber.Ctx) error {
+	pw := os.Getenv("VNC_PASSWORD")
+	return c.JSON(fiber.Map{
+		"ok":          true,
+		"hasPassword": pw != "",
+		"password":    pw,
+	})
+}
+

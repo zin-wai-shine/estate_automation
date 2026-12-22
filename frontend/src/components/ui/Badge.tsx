@@ -39,6 +39,7 @@ export const Badge: React.FC<BadgeProps> = ({ children, variant = 'default', siz
 
   return (
     <span
+      className="ea-ui-badge"
       style={{
         display: 'inline-flex',
         alignItems: 'center',

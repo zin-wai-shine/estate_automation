@@ -269,6 +269,12 @@ func ExtractFacebookPost(c *fiber.Ctx) error {
 
 		browserResult, errCode, err := openClawClient.ExtractPostWithJob(canonicalURL, req.MaxImages, workerJobID)
 		if err != nil {
+			if errCode == "LOGIN_REQUIRED" || errCode == "RECONNECT_REQUIRED" {
+				currentSessionState = models.SessionReconnectRequired
+				if database.DB != nil {
+					database.DB.Model(&models.BrowserSession{}).Where("user_id = ?", 1).Update("session_status", models.SessionReconnectRequired)
+				}
+			}
 			importRepo.SetJobError(jobID, errCode, err.Error())
 			updatedJob, _ := importRepo.GetJob(jobID)
 			return c.Status(fiber.StatusOK).JSON(fiber.Map{

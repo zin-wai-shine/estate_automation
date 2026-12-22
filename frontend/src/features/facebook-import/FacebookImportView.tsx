@@ -2876,6 +2876,8 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={autoImport}
+                className="ea-apple-switch-track"
+                data-checked={autoImport ? 'true' : 'false'}
                 onClick={() => setAutoImport(!autoImport)}
                 title={autoImport ? 'Auto import is enabled' : 'Auto import is disabled'}
                 style={{
@@ -2892,6 +2894,7 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
                 }}
               >
                 <div
+                  className="ea-apple-switch-knob"
                   style={{
                     width: '12px',
                     height: '12px',

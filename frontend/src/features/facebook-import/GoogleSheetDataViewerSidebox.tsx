@@ -386,7 +386,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
   return (
     <div
-      className="workflow-sidebar"
+      className="workflow-sidebar workflow-sub-drawer sheet-viewer-mobile"
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={{
@@ -410,6 +410,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
     >
       {/* ── Top Header ────────────────────────────────────────────────────────── */}
       <div
+        className="sheet-viewer-header"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -483,7 +484,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
         </div>
 
         {/* Action Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        <div className="sheet-viewer-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           {/* Refresh Button */}
           <button
             type="button"
@@ -564,6 +565,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           {/* Expand / Minimize Width */}
           <button
             type="button"
+            className="sheet-viewer-expand-btn"
             onClick={() => setIsExpanded(!isExpanded)}
             title={isExpanded ? 'Restore width' : 'Expand full width'}
             style={{
@@ -637,6 +639,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
 
       {/* ── Search & Filter Controls Toolbar ─────────────────────────────────── */}
       <div
+        className="sheet-viewer-toolbar"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -648,7 +651,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
         }}
       >
         {/* Global Search Bar */}
-        <div style={{ position: 'relative', width: '380px', maxWidth: '50%' }}>
+        <div className="sheet-viewer-search-wrap" style={{ position: 'relative', width: '380px', maxWidth: '50%' }}>
           <FiSearch
             size={13}
             style={{
@@ -706,7 +709,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
         </div>
 
         {/* Filter Indicators & Toggles */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className="sheet-viewer-filters" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           {/* Order Toggle: Last First (Default) vs First First */}
           <button
             type="button"

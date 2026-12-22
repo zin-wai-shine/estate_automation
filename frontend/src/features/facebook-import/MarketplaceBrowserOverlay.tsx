@@ -17,6 +17,8 @@ import {
   useCanvasesDrawerOpen,
   clipNativeBoundsAroundCanvasesDrawer,
 } from '../workflow/WorkflowCanvasListDrawer';
+import { getSafeAreaInsets } from '../../utils/vncUrl';
+import { CloudInteractiveViewport } from '../../components/ui/CloudInteractiveViewport';
 
 export interface MarketplaceBrowserSession {
   boxId: string;
@@ -80,11 +82,16 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
     if (vw < 768) {
+      const sa = getSafeAreaInsets();
+      const topY = Math.max(10, sa.top + 6);
+      const bottomPad = Math.max(10, sa.bottom + 6);
+      const w = Math.max(300, vw - 16);
+      const fittedH = Math.max(440, Math.round(vh * 0.68));
       return {
         x: 8,
-        y: 12,
-        width: Math.max(300, vw - 16),
-        height: Math.max(360, vh - 24),
+        y: topY,
+        width: w,
+        height: Math.min(fittedH, Math.max(340, vh - topY - bottomPad)),
       };
     }
     const width = Math.min(1160, Math.max(560, vw - 80));
@@ -909,13 +916,17 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
         </div>
       </div>
 
-      {/* Native Embedded Browser Viewport Host or VPS noVNC */}
+      {/* Native Embedded Browser Viewport Host or Cloud Interactive Browser */}
       <div style={{ flex: 1, backgroundColor: bgMain, position: 'relative', overflow: 'hidden' }}>
         {bridge?.isCloudBridge && (
-          <iframe
-            src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
-            title="VPS Marketplace Browser"
-            style={{ width: '100%', height: '100%', border: 'none', display: 'block', backgroundColor: '#0b0f17' }}
+          <CloudInteractiveViewport
+            profileKey={activeSession?.profileKey || 'Default'}
+            active={!isMinimized}
+            onUrlChange={(nextUrl) => {
+              if (!urlFocusedRef.current && nextUrl && activeSession?.boxId) {
+                setUrlByBox((prev) => ({ ...prev, [activeSession.boxId]: nextUrl }));
+              }
+            }}
           />
         )}
       </div>

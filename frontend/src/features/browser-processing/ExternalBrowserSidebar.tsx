@@ -5169,7 +5169,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     </>
                   ) : (
                     <>
-                      <FiExternalLink size={11} style={{ marginRight: '4px' }} /> {isInsiteEngine ? 'Open Profile in Insite' : 'Open Profile in Chrome'}
+                      <FiExternalLink size={12} style={{ flexShrink: 0 }} />
+                      <span className="ea-desktop-only">{isInsiteEngine ? 'Open Profile in Insite' : 'Open Profile in Chrome'}</span>
+                      <span className="ea-mobile-only">{isInsiteEngine ? 'Open Insite' : 'Open Chrome'}</span>
                     </>
                   )}
                 </Button>
@@ -6323,7 +6325,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                         }}
                       >
                         <FiFileText size={13} style={{ color: 'var(--text-secondary)' }} />
-                        <span>View Prompt Template</span>
+                        <span className="ea-desktop-only">View Prompt Template</span>
+                        <span className="ea-mobile-only">View Prompt</span>
                       </button>
 
                       <button
@@ -6464,9 +6467,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           {/* SECTION C — CHROME TAB GROUPS MULTI-PIPELINE (RELATIVE TO SELECTED PROFILE) */}
           {boxConfig.showTabGroupsPipelines !== false && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <FiLayers style={{ color: 'var(--text-muted)' }} /> {isInsiteEngine ? 'Insite Tab Groups & Pipelines' : 'Tab Groups & Pipelines'} ({(isTabGroupNode ? (boxConfig.browserProfileName || activeProfile?.display_name) : activeProfile?.display_name) || 'Chrome'})
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1, overflow: 'hidden' }}>
+                  <FiLayers style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <span className="ea-desktop-only">
+                      {isInsiteEngine ? 'Insite Tab Groups & Pipelines' : 'Tab Groups & Pipelines'} ({(isTabGroupNode ? (boxConfig.browserProfileName || activeProfile?.display_name) : activeProfile?.display_name) || 'Chrome'})
+                    </span>
+                    <span className="ea-mobile-only">
+                      Tab Groups ({(isTabGroupNode ? (boxConfig.browserProfileName || activeProfile?.display_name) : activeProfile?.display_name) || 'Chrome'})
+                    </span>
+                  </span>
                 </label>
                 <button
                   type="button"
@@ -6491,6 +6502,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '4px',
+                    flexShrink: 0,
+                    whiteSpace: 'nowrap',
                     transition: 'all 0.15s ease',
                   }}
                   onMouseEnter={(e) => {
@@ -6503,7 +6516,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   }}
                 >
                   <FiRefreshCw size={11} />
-                  <span>Refresh Groups</span>
+                  <span className="ea-desktop-only">Refresh Groups</span>
+                  <span className="ea-mobile-only">Refresh</span>
                 </button>
               </div>
 
@@ -6645,7 +6659,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           }}
                         >
                           <FiExternalLink size={11} />
-                          <span>{isInsiteEngine ? 'Open in Insite' : 'Focus Group'}</span>
+                          <span className="ea-desktop-only">{isInsiteEngine ? 'Open in Insite' : 'Focus Group'}</span>
+                          <span className="ea-mobile-only">{isInsiteEngine ? 'Open' : 'Focus'}</span>
                         </button>
                       </div>
 
@@ -7997,8 +8012,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           }
         }
 
-        return (
+        return typeof document !== 'undefined' ? createPortal(
           <div
+            className="workflow-sidebar ea-prompt-preview-drawer"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
               top: 0,
@@ -8054,6 +8072,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
               <button
                 type="button"
+                className="ea-prompt-preview-close-btn"
                 onClick={() => setShowPromptViewSidebox(false)}
                 title="Close Preview"
                 style={{
@@ -8198,6 +8217,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   </label>
                   <button
                     type="button"
+                    className="ea-prompt-preview-copy-btn"
                     onClick={handleCopyPrompt}
                     style={{
                       background: 'none',
@@ -8219,6 +8239,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 </div>
 
                 <div
+                  className="ea-prompt-preview-prompt-box"
                   style={{
                     borderRadius: '6px',
                     border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
@@ -8241,6 +8262,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
             {/* Footer with Close and Run Shortcut */}
             <div
+              className="ea-prompt-preview-footer"
               style={{
                 padding: '0.75rem 1.125rem',
                 borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
@@ -8295,8 +8317,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 <span>Run Now</span>
               </button>
             </div>
-          </div>
-        );
+          </div>,
+          document.body
+        ) : null;
       })()}
       {/* Full-view Image Modal (Lightbox) */}
       {previewModalImage && createPortal(

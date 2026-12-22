@@ -1590,9 +1590,10 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                         </div>
                         <div>
                           <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
-                            6. Tab Groups & Pipelines
+                            <span className="ea-desktop-only">6. Tab Groups & Pipelines</span>
+                            <span className="ea-mobile-only">6. Tab Groups</span>
                           </div>
-                          <div style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                          <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                             Multi-tab browser group orchestration
                           </div>
                         </div>
@@ -1606,7 +1607,7 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
                       />
                     </div>
 
-                    <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', lineHeight: 1.35 }}>
+                    <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B', lineHeight: 1.35 }}>
                       Display multi-pipeline Chrome tab workers and live group execution controls.
                     </div>
 
@@ -1981,7 +1982,8 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '2px' }}>
                       <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-                        Reuse Tabs on Next Run
+                        <span className="ea-desktop-only">Reuse Tabs on Next Run</span>
+                        <span className="ea-mobile-only">Reuse Tabs</span>
                       </span>
                       <ToggleSwitch checked={reuseSessionTabs} onChange={setReuseSessionTabs} activeColor="#326EE6" size="sm" />
                     </div>

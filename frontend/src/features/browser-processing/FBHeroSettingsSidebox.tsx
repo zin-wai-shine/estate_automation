@@ -891,7 +891,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
           backgroundColor: isDark ? '#25282B' : '#FFFFFF',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', minWidth: 0, flex: 1 }}>
           <div
             style={{
               width: '30px',
@@ -902,15 +902,16 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
             <FiSliders size={15} />
           </div>
-          <div>
-            <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {boxConfig.title || boxConfig.browserGroupName || 'Node'} Settings
             </div>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
               Configure visible inspector modules for this node
             </div>
           </div>
@@ -943,7 +944,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
               Node Status
             </div>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
               {boxConfig.enabled !== false
                 ? 'Executing during workflow run'
                 : 'Node is bypassed (will skip during workflow run)'}
@@ -1240,7 +1241,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                       <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#F0F6FC' : '#0F172A' }}>
                         Reference Layout
                       </div>
-                      <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                      <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : '#64748B' }}>
                         Example design attached first to guide composition
                       </div>
                     </div>
@@ -1466,9 +1467,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   </div>
                   <div>
                     <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      1. Image(s) to Enhance
+                      <span className="ea-desktop-only">1. Image(s) to Enhance</span>
+                      <span className="ea-mobile-only">1. Images</span>
                     </div>
-                    <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                    <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                       Target: Tab Group worker photos
                     </div>
                   </div>
@@ -1485,7 +1487,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                 />
               </div>
 
-              <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+              <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
                 Display photo selection from &ldquo;Get Images&rdquo; or upstream canvas connections.
               </div>
             </div>
@@ -1522,9 +1524,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   </div>
                   <div>
                     <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      2. Enhancement Prompt
+                      <span className="ea-desktop-only">2. Enhancement Prompt</span>
+                      <span className="ea-mobile-only">2. Prompt</span>
                     </div>
-                    <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                    <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                       Template preset & instructions
                     </div>
                   </div>
@@ -1542,7 +1545,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                 />
               </div>
 
-              <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+              <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
                 Configure enhancement prompt template or custom prompt applied across worker tabs.
               </div>
 
@@ -1681,9 +1684,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               <FiLayers size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
               <div>
                 <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
-                  Tab Groups &amp; Pipelines
+                  <span className="ea-desktop-only">Tab Groups &amp; Pipelines</span>
+                  <span className="ea-mobile-only">Tab Groups</span>
                 </div>
-                <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : 'var(--text-muted)' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: isDark ? '#8B949E' : 'var(--text-muted)' }}>
                   Multi-tab browser group orchestration
                 </div>
               </div>
@@ -1700,7 +1704,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
             />
           </div>
 
-          <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+          <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
             Display multi-pipeline Chrome tab workers and live group execution controls.
           </div>
 
@@ -1735,7 +1739,8 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                     }}
                     style={{ ...getAppleSegmentStyle(workerTabMode === 'existing_tabs' && !isOpeningFreshTabs), textAlign: 'center', justifyContent: 'center' }}
                   >
-                    Existing Group Tabs
+                    <span className="ea-desktop-only">Existing Group Tabs</span>
+                    <span className="ea-mobile-only">Saved Tabs</span>
                   </button>
 
                   <button
@@ -1749,10 +1754,15 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                       opacity: isOpeningFreshTabs ? 0.75 : 1,
                     }}
                   >
-                    {isOpeningFreshTabs ? 'Opening Tabs...' : 'Open Fresh Tabs'}
+                    {isOpeningFreshTabs ? 'Opening...' : (
+                      <>
+                        <span className="ea-desktop-only">Open Fresh Tabs</span>
+                        <span className="ea-mobile-only">Fresh Tabs</span>
+                      </>
+                    )}
                   </button>
                 </div>
-                <div style={{ fontSize: '0.5625rem', color: 'var(--text-muted)', paddingLeft: '2px' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.5625rem', color: 'var(--text-muted)', paddingLeft: '2px' }}>
                   {workerTabMode === 'existing_tabs'
                     ? 'Uses pre-configured conversation worker URLs.'
                     : 'Opens clean ChatGPT tabs without past chat history, memorizes them, and switches to existing tabs.'}
@@ -1827,7 +1837,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                     );
                   })}
                 </div>
-                <div style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)', paddingLeft: '2px' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)', paddingLeft: '2px' }}>
                   {isHero && stagingMode === 'direct_tab2'
                     ? 'Direct Mode works in 1 tab: attaches Reference Image (1st) + 3 Condo Photos + Prompt -> Generates & Downloads Image.'
                     : workerTabCount === 1
@@ -1848,9 +1858,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               >
                 <div>
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
-                    Reuse Tabs on Next Run
+                    <span className="ea-desktop-only">Reuse Tabs on Next Run</span>
+                    <span className="ea-mobile-only">Reuse Tabs</span>
                   </div>
-                  <div style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
+                  <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
                     Re-running targets previously opened tabs without opening new ones
                   </div>
                 </div>
@@ -1884,9 +1895,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               >
                 <div>
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
-                    Auto New Chat &amp; Delete
+                    <span className="ea-desktop-only">Auto New Chat &amp; Delete</span>
+                    <span className="ea-mobile-only">Auto Reset Chat</span>
                   </div>
-                  <div style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
+                  <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
                     Run in a fresh chat, delete the chat &amp; its files after download completes, then reset to New Chat
                   </div>
                 </div>

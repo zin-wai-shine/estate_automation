@@ -30,6 +30,7 @@ export interface WorkflowFormat {
 }
 
 const STORAGE_FORMATS_KEY = 'estate_saved_workflow_formats_v2';
+const STORAGE_FORMATS_COMPACT_KEY = 'estate_saved_workflow_formats_v2_compact';
 const STORAGE_GROUPS_KEY = 'estate_saved_workflow_groups_v1';
 const STORAGE_SELECTED_FORMAT_ID_KEY = 'estate_active_workflow_format_id_v2';
 const STORAGE_PINNED_FORMAT_ID_KEY = 'estate_pinned_workflow_format_id_v2';
@@ -430,13 +431,53 @@ export const ensureFormatsAreIsolated = (formats: WorkflowFormat[], persistToSto
   return isolated;
 };
 
-export const getSavedWorkflowFormats = (): WorkflowFormat[] => {
+export const isCompactWorkflowCache = (): boolean => {
+  try {
+    return localStorage.getItem(STORAGE_FORMATS_COMPACT_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+export const hasCachedWorkflowFormats = (): boolean => {
+  try {
+    const raw = localStorage.getItem(STORAGE_FORMATS_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 && !isDefaultSeedWorkflowList(parsed);
+  } catch {
+    return false;
+  }
+};
+
+export const setCachedWorkflowFormatsLocal = (formats: WorkflowFormat[]) => {
+  const isolatedFormats = ensureFormatsAreIsolated(formats);
+  try {
+    localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(isolatedFormats));
+    localStorage.removeItem(STORAGE_FORMATS_COMPACT_KEY);
+  } catch {
+    try {
+      const compactFormats = isolatedFormats.map((f) =>
+        f.config ? { ...f, config: stripLargeBase64FromWorkflowConfig(f.config) } : f
+      );
+      localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(compactFormats));
+      localStorage.setItem(STORAGE_FORMATS_COMPACT_KEY, '1');
+    } catch (err) {
+      console.error('Failed to save workflow formats to localStorage', err);
+    }
+  }
+};
+
+export const getSavedWorkflowFormats = (fallbackToDefaults = true): WorkflowFormat[] => {
   const pinnedId = getPinnedWorkflowFormatId();
   try {
     const raw = localStorage.getItem(STORAGE_FORMATS_KEY);
     if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
+        if (!fallbackToDefaults && isDefaultSeedWorkflowList(parsed)) {
+          return [];
+        }
         const formatted = parsed.map((format: WorkflowFormat) => {
           const isPinned = format.isPinned !== undefined ? Boolean(format.isPinned) : (pinnedId ? format.id === pinnedId : false);
           if (!format.config) return { ...format, isPinned };
@@ -446,21 +487,28 @@ export const getSavedWorkflowFormats = (): WorkflowFormat[] => {
             config: sanitizeAndResolveCollisions(format.config, format.id),
           };
         });
-        return ensureFormatsAreIsolated(formatted, true);
+        return ensureFormatsAreIsolated(formatted, !isCompactWorkflowCache());
       }
     }
   } catch (e) {
     console.error('Failed to load saved workflow formats', e);
   }
+  if (!fallbackToDefaults) {
+    return [];
+  }
   return ensureFormatsAreIsolated(
     INITIAL_DEFAULT_FORMATS.map((f) => ({
       ...f,
-      isPinned: f.isPinned !== undefined ? Boolean(f.isPinned) : (pinnedId ? f.id === pinnedId : false),
+      isPinned: f.isPinned !== undefined ? Boolean(f.isPinned) : (pinnedId ? formatIsPinned(f, pinnedId) : false),
       config: sanitizeAndResolveCollisions(f.config, f.id),
     })),
     false
   );
 };
+
+function formatIsPinned(f: WorkflowFormat, pinnedId: string): boolean {
+  return Boolean(pinnedId && f.id === pinnedId);
+}
 
 export const restoreDefaultWorkflowFormats = (): WorkflowFormat[] => {
   const defaults = INITIAL_DEFAULT_FORMATS.map((f) => ({
@@ -480,18 +528,7 @@ export const saveWorkflowFormatsList = (formats: WorkflowFormat[], immediate = f
   const isolatedFormats = ensureFormatsAreIsolated(formats);
 
   // Synchronously save to localStorage immediately so navigating back/away preserves all node positions
-  try {
-    localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(isolatedFormats));
-  } catch (e) {
-    try {
-      const compactFormats = isolatedFormats.map((f) =>
-        f.config ? { ...f, config: stripLargeBase64FromWorkflowConfig(f.config) } : f
-      );
-      localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(compactFormats));
-    } catch (err) {
-      console.error('Failed to save workflow formats to localStorage', err);
-    }
-  }
+  setCachedWorkflowFormatsLocal(isolatedFormats);
 
   const syncToBackend = () => {
     fetch('/api/workflow/config', {

@@ -51,6 +51,116 @@ function createCancelChecker(jobId, startEpoch) {
 }
 let sessionState = 'LOGIN_REQUIRED'; // DISCONNECTED, CONNECTING, LOGIN_REQUIRED, AUTHENTICATING, CONNECTED, EXPIRED, RECONNECT_REQUIRED, BLOCKED, ERROR
 let lastHealthCheck = new Date().toISOString();
+let lastHydratedSyncSignature = '';
+
+function normalizeSyncedCookiesForPlaywright(rawCookies = []) {
+  return (Array.isArray(rawCookies) ? rawCookies : [])
+    .filter((c) => c && c.name && c.value !== undefined)
+    .map((c) => {
+      const rawSS = String(c.sameSite || '').toLowerCase().trim();
+      const sameSite = rawSS === 'no_restriction' || rawSS === 'none' ? 'None' : rawSS === 'strict' ? 'Strict' : 'Lax';
+      const item = {
+        name: String(c.name),
+        value: String(c.value),
+        domain: c.domain || '.facebook.com',
+        path: c.path || '/',
+        secure: sameSite === 'None' ? true : (c.secure !== undefined ? Boolean(c.secure) : true),
+        httpOnly: Boolean(c.httpOnly),
+        sameSite,
+      };
+      const exp = Number(c.expirationDate ?? c.expires);
+      if (Number.isFinite(exp) && exp > 0) item.expires = exp;
+      return item;
+    });
+}
+
+async function hydrateFromSyncedSessionsFile(force = false) {
+  if (!currentBrowserContext) return { applied: false, hasAuthCookie: false };
+  try {
+    const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+    const syncedFile = path.join(dataDir, 'fb_synced_sessions.json');
+    if (!fs.existsSync(syncedFile)) {
+      const existing = await currentBrowserContext.cookies().catch(() => []);
+      const hasAuth = existing.some((c) => c.name === 'c_user' && c.value) && existing.some((c) => c.name === 'xs' && c.value);
+      return { applied: false, hasAuthCookie: hasAuth };
+    }
+    const store = JSON.parse(fs.readFileSync(syncedFile, 'utf8') || '{}');
+    const profiles = store && store.profiles ? store.profiles : {};
+    const activeRaw = String(store.active_profile_key || 'Default').toLowerCase().replace(/[^a-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+    const rec = profiles[activeRaw] || Object.values(profiles).find((p) => p && Array.isArray(p.cookies) && p.cookies.length > 0);
+    if (!rec || !Array.isArray(rec.cookies) || rec.cookies.length === 0) {
+      const existing = await currentBrowserContext.cookies().catch(() => []);
+      const hasAuth = existing.some((c) => c.name === 'c_user' && c.value) && existing.some((c) => c.name === 'xs' && c.value);
+      return { applied: false, hasAuthCookie: hasAuth };
+    }
+    const sig = `${rec.profile_key || activeRaw}:${rec.synced_at || ''}:${rec.c_user || ''}:${rec.cookies.length}`;
+    const existing = await currentBrowserContext.cookies().catch(() => []);
+    const currentlyAuthed = existing.some((c) => c.name === 'c_user' && c.value) && existing.some((c) => c.name === 'xs' && c.value);
+    if (!force && currentlyAuthed && lastHydratedSyncSignature === sig) {
+      return { applied: false, hasAuthCookie: true, profileKey: rec.profile_key };
+    }
+    const norm = normalizeSyncedCookiesForPlaywright(rec.cookies);
+    if (norm.length === 0) return { applied: false, hasAuthCookie: currentlyAuthed };
+    await currentBrowserContext.clearCookies().catch(() => {});
+    await currentBrowserContext.addCookies(norm).catch(() => {});
+    lastHydratedSyncSignature = sig;
+    const after = await currentBrowserContext.cookies().catch(() => []);
+    const hasAuth = after.some((c) => c.name === 'c_user' && c.value) && after.some((c) => c.name === 'xs' && c.value);
+    if (hasAuth) {
+      console.log(`[OPENCLAW] Hydrated synced Facebook session (${rec.account_display_name || rec.profile_key})`);
+    }
+    return { applied: true, hasAuthCookie: hasAuth, profileKey: rec.profile_key, cUser: rec.c_user || '' };
+  } catch (err) {
+    console.warn('[OPENCLAW] Synced session hydration skipped:', err.message);
+    return { applied: false, hasAuthCookie: false };
+  }
+}
+
+async function verifyFacebookContextAuthenticated(ctx) {
+  if (!ctx) return { isConnected: false, cUser: '', reason: 'Browser context unavailable' };
+  const cookiesBefore = await ctx.cookies().catch(() => []);
+  const cUserBefore = cookiesBefore.find((c) => c.name === 'c_user' && c.value)?.value || '';
+  const xsBefore = cookiesBefore.find((c) => c.name === 'xs' && c.value)?.value || '';
+  if (!cUserBefore || !xsBefore) {
+    sessionState = 'LOGIN_REQUIRED';
+    return { isConnected: false, cUser: '', reason: 'No c_user/xs cookies in browser context' };
+  }
+  let verifyPage = null;
+  try {
+    verifyPage = await ctx.newPage();
+    await verifyPage.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 18000 });
+    await verifyPage.waitForTimeout(1400);
+    const curUrl = verifyPage.url() || '';
+    const title = await verifyPage.title().catch(() => '');
+    const afterCookies = await ctx.cookies().catch(() => []);
+    const cUserAfter = afterCookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+    const xsAfter = afterCookies.find((c) => c.name === 'xs' && c.value)?.value || '';
+    const loginWall = await verifyPage.evaluate(() => {
+      const hasPass = Boolean(document.querySelector('input[name="pass"], form[action*="/login"]'));
+      const txt = (document.body?.innerText || '').toLowerCase();
+      const hasNav = Boolean(document.querySelector('[aria-label="Your profile"], [aria-label="Account"], [aria-label="Messenger"], [aria-label="Notifications"]'));
+      if (hasNav) return false;
+      return hasPass || txt.includes('log into facebook') || txt.includes('create new account');
+    }).catch(() => false);
+
+    if (!cUserAfter || !xsAfter || /\/(login|checkpoint|two_factor)/i.test(curUrl) || /log in or sign up|log into facebook/i.test(title) || loginWall) {
+      sessionState = 'LOGIN_REQUIRED';
+      return {
+        isConnected: false,
+        cUser: '',
+        reason: 'Facebook rejected or expired the cookies for this Chrome profile. Open Chrome Profile, sign in to Facebook cleanly, and click Sync again.',
+      };
+    }
+    sessionState = 'CONNECTED';
+    return { isConnected: true, cUser: String(cUserAfter), reason: '' };
+  } catch (e) {
+    return { isConnected: Boolean(cUserBefore && xsBefore), cUser: String(cUserBefore), reason: e.message };
+  } finally {
+    if (verifyPage && !verifyPage.isClosed()) {
+      await verifyPage.close().catch(() => {});
+    }
+  }
+}
 
 // Lock manager to prevent concurrent browser access corruption
 const acquireLock = (userId = '1') => {
@@ -322,7 +432,7 @@ async function _launchPersistentBrowserImpl(userId = '1', options = {}) {
         ...launchOptions,
         viewport: contextViewport,
         userAgent:
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
       });
     } catch (launchErr) {
       if (launchErr.message.includes('Opening in existing browser session')) {
@@ -334,7 +444,7 @@ async function _launchPersistentBrowserImpl(userId = '1', options = {}) {
           ...launchOptions,
           viewport: contextViewport,
           userAgent:
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
         });
       } else {
         throw launchErr;
@@ -360,46 +470,11 @@ async function _launchPersistentBrowserImpl(userId = '1', options = {}) {
     let cookies = await currentBrowserContext.cookies().catch(() => []);
     let hasAuthCookie = cookies.some((c) => c.name === 'c_user' && c.value) && cookies.some((c) => c.name === 'xs' && c.value);
 
-    // Auto-hydrate from saved server synced session store if profile context isn't signed in yet
-    if (!hasAuthCookie) {
-      try {
-        const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
-        const syncedFile = path.join(dataDir, 'fb_synced_sessions.json');
-        if (fs.existsSync(syncedFile)) {
-          const store = JSON.parse(fs.readFileSync(syncedFile, 'utf8') || '{}');
-          const profiles = store && store.profiles ? store.profiles : {};
-          const activeRaw = String(store.active_profile_key || 'Default').toLowerCase().replace(/[^a-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
-          const rec = profiles[activeRaw] || Object.values(profiles).find((p) => p && Array.isArray(p.cookies) && p.cookies.length > 0);
-          if (rec && Array.isArray(rec.cookies) && rec.cookies.length > 0) {
-            const norm = rec.cookies
-              .filter((c) => c && c.name && c.value !== undefined)
-              .map((c) => {
-                const rawSS = String(c.sameSite || '').toLowerCase().trim();
-                const sameSite = rawSS === 'no_restriction' || rawSS === 'none' ? 'None' : rawSS === 'strict' ? 'Strict' : 'Lax';
-                const item = {
-                  name: String(c.name),
-                  value: String(c.value),
-                  domain: c.domain || '.facebook.com',
-                  path: c.path || '/',
-                  secure: sameSite === 'None' ? true : c.secure !== false,
-                  httpOnly: Boolean(c.httpOnly),
-                  sameSite,
-                };
-                const exp = Number(c.expirationDate ?? c.expires);
-                if (Number.isFinite(exp) && exp > 0) item.expires = exp;
-                return item;
-              });
-            await currentBrowserContext.addCookies(norm).catch(() => {});
-            cookies = await currentBrowserContext.cookies().catch(() => []);
-            hasAuthCookie = cookies.some((c) => c.name === 'c_user' && c.value) && cookies.some((c) => c.name === 'xs' && c.value);
-            if (hasAuthCookie) {
-              console.log(`[OPENCLAW] Auto-hydrated synced Facebook session (${rec.account_display_name || rec.profile_key})`);
-            }
-          }
-        }
-      } catch (hydErr) {
-        console.warn('[OPENCLAW] Synced session auto-hydration skipped:', hydErr.message);
-      }
+    // Auto-hydrate from saved server synced session store if profile context isn't signed in or file has a newer synced profile
+    const hydRes = await hydrateFromSyncedSessionsFile(!hasAuthCookie);
+    if (hydRes.applied || !hasAuthCookie) {
+      cookies = await currentBrowserContext.cookies().catch(() => []);
+      hasAuthCookie = cookies.some((c) => c.name === 'c_user' && c.value) && cookies.some((c) => c.name === 'xs' && c.value);
     }
 
     if (hasAuthCookie) {
@@ -718,9 +793,20 @@ async function navigateAndVerifyFacebook(targetUrl, userId = '1', configuredZoom
       };
     }
 
+    const navCookies = await currentBrowserContext.cookies().catch(() => []);
+    const hasNavAuth = navCookies.some((c) => c.name === 'c_user' && c.value) && navCookies.some((c) => c.name === 'xs' && c.value);
+    const domLoggedOut = await page.evaluate(() => {
+      const hasNav = Boolean(document.querySelector('[aria-label="Your profile"], [aria-label="Account"], [aria-label="Messenger"], [aria-label="Notifications"]'));
+      if (hasNav) return false;
+      const hasPass = Boolean(document.querySelector('input[name="pass"], form[action*="/login"]'));
+      const t = (document.body?.innerText || '').toLowerCase();
+      return hasPass || t.includes('log into facebook') || t.includes('forgot password?');
+    }).catch(() => false);
+
     let facebookStatus = 'AUTHENTICATED';
-    if (currentUrl.includes('/login') || currentUrl.includes('/checkpoint') || currentUrl.includes('/two_factor')) {
+    if (!hasNavAuth || domLoggedOut || currentUrl.includes('/login') || currentUrl.includes('/checkpoint') || currentUrl.includes('/two_factor') || /log in or sign up|log into facebook/i.test(pageTitle)) {
       facebookStatus = 'LOGIN_REQUIRED';
+      sessionState = 'LOGIN_REQUIRED';
     } else if (!isFacebook) {
       facebookStatus = 'UNKNOWN';
     }
@@ -2903,7 +2989,7 @@ const server = http.createServer(async (req, res) => {
         };
         setJobProgress(effectiveJobId, initialProgress);
 
-        // 1. Launch or ensure persistent browser
+        // 1. Launch or ensure persistent browser & ensure latest synced Facebook session is hydrated
         const launchRes = await launchPersistentBrowser(userId);
         if (shouldCancel()) {
           res.writeHead(200);
@@ -2915,6 +3001,8 @@ const server = http.createServer(async (req, res) => {
           res.end(JSON.stringify({ success: false, error_code: 'BROWSER_TIMEOUT', error_message: 'Could not initialize browser' }));
           return;
         }
+
+        await hydrateFromSyncedSessionsFile(false);
 
         jobPage = await currentBrowserContext.newPage();
         activePagesByJobId.set(effectiveJobId, jobPage);
@@ -2939,19 +3027,54 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        const currentUrl = page.url();
+        let currentUrl = page.url();
         console.log(`[FACEBOOK_EXTRACT] Arrived at: ${currentUrl}`);
 
-        // 2. Check for login requirement
-        if (currentUrl.includes('/login') || currentUrl.includes('/checkpoint') || currentUrl.includes('/two_factor')) {
-          res.writeHead(200);
-          res.end(JSON.stringify({
-            success: false,
-            session_status: 'LOGIN_REQUIRED',
-            error_code: 'LOGIN_REQUIRED',
-            error_message: 'Facebook login required to view this post',
-          }));
-          return;
+        // 2. Check for login requirement (URL, post-response cookies, and Facebook login bar/modal DOM)
+        const checkExtractLoggedOut = async () => {
+          const u = page.url() || '';
+          const ck = await currentBrowserContext.cookies().catch(() => []);
+          const hasAuthCk = ck.some((c) => c.name === 'c_user' && c.value) && ck.some((c) => c.name === 'xs' && c.value);
+          const domStatus = await page.evaluate(() => {
+            const hasNav = Boolean(document.querySelector('[aria-label="Your profile"], [aria-label="Account"], [aria-label="Messenger"], [aria-label="Notifications"]'));
+            if (hasNav) return { loggedOut: false };
+            const hasLoginForm = Boolean(document.querySelector('form[action*="/login"], input[name="email"][type="text"], input[name="pass"][type="password"]'));
+            const headerBar = (document.body?.innerText || '').slice(0, 600).toLowerCase();
+            const hasLoginPrompt =
+              headerBar.includes('forgot password?') ||
+              headerBar.includes('log into facebook') ||
+              headerBar.includes('see more on facebook');
+            return { loggedOut: hasLoginForm && hasLoginPrompt };
+          }).catch(() => ({ loggedOut: false }));
+          return (
+            !hasAuthCk ||
+            domStatus.loggedOut ||
+            u.includes('/login') ||
+            u.includes('/checkpoint') ||
+            u.includes('/two_factor')
+          );
+        };
+
+        if (await checkExtractLoggedOut()) {
+          // One-shot recovery from synced session file if context had lost/stale auth cookies
+          const rehyd = await hydrateFromSyncedSessionsFile(true);
+          if (rehyd.applied && rehyd.hasAuthCookie) {
+            await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+            await page.waitForTimeout(2500);
+            currentUrl = page.url();
+          }
+          if (await checkExtractLoggedOut()) {
+            sessionState = 'LOGIN_REQUIRED';
+            console.warn(`[FACEBOOK_EXTRACT] Facebook session expired/logged out at ${currentUrl}`);
+            res.writeHead(200);
+            res.end(JSON.stringify({
+              success: false,
+              session_status: 'LOGIN_REQUIRED',
+              error_code: 'LOGIN_REQUIRED',
+              error_message: 'Facebook session is expired or logged out. Open Settings → Facebook Session (or Extract Link) and sync an active logged-in Chrome profile.',
+            }));
+            return;
+          }
         }
 
         // Wait for post article/dialog/message hydration before checking access & expanding "See more"
@@ -4328,19 +4451,24 @@ const server = http.createServer(async (req, res) => {
           });
         await currentBrowserContext.clearCookies().catch(() => {});
         await currentBrowserContext.addCookies(normalized);
-        const savedCookies = await currentBrowserContext.cookies().catch(() => []);
-        const cUserCookie = savedCookies.find((c) => c.name === 'c_user' && c.value);
-        const xsCookie = savedCookies.find((c) => c.name === 'xs' && c.value);
-        const hasAuthCookie = Boolean(cUserCookie && xsCookie);
-        sessionState = hasAuthCookie ? 'CONNECTED' : 'LOGIN_REQUIRED';
+        lastHydratedSyncSignature = '';
+        // Avoid probing facebook.com/me from a datacenter Linux container without a matching residential proxy
+        const skipRemoteVerify = Boolean(payload.skip_verify) || (process.platform !== 'darwin' && !String(process.env.BROWSER_PROXY_SERVER || '').trim());
+        const cUserVal = normalized.find((c) => c.name === 'c_user' && c.value)?.value || '';
+        const xsVal = normalized.find((c) => c.name === 'xs' && c.value)?.value || '';
+        const verifyRes = skipRemoteVerify
+          ? { isConnected: Boolean(cUserVal && xsVal), cUser: String(cUserVal), reason: cUserVal && xsVal ? '' : 'Missing c_user/xs cookies' }
+          : await verifyFacebookContextAuthenticated(currentBrowserContext);
+        if (skipRemoteVerify) sessionState = verifyRes.isConnected ? 'CONNECTED' : 'LOGIN_REQUIRED';
         res.writeHead(200);
         res.end(
           JSON.stringify({
             success: true,
-            is_connected: hasAuthCookie,
-            c_user: cUserCookie ? String(cUserCookie.value) : '',
+            is_connected: verifyRes.isConnected,
+            c_user: verifyRes.cUser,
             state: sessionState,
             imported_count: normalized.length,
+            ...(verifyRes.isConnected ? {} : { error: verifyRes.reason }),
           })
         );
       } catch (e) {
@@ -4348,6 +4476,32 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ success: false, error: e.message }));
       }
     });
+    return;
+  }
+
+  if (url === '/verify-session' && (req.method === 'POST' || req.method === 'GET')) {
+    (async () => {
+      try {
+        if (!currentBrowserContext) {
+          await launchPersistentBrowser('1', { headless: true });
+        }
+        await hydrateFromSyncedSessionsFile(false);
+        const verifyRes = await verifyFacebookContextAuthenticated(currentBrowserContext);
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            is_connected: verifyRes.isConnected,
+            c_user: verifyRes.cUser,
+            session_state: sessionState,
+            message: verifyRes.isConnected ? 'Active Facebook session verified' : verifyRes.reason,
+          })
+        );
+      } catch (e) {
+        res.writeHead(500);
+        res.end(JSON.stringify({ success: false, is_connected: false, error: e.message }));
+      }
+    })();
     return;
   }
 

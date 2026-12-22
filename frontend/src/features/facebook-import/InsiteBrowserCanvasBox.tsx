@@ -12,6 +12,7 @@ import {
   FiLogOut,
 } from 'react-icons/fi';
 import { FaChrome } from 'react-icons/fa';
+import { CloudInteractiveViewport } from '../../components/ui/CloudInteractiveViewport';
 
 export interface InsiteChromeProfileOption {
   id: number;
@@ -58,6 +59,9 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
   const isElectron =
     typeof window !== 'undefined' &&
     Boolean((window as any).electronInsiteBridge?.isElectron || navigator.userAgent.includes('Electron'));
+  const isCloudBridge =
+    typeof window !== 'undefined' &&
+    Boolean((window as any)?.electronInsiteBridge?.isCloudBridge);
 
   const presetDims =
     sizeMode === 'lg'
@@ -565,11 +569,10 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
                 allowpopups: 'true',
                 style: { width: '100%', height: '100%', display: 'flex', border: 'none' },
               })
-            ) : (window as any)?.electronInsiteBridge?.isCloudBridge ? (
-              <iframe
-                src="/vnc/vnc.html?autoconnect=true&resize=scale&path=vnc/websockify"
-                title={`VPS Browser (${box.title})`}
-                style={{ width: '100%', height: '100%', border: 'none', display: 'block', backgroundColor: '#0B0F17' }}
+            ) : isCloudBridge ? (
+              <CloudInteractiveViewport
+                profileKey={String(box.selectedProfileKey || 'Default')}
+                active={true}
               />
             ) : (
               <div

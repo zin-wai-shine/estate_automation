@@ -238,7 +238,7 @@ export const PropertyListSettingsSidebox: React.FC<PropertyListSideboxProps> = (
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: textPrimary }}>
               Node Status
             </div>
-            <div style={{ fontSize: '0.6875rem', color: textMuted, marginTop: '2px' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: textMuted, marginTop: '2px' }}>
               {isEnabled ? 'Active in workflow' : 'Bypassed during workflow run'}
             </div>
           </div>
@@ -407,10 +407,11 @@ export const PropertyListSettingsSidebox: React.FC<PropertyListSideboxProps> = (
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <FiHash size={13} style={{ color: '#3B82F6' }} />
               <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary }}>
-                Use Generated Listing Code
+                <span className="ea-desktop-only">Use Generated Listing Code</span>
+                <span className="ea-mobile-only">Listing Code</span>
               </span>
             </div>
-            <div style={{ fontSize: '0.625rem', color: textMuted, marginTop: '2px', lineHeight: 1.35 }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: textMuted, marginTop: '2px', lineHeight: 1.35 }}>
               Auto-fill dynamic code in the "Code" field and sync with workflow listing code.
             </div>
             {useGeneratedCode && Boolean(box.rawCode || box.propertyListingCode || listingCode) && (

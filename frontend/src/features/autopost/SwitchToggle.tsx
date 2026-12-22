@@ -52,6 +52,8 @@ export const SwitchToggle: React.FC<SwitchToggleProps> = ({
         </span>
       )}
       <div
+        className="ea-apple-switch-track"
+        data-checked={checked ? 'true' : 'false'}
         style={{
           width: '38px',
           height: '22px',
@@ -67,6 +69,7 @@ export const SwitchToggle: React.FC<SwitchToggleProps> = ({
         }}
       >
         <div
+          className="ea-apple-switch-knob"
           style={{
             width: '18px',
             height: '18px',

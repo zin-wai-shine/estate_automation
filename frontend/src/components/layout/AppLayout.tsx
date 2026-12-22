@@ -22,7 +22,6 @@ import {
   FiSearch,
   FiCompass,
   FiSliders,
-  FiSmartphone,
   FiCpu,
 } from 'react-icons/fi';
 import { getRemainingPostsCount, subscribeRemainingPosts } from '../../features/remaining-posts/remainingPostsStorage';
@@ -51,7 +50,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const rawTab = location.pathname.split('/')[1] || 'add-url';
+  const rawTab = location.pathname.split('/')[1] || 'create-workflow';
   let activeTab = rawTab === 'facebook-tokens' ? 'auth-manager' : rawTab === 'general-url' ? 'add-url' : rawTab;
   if (rawTab === 'facebook-property-finder') {
     const sp = new URLSearchParams(location.search);
@@ -159,7 +158,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       title: 'Automation & AI',
       items: [
         { id: 'create-workflow', label: 'Workflows', icon: <GoWorkflow /> },
-        { id: 'mobile', label: 'Mobile Ops', icon: <FiSmartphone /> },
         { id: 'portal-properties', label: 'Properties List', icon: <LuBuilding2 /> },
         { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
@@ -187,6 +185,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     (activeTab === 'ai-models' ? { id: 'ai-models', label: 'AI Models & History', icon: <FiCpu /> } : allNavItems[0]);
 
   const isCurrentlyInCanvas = Boolean(isCanvasMode || isWorkflowCanvasRoute());
+
+  useEffect(() => {
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (!metaTheme) return;
+    if (isCurrentlyInCanvas) {
+      metaTheme.setAttribute('content', isDark ? '#0d1117' : '#f8fafc');
+    } else {
+      metaTheme.setAttribute('content', isDark ? '#161b22' : '#ffffff');
+    }
+  }, [isCurrentlyInCanvas, isDark]);
 
   const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>, id: string) => {
     if (e.metaKey || e.ctrlKey || e.button === 1) {
@@ -261,7 +269,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   }, []);
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)' }}>
+    <div
+      style={{
+        minHeight: isMobile ? '100dvh' : '100vh',
+        height: isMobile ? '100dvh' : 'auto',
+        overflow: isMobile ? 'hidden' : 'visible',
+        display: 'flex',
+        flexDirection: 'column',
+        backgroundColor: 'var(--bg-main)',
+      }}
+    >
       {navTip && isCollapsed && !isMobile && (
         <div
           role="tooltip"
@@ -287,26 +304,29 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         </div>
       )}
 
-      {/* Top Navigation Bar (Slides & fades out synchronously with sidebar in canvas mode) */}
+      {/* Top Navigation Bar (In-flow on mobile list to prevent iOS top scroll-edge blur; fixed slide on desktop) */}
       <header
         style={{
-          height: '56px',
+          height: isMobile ? 'calc(58px + env(safe-area-inset-top, 0px))' : '56px',
           width: '100%',
+          flexShrink: 0,
           backgroundColor: 'var(--bg-secondary)',
           borderBottom: '1px solid var(--border-color)',
-          display: 'flex',
+          display: isMobile && isCurrentlyInCanvas ? 'none' : 'flex',
           alignItems: 'center',
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
+          position: isMobile ? 'relative' : 'fixed',
+          top: isMobile ? 'auto' : 0,
+          left: isMobile ? 'auto' : 0,
+          right: isMobile ? 'auto' : 0,
           zIndex: 42,
-          padding: isMobile ? '0 0.875rem' : 0,
-          transform: isCurrentlyInCanvas ? 'translateY(-100%)' : 'translateY(0)',
-          opacity: isCurrentlyInCanvas ? 0 : 1,
+          paddingTop: isMobile ? 'calc(10px + env(safe-area-inset-top, 0px))' : 0,
+          paddingLeft: isMobile ? 'max(0.875rem, env(safe-area-inset-left, 0px))' : 0,
+          paddingRight: isMobile ? 'max(0.875rem, env(safe-area-inset-right, 0px))' : 0,
+          boxSizing: 'border-box',
+          transform: !isMobile && isCurrentlyInCanvas ? 'translateY(-100%)' : 'none',
+          opacity: !isMobile && isCurrentlyInCanvas ? 0 : 1,
           pointerEvents: isCurrentlyInCanvas ? 'none' : 'auto',
-          transition: 'transform 0.26s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1)',
-          willChange: 'transform, opacity',
+          transition: isMobile ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
           {isMobile ? (
@@ -317,17 +337,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                   type="button"
                   onClick={() => setIsMobileOpen(!isMobileOpen)}
                   style={{
-                    background: 'var(--bg-surface)',
-                    border: '1px solid var(--border-color)',
+                    background: 'transparent',
+                    border: 'none',
                     color: 'var(--text-primary)',
-                    fontSize: '1.05rem',
+                    fontSize: '1.55rem',
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '8px',
+                    width: '38px',
+                    height: '38px',
+                    marginLeft: '-4px',
+                    borderRadius: '999px',
                     flexShrink: 0,
                   }}
                   aria-label="Toggle Navigation Drawer"
@@ -335,12 +356,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                   {isMobileOpen ? <FiX /> : <FiMenu />}
                 </button>
 
-                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
-                  <h1 style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {currentNav.label}
-                  </h1>
-                  <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Bave</span>
-                </div>
+                <h1 style={{ fontSize: '1.0625rem', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)', margin: 0, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                  {currentNav.label}
+                </h1>
               </div>
 
               <div
@@ -457,12 +475,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           onClick={() => setIsMobileOpen(false)}
           style={{
             position: 'fixed',
-            top: '56px',
+            top: 'calc(56px + env(safe-area-inset-top, 0px))',
             left: 0,
             right: 0,
             bottom: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.65)',
-            backdropFilter: 'blur(2px)',
+            backgroundColor: 'rgba(0, 0, 0, 0.58)',
+            backdropFilter: 'blur(4px)',
+            WebkitBackdropFilter: 'blur(4px)',
             zIndex: 29,
           }}
         />
@@ -478,9 +497,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           flexDirection: 'column',
           justifyContent: 'space-between',
           position: 'fixed',
-          top: isCurrentlyInCanvas ? (isCanvasSidebarVisible ? 0 : '56px') : '56px',
+          top: isCurrentlyInCanvas
+            ? (isCanvasSidebarVisible ? 0 : 'calc(56px + env(safe-area-inset-top, 0px))')
+            : (isMobile ? 'calc(56px + env(safe-area-inset-top, 0px))' : '56px'),
           bottom: 0,
           left: 0,
+          paddingLeft: isMobile ? 'env(safe-area-inset-left, 0px)' : 0,
+          paddingBottom: isMobile ? 'env(safe-area-inset-bottom, 0px)' : 0,
+          boxSizing: 'border-box',
           zIndex: 30,
           transform: isMobile
             ? (isMobileOpen ? 'translateX(0)' : 'translateX(-100%)')
@@ -491,7 +515,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           pointerEvents: isMobile
             ? (isMobileOpen ? 'auto' : 'none')
             : (isCurrentlyInCanvas && !isCanvasSidebarVisible ? 'none' : 'auto'),
-          transition: 'width 0.26s cubic-bezier(0.4, 0, 0.2, 1), transform 0.26s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1), top 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
+          transition: 'width 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
           willChange: 'transform, opacity',
           overflow: 'hidden',
         }}
@@ -708,19 +732,23 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         style={{
           flex: 1,
           marginLeft: isMobile ? 0 : currentSidebarWidth,
-          marginTop: isCurrentlyInCanvas ? 0 : '56px',
-          height: isCurrentlyInCanvas ? '100vh' : 'auto',
+          marginTop: isMobile ? 0 : (isCurrentlyInCanvas ? 0 : '56px'),
+          height: isMobile ? 'auto' : (isCurrentlyInCanvas ? '100vh' : 'auto'),
+          minHeight: isMobile ? 0 : undefined,
           display: 'flex',
           flexDirection: 'column',
           minWidth: 0,
-          overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',
+          overflow: isMobile ? 'hidden' : (isCurrentlyInCanvas ? 'hidden' : 'visible'),
           transition: 'margin-left 0.26s cubic-bezier(0.4, 0, 0.2, 1), margin-top 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
         <main
           style={{
             flex: 1,
-            padding: isCurrentlyInCanvas ? 0 : (isMobile ? '0.875rem 0.75rem' : '1.25rem'),
+            paddingTop: isCurrentlyInCanvas ? 0 : (isMobile ? '0.875rem' : '1.25rem'),
+            paddingRight: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-right, 0px))' : '1.25rem'),
+            paddingBottom: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' : '1.25rem'),
+            paddingLeft: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-left, 0px))' : '1.25rem'),
             maxWidth: isCurrentlyInCanvas ? '100%' : '1400px',
             width: '100%',
             margin: '0 auto',
@@ -729,7 +757,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             height: isCurrentlyInCanvas ? '100%' : 'auto',
             display: isCurrentlyInCanvas ? 'flex' : 'block',
             flexDirection: isCurrentlyInCanvas ? 'column' : 'initial',
-            overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',
+            overflow: isCurrentlyInCanvas ? 'hidden' : (isMobile ? 'auto' : 'visible'),
+            WebkitOverflowScrolling: isMobile && !isCurrentlyInCanvas ? 'touch' : undefined,
           }}
         >
           {children}

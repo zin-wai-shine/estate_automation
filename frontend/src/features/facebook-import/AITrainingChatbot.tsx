@@ -2216,6 +2216,10 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 400 }}>Workflow Active</span>
                   <button
                     type="button"
+                    role="switch"
+                    aria-checked={Boolean(box.enabled)}
+                    className="ea-apple-switch-track"
+                    data-checked={box.enabled ? 'true' : 'false'}
                     onClick={() => onToggleBox(box.id)}
                     style={{
                       width: '32px',
@@ -2229,6 +2233,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
                     }}
                   >
                     <div
+                      className="ea-apple-switch-knob"
                       style={{
                         position: 'absolute',
                         top: '2px',

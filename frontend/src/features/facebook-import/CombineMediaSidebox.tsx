@@ -204,6 +204,7 @@ export const CombineMediaSidebox: React.FC<CombineMediaSideboxProps> = ({
 
           <button
             type="button"
+            className="ea-subpane-inner-close"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();

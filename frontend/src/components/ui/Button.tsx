@@ -83,6 +83,7 @@ export const Button: React.FC<ButtonProps> = ({
 
   return (
     <button
+      className={`ea-ui-btn ${className}`.trim()}
       disabled={disabled || isLoading}
       style={{
         WebkitAppearance: 'none',

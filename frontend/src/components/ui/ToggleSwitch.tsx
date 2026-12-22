@@ -55,6 +55,8 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
       }}
     >
       <div
+        className="ea-apple-switch-track"
+        data-checked={checked ? 'true' : 'false'}
         role="switch"
         aria-checked={checked}
         tabIndex={disabled ? -1 : 0}
@@ -76,6 +78,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
         }}
       >
         <div
+          className="ea-apple-switch-knob"
           style={{
             position: 'absolute',
             top: `${knobOffset}px`,

@@ -139,8 +139,13 @@ export function installCloudInsiteBridge(): void {
       const profileName = String(payload.profileName || profileKey);
       const groupName = String(payload.groupName || 'Insite');
 
-      // Keep tabs scoped by box/canvas when preserveExistingTabs is set or append cleanly
-      const kept = insiteState.tabs.filter((t) => (boxId ? t.boxId !== boxId : true));
+      const isSameTabSlot = (t: any) =>
+        Boolean(boxId && t.boxId === boxId && (!canvasId || !t.canvasId || t.canvasId === canvasId));
+
+      const kept = payload.preserveExistingTabs
+        ? insiteState.tabs.filter((t) => !isSameTabSlot(t))
+        : (boxId ? insiteState.tabs.filter((t) => !isSameTabSlot(t)) : []);
+
       const created = urls.map((u, idx) => ({
         id: `cloud_tab_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         index: kept.length + idx,
@@ -151,11 +156,11 @@ export function installCloudInsiteBridge(): void {
         boxId,
         boxLabel: payload.boxLabel || groupName,
         canvasId,
-        platform: payload.platform || 'chatgpt',
+        platform: payload.platform || '',
         groupName,
-        isLoading: false,
-        status: 'ready',
-        statusMessage: 'Connected to VPS Browser',
+        isLoading: true,
+        status: 'running',
+        statusMessage: 'Opening in Cloud Browser...',
       }));
       insiteState.tabs = [...kept, ...created];
       insiteState.open = true;
@@ -164,9 +169,41 @@ export function installCloudInsiteBridge(): void {
       if (created[0]) {
         insiteState.activeTabId = created[0].id;
         if (canvasId) insiteState.activeTabIdByCanvas[canvasId] = created[0].id;
-        void execWorker('/insite/profile/open', { profileKey, url: created[0].url }).catch(() => {});
       }
       emitInsiteState();
+
+      if (created.length > 0) {
+        execWorker('/insite/profile/open', {
+          profileKey,
+          tabs: created.map((t, i) => ({
+            tabId: t.id,
+            url: t.url,
+            profileKey: t.profileKey,
+            active: i === 0,
+          })),
+        })
+          .then((res) => {
+            created.forEach((t, i) => {
+              const live = insiteState.tabs.find((x) => x.id === t.id);
+              if (!live) return;
+              live.isLoading = false;
+              live.status = 'ready';
+              live.statusMessage = 'Connected to Cloud Browser';
+              if (i === 0 && res?.url) live.url = res.url;
+              if (i === 0 && res?.title) live.title = res.title;
+            });
+            emitInsiteState();
+          })
+          .catch(() => {
+            created.forEach((t) => {
+              const live = insiteState.tabs.find((x) => x.id === t.id);
+              if (!live) return;
+              live.isLoading = false;
+              live.status = 'ready';
+            });
+            emitInsiteState();
+          });
+      }
       return { ok: true, tabs: insiteState.tabs };
     },
 
@@ -177,7 +214,16 @@ export function installCloudInsiteBridge(): void {
         insiteState.activeTabId = tab.id;
         if (tab.canvasId) insiteState.activeTabIdByCanvas[tab.canvasId] = tab.id;
         emitInsiteState();
-        await execWorker('/insite/profile/open', { profileKey: tab.profileKey || 'Default', url: tab.url }).catch(() => {});
+        const res = await execWorker('/insite/profile/switch', {
+          profileKey: tab.profileKey || 'Default',
+          tabId: tab.id,
+          url: tab.url,
+        }).catch(() => null);
+        if (res?.url) {
+          tab.url = res.url;
+          if (res.title) tab.title = res.title;
+          emitInsiteState();
+        }
       }
       return { ok: true };
     },
@@ -185,6 +231,7 @@ export function installCloudInsiteBridge(): void {
     insiteTabsNew: async (payload: any = {}) => {
       const profileKey = String(payload.profileKey || activeProfileKeyFromTab());
       const url = String(payload.url || 'https://chatgpt.com');
+      const canvasId = String(payload.canvasId || insiteState.activeCanvasId || '');
       const newTab = {
         id: `cloud_tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         index: insiteState.tabs.length,
@@ -192,33 +239,60 @@ export function installCloudInsiteBridge(): void {
         url,
         profileKey,
         profileName: payload.profileName || profileKey,
-        canvasId: payload.canvasId || insiteState.activeCanvasId,
-        isLoading: false,
-        status: 'ready',
+        canvasId,
+        isLoading: true,
+        status: 'running',
+        statusMessage: 'Loading tab...',
       };
       insiteState.tabs = [...insiteState.tabs, newTab];
       insiteState.activeTabId = newTab.id;
+      if (canvasId) insiteState.activeTabIdByCanvas[canvasId] = newTab.id;
       insiteState.open = true;
       emitInsiteState();
-      await execWorker('/insite/profile/open', { profileKey, url }).catch(() => {});
+      const res = await execWorker('/insite/profile/open', {
+        profileKey,
+        tabId: newTab.id,
+        url,
+        forceNavigate: true,
+      }).catch(() => null);
+      const live = insiteState.tabs.find((t) => t.id === newTab.id);
+      if (live) {
+        live.isLoading = false;
+        live.status = 'ready';
+        live.statusMessage = 'Connected to Cloud Browser';
+        if (res?.url) live.url = res.url;
+        if (res?.title) live.title = res.title;
+        emitInsiteState();
+      }
       return { ok: true, tab: newTab };
     },
 
-    insiteTabsCloseTab: async ({ tabId }: { tabId?: string } = {}) => {
+    insiteTabsCloseTab: async (payloadOrId: any) => {
+      const tabId = typeof payloadOrId === 'string' ? payloadOrId : String(payloadOrId?.tabId || '');
       insiteState.tabs = insiteState.tabs.filter((t) => t.id !== tabId);
       if (insiteState.activeTabId === tabId) {
         insiteState.activeTabId = insiteState.tabs[0]?.id || '';
       }
       if (insiteState.tabs.length === 0) insiteState.open = false;
       emitInsiteState();
+      if (tabId) {
+        void execWorker('/insite/profile/close-tab', { tabId }).catch(() => {});
+      }
       return { ok: true };
     },
 
-    insiteTabsNav: async ({ tabId, action, url }: { tabId?: string; action?: string; url?: string } = {}) => {
-      const tab = insiteState.tabs.find((t) => t.id === (tabId || insiteState.activeTabId));
-      const profileKey = tab?.profileKey || 'Default';
-      const navType = action === 'go' ? 'goto' : String(action || 'reload');
-      const res = await execWorker('/insite/profile/nav-action', { profileKey, type: navType, url }).catch(() => null);
+    insiteTabsNav: async (payload: { tabId?: string; action?: string; type?: string; url?: string } = {}) => {
+      const targetTabId = payload.tabId || insiteState.activeTabId;
+      const tab = insiteState.tabs.find((t) => t.id === targetTabId);
+      const profileKey = tab?.profileKey || activeProfileKeyFromTab(targetTabId);
+      const rawAct = String(payload.type || payload.action || 'reload').toLowerCase();
+      const navType = rawAct === 'go' ? 'goto' : rawAct;
+      const res = await execWorker('/insite/profile/nav-action', {
+        profileKey,
+        tabId: targetTabId,
+        type: navType,
+        url: payload.url,
+      }).catch(() => null);
       if (tab && res?.url) {
         tab.url = res.url;
         if (res.title) tab.title = res.title;
@@ -247,12 +321,30 @@ export function installCloudInsiteBridge(): void {
       emitInsiteState();
       return { ok: true };
     },
-    insiteTabsClearSession: async ({ profileKey }: { profileKey?: string } = {}) => {
-      await execWorker('/insite/profile/close', { profileKey: profileKey || 'Default' }).catch(() => {});
+    insiteTabsClearSession: async (arg?: string | { profileKey?: string }) => {
+      const profileKey = typeof arg === 'string' ? arg : (arg?.profileKey || activeProfileKeyFromTab());
+      await execWorker('/insite/profile/close', { profileKey: profileKey || 'Default', clearCookies: true }).catch(() => {});
       return { ok: true };
     },
-    insiteTabsSyncCookies: async () => ({ ok: true, syncedCount: 0, message: 'Server browser keeps its own persistent VPS profile session.' }),
-    insiteTabsShowSettingsMenu: async () => ({ ok: false }),
+    insiteTabsSyncCookies: async (payload: { profileKey?: string; profileName?: string; targetUrl?: string } = {}) => {
+      const tab = insiteState.tabs.find((t) => t.id === insiteState.activeTabId);
+      const profileKey = payload.profileKey || tab?.profileKey || activeProfileKeyFromTab();
+      const res = await execWorker('/insite/profile/rehydrate', {
+        profileKey,
+        tabId: tab?.id || '',
+      }).catch((e: any) => ({ ok: false, error: e?.message || 'Sync request failed' }));
+      if (tab) {
+        tab.statusMessage = res?.ok ? `Synced ${res?.count || 0} cookies ✓` : (res?.error || 'Sync failed');
+        emitInsiteState();
+      }
+      return {
+        ok: Boolean(res?.ok),
+        count: Number(res?.count || 0),
+        fbConnected: Boolean(res?.profile?.fbConnected),
+        chatgptConnected: Boolean(res?.profile?.chatgptConnected),
+        error: res?.error || '',
+      };
+    },
     insiteTabsStop: async () => {
       insiteState.isRunning = false;
       insiteState.activeRunningNodeIds = [];
@@ -268,6 +360,14 @@ export function installCloudInsiteBridge(): void {
 
     insiteTabsRunEnhance: async (payload: any = {}) => {
       const nodeId = String(payload.nodeId || payload.boxId || '');
+      const matchingTabs = insiteState.tabs.filter((t) =>
+        (nodeId && t.boxId === nodeId) || (!nodeId && t.id === insiteState.activeTabId)
+      );
+      matchingTabs.forEach((t) => {
+        t.status = 'running';
+        t.isLoading = true;
+        t.statusMessage = 'Running Enhance IMG in Cloud Browser...';
+      });
       insiteState.isRunning = true;
       if (nodeId) insiteState.activeRunningNodeIds = Array.from(new Set([...insiteState.activeRunningNodeIds, nodeId]));
       insiteState.open = true;
@@ -285,6 +385,7 @@ export function installCloudInsiteBridge(): void {
           profileKey: payload.profileKey || 'Profile 15',
           runId: payload.listingCode || `enhance_${Date.now()}`,
           tabUrls: payload.tabUrls,
+          tabIds: matchingTabs.map((t) => t.id),
           images: payload.images || [],
           prompt: payload.prompt || '',
         });
@@ -294,6 +395,11 @@ export function installCloudInsiteBridge(): void {
             resolvedPhotosMap[Number(k)] = resolveMediaUrl(String(v));
           });
         }
+        matchingTabs.forEach((t) => {
+          t.isLoading = false;
+          t.status = res?.ok ? 'done' : 'error';
+          t.statusMessage = res?.ok ? `Enhanced ${res?.completed || 0} photos ✓` : (res?.error || 'Enhance failed');
+        });
         emitAll(insiteProgressListeners, {
           kind: 'enhance',
           nodeId,
@@ -313,6 +419,14 @@ export function installCloudInsiteBridge(): void {
 
     insiteTabsRunHero: async (payload: any = {}) => {
       const nodeId = String(payload.nodeId || payload.boxId || '');
+      const matchingTabs = insiteState.tabs.filter((t) =>
+        (nodeId && t.boxId === nodeId) || (!nodeId && t.id === insiteState.activeTabId)
+      );
+      matchingTabs.forEach((t) => {
+        t.status = 'running';
+        t.isLoading = true;
+        t.statusMessage = 'Generating Hero in Cloud Browser...';
+      });
       insiteState.isRunning = true;
       if (nodeId) insiteState.activeRunningNodeIds = Array.from(new Set([...insiteState.activeRunningNodeIds, nodeId]));
       insiteState.open = true;
@@ -330,6 +444,7 @@ export function installCloudInsiteBridge(): void {
           profileKey: payload.profileKey || 'Profile 15',
           runId: payload.listingCode || `hero_${Date.now()}`,
           tabUrls: payload.tabUrls,
+          tabIds: matchingTabs.map((t) => t.id),
           skipTab1: Boolean(payload.skipTab1),
           initialPrompt: payload.initialPrompt || '',
           referenceImage: payload.referenceImage || '',
@@ -337,6 +452,11 @@ export function installCloudInsiteBridge(): void {
           prefix: payload.prefix || 'hero',
         });
         const imgUrl = res?.downloaded_image_url ? resolveMediaUrl(res.downloaded_image_url) : '';
+        matchingTabs.forEach((t) => {
+          t.isLoading = false;
+          t.status = res?.ok ? 'done' : 'error';
+          t.statusMessage = res?.ok ? 'Hero image generated ✓' : (res?.error || 'Hero failed');
+        });
         emitAll(insiteProgressListeners, {
           kind: 'hero',
           nodeId,
@@ -359,26 +479,151 @@ export function installCloudInsiteBridge(): void {
 
     insiteTabsSocialAutofill: async (payload: any = {}) => {
       const profileKey = String(payload.profileKey || 'Default');
-      const targetUrl = String(payload.targetUrl || 'https://www.facebook.com');
-      if (payload.openOnly) {
-        await execWorker('/insite/profile/open', { profileKey, url: targetUrl });
-        return { ok: true, status: 'opened', url: targetUrl };
+      const profileName = String(payload.profileName || profileKey);
+      const boxId = String(payload.boxId || '');
+      const canvasId = String(payload.canvasId || '');
+      const urlLower = String(payload.targetUrl || '').toLowerCase();
+      const effPlat =
+        payload.platform && payload.platform !== 'auto'
+          ? String(payload.platform)
+          : urlLower.includes('tiktok.com')
+            ? 'tiktok'
+            : urlLower.includes('/marketplace')
+              ? 'marketplace'
+              : urlLower.includes('business.facebook.com')
+                ? 'meta'
+                : 'facebook_group';
+      const defaultUrl =
+        effPlat === 'tiktok'
+          ? 'https://www.tiktok.com/tiktokstudio/upload'
+          : effPlat === 'meta'
+            ? 'https://business.facebook.com/latest/composer'
+            : effPlat === 'marketplace'
+              ? 'https://www.facebook.com/marketplace/create/rental'
+              : 'https://www.facebook.com';
+      const targetUrl = String(payload.targetUrl || defaultUrl);
+
+      // Find matching tab by boxId+profileKey or reuse active tab if same platform
+      let tab =
+        (boxId
+          ? insiteState.tabs.find(
+              (t) =>
+                t.boxId === boxId &&
+                t.profileKey === profileKey &&
+                (!canvasId || !t.canvasId || t.canvasId === canvasId)
+            )
+          : null) ||
+        (payload.reuseCurrentTab
+          ? insiteState.tabs.find((t) => t.id === insiteState.activeTabId && t.profileKey === profileKey)
+          : null);
+
+      if (!tab) {
+        tab = {
+          id: `cloud_tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          index: insiteState.tabs.length,
+          title: payload.boxLabel || effPlat,
+          url: targetUrl,
+          profileKey,
+          profileName,
+          boxId,
+          boxLabel: payload.boxLabel || '',
+          canvasId,
+          platform: effPlat,
+          groupName: 'social-autofill',
+          isLoading: true,
+          status: 'running',
+          statusMessage: 'Opening tab...',
+        };
+        insiteState.tabs = [...insiteState.tabs, tab];
       }
-      const caption = [payload.title, payload.description, ...(Array.isArray(payload.hashtags) ? payload.hashtags : [])]
+      insiteState.activeTabId = tab.id;
+      if (canvasId) insiteState.activeTabIdByCanvas[canvasId] = tab.id;
+      insiteState.open = true;
+      emitInsiteState();
+
+      if (payload.openOnly || payload.autoFill === false) {
+        const res = await execWorker('/insite/profile/open', {
+          profileKey,
+          tabId: tab.id,
+          url: targetUrl,
+          forceNavigate: Boolean(payload.forceReloadUrl),
+        }).catch(() => null);
+        tab.isLoading = false;
+        tab.status = 'idle';
+        tab.url = res?.url || targetUrl;
+        tab.statusMessage = `Ready (${profileName}) — click Fill when ready`;
+        emitInsiteState();
+        emitAll(insiteProgressListeners, {
+          kind: 'social_autofill',
+          step: 'ready',
+          tabId: tab.id,
+          boxId,
+          message: tab.statusMessage,
+        });
+        return { ok: true, opened: true, status: 'opened', tabId: tab.id, url: tab.url };
+      }
+
+      tab.isLoading = true;
+      tab.status = 'running';
+      tab.statusMessage = `Filling ${effPlat}...`;
+      emitInsiteState();
+      emitAll(insiteProgressListeners, {
+        kind: 'social_autofill',
+        step: 'filling',
+        tabId: tab.id,
+        boxId,
+        message: `Filling ${effPlat} (${(payload.imageUrls || []).length} photos)...`,
+      });
+
+      const hashtags = Array.isArray(payload.hashtags) ? payload.hashtags : [];
+      const caption = [
+        payload.description || '',
+        hashtags.length > 0 ? hashtags.map((h: string) => (String(h).startsWith('#') ? h : `#${h}`)).join(' ') : '',
+      ]
         .filter(Boolean)
         .join('\n\n');
+
       const res = await execWorker('/insite/facebook/publish', {
         profileKey,
+        tabId: tab.id,
         targetUrl,
         runId: payload.dispatchId || `social_${Date.now()}`,
-        mode: payload.platform === 'marketplace' ? 'marketplace' : 'group',
+        platform: effPlat,
+        mode: effPlat === 'facebook_group' ? 'group' : effPlat,
+        title: payload.title || '',
+        description: payload.description || '',
+        hashtags,
         caption,
         images: payload.imageUrls || [],
+        batchSize: payload.batchSize || 5,
+        reuseCurrentTab: Boolean(payload.reuseCurrentTab),
         autoPublish: Boolean(payload.autoPublish),
       });
+
+      const ok = Boolean(res?.success);
+      tab.isLoading = false;
+      tab.status = res?.published ? 'done' : ok ? 'done' : 'error';
+      if (res?.url) tab.url = res.url;
+      tab.statusMessage = res?.published
+        ? 'Published ✓'
+        : ok
+          ? `Filled (${res?.attachedCount || 0} photos) ✓`
+          : (res?.error || 'Fill failed');
+      emitInsiteState();
+      emitAll(insiteProgressListeners, {
+        kind: 'social_autofill',
+        step: res?.published ? 'published' : ok ? 'filled' : 'error',
+        platform: effPlat,
+        tabId: tab.id,
+        boxId,
+        attachedCount: Number(res?.attachedCount || 0),
+        message: tab.statusMessage,
+      });
+
       return {
         ...res,
-        ok: Boolean(res?.success),
+        ok,
+        tabId: tab.id,
         status: res?.published ? 'published' : 'filled',
       };
     },
@@ -386,16 +631,20 @@ export function installCloudInsiteBridge(): void {
     insiteTabsMarketplaceAutofill: async (payload: any = {}) => {
       const profileKey = String(payload.profileKey || 'Default');
       const targetUrl = String(payload.targetUrl || 'https://www.facebook.com/marketplace/create/rental');
+      const boxId = String(payload.boxId || '');
+      const tab = insiteState.tabs.find((t) => (boxId ? t.boxId === boxId : t.id === insiteState.activeTabId));
       if (payload.autoFill === false) {
-        await execWorker('/insite/profile/open', { profileKey, url: targetUrl });
+        await execWorker('/insite/profile/open', { profileKey, tabId: tab?.id || '', url: targetUrl });
         return { ok: true, status: 'opened', url: targetUrl };
       }
       const mp = payload.marketplacePayload || {};
       const res = await execWorker('/insite/facebook/publish', {
         profileKey,
+        tabId: tab?.id || '',
         targetUrl,
         runId: `mp_${Date.now()}`,
         mode: 'marketplace',
+        platform: 'marketplace',
         caption: mp.description || '',
         images: mp.imageUrls || [],
         autoPublish: Boolean(mp.autoPublish),
@@ -408,6 +657,12 @@ export function installCloudInsiteBridge(): void {
           description: mp.description,
         },
       });
+      if (tab) {
+        tab.status = res?.success ? 'done' : 'error';
+        if (res?.url) tab.url = res.url;
+        tab.statusMessage = res?.success ? (res?.published ? 'Published ✓' : 'Filled Marketplace ✓') : (res?.error || 'Marketplace fill failed');
+        emitInsiteState();
+      }
       return {
         ...res,
         ok: Boolean(res?.success),
@@ -417,11 +672,14 @@ export function installCloudInsiteBridge(): void {
 
     insiteTabsMarketplacePublish: async (payload: any = {}) => {
       const mp = payload.marketplacePayload || {};
+      const tab = insiteState.tabs.find((t) => t.id === (payload.tabId || insiteState.activeTabId));
       const res = await execWorker('/insite/facebook/publish', {
-        profileKey: payload.profileKey || 'Default',
-        targetUrl: payload.targetUrl || 'https://www.facebook.com/marketplace/create/rental',
+        profileKey: payload.profileKey || tab?.profileKey || 'Default',
+        tabId: tab?.id || '',
+        targetUrl: payload.targetUrl || tab?.url || 'https://www.facebook.com/marketplace/create/rental',
         runId: `mp_pub_${Date.now()}`,
         mode: 'marketplace',
+        platform: 'marketplace',
         caption: mp.description || '',
         images: mp.imageUrls || [],
         autoPublish: true,

@@ -47,6 +47,7 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
       {/* Trigger Button */}
       <button
         type="button"
+        className="ea-custom-dropdown-trigger"
         onClick={() => setIsOpen(!isOpen)}
         style={{
           width: '100%',
@@ -102,6 +103,7 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
       {/* Dropdown Options Popover Menu */}
       {isOpen && (
         <div
+          className="ea-custom-dropdown-menu"
           style={{
             position: 'absolute',
             top: 'calc(100% + 0.375rem)',
@@ -126,6 +128,7 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
               <button
                 key={opt.value}
                 type="button"
+                className="ea-custom-dropdown-option"
                 onClick={() => {
                   onChange(opt.value);
                   setIsOpen(false);

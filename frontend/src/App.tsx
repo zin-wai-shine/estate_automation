@@ -31,7 +31,6 @@ const PostHistoryView = lazyNamed(() => import('./features/autopost/PostHistoryV
 const AuthManagerView = lazyNamed(() => import('./features/autopost/AuthManagerView'), 'AuthManagerView');
 const WatermarkView = lazyNamed(() => import('./features/watermark/WatermarkView'), 'WatermarkView');
 const PropertiesListView = lazyNamed(() => import('./features/portal-properties/PropertiesListView'), 'PropertiesListView');
-const MobileOperatorView = lazyNamed(() => import('./features/mobile/MobileOperatorView'), 'MobileOperatorView');
 
 const initialProperties: Property[] = [
   {
@@ -161,15 +160,7 @@ const MainApp: React.FC = () => {
   }
 
   if (location.pathname === '/login') {
-    return <Navigate to="/add-url" replace />;
-  }
-
-  if (location.pathname === '/mobile' || location.pathname.startsWith('/mobile/')) {
-    return (
-      <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} fullViewport />}>
-        <MobileOperatorView />
-      </Suspense>
-    );
+    return <Navigate to="/create-workflow" replace />;
   }
 
   const handleAddProperty = (sourceUrl: string, extractedData?: Partial<Property>) => {
@@ -247,7 +238,9 @@ const MainApp: React.FC = () => {
       <ErrorBoundary fallbackTitle="Page Error">
         <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} />}>
           <Routes>
-            <Route path="/" element={<Navigate to="/add-url" replace />} />
+            <Route path="/" element={<Navigate to="/create-workflow" replace />} />
+            <Route path="/mobile" element={<Navigate to="/create-workflow" replace />} />
+            <Route path="/mobile/*" element={<Navigate to="/create-workflow" replace />} />
             <Route path="/dashboard" element={<DashboardView properties={properties} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
             <Route path="/add-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
             <Route path="/general-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
@@ -270,6 +263,7 @@ const MainApp: React.FC = () => {
             <Route path="/testing" element={<TestingView />} />
             <Route path="/settings" element={<SettingsView onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
             <Route path="/settings/facebook-login" element={<FacebookLoginView onBack={() => navigate('/settings')} onSuccess={() => navigate('/dashboard')} />} />
+            <Route path="*" element={<Navigate to="/create-workflow" replace />} />
           </Routes>
         </Suspense>
       </ErrorBoundary>

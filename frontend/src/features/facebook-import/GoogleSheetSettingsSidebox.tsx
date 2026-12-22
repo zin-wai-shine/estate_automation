@@ -107,7 +107,7 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
 
   return (
     <div
-      className={embedded ? undefined : 'workflow-sidebar'}
+      className={embedded ? undefined : 'workflow-sidebar workflow-sub-drawer'}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={embedded ? {
@@ -220,7 +220,7 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
               Node Status
             </div>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
               {boxConfig.enabled !== false
                 ? 'Executing during workflow run'
                 : 'Node is bypassed (will skip during workflow run)'}
@@ -327,7 +327,8 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
         <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.5rem', alignItems: 'flex-end' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-              Sheet / Tab Name (Optional)
+              <span className="ea-desktop-only">Sheet / Tab Name (Optional)</span>
+              <span className="ea-mobile-only">Sheet Name</span>
             </label>
             <input
               type="text"
@@ -452,7 +453,8 @@ export const GoogleSheetSettingsSidebox: React.FC<GoogleSheetSettingsSideboxProp
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-              Google Cloud Service Account
+              <span className="ea-desktop-only">Google Cloud Service Account</span>
+              <span className="ea-mobile-only">Service Account</span>
             </label>
             <span
               style={{

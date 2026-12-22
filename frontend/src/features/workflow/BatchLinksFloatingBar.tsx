@@ -103,6 +103,7 @@ export const BatchLinksFloatingBar: React.FC<BatchLinksFloatingBarProps> = ({
 
   return (
     <div
+      className="batch-links-floating-bar"
       style={{
         position: 'absolute',
         top: '16px',
