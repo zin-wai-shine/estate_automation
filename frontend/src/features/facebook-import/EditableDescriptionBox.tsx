@@ -72,8 +72,9 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
   const overLimit = Boolean(maxLengthLimit && effectiveDescription.length > maxLengthLimit);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+    <div className="ea-editable-desc-wrap" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
       <div
+        className="ea-editable-desc-header"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -135,6 +136,7 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
           )}
           <button
             type="button"
+            className="ea-editable-desc-edit-btn"
             onClick={() => setIsEditing((prev) => !prev)}
             style={{
               display: 'inline-flex',
@@ -208,8 +210,9 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
         />
       ) : (
         <div
+          className="ea-editable-desc-box"
           onDoubleClick={() => setIsEditing(true)}
-          title="Click Edit (or double-click) to edit description"
+          title={typeof window !== 'undefined' && window.innerWidth <= 768 ? undefined : 'Click Edit (or double-click) to edit description'}
           style={{
             padding: '0.65rem',
             borderRadius: '8px',

@@ -34,6 +34,7 @@ import type { DynamicAIBoxConfig, WorkflowWireConnection } from './FacebookWorkf
 import { Select, type SelectOption } from '../../components/ui/Select';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import { fetchEnhancedDownloadedImages } from '../browser-processing/browserAutomationService';
+import { fetchImageBlob, saveImagesForDevice } from '../../utils/mobileMediaSave';
 
 interface WatermarkNodeModalProps {
   box: DynamicAIBoxConfig;
@@ -176,48 +177,25 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
   const displayFolderName = configuredFolder.replace(/^\//, '').trim() ? configuredFolder.replace(/^\//, '').replace(/\/$/, '') : 'Downloads';
   const cleanBoxName = (nodeTitle || box.title || 'Photo-Format').replace(/^Format:\s*/i, '').replace(/[\/\\?%*:|"<>]/g, '').trim();
 
-  const fetchBlobFromUrl = async (url: string): Promise<Blob> => {
-    if (url.startsWith('data:')) {
-      const commaIdx = url.indexOf(',');
-      const header = url.slice(0, commaIdx);
-      const base64Data = url.slice(commaIdx + 1);
-      const mimeType = header.match(/:(.*?);/)?.[1] || 'image/jpeg';
-      const binaryStr = atob(base64Data);
-      const bytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) {
-        bytes[i] = binaryStr.charCodeAt(i);
-      }
-      return new Blob([bytes], { type: mimeType });
-    } else {
-      const fullUrl = url.startsWith('/storage') ? `http://localhost:8085${url}` : url;
-      const response = await fetch(fullUrl, { mode: 'cors' });
-      return await response.blob();
-    }
-  };
+  const fetchBlobFromUrl = fetchImageBlob;
 
-  const downloadFileFromUrl = async (url: string, filename: string) => {
-    try {
-      const blob = await fetchBlobFromUrl(url);
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => {
-        try { URL.revokeObjectURL(blobUrl); } catch (_) { }
-      }, 30000);
-    } catch (err) {
-      console.warn('downloadFileFromUrl direct fallback:', err);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.target = '_blank';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+  const buildDownloadFilename = (item: any, idx: number, seen?: Set<string>): string => {
+    const photoNum = typeof item?.photoIndex === 'number' ? item.photoIndex + 1 : idx + 1;
+    const tileSuffix = item?.totalTiles && item.totalTiles > 1 ? `-tile-${item.tileIndex || 1}` : '';
+    const ext =
+      item?.url?.includes('image/png') || item?.url?.includes('.png')
+        ? 'png'
+        : item?.url?.includes('image/webp') || item?.url?.includes('.webp')
+          ? 'webp'
+          : 'jpg';
+    let fileName = `${cleanBoxName}-${photoNum}${tileSuffix}.${ext}`;
+    if (seen) {
+      if (seen.has(fileName)) {
+        fileName = `${cleanBoxName}-${photoNum}-${idx + 1}${tileSuffix}.${ext}`;
+      }
+      seen.add(fileName);
     }
+    return fileName;
   };
 
   const handleDownloadSinglePhoto = async (item: any, index: number, e?: React.MouseEvent) => {
@@ -225,11 +203,8 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
       e.stopPropagation();
       e.preventDefault();
     }
-    const photoNum = typeof (item as any).photoIndex === 'number' ? (item as any).photoIndex + 1 : index + 1;
-    const tileSuffix = item.totalTiles && item.totalTiles > 1 ? `-tile-${item.tileIndex || 1}` : '';
-    const ext = (item.url.includes('image/png') || item.url.includes('.png')) ? 'png' : (item.url.includes('image/webp') || item.url.includes('.webp')) ? 'webp' : 'jpg';
-    const fileName = `${cleanBoxName}-${photoNum}${tileSuffix}.${ext}`;
-    await downloadFileFromUrl(item.url, fileName);
+    const fileName = buildDownloadFilename(item, index);
+    await saveImagesForDevice([{ url: item.url, filename: fileName }]);
   };
 
   const handleDownloadDirectly = async () => {
@@ -238,21 +213,11 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     setIsDownloading(true);
     try {
       const seenDirectNames = new Set<string>();
-      for (let i = 0; i < displayPreviewItems.length; i++) {
-        const item = displayPreviewItems[i];
-        const photoNum = typeof (item as any).photoIndex === 'number' ? (item as any).photoIndex + 1 : i + 1;
-        const tileSuffix = item.totalTiles && item.totalTiles > 1 ? `-tile-${item.tileIndex || 1}` : '';
-        const ext = (item.url.includes('image/png') || item.url.includes('.png')) ? 'png' : (item.url.includes('image/webp') || item.url.includes('.webp')) ? 'webp' : 'jpg';
-        let fileName = `${cleanBoxName}-${photoNum}${tileSuffix}.${ext}`;
-        if (seenDirectNames.has(fileName)) {
-          fileName = `${cleanBoxName}-${photoNum}-${i + 1}${tileSuffix}.${ext}`;
-        }
-        seenDirectNames.add(fileName);
-        await downloadFileFromUrl(item.url, fileName);
-        if (i < displayPreviewItems.length - 1) {
-          await new Promise((r) => setTimeout(r, 250));
-        }
-      }
+      const downloadItems = displayPreviewItems.map((item, i) => ({
+        url: item.url,
+        filename: buildDownloadFilename(item, i, seenDirectNames),
+      }));
+      await saveImagesForDevice(downloadItems);
     } catch (err) {
       console.error('Direct download error:', err);
     } finally {
@@ -1817,8 +1782,42 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     }));
   }, [formattedPreviewItems, activePhotosToFormat, liveFormattedPhotos, currentFormat]);
 
+  const footerDownloadActionRef = React.useRef<() => void>(() => {});
+  footerDownloadActionRef.current = () => {
+    void handleDownloadDirectly();
+  };
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('ea_crop_modal_state', {
+        detail: {
+          boxId: box.id,
+          count: displayPreviewItems.length,
+          isProcessing: isProcessingCrop,
+          isDownloading,
+        },
+      })
+    );
+  }, [box.id, displayPreviewItems.length, isProcessingCrop, isDownloading]);
+
+  useEffect(() => {
+    const onFooterAction = (e: Event) => {
+      const detail = (e as CustomEvent<{ boxId?: string; action?: 'upload' | 'download' | 'process' }>).detail;
+      if (!detail || detail.boxId !== box.id) return;
+      if (detail.action === 'upload') {
+        fileInputRef.current?.click();
+      } else if (detail.action === 'download') {
+        footerDownloadActionRef.current();
+      } else if (detail.action === 'process') {
+        void handleTriggerCropProcess();
+      }
+    };
+    window.addEventListener('ea_crop_modal_action', onFooterAction);
+    return () => window.removeEventListener('ea_crop_modal_action', onFooterAction);
+  }, [box.id]);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+    <div className="ea-crop-node-modal" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       {/* Active Format & Image Source Overview Card with Settings Shortcut */}
       <div
         className="ea-crop-summary-card"
@@ -1866,18 +1865,36 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
               {currentFormat?.name || 'Crop Format'}
             </div>
             <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-              {currentFormat?.targetWidth} × {currentFormat?.targetHeight} px • Source:{' '}
-              {isHeroCropNode && imageSource !== 'upload'
-                ? `${heroLabel} (${effectiveHeroImage && effectiveHeroImage.url ? '1 Photo' : 'Waiting for Hero Image'})`
-                : imageSource === 'upload' || (activePhotosToFormat.length > 0 && (activePhotosToFormat[0] as any)?.source === 'upload')
-                  ? `Uploaded Files (${activePhotosToFormat.length} Photos)`
-                  : imageSource === 'generate'
-                    ? `${heroLabel} (${effectiveHeroImage && effectiveHeroImage.url ? '1 Photo' : '0 Photos'})`
-                    : isEnhanceSource || imageSource === 'enhance' || isUpstreamEnhance
-                      ? `${enhanceLabel} (${activePhotosToFormat.length > 0 ? `${activePhotosToFormat.length} Photos` : 'Waiting for Enhanced Photos'})`
-                      : effectiveImageList.some((img: any) => String(img?.id || '').startsWith('folder-'))
-                        ? `Folder Images (${activePhotosToFormat.length} Photos)`
-                        : `Get Images (${activePhotosToFormat.length} Photos)`}
+              <span className="ea-desktop-only">
+                {currentFormat?.targetWidth} × {currentFormat?.targetHeight} px • Source:{' '}
+                {isHeroCropNode && imageSource !== 'upload'
+                  ? `${heroLabel} (${effectiveHeroImage && effectiveHeroImage.url ? '1 Photo' : 'Waiting for Hero Image'})`
+                  : imageSource === 'upload' || (activePhotosToFormat.length > 0 && (activePhotosToFormat[0] as any)?.source === 'upload')
+                    ? `Uploaded Files (${activePhotosToFormat.length} Photos)`
+                    : imageSource === 'generate'
+                      ? `${heroLabel} (${effectiveHeroImage && effectiveHeroImage.url ? '1 Photo' : '0 Photos'})`
+                      : isEnhanceSource || imageSource === 'enhance' || isUpstreamEnhance
+                        ? `${enhanceLabel} (${activePhotosToFormat.length > 0 ? `${activePhotosToFormat.length} Photos` : 'Waiting for Enhanced Photos'})`
+                        : effectiveImageList.some((img: any) => String(img?.id || '').startsWith('folder-'))
+                          ? `Folder Images (${activePhotosToFormat.length} Photos)`
+                          : `Get Images (${activePhotosToFormat.length} Photos)`}
+              </span>
+              <ul className="ea-mobile-only ea-crop-summary-bullets">
+                <li>{currentFormat?.targetWidth} × {currentFormat?.targetHeight} px</li>
+                <li>
+                  {isHeroCropNode && imageSource !== 'upload'
+                    ? `${heroLabel}: ${effectiveHeroImage && effectiveHeroImage.url ? '1 Photo' : 'Waiting'}`
+                    : imageSource === 'upload' || (activePhotosToFormat.length > 0 && (activePhotosToFormat[0] as any)?.source === 'upload')
+                      ? `Uploaded: ${activePhotosToFormat.length} ${activePhotosToFormat.length === 1 ? 'Photo' : 'Photos'}`
+                      : imageSource === 'generate'
+                        ? `${heroLabel}: ${effectiveHeroImage && effectiveHeroImage.url ? '1 Photo' : '0 Photos'}`
+                        : isEnhanceSource || imageSource === 'enhance' || isUpstreamEnhance
+                          ? `${enhanceLabel}: ${activePhotosToFormat.length > 0 ? `${activePhotosToFormat.length} Photos` : 'Waiting'}`
+                          : effectiveImageList.some((img: any) => String(img?.id || '').startsWith('folder-'))
+                            ? `Folder: ${activePhotosToFormat.length} Photos`
+                            : `Get Images: ${activePhotosToFormat.length} Photos`}
+                </li>
+              </ul>
             </div>
           </div>
         </div>
@@ -1904,9 +1921,11 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                Processed Photos Preview
+                <span className="ea-desktop-only">Processed Photos Preview</span>
+                <span className="ea-mobile-only">Preview</span>
               </label>
               <span
+                className={`ea-crop-status-badge ${isProcessingCrop ? 'is-cropping' : box.enabled === false ? 'is-bypassed' : 'is-ready'}`}
                 style={{
                   fontSize: '0.625rem',
                   fontWeight: 600,
@@ -1920,15 +1939,21 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                   border: isProcessingCrop ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid rgba(16, 185, 129, 0.3)',
                 }}
               >
-                {isProcessingCrop ? '⚡ Cropping...' : box.enabled === false ? '⏸️ Bypassed' : `✓ ${displayPreviewItems.length} ${isGridFormat && displayPreviewItems.length > 1 ? 'Tiles' : 'Photos'} Ready`}
+                <span className="ea-desktop-only">
+                  {isProcessingCrop ? '⚡ Cropping...' : box.enabled === false ? '⏸️ Bypassed' : `✓ ${displayPreviewItems.length} ${isGridFormat && displayPreviewItems.length > 1 ? 'Tiles' : 'Photos'} Ready`}
+                </span>
+                <span className="ea-mobile-only">
+                  {isProcessingCrop ? 'Cropping...' : box.enabled === false ? 'Bypassed' : `${displayPreviewItems.length} Ready`}
+                </span>
               </span>
             </div>
 
             {/* Quick Action Buttons: Upload More & Run Crop Process */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div className="ea-crop-actions-row" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               {imageSource === 'upload' && (isHeroCropNode || heroNode) && (
                 <button
                   type="button"
+                  className="ea-crop-wait-btn"
                   onClick={() => {
                     clearCropSlicesCache();
                     setImageSource('generate');
@@ -1953,12 +1978,14 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                   }}
                 >
                   <FiClock size={11} />
-                  <span>Wait for {heroLabel}</span>
+                  <span className="ea-desktop-only">Wait for {heroLabel}</span>
+                  <span className="ea-mobile-only">Wait for Hero</span>
                 </button>
               )}
 
               <button
                 type="button"
+                className="ea-desktop-only ea-crop-action-btn is-upload"
                 onClick={() => fileInputRef.current?.click()}
                 title="Upload image files from computer"
                 style={{
@@ -1983,6 +2010,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
 
               <button
                 type="button"
+                className="ea-desktop-only ea-crop-action-btn is-process"
                 onClick={handleTriggerCropProcess}
                 disabled={isProcessingCrop}
                 title="Process crop again with current preset"
@@ -2008,6 +2036,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
 
               <button
                 type="button"
+                className="ea-crop-clear-btn"
                 onClick={() => {
                   clearCropSlicesCache();
                   setUploadedImages([]);
@@ -2048,6 +2077,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
           </div>
 
           <div
+            className="ea-crop-preview-grid"
             style={{
               display: 'grid',
               gridTemplateColumns: displayPreviewItems.length === 2 ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)',
@@ -2080,6 +2110,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
               return (
                 <div
                   key={`crop-preview-${item.id}`}
+                  className={`ea-crop-tile-card${isSelected ? ' is-selected' : ''}`}
                   onClick={() => {
                     setSelectedPhotoIndex(idx);
                     setLightboxIndex(idx);
@@ -2155,6 +2186,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                     />
                     {/* Hover Overlay with Download & Maximize Icons */}
                     <div
+                      className="ea-crop-tile-hover-overlay"
                       style={{
                         position: 'absolute',
                         inset: 0,
@@ -2250,6 +2282,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
 
                     {/* Photo or Tile Number Badge */}
                     <div
+                      className="ea-crop-tile-idx"
                       style={{
                         position: 'absolute',
                         bottom: '3px',
@@ -2266,9 +2299,31 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                       {item.totalTiles > 1 ? `Tile #${item.tileIndex}` : `#${idx + 1}`}
                     </div>
 
+                    {/* Clean mobile delete button for uploaded images */}
+                    {(() => {
+                      const matchedUpload = uploadedImages.find(
+                        (u) => u.id === item.sourcePhotoId || u.id === item.id || String(item.id || '').startsWith(`${u.id}_`)
+                      );
+                      if (!matchedUpload && !item.id?.startsWith('up-') && !item.sourcePhotoId?.startsWith('up-')) {
+                        return null;
+                      }
+                      const removeId = matchedUpload?.id || item.sourcePhotoId || item.id;
+                      return (
+                        <button
+                          type="button"
+                          className="ea-mobile-only ea-crop-tile-del-btn"
+                          onClick={(e) => handleRemoveUploadedImage(removeId, e)}
+                          aria-label="Remove uploaded image"
+                        >
+                          <FiX size={14} style={{ pointerEvents: 'none' }} />
+                        </button>
+                      );
+                    })()}
+
                     {/* Multi-Tile Fraction Badge (e.g. 1/2 or 2/2) */}
                     {item.totalTiles > 1 && (
                       <div
+                        className="ea-crop-tile-frac"
                         style={{
                           position: 'absolute',
                           top: '3px',
@@ -2291,19 +2346,25 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
             })}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
+          <div className="ea-mobile-hide-hint" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
             <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
               Click any photo to select &amp; view full size
             </span>
           </div>
 
           {/* Download All Button with Dropdown (Sleek Studio Design) */}
-          <div ref={downloadDropdownRef} style={{ position: 'relative', marginTop: '4px' }}>
+          <div ref={downloadDropdownRef} className="ea-crop-download-wrap" style={{ position: 'relative', marginTop: '4px' }}>
             <button
               type="button"
               className="ea-crop-download-btn"
               disabled={isDownloading}
-              onClick={() => setIsDownloadDropdownOpen((prev) => !prev)}
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+                  void handleDownloadDirectly();
+                  return;
+                }
+                setIsDownloadDropdownOpen((prev) => !prev);
+              }}
               style={{
                 width: '100%',
                 height: '34px',
@@ -2342,6 +2403,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
             {/* Dropdown Popover (Opens downward, clean compact design) */}
             {isDownloadDropdownOpen && (
               <div
+                className="ea-crop-download-menu"
                 style={{
                   position: 'absolute',
                   top: '100%',
@@ -2610,7 +2672,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
               <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
                 Waiting for {heroLabel}
               </span>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', maxWidth: '300px', lineHeight: 1.5 }}>
+              <span className="ea-mobile-hide-hint" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', maxWidth: '300px', lineHeight: 1.5 }}>
                 Crop tiles will stage automatically once the upstream image is generated.
               </span>
             </div>
@@ -2651,7 +2713,14 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
               }}
             >
               <FiUploadCloud size={15} />
-              <span>{isProcessingCrop ? 'Uploading...' : 'Drop image or click to upload'}</span>
+              <span>
+                {isProcessingCrop ? 'Uploading...' : (
+                  <>
+                    <span className="ea-desktop-only">Drop image or click to upload</span>
+                    <span className="ea-mobile-only">Upload Photos</span>
+                  </>
+                )}
+              </span>
             </div>
           </div>
         </div>
@@ -2717,12 +2786,13 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
               <span style={{ fontSize: '0.84375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Waiting for {enhanceLabel} Photos
               </span>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', maxWidth: '320px', lineHeight: 1.5 }}>
+              <span className="ea-mobile-hide-hint" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', maxWidth: '320px', lineHeight: 1.5 }}>
                 Once {enhanceLabel} finishes enhancing photos, crop tiles will appear here automatically.
               </span>
             </div>
 
             <div
+              className="ea-crop-empty-upload-wrap"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -2737,6 +2807,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
             >
               <button
                 type="button"
+                className="ea-crop-drop-btn"
                 onClick={(e) => {
                   e.stopPropagation();
                   fileInputRef.current?.click();
@@ -2767,7 +2838,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                 <FiUploadCloud size={14} />
                 <span>{isProcessingCrop ? 'Uploading...' : 'Upload Photos'}</span>
               </button>
-              <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+              <span className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
                 or drag & drop photos here
               </span>
             </div>
@@ -2775,6 +2846,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         </div>
       ) : (
         <div
+          className="ea-crop-empty-card"
           onDragOver={(e) => {
             e.preventDefault();
             setIsDraggingOver(true);
@@ -2827,9 +2899,9 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
 
           <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-              Upload Photos for Crop & Format
+              Upload Photos for Crop &amp; Format
             </span>
-            <span style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', maxWidth: '320px', lineHeight: 1.45 }}>
+            <span className="ea-mobile-hide-hint" style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', maxWidth: '320px', lineHeight: 1.45 }}>
               {imageSource === 'generate'
                 ? `The upstream ${heroLabel} node has not generated a photo yet. You can upload photos directly to run the crop process.`
                 : imageSource === 'enhance' || isUpstreamEnhance
@@ -2840,6 +2912,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
 
           <button
             type="button"
+            className="ea-crop-drop-btn"
             onClick={(e) => {
               e.stopPropagation();
               fileInputRef.current?.click();
@@ -2870,12 +2943,13 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
             ) : (
               <>
                 <FiUpload size={13} />
-                <span>Choose Files to Upload</span>
+                <span className="ea-desktop-only">Choose Files to Upload</span>
+                <span className="ea-mobile-only">Upload Photos</span>
               </>
             )}
           </button>
 
-          <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+          <span className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
             Target Format: <strong style={{ color: 'var(--text-secondary)' }}>{currentFormat?.name}</strong> ({currentFormat?.targetWidth}×{currentFormat?.targetHeight} · {currentFormat?.aspect})
           </span>
         </div>

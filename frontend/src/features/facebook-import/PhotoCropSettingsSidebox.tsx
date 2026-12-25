@@ -1065,7 +1065,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
 
   return (
     <div
-      className={embedded ? undefined : 'workflow-sidebar'}
+      className={`${embedded ? '' : 'workflow-sidebar '}ea-photo-crop-settings`}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={embedded ? {
@@ -1096,6 +1096,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
     >
       {/* ── Top Header ────────────────────────────────────────────────────────── */}
       <div
+        className="ea-pcs-header"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1127,9 +1128,9 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
           </div>
           <div>
             <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2 }}>
-              Photo Format & Crop Settings
+              Photo Format &amp; Crop Settings
             </div>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
               Configure crop format presets, dimensions, and photo sources
             </div>
           </div>
@@ -1138,6 +1139,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
 
       {/* ── Scrollable Body ───────────────────────────────────────────────────── */}
       <div
+        className="ea-pcs-scroll-body"
         style={{
           flex: 1,
           overflowY: 'auto',
@@ -1149,6 +1151,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
       >
         {/* Node Status Toggle Row */}
         <div
+          className="ea-pcs-card ea-pcs-node-status-row"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -1198,6 +1201,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
         </div>
         {/* ── 1. Select Crop & Frame Format (User's 3rd Image) ──────────────────── */}
         <div
+          className="ea-pcs-card"
           style={{
             display: 'flex',
             flexDirection: 'column',
@@ -1208,11 +1212,13 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
             border: '1px solid var(--border-color)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-              Select Crop & Frame Format
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <label className="ea-pcs-card-label" style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              <span className="ea-desktop-only">Select Crop &amp; Frame Format</span>
+              <span className="ea-mobile-only">Crop Format</span>
             </label>
             <span
+              className="ea-pcs-presets-pill"
               style={{
                 fontSize: '0.6875rem',
                 padding: '2px 8px',
@@ -1240,6 +1246,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
           {/* Selected Format Summary Card */}
           {currentFormat && (
             <div
+              className="ea-pcs-format-summary"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1251,6 +1258,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
               }}
             >
               <span
+                className="ea-pcs-aspect-badge"
                 style={{
                   fontSize: '0.75rem',
                   fontWeight: 700,
@@ -1268,8 +1276,8 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                 {currentFormat.aspect || '1:1'}
               </span>
 
-              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div className="ea-pcs-format-info" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+                <div className="ea-pcs-format-top" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   {isEditingFormatName ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                       <input
@@ -1340,11 +1348,12 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                     </div>
                   ) : (
                     <>
-                      <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <span className="ea-pcs-format-name" style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                         {currentFormat.name}
                       </span>
                       <button
                         type="button"
+                        className="ea-pcs-format-edit-btn"
                         onClick={() => {
                           setFormatNameInput(currentFormat.name);
                           setIsEditingFormatName(true);
@@ -1368,6 +1377,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                     </>
                   )}
                   <span
+                    className="ea-desktop-only ea-pcs-format-dims"
                     style={{
                       fontSize: '0.6875rem',
                       color: 'var(--text-muted)',
@@ -1378,8 +1388,9 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                   </span>
                 </div>
 
-                {currentFormat.description && (
+                {(currentFormat.description || (currentFormat.targetWidth && currentFormat.targetHeight)) && (
                   <span
+                    className="ea-pcs-format-desc"
                     style={{
                       fontSize: '0.6875rem',
                       color: 'var(--text-muted)',
@@ -1389,7 +1400,8 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    {currentFormat.description.split('•')[1]?.trim() || currentFormat.description}
+                    <span className="ea-mobile-only">{currentFormat.targetWidth}×{currentFormat.targetHeight} px{currentFormat.description ? ' · ' : ''}</span>
+                    {currentFormat.description ? (currentFormat.description.split('•')[1]?.trim() || currentFormat.description) : ''}
                   </span>
                 )}
               </div>
@@ -1398,6 +1410,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
 
           {/* Node Label input */}
           <div
+            className="ea-pcs-label-row"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1414,6 +1427,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
             </span>
             <input
               type="text"
+              className="ea-pcs-label-input"
               value={nodeTitle}
               onChange={(e) => handleTitleChange(e.target.value)}
               placeholder="e.g. FB Hero Cut, Instagram Portrait"
@@ -1433,6 +1447,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
 
         {/* ── 2. Target Image(s) to Crop (User's 2nd Image) ────────────────────── */}
         <div
+          className="ea-pcs-card"
           style={{
             display: 'flex',
             flexDirection: 'column',
@@ -1444,9 +1459,10 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
           }}
         >
           {/* Header with counter */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div className="ea-pcs-card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
               <div
+                className="ea-pcs-icon"
                 style={{
                   width: '26px',
                   height: '26px',
@@ -1461,17 +1477,19 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
               >
                 <FiImage size={13} />
               </div>
-              <div>
-                <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  Target Image(s) to Crop
+              <div style={{ minWidth: 0 }}>
+                <div className="ea-pcs-card-title" style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  <span className="ea-desktop-only">Target Image(s) to Crop</span>
+                  <span className="ea-mobile-only">Target Images</span>
                 </div>
-                <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                   Select source and photos to cut
                 </div>
               </div>
             </div>
 
             <span
+              className="ea-pcs-status-pill"
               style={{
                 fontSize: '0.625rem',
                 fontWeight: 600,
@@ -1488,19 +1506,29 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                   : (activePhotosToFormat.length > 0 ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-color)'),
               }}
             >
-              {box.enabled === false
-                ? `⏸️ 0 of ${currentSourceList.length} (Bypassed)`
-                : currentSourceList.length === 0
-                  ? '0 Photos (Waiting for source)'
-                  : `✓ ${activePhotosToFormat.length} of ${currentSourceList.length} Selected`}
+              <span className="ea-desktop-only">
+                {box.enabled === false
+                  ? `⏸️ 0 of ${currentSourceList.length} (Bypassed)`
+                  : currentSourceList.length === 0
+                    ? '0 Photos (Waiting for source)'
+                    : `✓ ${activePhotosToFormat.length} of ${currentSourceList.length} Selected`}
+              </span>
+              <span className="ea-mobile-only">
+                {box.enabled === false
+                  ? 'Bypassed'
+                  : currentSourceList.length === 0
+                    ? '0 Photos'
+                    : `${activePhotosToFormat.length}/${currentSourceList.length} Selected`}
+              </span>
             </span>
           </div>
 
           {/* 1. Image Source Dropdown (hidden when only 1 upstream image source is directly connected) */}
           {!isSingleConnectedSource && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-              <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                Choose Image Source
+              <label className="ea-pcs-sublabel" style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                <span className="ea-desktop-only">Choose Image Source</span>
+                <span className="ea-mobile-only">Image Source</span>
               </label>
               <Select
                 options={sourceOptions}
@@ -1515,6 +1543,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
           {/* Empty state when upstream node has no photos yet */}
           {currentSourceList.length === 0 && (
             <div
+              className="ea-pcs-empty-box"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -1532,7 +1561,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
               <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 No Photos Available
               </span>
-              <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+              <span className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
                 {imageSource === 'enhance' || isUpstreamEnhance
                   ? `The upstream ${enhanceLabel} node has not enhanced photos yet. Run Enhance IMG first.`
                   : imageSource === 'generate'
@@ -1546,11 +1575,13 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
           {currentSourceList.length > 1 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '4px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  Active Photos to Process:
+                <span className="ea-pcs-sublabel" style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  <span className="ea-desktop-only">Active Photos to Process:</span>
+                  <span className="ea-mobile-only">Photos</span>
                 </span>
                 <button
                   type="button"
+                  className="ea-pcs-select-all-btn"
                   onClick={() => {
                     const all = currentSourceList.map((p) => p.index);
                     const isAll = selectedIndices.length === all.length;
@@ -1573,6 +1604,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
               </div>
 
               <div
+                className="ea-pcs-photo-grid"
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(4, 1fr)',
@@ -1587,6 +1619,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                   return (
                     <div
                       key={photo.id}
+                      className={`ea-pcs-photo-tile${isSelected ? ' is-selected' : ''}`}
                       onClick={() => toggleSelectPhoto(photo.index)}
                       style={{
                         position: 'relative',
@@ -1628,6 +1661,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       />
                       <span
+                        className="ea-pcs-tile-idx"
                         style={{
                           position: 'absolute',
                           bottom: 0,
@@ -1645,8 +1679,9 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                       >
                         #{photo.displayNumber}
                       </span>
-                      {isSelected && (
+                      {isSelected ? (
                         <div
+                          className="ea-pcs-tile-check is-selected"
                           style={{
                             position: 'absolute',
                             top: '2px',
@@ -1663,6 +1698,8 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                         >
                           <FiCheck size={9} />
                         </div>
+                      ) : (
+                        <div className="ea-mobile-only ea-pcs-tile-check is-unselected" />
                       )}
                     </div>
                   );
@@ -1674,6 +1711,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
 
         {/* ── 3. Storage & Download Destination ────────────────────── */}
         <div
+          className="ea-pcs-card"
           style={{
             display: 'flex',
             flexDirection: 'column',
@@ -1684,9 +1722,10 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
             border: '1px solid var(--border-color)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div className="ea-pcs-card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
               <div
+                className="ea-pcs-icon"
                 style={{
                   width: '26px',
                   height: '26px',
@@ -1701,17 +1740,19 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
               >
                 <FiFolder size={13} />
               </div>
-              <div>
-                <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  Storage &amp; Download Destination
+              <div style={{ minWidth: 0 }}>
+                <div className="ea-pcs-card-title" style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  <span className="ea-desktop-only">Storage &amp; Download Destination</span>
+                  <span className="ea-mobile-only">Destination</span>
                 </div>
-                <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                   Where processed photos will be saved
                 </div>
               </div>
             </div>
 
             <span
+              className="ea-pcs-dest-pill"
               style={{
                 fontSize: '0.625rem',
                 fontWeight: 600,
@@ -1722,17 +1763,20 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                 color: 'var(--text-secondary)',
               }}
             >
-              Default: /Downloads
+              <span className="ea-desktop-only">Default: /Downloads</span>
+              <span className="ea-mobile-only">/Downloads</span>
             </span>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-              Folder / Directory Path
+            <label className="ea-pcs-sublabel" style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              <span className="ea-desktop-only">Folder / Directory Path</span>
+              <span className="ea-mobile-only">Folder Path</span>
             </label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div className="ea-pcs-folder-row" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <input
                 type="text"
+                className="ea-pcs-folder-input"
                 value={downloadFolder}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1755,6 +1799,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
               />
               <button
                 type="button"
+                className="ea-pcs-browse-btn"
                 onClick={async () => {
                   if ('showDirectoryPicker' in window) {
                     try {
@@ -1794,10 +1839,11 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                 }}
               >
                 <FiFolderPlus size={12} />
-                <span>Browse...</span>
+                <span className="ea-desktop-only">Browse...</span>
+                <span className="ea-mobile-only">Browse</span>
               </button>
             </div>
-            <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
               When downloading from &quot;{nodeTitle || box.title}&quot;, photos will be saved directly or organized into a subfolder named <code>/{(nodeTitle || box.title || 'Photo-Format').replace(/^Format:\s*/i, '').replace(/[\/\\?%*:|"<>]/g, '').trim()}</code> in this location.
             </div>
           </div>

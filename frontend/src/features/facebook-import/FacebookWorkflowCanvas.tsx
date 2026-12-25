@@ -7347,6 +7347,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     const [isDraggingTriggerFiles, setIsDraggingTriggerFiles] = useState(false);
     const triggerFileInputRef = useRef<HTMLInputElement>(null);
     const [plistStatusMap, setPlistStatusMap] = useState<Record<string, { isExtracting: boolean; isSaving: boolean }>>({});
+    const [cropModalStateMap, setCropModalStateMap] = useState<Record<string, { count: number; isProcessing: boolean; isDownloading: boolean }>>({});
 
     useEffect(() => {
         const onPlistStatus = (e: Event) => {
@@ -7360,8 +7361,24 @@ export const FacebookWorkflowCanvas = forwardRef<
                 },
             }));
         };
+        const onCropModalState = (e: Event) => {
+            const detail = (e as CustomEvent<{ boxId?: string; count?: number; isProcessing?: boolean; isDownloading?: boolean }>).detail;
+            if (!detail?.boxId) return;
+            setCropModalStateMap((prev) => ({
+                ...prev,
+                [detail.boxId!]: {
+                    count: Number(detail.count || 0),
+                    isProcessing: Boolean(detail.isProcessing),
+                    isDownloading: Boolean(detail.isDownloading),
+                },
+            }));
+        };
         window.addEventListener('ea_plist_status', onPlistStatus);
-        return () => window.removeEventListener('ea_plist_status', onPlistStatus);
+        window.addEventListener('ea_crop_modal_state', onCropModalState);
+        return () => {
+            window.removeEventListener('ea_plist_status', onPlistStatus);
+            window.removeEventListener('ea_crop_modal_state', onCropModalState);
+        };
     }, []);
 
     const handleVerifyTriggerFbSession = async () => {
@@ -21515,8 +21532,107 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         )}
 
                                         {/* 1a. Extension Autofill Settings Panel */}
-                                        {showFBHeroSettingsSidebox && currentModalAIBox && isExtensionAutofillBox(currentModalAIBox) && (
+                                        {showFBHeroSettingsSidebox && currentModalAIBox && isExtensionAutofillBox(currentModalAIBox) && (() => {
+                                            const isInternalExtMode = (currentModalAIBox as any).extensionBrowserMode === 'internal';
+                                            const resolveExtTargetAndProfile = () => {
+                                                const plat = (currentModalAIBox as any).extensionPlatform || 'auto';
+                                                const defaultUrl =
+                                                    plat === 'tiktok'
+                                                        ? 'https://www.tiktok.com/tiktokstudio/upload'
+                                                        : plat === 'facebook_group'
+                                                            ? 'https://www.facebook.com/'
+                                                            : 'https://business.facebook.com/latest/composer';
+                                                const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
+                                                const profKey =
+                                                    (currentModalAIBox as any).extensionInternalProfileKey ||
+                                                    browserProfilesList[0]?.profile_key ||
+                                                    'Profile 14';
+                                                const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
+                                                const profName =
+                                                    (currentModalAIBox as any).extensionInternalProfileName ||
+                                                    matchedProf?.display_name ||
+                                                    profKey;
+                                                return { plat, targetUrl, profKey, profName };
+                                            };
+
+                                            const handleExtSettingsSync = async () => {
+                                                const bridge = (window as any).electronInsiteBridge;
+                                                if (!bridge?.insiteTabsSyncCookies) {
+                                                    setExtInternalSyncStatus((prev) => ({
+                                                        ...prev,
+                                                        [currentModalAIBox.id]: {
+                                                            ok: false,
+                                                            msg: bridge?.isElectron
+                                                                ? 'Please restart Electron Desktop app to load Sync bridge'
+                                                                : 'Electron Desktop required',
+                                                        },
+                                                    }));
+                                                    return;
+                                                }
+                                                const { targetUrl, profKey, profName } = resolveExtTargetAndProfile();
+                                                setExtInternalBusyId(`sync-${currentModalAIBox.id}`);
+                                                setExtInternalSyncStatus((prev) => ({
+                                                    ...prev,
+                                                    [currentModalAIBox.id]: { ok: true, msg: 'Syncing cookies from Chrome...' },
+                                                }));
+                                                try {
+                                                    const res = await bridge.insiteTabsSyncCookies({
+                                                        profileKey: profKey,
+                                                        profileName: profName,
+                                                        targetUrl,
+                                                    });
+                                                    if (res?.ok) {
+                                                        setExtInternalSyncStatus((prev) => ({
+                                                            ...prev,
+                                                            [currentModalAIBox.id]: {
+                                                                ok: true,
+                                                                msg: `Synced ${res.count || 0} cookies (${profName}) ✓`,
+                                                            },
+                                                        }));
+                                                    } else {
+                                                        setExtInternalSyncStatus((prev) => ({
+                                                            ...prev,
+                                                            [currentModalAIBox.id]: {
+                                                                ok: false,
+                                                                msg: res?.error || 'Could not sync cookies from Chrome',
+                                                            },
+                                                        }));
+                                                    }
+                                                } catch (err: any) {
+                                                    setExtInternalSyncStatus((prev) => ({
+                                                        ...prev,
+                                                        [currentModalAIBox.id]: {
+                                                            ok: false,
+                                                            msg: err?.message || 'Sync error',
+                                                        },
+                                                    }));
+                                                } finally {
+                                                    setExtInternalBusyId(null);
+                                                }
+                                            };
+
+                                            const handleExtSettingsOpen = () => {
+                                                const { plat, targetUrl, profKey, profName } = resolveExtTargetAndProfile();
+                                                mergeInsiteMultiTabSession({
+                                                    profileKey: profKey,
+                                                    profileName: profName,
+                                                    groupName: 'social-autofill',
+                                                    tabUrls: [targetUrl],
+                                                    workerCount: 1,
+                                                    minimized: false,
+                                                    forceExpand: true,
+                                                    socialAutofill: {
+                                                        boxId: (currentModalAIBox as any).extensionBoxId || currentModalAIBox.id,
+                                                        boxLabel: currentModalAIBox.title || 'Internal Autofill',
+                                                        platform: plat,
+                                                        targetUrl,
+                                                    },
+                                                });
+                                            };
+
+                                            return (
                                             <div
+                                                className={`ea-ext-settings-shell${isInternalExtMode ? ' has-footer' : ''}`}
                                                 style={{
                                                     width: '100%',
                                                     height: '100%',
@@ -21561,12 +21677,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     </div>
                                                     <div style={{ flex: 1 }}>
                                                         <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>Extension Autofill Settings</div>
-                                                        <div style={{ fontSize: '0.72rem', color: isDark ? '#7D828A' : 'var(--text-muted)', marginTop: '1px' }}>Configure browser extension dispatch</div>
+                                                        <div className="ea-mobile-hide-hint" style={{ fontSize: '0.72rem', color: isDark ? '#7D828A' : 'var(--text-muted)', marginTop: '1px' }}>Configure browser extension dispatch</div>
                                                     </div>
                                                 </div>
 
                                                 {/* Settings Body */}
-                                                <div style={{ flex: 1, overflowY: 'auto', padding: '1.125rem 1.25rem 3rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+                                                <div className="ea-ext-settings-body" style={{ flex: 1, overflowY: 'auto', padding: '1.125rem 1.25rem 3rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+                                                    {/* Node Status & Auto-Run Card */}
+                                                    <div className="ea-ext-section-card ea-ext-status-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                                                     {/* Node Status Toggle Row */}
                                                     <div
                                                         style={{
@@ -21681,9 +21799,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             </div>
                                                         );
                                                     })()}
+                                                    </div>
 
                                                     {/* Platform */}
-                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                                                    <div className="ea-ext-section-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                                                         <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
                                                             Target Platform
                                                         </label>
@@ -21786,7 +21905,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         ) => {
                                                             const filteredOpts = nodeOpts.filter((opt) => (kind === 'image' ? opt.isImage : opt.isText));
                                                             return (
-                                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                                                                <div className="ea-ext-section-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
                                                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                                                         <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
                                                                             {label}
@@ -21795,9 +21914,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                             {selectedIds.length === 0 ? 'None' : `${selectedIds.length} selected`}
                                                                         </span>
                                                                     </div>
-                                                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '7px' }}>
+                                                                    <div className="ea-ext-source-pills" style={{ display: 'flex', flexWrap: 'wrap', gap: '7px' }}>
                                                                         <button
                                                                             type="button"
+                                                                            className={selectedIds.length === 0 ? 'is-active' : undefined}
                                                                             onClick={() => updateSourceOrder(arrayKey, singleKey, [])}
                                                                             style={{
                                                                                 padding: '6px 12px',
@@ -21823,6 +21943,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                 <button
                                                                                     key={opt.value}
                                                                                     type="button"
+                                                                                    className={isSel ? 'is-active' : undefined}
                                                                                     onClick={() => {
                                                                                         const next = isSel
                                                                                             ? selectedIds.filter((id) => id !== opt.value)
@@ -21859,13 +21980,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         })}
                                                                     </div>
                                                                     {selectedIds.length > 1 && (
-                                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
-                                                                            <span style={{ fontSize: '0.72rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
+                                                                        <div className="ea-ext-order-list" style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
+                                                                            <span className="ea-desktop-only" style={{ fontSize: '0.72rem', color: isDark ? '#7D828A' : 'var(--text-muted)' }}>
                                                                                 Drag handle or arrows to adjust order:
                                                                             </span>
                                                                             {selectedIds.map((sid, idx) => (
                                                                                 <div
                                                                                     key={sid}
+                                                                                    className="ea-ext-order-row"
                                                                                     draggable
                                                                                     onDragStart={(e) => {
                                                                                         e.dataTransfer.setData('text/plain', `${arrayKey}:${idx}`);
@@ -21899,6 +22021,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                 >
                                                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
                                                                                         <span
+                                                                                            className="ea-desktop-only"
                                                                                             style={{
                                                                                                 display: 'inline-flex',
                                                                                                 alignItems: 'center',
@@ -21915,6 +22038,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                             ⋮⋮
                                                                                         </span>
                                                                                         <span
+                                                                                            className="ea-ext-order-idx"
                                                                                             style={{
                                                                                                 fontSize: '0.72rem',
                                                                                                 fontWeight: 700,
@@ -21931,7 +22055,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                             {labelById.get(sid) || sid}
                                                                                         </span>
                                                                                     </div>
-                                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
+                                                                                    <div className="ea-ext-order-arrows" style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
                                                                                         <button
                                                                                             type="button"
                                                                                             disabled={idx === 0}
@@ -22018,6 +22142,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                     {/* Grouped Browser Execution Section (Mode + Profile + URL + Auto Fill + Auto Publish) */}
                                                     <div
+                                                        className="ea-ext-section-card ea-ext-browser-card"
                                                         style={{
                                                             borderRadius: '12px',
                                                             border: isDark ? '1px solid rgba(255, 255, 255, 0.09)' : '1px solid #E2E8F0',
@@ -22035,6 +22160,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     Browser Mode
                                                                 </label>
                                                                 <span
+                                                                    className="ea-ext-mode-badge"
                                                                     style={{
                                                                         fontSize: '0.6875rem',
                                                                         fontWeight: 600,
@@ -22055,6 +22181,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             </div>
 
                                                             <div
+                                                                className="ea-ext-mode-seg"
                                                                 style={{
                                                                     display: 'grid',
                                                                     gridTemplateColumns: '1fr 1fr',
@@ -22075,6 +22202,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         <button
                                                                             key={opt.val}
                                                                             type="button"
+                                                                            className={`ea-seg-btn${isSel ? ' is-active' : ''}`}
                                                                             onClick={() => {
                                                                                 if (opt.val === 'internal') {
                                                                                     fetchBrowserProfiles().then((res) => {
@@ -22119,7 +22247,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                                                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                                                         <label style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
-                                                                            Browser Profile (Session Sync)
+                                                                            <span className="ea-desktop-only">Browser Profile (Session Sync)</span>
+                                                                            <span className="ea-mobile-only">Browser Profile</span>
                                                                         </label>
                                                                         <button
                                                                             type="button"
@@ -22182,79 +22311,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         </div>
                                                                         <button
                                                                             type="button"
+                                                                            className="ea-desktop-only"
                                                                             disabled={extInternalBusyId === `sync-${currentModalAIBox.id}`}
-                                                                            onClick={async () => {
-                                                                                const bridge = (window as any).electronInsiteBridge;
-                                                                                if (!bridge?.insiteTabsSyncCookies) {
-                                                                                    setExtInternalSyncStatus((prev) => ({
-                                                                                        ...prev,
-                                                                                        [currentModalAIBox.id]: {
-                                                                                            ok: false,
-                                                                                            msg: bridge?.isElectron
-                                                                                                ? 'Please restart Electron Desktop app to load Sync bridge'
-                                                                                                : 'Electron Desktop required',
-                                                                                        },
-                                                                                    }));
-                                                                                    return;
-                                                                                }
-                                                                                const plat = (currentModalAIBox as any).extensionPlatform || 'auto';
-                                                                                const defaultUrl =
-                                                                                    plat === 'tiktok'
-                                                                                        ? 'https://www.tiktok.com/tiktokstudio/upload'
-                                                                                        : plat === 'facebook_group'
-                                                                                            ? 'https://www.facebook.com/'
-                                                                                            : 'https://business.facebook.com/latest/composer';
-                                                                                const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
-                                                                                const profKey =
-                                                                                    (currentModalAIBox as any).extensionInternalProfileKey ||
-                                                                                    browserProfilesList[0]?.profile_key ||
-                                                                                    'Profile 14';
-                                                                                const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
-                                                                                const profName =
-                                                                                    (currentModalAIBox as any).extensionInternalProfileName ||
-                                                                                    matchedProf?.display_name ||
-                                                                                    profKey;
-
-                                                                                setExtInternalBusyId(`sync-${currentModalAIBox.id}`);
-                                                                                setExtInternalSyncStatus((prev) => ({
-                                                                                    ...prev,
-                                                                                    [currentModalAIBox.id]: { ok: true, msg: 'Syncing cookies from Chrome...' },
-                                                                                }));
-                                                                                try {
-                                                                                    const res = await bridge.insiteTabsSyncCookies({
-                                                                                        profileKey: profKey,
-                                                                                        profileName: profName,
-                                                                                        targetUrl,
-                                                                                    });
-                                                                                    if (res?.ok) {
-                                                                                        setExtInternalSyncStatus((prev) => ({
-                                                                                            ...prev,
-                                                                                            [currentModalAIBox.id]: {
-                                                                                                ok: true,
-                                                                                                msg: `Synced ${res.count || 0} cookies (${profName}) ✓`,
-                                                                                            },
-                                                                                        }));
-                                                                                    } else {
-                                                                                        setExtInternalSyncStatus((prev) => ({
-                                                                                            ...prev,
-                                                                                            [currentModalAIBox.id]: {
-                                                                                                ok: false,
-                                                                                                msg: res?.error || 'Could not sync cookies from Chrome',
-                                                                                            },
-                                                                                        }));
-                                                                                    }
-                                                                                } catch (err: any) {
-                                                                                    setExtInternalSyncStatus((prev) => ({
-                                                                                        ...prev,
-                                                                                        [currentModalAIBox.id]: {
-                                                                                            ok: false,
-                                                                                            msg: err?.message || 'Sync error',
-                                                                                        },
-                                                                                    }));
-                                                                                } finally {
-                                                                                    setExtInternalBusyId(null);
-                                                                                }
-                                                                            }}
+                                                                            onClick={handleExtSettingsSync}
                                                                             style={{
                                                                                 height: '38px',
                                                                                 padding: '0 0.75rem',
@@ -22277,42 +22336,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         </button>
                                                                         <button
                                                                             type="button"
+                                                                            className="ea-desktop-only"
                                                                             title="Open selected profile in Internal Browser"
-                                                                            onClick={() => {
-                                                                                const plat = (currentModalAIBox as any).extensionPlatform || 'auto';
-                                                                                const defaultUrl =
-                                                                                    plat === 'tiktok'
-                                                                                        ? 'https://www.tiktok.com/tiktokstudio/upload'
-                                                                                        : plat === 'facebook_group'
-                                                                                            ? 'https://www.facebook.com/'
-                                                                                            : 'https://business.facebook.com/latest/composer';
-                                                                                const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
-                                                                                const profKey =
-                                                                                    (currentModalAIBox as any).extensionInternalProfileKey ||
-                                                                                    browserProfilesList[0]?.profile_key ||
-                                                                                    'Profile 14';
-                                                                                const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
-                                                                                const profName =
-                                                                                    (currentModalAIBox as any).extensionInternalProfileName ||
-                                                                                    matchedProf?.display_name ||
-                                                                                    profKey;
-
-                                                                                mergeInsiteMultiTabSession({
-                                                                                    profileKey: profKey,
-                                                                                    profileName: profName,
-                                                                                    groupName: 'social-autofill',
-                                                                                    tabUrls: [targetUrl],
-                                                                                    workerCount: 1,
-                                                                                    minimized: false,
-                                                                                    forceExpand: true,
-                                                                                    socialAutofill: {
-                                                                                        boxId: (currentModalAIBox as any).extensionBoxId || currentModalAIBox.id,
-                                                                                        boxLabel: currentModalAIBox.title || 'Internal Autofill',
-                                                                                        platform: plat,
-                                                                                        targetUrl,
-                                                                                    },
-                                                                                });
-                                                                            }}
+                                                                            onClick={handleExtSettingsOpen}
                                                                             style={{
                                                                                 height: '38px',
                                                                                 padding: '0 0.75rem',
@@ -22352,7 +22378,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 {/* Target URL */}
                                                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                                                                     <label style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
-                                                                        Target URL <span style={{ fontWeight: 400 }}>(Auto or custom page URL)</span>
+                                                                        Target URL <span className="ea-mobile-hide-hint" style={{ fontWeight: 400 }}>(Auto or custom page URL)</span>
                                                                     </label>
                                                                     <input
                                                                         type="text"
@@ -22400,7 +22426,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : '#0F172A' }}>
                                                                             Auto Fill on Open
                                                                         </div>
-                                                                        <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B929A' : 'var(--text-muted)', marginTop: '2px', lineHeight: 1.35 }}>
+                                                                        <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: isDark ? '#8B929A' : 'var(--text-muted)', marginTop: '2px', lineHeight: 1.35 }}>
                                                                             {(currentModalAIBox as any).extensionInternalFillMode === 'auto'
                                                                                 ? 'Automatically fills photos & caption after opening URL'
                                                                                 : 'Manual mode — opens URL with Fill Post ready in browser'}
@@ -22437,7 +22463,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : '#0F172A' }}>
                                                                             Auto Publish & Close
                                                                         </div>
-                                                                        <div style={{ fontSize: '0.6875rem', color: isDark ? '#8B929A' : 'var(--text-muted)', marginTop: '2px', lineHeight: 1.35 }}>
+                                                                        <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: isDark ? '#8B929A' : 'var(--text-muted)', marginTop: '2px', lineHeight: 1.35 }}>
                                                                             {Boolean((currentModalAIBox as any).extensionInternalAutoPublish)
                                                                                 ? 'Clicks Publish/Post automatically after fill and closes window'
                                                                                 : 'Stays open after fill so you can review and publish manually'}
@@ -22528,8 +22554,30 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         )}
 
                                                 </div>
+                                                {isInternalExtMode && (
+                                                    <div className="ea-mobile-only ea-ext-settings-footer">
+                                                        <button
+                                                            type="button"
+                                                            className="ea-ext-footer-secondary"
+                                                            disabled={extInternalBusyId === `sync-${currentModalAIBox.id}`}
+                                                            onClick={handleExtSettingsSync}
+                                                        >
+                                                            <FiRefreshCw size={15} className={extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'animate-spin' : ''} />
+                                                            <span>{extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'Syncing...' : 'Sync Session'}</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="ea-ext-footer-primary"
+                                                            onClick={handleExtSettingsOpen}
+                                                        >
+                                                            <FiExternalLink size={15} />
+                                                            <span>Open Browser</span>
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </div>
-                                        )}
+                                            );
+                                        })()}
 
                                         {/* 1b. FB Hero / Browser Settings (never for dedicated Chrome/Insite Profile nodes) */}
                                         {showFBHeroSettingsSidebox && currentModalAIBox && !isInsiteExternalBrowserChildBox(currentModalAIBox) && !isInsiteProfileBox(currentModalAIBox) && !isChromeProfileAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox) && !isTextFormatAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox) && !(isEnhanceAIBox(currentModalAIBox, config.connections) && !isExternalBrowserAIBox(currentModalAIBox) && !isChromeTabGroupAIBox(currentModalAIBox) && !isInsiteExternalBrowserMainBox(currentModalAIBox) && !isInsiteTabGroupBox(currentModalAIBox)) && (
@@ -26392,7 +26440,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 cursor: onReorderImages ? 'pointer' : 'default',
                                                             }}
                                                         >
-                                                            <span>Run the workflow with a post link, or drag / upload images here.</span>
+                                                            <span className="ea-desktop-only">Run the workflow with a post link, or drag / upload images here.</span>
+                                                            <span className="ea-mobile-only">Run workflow or upload images.</span>
                                                         </div>
                                                     )}
                                                 </div>
@@ -28709,6 +28758,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         const activeJoinedConns = (config.connections || []).filter((c) => c.toNodeId === currentModalAIBox.id && isSrcEnabled(c.fromNodeId));
                                                         return (
                                                             <div
+                                                                className="ea-ext-joined-card"
                                                                 style={{
                                                                     padding: '2px 0 14px 0',
                                                                     borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9',
@@ -28984,17 +29034,20 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         return (
                                                             <>
                                                                 <div
+                                                                    className="ea-ext-payload-shell"
                                                                     style={{
                                                                         display: 'flex',
                                                                         flexDirection: 'column',
                                                                         gap: '1.05rem',
                                                                     }}
                                                                 >
+                                                                    <div className="ea-ext-payload-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                                                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                                                         <span style={{ fontSize: '0.875rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
                                                                             {extPlatform === 'meta' ? 'Meta Post Payload' : extPlatform === 'facebook_group' ? 'Facebook Group Payload' : 'Staged Post Payload'}
                                                                         </span>
                                                                         <span
+                                                                            className="ea-ext-box-pill"
                                                                             style={{
                                                                                 fontSize: '0.72rem',
                                                                                 fontWeight: 600,
@@ -29105,7 +29158,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     )}
 
                                                                     {/* Images Horizontal Scroll Strip */}
-                                                                    <div style={{ paddingBottom: '14px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
+                                                                    </div>
+                                                                    <div className="ea-ext-images-card" style={{ paddingBottom: '14px', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
                                                                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px' }}>
                                                                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                                                                                 <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
@@ -29121,6 +29175,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         {previewImgs.length > 0 ? (
                                                                             <div
                                                                                 id={`ext-img-strip-${currentModalAIBox.id}`}
+                                                                                className="ea-ext-images-grid"
                                                                                 style={{
                                                                                     display: 'grid',
                                                                                     gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
@@ -29137,6 +29192,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                 {previewImgs.map((img: any, i: number) => (
                                                                                     <div
                                                                                         key={img.id}
+                                                                                        className="ea-ext-photo-tile"
                                                                                         onClick={() =>
                                                                                             handleOpenLightbox(
                                                                                                 i,
@@ -29206,6 +29262,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                 return (
                                                                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                                                                         <div
+                                                                                            className="ea-ext-autorun-card"
                                                                                             style={{
                                                                                                 display: 'flex',
                                                                                                 alignItems: 'center',
@@ -29226,10 +29283,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                                         boxShadow: isExtAutoRun ? '0 0 8px rgba(16, 185, 129, 0.6)' : 'none',
                                                                                                     }}
                                                                                                 />
-                                                                                                <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : 'var(--text-secondary)' }}>
+                                                                                                <span className="ea-desktop-only" style={{ fontSize: '0.6875rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : 'var(--text-secondary)' }}>
                                                                                                     {isExtAutoRun
                                                                                                         ? 'Auto-Run: Active (Auto-opens & fills on workflow run)'
                                                                                                         : 'Auto-Run: Off (Manual click)'}
+                                                                                                </span>
+                                                                                                <span className="ea-mobile-only" style={{ fontSize: '0.8125rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : '#F5F5F7' }}>
+                                                                                                    {isExtAutoRun ? 'Auto-Run: Active' : 'Auto-Run: Manual'}
                                                                                                 </span>
                                                                                             </div>
                                                                                             <ToggleSwitch
@@ -29248,7 +29308,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                                 size="sm"
                                                                                             />
                                                                                         </div>
-                                                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                                                        <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                                                             <button
                                                                                                 type="button"
                                                                                                 disabled={extInternalBusyId === currentModalAIBox.id}
@@ -29329,9 +29389,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         (!Boolean((currentModalAIBox as any).extensionAutoSync) ||
                                                                             (currentModalAIBox as any).autoRun === false ||
                                                                             (currentModalAIBox as any).extensionAutoRunOnWorkflow === false) && (
-                                                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingTop: '2px' }}>
+                                                                            <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingTop: '2px' }}>
                                                                                 <button
                                                                                     type="button"
+                                                                                    data-ext-sync-box={currentModalAIBox.id}
                                                                                     onClick={handleSyncBoxToExtension}
                                                                                     style={{
                                                                                         height: '38px',
@@ -32291,8 +32352,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     )}
                                 </div>
 
-                                {/* Bottom Pinned Footer: Render when node has a Run button or mobile Trigger / Google Sheet actions */}
-                                {(isTrigger || isContent || isImages || (isAIBox && currentModalAIBox && !isExtensionAutofillBox(currentModalAIBox) && !isGroupPostBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
+                                {/* Bottom Pinned Footer: Render when node has a Run button or mobile Trigger / Google Sheet / Combine / Marketplace actions */}
+                                {(isTrigger || isContent || isImages || (isAIBox && currentModalAIBox && !isGroupPostBox(currentModalAIBox) && !isLineSendBox(currentModalAIBox) && !isLineQuickShareBox(currentModalAIBox) && !isFolderImagesBox(currentModalAIBox))) && (
                                     <div
                                         id="workflow-sidebar-pinned-footer"
                                         className={
@@ -32304,7 +32365,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         ? 'ea-gsheet-mobile-footer'
                                                         : (isAIBox && currentModalAIBox && isPropertyListBox(currentModalAIBox)
                                                             ? 'ea-plist-mobile-footer'
-                                                            : undefined)))
+                                                            : (isAIBox && currentModalAIBox && (isExtensionAutofillBox(currentModalAIBox) || isMarketplaceBox(currentModalAIBox))
+                                                                ? 'ea-mobile-only-footer'
+                                                                : undefined))))
                                         }
                                         style={{
                                             padding: '0 1rem',
@@ -32582,7 +32645,68 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 </>
                                             );
                                         })()}
-                                        {(!isAIBox || (currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isInsiteExternalBrowserBox(currentModalAIBox) && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
+                                        {isAIBox && currentModalAIBox && isExtensionAutofillBox(currentModalAIBox) && (() => {
+                                            const isInternal = (currentModalAIBox as any).extensionBrowserMode === 'internal';
+                                            const isBusy = extInternalBusyId === currentModalAIBox.id;
+                                            const isAutoFill = (currentModalAIBox as any).extensionInternalFillMode === 'auto';
+                                            if (isInternal) {
+                                                return (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            className="ea-mobile-only ea-footer-media-btn"
+                                                            disabled={isBusy}
+                                                            onClick={() => handleStartExtensionRun(currentModalAIBox, isAutoFill)}
+                                                        >
+                                                            <FiExternalLink size={15} />
+                                                            <span>Open URL</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="ea-mobile-only ea-footer-media-btn ea-ext-footer-primary"
+                                                            disabled={isBusy}
+                                                            onClick={() => handleStartExtensionRun(currentModalAIBox, true)}
+                                                        >
+                                                            <FiSend size={15} />
+                                                            <span>{isBusy ? 'Filling...' : 'Open & Fill'}</span>
+                                                        </button>
+                                                    </>
+                                                );
+                                            }
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    className="ea-mobile-only ea-footer-media-btn ea-ext-footer-primary"
+                                                    onClick={() => {
+                                                        document.querySelector<HTMLButtonElement>(`[data-ext-sync-box="${currentModalAIBox.id}"]`)?.click();
+                                                    }}
+                                                >
+                                                    <FiRefreshCw size={15} />
+                                                    <span>Sync</span>
+                                                </button>
+                                            );
+                                        })()}
+                                        {isAIBox && currentModalAIBox && isMarketplaceBox(currentModalAIBox) && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    className="ea-mobile-only ea-footer-media-btn"
+                                                    onClick={() => handleStartMarketplaceRun(currentModalAIBox, false)}
+                                                >
+                                                    <FiExternalLink size={15} />
+                                                    <span>Open URL</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="ea-mobile-only ea-footer-media-btn ea-mp-footer-primary"
+                                                    onClick={() => handleStartMarketplaceRun(currentModalAIBox, true)}
+                                                >
+                                                    <FiPlay size={14} />
+                                                    <span>Open &amp; Fill</span>
+                                                </button>
+                                            </>
+                                        )}
+                                        {(!isAIBox || (currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isInsiteExternalBrowserBox(currentModalAIBox) && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
                                             <button
                                                 type="button"
                                                 onClick={() => {
@@ -32984,7 +33108,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         const parsed = JSON.parse(raw);
                                                         if (parsed?.__type === 'enhanced_images' && parsed.images) {
                                                             return Object.entries(parsed.images).map(([k, u], i) => ({
-                                                                url: String(u),
+                                                                url: normalizeMediaUrl(String(u)) || String(u),
                                                                 label: `#${Number(k) || i + 1}`,
                                                             }));
                                                         }
@@ -32999,9 +33123,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 const fromId = conn.fromNodeId;
                                                 if (fromId === 'get-images') {
                                                     const imgs = effectiveImages.map((img: any, i: number) => ({
-                                                        url: img.stored_url
-                                                            ? (img.stored_url.startsWith('http') ? img.stored_url : `http://localhost:8085${img.stored_url}`)
-                                                            : (img.url || img.source_url),
+                                                        url: getRemovedPreviewUrl(img) || normalizeMediaUrl(img.stored_url || img.url || img.source_url) || img.url || img.source_url || '',
                                                         label: `Photo #${i + 1}`,
                                                     })).filter((x: any) => x.url);
                                                     receivedGroups.push({ id: 'get-images', title: 'Get Images', images: imgs });
@@ -33011,7 +33133,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 if (!srcBox || isTextAIBox(srcBox, config.connections) || isTextFormatAIBox(srcBox)) continue;
                                                 if (isFolderImagesBox(srcBox)) {
                                                     const imgs = (folderImagesMap[fromId]?.images || []).map((fImg, i) => ({
-                                                        url: fImg.url,
+                                                        url: normalizeMediaUrl(fImg.url) || fImg.url,
                                                         label: fImg.name || `Folder #${i + 1}`,
                                                     }));
                                                     receivedGroups.push({ id: fromId, title: srcBox.title || 'Folder Images', images: imgs });
@@ -33043,9 +33165,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 savedCropFormats[0];
 
                                             return (
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                                <div className="ea-crop-studio-parent" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                                                     {/* Received Input Images Section */}
                                                     <div
+                                                        className="ea-cs-received-card"
                                                         style={{
                                                             padding: '0.875rem',
                                                             borderRadius: '10px',
@@ -33056,27 +33179,32 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             gap: '0.625rem',
                                                         }}
                                                     >
-                                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                                        <div className="ea-cs-received-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                            <span className="ea-cs-section-heading" style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                                                                 Received Images
                                                             </span>
-                                                            <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#10B981' }}>
-                                                                {totalReceived} Photo(s)
+                                                            <span className="ea-cs-total-pill" style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#10B981' }}>
+                                                                <span className="ea-desktop-only">{totalReceived} Photo(s)</span>
+                                                                <span className="ea-mobile-only">{totalReceived} {totalReceived === 1 ? 'Photo' : 'Photos'}</span>
                                                             </span>
                                                         </div>
 
                                                         {receivedGroups.length > 0 ? (
                                                             receivedGroups.map((grp) => (
-                                                                <div key={grp.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                                                                        <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>{grp.title}</span>
-                                                                        <span>{grp.images.length} photo(s)</span>
+                                                                <div key={grp.id} className={`ea-cs-group-block ${grp.images.length === 0 ? 'is-empty' : ''}`} style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                                                    <div className="ea-cs-group-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                                                                        <span className="ea-cs-group-title" style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>{grp.title}</span>
+                                                                        <span className="ea-cs-group-count">
+                                                                            <span className="ea-desktop-only">{grp.images.length} photo(s)</span>
+                                                                            <span className="ea-mobile-only">{grp.images.length} {grp.images.length === 1 ? 'photo' : 'photos'}</span>
+                                                                        </span>
                                                                     </div>
                                                                     {grp.images.length > 0 ? (
-                                                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem' }}>
+                                                                        <div className="ea-cs-thumb-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem' }}>
                                                                             {grp.images.map((im, idx) => (
                                                                                 <div
                                                                                     key={idx}
+                                                                                    className="ea-cs-thumb-tile"
                                                                                     onClick={() => {
                                                                                         setLightboxCompareMode('single');
                                                                                         handleOpenLightbox(idx, 'custom', grp.images.map((x, i) => ({ finalUrl: x.url, label: `${grp.title} #${i + 1}` })));
@@ -33091,14 +33219,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                     }}
                                                                                 >
                                                                                     <img src={im.url} alt={im.label} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                                                                                    <span style={{ position: 'absolute', bottom: '3px', left: '3px', padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: '0.625rem', fontWeight: 700 }}>
+                                                                                    <span className="ea-cs-thumb-idx" style={{ position: 'absolute', bottom: '3px', left: '3px', padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: '0.625rem', fontWeight: 700 }}>
                                                                                         #{idx + 1}
                                                                                     </span>
                                                                                 </div>
                                                                             ))}
                                                                         </div>
                                                                     ) : (
-                                                                        <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                                                        <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
                                                                             Waiting for output from {grp.title}...
                                                                         </div>
                                                                     )}
@@ -33112,10 +33240,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     </div>
 
                                                     {/* Child Format Outputs Grouped by Child */}
-                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-                                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                                                                Child Format Outputs ({childFormatBoxes.length} Groups)
+                                                    <div className="ea-cs-outputs-section" style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                                                        <div className="ea-cs-outputs-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                            <span className="ea-cs-section-heading" style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                                                <span className="ea-desktop-only">Child Format Outputs ({childFormatBoxes.length} Groups)</span>
+                                                                <span className="ea-mobile-only">Output Formats</span>
+                                                            </span>
+                                                            <span className="ea-mobile-only ea-cs-groups-count-pill">
+                                                                {childFormatBoxes.length} {childFormatBoxes.length === 1 ? 'Group' : 'Groups'}
                                                             </span>
                                                         </div>
 
@@ -33126,7 +33258,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     cropStudioChildTilesMap[child.id] ||
                                                                     (window as any).__eaCropChildOutputs?.[child.id] ||
                                                                     [];
-                                                                const childOutImgs = cachedTiles.length > 0 ? cachedTiles : parseBoxImgs(child.id);
+                                                                const rawChildImgs = cachedTiles.length > 0 ? cachedTiles : parseBoxImgs(child.id);
+                                                                const childOutImgs = rawChildImgs.map((im: any) => ({
+                                                                    ...im,
+                                                                    url: normalizeMediaUrl(im.url) || im.url,
+                                                                }));
                                                                 const matchedGroup =
                                                                     child.imageSource && child.imageSource.startsWith('node:')
                                                                         ? receivedGroups.find((g) => g.id === child.imageSource!.replace('node:', ''))
@@ -33137,6 +33273,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 return (
                                                                     <div
                                                                         key={child.id}
+                                                                        className="ea-cs-child-card"
                                                                         style={{
                                                                             padding: '0.75rem',
                                                                             borderRadius: '10px',
@@ -33148,12 +33285,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         }}
                                                                     >
                                                                         <div
+                                                                            className="ea-cs-child-row"
                                                                             onClick={() => setActiveModalNode({ type: 'ai-box', boxId: child.id })}
                                                                             style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}
                                                                             title="Click to open this format preset"
                                                                         >
-                                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                                                                            <div className="ea-cs-child-meta" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
                                                                                 <span
+                                                                                    className="ea-cs-aspect-pill"
                                                                                     style={{
                                                                                         padding: '2px 7px',
                                                                                         borderRadius: '5px',
@@ -33166,26 +33305,27 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                 >
                                                                                     {fmt?.aspect || 'Crop'}
                                                                                 </span>
-                                                                                <div style={{ minWidth: 0 }}>
-                                                                                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                                <div className="ea-cs-child-text" style={{ minWidth: 0 }}>
+                                                                                    <div className="ea-cs-child-title" style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                                                         {(child.title || 'Format Preset').replace(/^Format:\s*/i, '')}
                                                                                     </div>
-                                                                                    <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                                                                                    <div className="ea-cs-child-sub" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                                                                                         {fmt ? `${fmt.targetWidth} × ${fmt.targetHeight} px` : (child.subtitle || 'Format Preset')}
                                                                                         {matchedGroup ? ` · ${matchedGroup.title}` : ''}
                                                                                     </div>
                                                                                 </div>
                                                                             </div>
-                                                                            <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isFromProcessed ? '#10B981' : 'var(--text-muted)', flexShrink: 0 }}>
+                                                                            <span className={`ea-cs-child-count ${isFromProcessed ? 'is-ready' : ''}`} style={{ fontSize: '0.6875rem', fontWeight: 600, color: isFromProcessed ? '#10B981' : 'var(--text-muted)', flexShrink: 0 }}>
                                                                                 {displayImgs.length} {displayImgs.length === 1 ? 'Photo' : 'Photos'}
                                                                             </span>
                                                                         </div>
 
                                                                         {displayImgs.length > 0 ? (
-                                                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem' }}>
+                                                                            <div className="ea-cs-thumb-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem' }}>
                                                                                 {displayImgs.map((im, idx) => (
                                                                                     <div
                                                                                         key={idx}
+                                                                                        className="ea-cs-thumb-tile"
                                                                                         onClick={() => {
                                                                                             setLightboxCompareMode('single');
                                                                                             handleOpenLightbox(idx, 'custom', displayImgs.map((x, i) => ({ finalUrl: x.url, label: `${child.title || 'Format'} #${i + 1}` })));
@@ -33200,14 +33340,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                         }}
                                                                                     >
                                                                                         <img src={im.url} alt={im.label} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                                                                                        <span style={{ position: 'absolute', bottom: '3px', left: '3px', padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: '0.625rem', fontWeight: 700 }}>
+                                                                                        <span className="ea-cs-thumb-idx" style={{ position: 'absolute', bottom: '3px', left: '3px', padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: '0.625rem', fontWeight: 700 }}>
                                                                                             #{idx + 1}
                                                                                         </span>
                                                                                     </div>
                                                                                 ))}
                                                                             </div>
                                                                         ) : (
-                                                                            <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                                                            <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
                                                                                 No output photos yet — click Run to process this format group.
                                                                             </div>
                                                                         )}
@@ -33278,7 +33418,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                 {/* Bottom Pinned Footer: True Footer Container (Outside Scroll Area) */}
                                 <div
-                                    className="ea-crop-studio-footer"
+                                    className={`ea-crop-studio-footer${!isCropStudioBox(currentModalAIBox) ? ' ea-crop-child-mobile-footer' : ''}`}
                                     style={{
                                         padding: '0 1rem',
                                         height: '60px',
@@ -33293,9 +33433,57 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         flexShrink: 0,
                                     }}
                                 >
+                                    {!isCropStudioBox(currentModalAIBox) && (() => {
+                                        const cState = cropModalStateMap[effectiveTargetFormatBox.id] || { count: 0, isProcessing: false, isDownloading: false };
+                                        return (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    className="ea-mobile-only ea-crop-footer-secondary-btn"
+                                                    disabled={cState.isProcessing}
+                                                    onClick={() =>
+                                                        window.dispatchEvent(
+                                                            new CustomEvent('ea_crop_modal_action', {
+                                                                detail: { boxId: effectiveTargetFormatBox.id, action: 'upload' },
+                                                            })
+                                                        )
+                                                    }
+                                                >
+                                                    <FiUpload size={14} />
+                                                    <span>Upload</span>
+                                                </button>
+                                                {cState.count > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-crop-footer-secondary-btn"
+                                                        disabled={cState.isDownloading}
+                                                        onClick={() =>
+                                                            window.dispatchEvent(
+                                                                new CustomEvent('ea_crop_modal_action', {
+                                                                    detail: { boxId: effectiveTargetFormatBox.id, action: 'download' },
+                                                                })
+                                                            )
+                                                        }
+                                                    >
+                                                        <FiDownload size={14} />
+                                                        <span>{cState.isDownloading ? 'Saving...' : 'Download'}</span>
+                                                    </button>
+                                                )}
+                                            </>
+                                        );
+                                    })()}
                                     <button
                                         type="button"
-                                        onClick={() => onRunFromStep?.(currentModalAIBox.id)}
+                                        onClick={() => {
+                                            if (!isCropStudioBox(currentModalAIBox)) {
+                                                window.dispatchEvent(
+                                                    new CustomEvent('ea_crop_modal_action', {
+                                                        detail: { boxId: effectiveTargetFormatBox.id, action: 'process' },
+                                                    })
+                                                );
+                                            }
+                                            onRunFromStep?.(currentModalAIBox.id);
+                                        }}
                                         disabled={locallyRunningNodeIds.includes(currentModalAIBox.id) || executionState?.activeNodeIds?.includes(currentModalAIBox.id)}
                                         style={{
                                             padding: '0 20px',

@@ -783,11 +783,13 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
   return (
     <div
+      className="ea-mps-settings-shell"
       style={{
         width: '100%',
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
+        position: 'relative',
         backgroundColor: isDark ? '#25282B' : '#FFFFFF',
         overflow: 'hidden',
         boxSizing: 'border-box',
@@ -795,6 +797,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
     >
       {/* Header matching Group Post Settings */}
       <div
+        className="ea-mps-settings-header"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -827,7 +830,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
           <div style={{ fontSize: '0.84375rem', fontWeight: 700, color: textPrimary }}>
             Marketplace Settings
           </div>
-          <div style={{ fontSize: '0.6875rem', color: textMuted }}>
+          <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: textMuted }}>
             Configure Facebook Marketplace property automation
           </div>
         </div>
@@ -835,6 +838,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
       {/* Scrollable Body */}
       <div
+        className="ea-mps-settings-body"
         style={{
           flex: 1,
           overflowY: 'auto',
@@ -846,8 +850,10 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
           boxSizing: 'border-box',
         }}
       >
+        {/* Node Status & Auto-Run Card */}
+        <div className="ea-mps-card ea-mps-status-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {/* Node Status Toggle */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', paddingBottom: '12px', borderBottom: `1px solid ${borderCol}` }}>
+        <div className="ea-mps-status-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', paddingBottom: '12px', borderBottom: `1px solid ${borderCol}` }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: textPrimary }}>Node Status</div>
             <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: textMuted, marginTop: '2px' }}>
@@ -863,7 +869,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
         </div>
 
         {/* Auto-Run Toggle */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', paddingBottom: '12px', borderBottom: `1px solid ${borderCol}` }}>
+        <div className="ea-mps-autorun-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', paddingBottom: '12px', borderBottom: `1px solid ${borderCol}` }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: textPrimary }}>
               <span className="ea-desktop-only">Auto-Run on Workflow</span>
@@ -885,12 +891,14 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
             />
           </div>
         </div>
+        </div>
 
       {/* Browser Profile (Session Sync) — uses synced Chrome profile session safely */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+      <div className="ea-mps-card ea-mps-profile-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
-            Browser Profile (Session Sync)
+            <span className="ea-desktop-only">Browser Profile (Session Sync)</span>
+            <span className="ea-mobile-only">Browser Profile</span>
           </label>
           <button
             type="button"
@@ -942,7 +950,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
           />
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div className="ea-desktop-only" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <button
             type="button"
             disabled={isSyncing}
@@ -1011,7 +1019,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
       </div>
 
       {/* Marketplace / Buy & Sell Group URL */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+      <div className="ea-mps-card ea-mps-url-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
             Marketplace / Group URL
@@ -1038,7 +1046,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
           placeholder="https://www.facebook.com/marketplace or .../groups/..."
           style={inputStyle}
         />
-        <span style={{ fontSize: '0.65rem', color: textMuted }}>
+        <span className="ea-mobile-hide-hint" style={{ fontSize: '0.65rem', color: textMuted }}>
           {isGroupUrl
             ? 'Runs Group Buy & Sell flow: Sell Something -> Property for sale or rent -> fills photos and fields step by step.'
             : 'Opens this URL (Marketplace, /marketplace/create/rental, or a Buy & Sell Group URL) and runs the step-by-step listing flow.'}
@@ -1258,7 +1266,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
       </div>
 
       {/* Marketplace Listing Form Configuration */}
-      <div style={{ padding: '0.75rem', borderRadius: '10px', border: `1px solid ${borderCol}`, backgroundColor: cardBg, display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+      <div className="ea-mps-card ea-mps-fields-card" style={{ padding: '0.75rem', borderRadius: '10px', border: `1px solid ${borderCol}`, backgroundColor: cardBg, display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: textPrimary }}>Home Listing Fields</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1269,6 +1277,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
         {/* AI Model + Data Source assignment for auto-filling fields */}
         <div
+          className="ea-mps-ai-card"
           style={{
             padding: '0.55rem 0.65rem',
             borderRadius: '8px',
@@ -1279,7 +1288,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
             gap: '0.5rem',
           }}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.45rem' }}>
+          <div className="ea-mps-ai-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.45rem' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
               <label style={{ fontSize: '0.65rem', fontWeight: 600, color: textMuted }}>AI Model</label>
               <Select
@@ -1296,7 +1305,10 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
-              <label style={{ fontSize: '0.65rem', fontWeight: 600, color: textMuted }}>Data Source (Get From)</label>
+              <label style={{ fontSize: '0.65rem', fontWeight: 600, color: textMuted }}>
+                <span className="ea-desktop-only">Data Source (Get From)</span>
+                <span className="ea-mobile-only">Data Source</span>
+              </label>
               <Select
                 options={dataSourceOptions}
                 value={selectedFieldDataSourceId}
@@ -1308,6 +1320,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
           <button
             type="button"
+            className="ea-mps-ai-btn"
             disabled={isAiFilling}
             onClick={handleAiFillInputs}
             style={{
@@ -1327,7 +1340,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
             }}
           >
             <HiSparkles size={13} />
-            <span>{isAiFilling ? 'Extracting with AI...' : 'Fill Listing Inputs with AI'}</span>
+            <span>{isAiFilling ? 'Extracting...' : 'Fill Listing Inputs with AI'}</span>
           </button>
 
           {aiFillMsg && (
@@ -1361,6 +1374,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
         {/* Meta Account Safety & Step Pacing */}
         <div
+          className="ea-mps-safe-card"
           style={{
             marginTop: '4px',
             padding: '0.55rem 0.65rem',
@@ -1393,8 +1407,8 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
           {box.marketplaceSafeMode !== false && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-              <span style={{ fontSize: '0.675rem', color: textMuted }}>Step Pacing</span>
-              <div style={{ display: 'flex', gap: '4px' }}>
+              <span className="ea-mobile-hide-hint" style={{ fontSize: '0.675rem', color: textMuted }}>Step Pacing</span>
+              <div className="ea-mps-safe-seg" style={{ display: 'flex', gap: '4px' }}>
                 {[
                   { id: 'safe', label: 'Safe Normal' },
                   { id: 'slow', label: 'Extra Careful' },
@@ -1404,6 +1418,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
                     <button
                       key={opt.id}
                       type="button"
+                      className={`ea-seg-btn${active ? ' is-active' : ''}`}
                       onClick={() => onUpdateBox({ marketplaceSafetyPace: opt.id })}
                       style={{
                         padding: '3px 8px',
@@ -1427,14 +1442,15 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
       </div>
 
       {/* Description Source Multi-Select */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+      <div className="ea-mps-card ea-mps-source-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>Description Source</label>
           <span style={{ fontSize: '0.6875rem', color: textMuted }}>{selectedDescSourceIds.length} selected</span>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+        <div className="ea-mps-source-pills" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
           <button
             type="button"
+            className={selectedDescSourceIds.length === 0 ? 'is-active' : undefined}
             onClick={() => onUpdateBox({ marketplaceDescSourceIds: [], marketplaceDescSourceId: '__none__' })}
             style={{
               padding: '5px 10px',
@@ -1455,6 +1471,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
               <button
                 key={src.id}
                 type="button"
+                className={active ? 'is-active' : undefined}
                 onClick={() => toggleDescSource(src.id)}
                 style={{
                   padding: '5px 10px',
@@ -1475,14 +1492,15 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
       </div>
 
       {/* Images Attached Source + Ordering */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+      <div className="ea-mps-card ea-mps-source-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>Images Attached Source</label>
           <span style={{ fontSize: '0.6875rem', color: textMuted }}>{selectedImgSourceIds.length} selected</span>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+        <div className="ea-mps-source-pills" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
           <button
             type="button"
+            className={selectedImgSourceIds.length === 0 ? 'is-active' : undefined}
             onClick={() => onUpdateBox({ marketplaceImageSourceIds: [] })}
             style={{
               padding: '5px 10px',
@@ -1503,6 +1521,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
               <button
                 key={src.id}
                 type="button"
+                className={active ? 'is-active' : undefined}
                 onClick={() => toggleImageSource(src.id)}
                 style={{
                   padding: '5px 10px',
@@ -1521,13 +1540,14 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
           })}
         </div>
         {selectedImgSourceIds.length > 1 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
+          <div className="ea-mps-order-list" style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
             {selectedImgSourceIds.map((sid, idx) => {
               const src = joinedSources.find((s) => s.id === sid);
               if (!src) return null;
               return (
                 <div
                   key={sid}
+                  className="ea-mps-order-row"
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1541,7 +1561,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
                   }}
                 >
                   <span>#{idx + 1} {src.title}</span>
-                  <div style={{ display: 'flex', gap: '4px' }}>
+                  <div className="ea-mps-order-arrows" style={{ display: 'flex', gap: '4px' }}>
                     <button type="button" onClick={() => moveImageSource(idx, -1)} style={{ padding: '3px', borderRadius: '4px', border: `1px solid ${borderCol}`, background: 'transparent', color: textMuted, cursor: 'pointer' }}>
                       <FiArrowUp size={11} />
                     </button>
@@ -1555,6 +1575,27 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
           </div>
         )}
       </div>
+      </div>
+
+      {/* Mobile-Only Floating Blur Footer for Marketplace Settings */}
+      <div className="ea-mobile-only ea-mps-mobile-footer">
+        <button
+          type="button"
+          className="ea-mps-footer-secondary"
+          disabled={isSyncing}
+          onClick={handleSyncBrowserSession}
+        >
+          <FiRefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} />
+          <span>{isSyncing ? 'Syncing...' : 'Sync Session'}</span>
+        </button>
+        <button
+          type="button"
+          className="ea-mps-footer-primary"
+          onClick={() => onRunMarketplace?.(false)}
+        >
+          <FiExternalLink size={15} />
+          <span>Open Browser</span>
+        </button>
       </div>
     </div>
   );
@@ -1589,9 +1630,9 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
   const textMuted = isDark ? '#8B949E' : '#64748B';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+    <div className="ea-mp-payload-shell" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
       {/* Joined Inputs */}
-      <div style={{ paddingBottom: '0.75rem', borderBottom: `1px solid ${borderCol}` }}>
+      <div className="ea-mp-card ea-mp-joined-card" style={{ paddingBottom: '0.75rem', borderBottom: `1px solid ${borderCol}` }}>
         <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted, marginBottom: '0.45rem' }}>
           Joined Inputs ({joinedSources.length})
         </div>
@@ -1600,7 +1641,7 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
             Connect Content / AI Format and Image nodes to this FB Marketplace box.
           </div>
         ) : (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+          <div className="ea-mp-joined-pills" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
             {joinedSources.map((s) => (
               <span
                 key={s.id}
@@ -1622,9 +1663,12 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
       </div>
 
       {/* Listing Details Preview (Clean Key-Value Text List) */}
-      <div style={{ paddingBottom: '0.75rem', borderBottom: `1px solid ${borderCol}`, display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+      <div className="ea-mp-card ea-mp-details-card" style={{ paddingBottom: '0.75rem', borderBottom: `1px solid ${borderCol}`, display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>Listing Details Preview</span>
+          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
+            <span className="ea-desktop-only">Listing Details Preview</span>
+            <span className="ea-mobile-only">Listing Details</span>
+          </span>
           <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: (box.marketplaceProfileKey || box.marketplaceFbConnected) ? '#38BDF8' : '#F59E0B' }}>
             {/facebook\.com\/groups\//i.test(String(box.marketplaceUrl || '')) && box.marketplacePostAsType === 'page' && box.marketplacePageName
               ? `Page · ${box.marketplacePageName}`
@@ -1696,17 +1740,17 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
       />
 
       {/* Photos Grid */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+      <div className="ea-mp-card ea-mp-photos-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
         <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
           Photos ({Math.min(orderedImageEntries.length, 50)} / 50 max)
         </div>
         {orderedImageEntries.length > 0 ? (
-          <div style={{ padding: '0.45rem', borderRadius: '8px', border: `1px solid ${borderCol}`, backgroundColor: isDark ? '#181B20' : '#F8FAFC', maxHeight: '240px', overflowY: 'auto' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.4rem' }}>
+          <div className="ea-mp-photos-scroll" style={{ padding: '0.45rem', borderRadius: '8px', border: `1px solid ${borderCol}`, backgroundColor: isDark ? '#181B20' : '#F8FAFC', maxHeight: '240px', overflowY: 'auto' }}>
+            <div className="ea-mp-photos-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.4rem' }}>
               {orderedImageEntries.slice(0, 50).map((entry, idx) => (
-                <div key={`${entry.url}-${idx}`} style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: '6px', overflow: 'hidden', border: `1px solid ${borderCol}`, backgroundColor: '#0B0F17' }}>
+                <div key={`${entry.url}-${idx}`} className="ea-mp-photo-tile" style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: '6px', overflow: 'hidden', border: `1px solid ${borderCol}`, backgroundColor: '#0B0F17' }}>
                   <img src={entry.url} alt={`#${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  <span style={{ position: 'absolute', left: '4px', bottom: '4px', fontSize: '0.6rem', fontWeight: 700, padding: '1px 4px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.72)', color: '#FFF' }}>
+                  <span className="ea-mp-photo-idx" style={{ position: 'absolute', left: '4px', bottom: '4px', fontSize: '0.6rem', fontWeight: 700, padding: '1px 4px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.72)', color: '#FFF' }}>
                     #{idx + 1}
                   </span>
                 </div>
@@ -1720,6 +1764,7 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
 
       {/* Auto-Run Compact Switch Bar */}
       <div
+        className="ea-mp-card ea-mp-autorun-card"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1739,8 +1784,11 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
               backgroundColor: isExtAutoRun ? '#10B981' : '#94A3B8',
             }}
           />
-          <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : textMuted }}>
+          <span className="ea-desktop-only" style={{ fontSize: '0.6875rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : textMuted }}>
             {isExtAutoRun ? 'Auto-Run: Active (Auto-opens & fills on workflow run)' : 'Auto-Run: Off (Manual click)'}
+          </span>
+          <span className="ea-mobile-only" style={{ fontSize: '0.8125rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : '#F5F5F7' }}>
+            {isExtAutoRun ? 'Auto-Run: Active' : 'Auto-Run: Manual'}
           </span>
         </div>
         <ToggleSwitch
@@ -1768,8 +1816,8 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
         isDark={isDark}
       />
 
-      {/* Action Buttons */}
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+      {/* Action Buttons (Desktop inline; mobile uses pinned footer) */}
+      <div className="ea-desktop-only" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
         <button
           type="button"
           onClick={() => onRunMarketplace?.(false)}

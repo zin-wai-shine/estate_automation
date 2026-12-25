@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { isEditableEventTarget } from '../workflow/canvasShortcuts';
+import { saveImagesForDevice } from '../../utils/mobileMediaSave';
 import {
   FiX,
   FiChevronLeft,
@@ -73,13 +74,9 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
 
   const handleDownload = () => {
     if (!currentPhoto?.url) return;
-    const a = document.createElement('a');
-    a.href = currentPhoto.url;
     const cleanCode = (listingCode || '').replace(/[\/\\?%*:|"<>]/g, '').trim();
-    a.download = cleanCode ? `${cleanCode}-${currentIndex + 1}.jpg` : (currentPhoto.name || `photo-${currentIndex + 1}.jpg`);
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const filename = cleanCode ? `${cleanCode}-${currentIndex + 1}.jpg` : (currentPhoto.name || `photo-${currentIndex + 1}.jpg`);
+    void saveImagesForDevice([{ url: currentPhoto.url, filename }]);
   };
 
   useEffect(() => {
@@ -101,10 +98,13 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handlePrev, handleNext, onClose]);
 
+  const touchStartXRef = React.useRef<number | null>(null);
+
   if (!isOpen || !currentPhoto) return null;
 
   return createPortal(
     <div
+      className="ea-photo-lightbox"
       style={{
         position: 'fixed',
         inset: 0,
@@ -120,6 +120,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
     >
       {/* Top Header Bar */}
       <div
+        className="ea-plb-topbar"
         style={{
           height: '60px',
           padding: '0 1.5rem',
@@ -132,8 +133,9 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+        <div className="ea-plb-left" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
           <div
+            className="ea-plb-icon-box"
             style={{
               width: '32px',
               height: '32px',
@@ -148,12 +150,13 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
           >
             <FiImage size={18} />
           </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '0.9375rem', fontWeight: 600, color: '#FFFFFF' }}>
+          <div className="ea-plb-title-wrap" style={{ minWidth: 0 }}>
+            <div className="ea-plb-title-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span className="ea-plb-title" style={{ fontSize: '0.9375rem', fontWeight: 600, color: '#FFFFFF' }}>
                 {title}
               </span>
               <span
+                className="ea-plb-count-badge"
                 style={{
                   fontSize: '0.6875rem',
                   fontWeight: 700,
@@ -164,11 +167,12 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
                   border: '1px solid rgba(16, 185, 129, 0.3)',
                 }}
               >
-                Photo {currentIndex + 1} of {total}
+                <span className="ea-desktop-only">Photo {currentIndex + 1} of {total}</span>
+                <span className="ea-mobile-only">{currentIndex + 1} / {total}</span>
               </span>
             </div>
             {formatSubtitle && (
-              <div style={{ fontSize: '0.6875rem', color: '#94A3B8', marginTop: '2px' }}>
+              <div className="ea-plb-subtitle" style={{ fontSize: '0.6875rem', color: '#94A3B8', marginTop: '2px' }}>
                 {formatSubtitle}
               </div>
             )}
@@ -176,9 +180,10 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
         </div>
 
         {/* Action Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+        <div className="ea-plb-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
           <button
             type="button"
+            className="ea-plb-zoom-out"
             onClick={handleZoomOut}
             title="Zoom Out"
             style={{
@@ -197,6 +202,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
             <FiZoomOut size={16} />
           </button>
           <span
+            className="ea-plb-zoom-pct"
             style={{
               fontSize: '0.75rem',
               color: '#CBD5E1',
@@ -209,6 +215,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
           </span>
           <button
             type="button"
+            className="ea-plb-zoom-in"
             onClick={handleZoomIn}
             title="Zoom In"
             style={{
@@ -229,6 +236,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
 
           <button
             type="button"
+            className="ea-plb-rotate"
             onClick={handleRotate}
             title="Rotate 90°"
             style={{
@@ -250,6 +258,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
 
           <button
             type="button"
+            className="ea-plb-download-btn"
             onClick={handleDownload}
             title="Download Full Image"
             style={{
@@ -268,10 +277,11 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
             <FiDownload size={15} />
           </button>
 
-          <div style={{ width: '1px', height: '22px', backgroundColor: 'rgba(255, 255, 255, 0.15)', margin: '0 6px' }} />
+          <div className="ea-plb-divider" style={{ width: '1px', height: '22px', backgroundColor: 'rgba(255, 255, 255, 0.15)', margin: '0 6px' }} />
 
           <button
             type="button"
+            className="ea-plb-close-btn"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -300,6 +310,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
 
       {/* Main Image Stage */}
       <div
+        className="ea-plb-stage"
         style={{
           flex: 1,
           position: 'relative',
@@ -309,6 +320,18 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
           overflow: 'hidden',
           padding: '1.5rem',
         }}
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const startX = touchStartXRef.current;
+          touchStartXRef.current = null;
+          if (startX === null || total <= 1) return;
+          const endX = e.changedTouches[0]?.clientX ?? startX;
+          const dx = endX - startX;
+          if (dx > 45) handlePrev();
+          else if (dx < -45) handleNext();
+        }}
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
@@ -317,6 +340,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
         {total > 1 && (
           <button
             type="button"
+            className="ea-plb-prev-btn"
             onClick={(e) => {
               e.stopPropagation();
               handlePrev();
@@ -354,6 +378,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
 
         {/* Display Image */}
         <div
+          className="ea-plb-img-wrap"
           style={{
             position: 'relative',
             maxHeight: '74vh',
@@ -384,6 +409,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
         {total > 1 && (
           <button
             type="button"
+            className="ea-plb-next-btn"
             onClick={(e) => {
               e.stopPropagation();
               handleNext();
@@ -423,6 +449,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
       {/* Bottom Thumbnails Strip */}
       {total > 1 && (
         <div
+          className="ea-plb-thumbs-strip"
           style={{
             height: '84px',
             padding: '10px 1.5rem',
@@ -442,6 +469,7 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
             return (
               <div
                 key={`thumb-${p.index}-${idx}`}
+                className={`ea-plb-thumb-item${isActive ? ' is-active' : ''}`}
                 onClick={() => {
                   setCurrentIndex(idx);
                   setZoom(1);

@@ -292,9 +292,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     return () => cancelAnimationFrame(rafId);
   }, [location.pathname, location.search, isCurrentlyInCanvas, isMobile]);
 
-  // Snap iOS PWA viewport back after keyboard dismiss / accidental window scroll
+  // Snap iOS PWA viewport back after keyboard dismiss / accidental window scroll while in full-screen canvas
   useEffect(() => {
-    if (!isMobile || typeof window === 'undefined') return;
+    if (!isMobile || !isCurrentlyInCanvas || typeof window === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const snapBack = () => {
       const ae = document.activeElement as HTMLElement | null;
@@ -324,16 +324,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       window.removeEventListener('focusout', onFocusOut);
       window.removeEventListener('scroll', onWinScroll);
     };
-  }, [isMobile]);
+  }, [isMobile, isCurrentlyInCanvas]);
 
   return (
     <div
       ref={appShellRef}
-      className="ea-app-shell"
+      className={isCurrentlyInCanvas ? 'ea-app-shell ea-in-canvas' : 'ea-app-shell'}
       style={{
-        minHeight: isMobile ? '100dvh' : '100vh',
-        height: isMobile ? '100dvh' : 'auto',
-        overflow: isMobile ? 'clip' : 'visible',
+        position: isMobile && isCurrentlyInCanvas ? 'fixed' : 'relative',
+        inset: isMobile && isCurrentlyInCanvas ? 0 : undefined,
+        minHeight: isMobile ? '100lvh' : '100vh',
+        height: 'auto',
+        overflow: isMobile && isCurrentlyInCanvas ? 'hidden' : 'visible',
         display: 'flex',
         flexDirection: 'column',
         backgroundColor: 'var(--bg-main)',
@@ -872,12 +874,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           flex: 1,
           marginLeft: isMobile ? 0 : currentSidebarWidth,
           marginTop: isMobile ? 0 : (isCurrentlyInCanvas ? 0 : '56px'),
-          height: isMobile ? 'auto' : (isCurrentlyInCanvas ? '100vh' : 'auto'),
-          minHeight: isMobile ? 0 : undefined,
+          height: isCurrentlyInCanvas ? (isMobile ? '100%' : '100vh') : 'auto',
+          minHeight: isMobile && isCurrentlyInCanvas ? 0 : undefined,
           display: 'flex',
           flexDirection: 'column',
           minWidth: 0,
-          overflow: isMobile ? 'clip' : (isCurrentlyInCanvas ? 'hidden' : 'visible'),
+          overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',
           transition: 'margin-left 0.26s cubic-bezier(0.4, 0, 0.2, 1), margin-top 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
@@ -887,18 +889,17 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             flex: 1,
             paddingTop: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(92px + env(safe-area-inset-top, 0px))' : '1.25rem'),
             paddingRight: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-right, 0px))' : '1.25rem'),
-            paddingBottom: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' : '1.25rem'),
+            paddingBottom: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(1rem + env(safe-area-inset-bottom, 0px))' : '1.25rem'),
             paddingLeft: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-left, 0px))' : '1.25rem'),
             maxWidth: isCurrentlyInCanvas ? '100%' : '1400px',
             width: '100%',
             margin: '0 auto',
             boxSizing: 'border-box',
-            minHeight: 0,
+            minHeight: isCurrentlyInCanvas ? 0 : undefined,
             height: isCurrentlyInCanvas ? '100%' : 'auto',
             display: isCurrentlyInCanvas ? 'flex' : 'block',
             flexDirection: isCurrentlyInCanvas ? 'column' : 'initial',
-            overflow: isCurrentlyInCanvas ? 'hidden' : (isMobile ? 'auto' : 'visible'),
-            WebkitOverflowScrolling: isMobile && !isCurrentlyInCanvas ? 'touch' : undefined,
+            overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',
           }}
         >
           {children}

@@ -848,7 +848,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
   return (
     <div
-      className={embedded ? undefined : 'workflow-sidebar'}
+      className={embedded ? 'ea-fb-hero-settings' : 'workflow-sidebar ea-fb-hero-settings'}
       style={embedded ? {
         width: '100%',
         height: '100%',
@@ -920,6 +920,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
       {/* ── Scrollable Body ───────────────────────────────────────────────────── */}
       <div
+        className="ea-fbs-scroll-body"
         style={{
           flex: 1,
           overflowY: 'auto',
@@ -930,8 +931,9 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
         }}
       >
         {/* Node Status & Mode Card */}
-        <div style={sectionCardStyle}>
+        <div className="ea-fbs-card" style={sectionCardStyle}>
         <div
+          className="ea-fbs-node-status-row"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -984,6 +986,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
         </div>
         {/* ── ACTION MODE SWITCHER ── */}
         <div
+          className="ea-fbs-seg-track ea-fbs-mode-track"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -996,6 +999,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
         >
           <button
             type="button"
+            className={`ea-fbs-seg-btn${tabGroupMode === 'generate' ? ' is-active' : ''}`}
             onClick={() => {
               setTabGroupMode('generate');
               const curTitle = String(boxConfig.title || '');
@@ -1046,6 +1050,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
           <button
             type="button"
+            className={`ea-fbs-seg-btn${tabGroupMode === 'enhance' ? ' is-active' : ''}`}
             onClick={() => {
               setTabGroupMode('enhance');
               const curTitle = String(boxConfig.title || '');
@@ -1089,8 +1094,8 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
         {isHero && (
           <>
             {/* Section: Prompt */}
-            <div style={sectionCardStyle}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div className="ea-fbs-card" style={sectionCardStyle}>
+              <div className="ea-fbs-prompt-hdr" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <FiFileText size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
                   <div>
@@ -1101,9 +1106,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                 </div>
 
                 {/* Canvas AI vs Custom pill switchers */}
-                <div style={appleTrackStyle}>
+                <div className="ea-fbs-seg-track ea-fbs-compact-seg-track" style={appleTrackStyle}>
                   <button
                     type="button"
+                    className={`ea-fbs-seg-btn${promptSourceMode === 'upstream_ai' ? ' is-active' : ''}`}
                     onClick={() => {
                       setPromptSourceMode('upstream_ai');
                       updateSettings({ promptSourceMode: 'upstream_ai' });
@@ -1114,6 +1120,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   </button>
                   <button
                     type="button"
+                    className={`ea-fbs-seg-btn${promptSourceMode === 'custom' ? ' is-active' : ''}`}
                     onClick={() => {
                       setPromptSourceMode('custom');
                       updateSettings({ promptSourceMode: 'custom' });
@@ -1168,13 +1175,15 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                 )}
 
                 {/* Staging mode (Direct 1 Tab vs 2-Stage) */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '4px' }}>
-                  <span style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                    Staging Flow:
+                <div className="ea-fbs-prompt-type-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '4px' }}>
+                  <span className="ea-fbs-sublabel" style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                    <span className="ea-desktop-only">Staging Flow:</span>
+                    <span className="ea-mobile-only">Staging Flow</span>
                   </span>
-                  <div style={appleTrackStyle}>
+                  <div className="ea-fbs-seg-track ea-fbs-staging-track" style={appleTrackStyle}>
                     <button
                       type="button"
+                      className={`ea-fbs-seg-btn${stagingMode === 'direct_tab2' ? ' is-active' : ''}`}
                       onClick={() => {
                         setStagingMode('direct_tab2');
                         setWorkerTabCount(1);
@@ -1192,6 +1201,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                     </button>
                     <button
                       type="button"
+                      className={`ea-fbs-seg-btn${stagingMode !== 'direct_tab2' ? ' is-active' : ''}`}
                       onClick={() => {
                         setStagingMode('two_stage_tabs');
                         setWorkerTabCount(2);
@@ -1214,11 +1224,12 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
             {/* Section: Attached Images */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '2px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
-                <span style={{ fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.02em', color: isDark ? '#9BA1A8' : '#64748B' }}>
+              <div className="ea-fbs-attached-hdr" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
+                <span className="ea-fbs-sublabel" style={{ fontSize: '0.6875rem', fontWeight: 600, letterSpacing: '0.02em', color: isDark ? '#9BA1A8' : '#64748B' }}>
                   Attached Images
                 </span>
                 <span
+                  className="ea-fbs-total-badge"
                   style={{
                     fontSize: '0.6875rem',
                     fontWeight: 700,
@@ -1233,7 +1244,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               </div>
 
               {/* Reference Layout Card */}
-              <div style={sectionCardStyle}>
+              <div className="ea-fbs-card" style={sectionCardStyle}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <FiImage size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
@@ -1278,8 +1289,9 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                             Reference attached
                           </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <div className="ea-fbs-ref-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <label
+                            className="ea-fbs-ref-change-btn"
                             style={{
                               fontSize: '0.625rem',
                               fontWeight: 600,
@@ -1295,6 +1307,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                           </label>
                           <button
                             type="button"
+                            className="ea-fbs-ref-remove-btn"
                             onClick={async () => {
                               await clearPersistedReferenceImage(boxConfig.id);
                               setReferenceImageData('');
@@ -1437,6 +1450,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
           <>
             {/* Image(s) to Enhance */}
             <div
+              className="ea-fbs-card"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -1451,6 +1465,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
                   <div
+                    className="ea-fbs-icon"
                     style={{
                       width: '28px',
                       height: '28px',
@@ -1494,6 +1509,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
             {/* Enhancement Prompt */}
             <div
+              className="ea-fbs-card"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -1508,6 +1524,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
                   <div
+                    className="ea-fbs-icon"
                     style={{
                       width: '28px',
                       height: '28px',
@@ -1551,6 +1568,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
               {usePromptConfig && (
                 <div
+                  className="ea-fbs-prompt-inner"
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -1561,23 +1579,27 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        Prompt Type:
+                    <div className="ea-fbs-prompt-type-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span className="ea-fbs-sublabel" style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        <span className="ea-desktop-only">Prompt Type:</span>
+                        <span className="ea-mobile-only">Prompt Type</span>
                       </span>
-                      <div style={appleTrackStyle}>
+                      <div className="ea-fbs-seg-track ea-fbs-prompt-seg-track" style={appleTrackStyle}>
                         <button
                           type="button"
+                          className={`ea-fbs-seg-btn${promptSourceMode === 'preset' ? ' is-active' : ''}`}
                           onClick={() => {
                             setPromptSourceMode('preset');
                             updateSettings({ promptSourceMode: 'preset' });
                           }}
                           style={getAppleSegmentStyle(promptSourceMode === 'preset')}
                         >
-                          Prompt Template
+                          <span className="ea-desktop-only">Prompt Template</span>
+                          <span className="ea-mobile-only">Template</span>
                         </button>
                         <button
                           type="button"
+                          className={`ea-fbs-seg-btn${promptSourceMode === 'upstream_ai' ? ' is-active' : ''}`}
                           onClick={() => {
                             setPromptSourceMode('upstream_ai');
                             updateSettings({
@@ -1591,6 +1613,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                         </button>
                         <button
                           type="button"
+                          className={`ea-fbs-seg-btn${promptSourceMode === 'custom' ? ' is-active' : ''}`}
                           onClick={() => {
                             setPromptSourceMode('custom');
                             updateSettings({ promptSourceMode: 'custom' });
@@ -1604,8 +1627,9 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
                     {promptSourceMode === 'preset' && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
-                        <span style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                          Select Prompt Template:
+                        <span className="ea-fbs-sublabel" style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                          <span className="ea-desktop-only">Select Prompt Template:</span>
+                          <span className="ea-mobile-only">Template</span>
                         </span>
                         <Select
                           isSearchable
@@ -1678,10 +1702,12 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
         )}
 
         {/* ── 6. Tab Groups & Pipelines ── */}
-        <div style={sectionCardStyle}>
+        <div className="ea-fbs-card" style={sectionCardStyle}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-              <FiLayers size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
+              <div className="ea-fbs-icon" style={{ width: '28px', height: '28px', borderRadius: '7px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <FiLayers size={15} style={{ color: '#60A5FA', flexShrink: 0 }} />
+              </div>
               <div>
                 <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : 'var(--text-primary)' }}>
                   <span className="ea-desktop-only">Tab Groups &amp; Pipelines</span>
@@ -1712,6 +1738,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', marginTop: '4px' }}>
               {/* Target Group Row */}
               <div
+                className="ea-fbs-kv-row"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1727,12 +1754,14 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
               {/* Worker Tab Mode (Existing Group Tabs vs Fresh New Tabs) */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                <div style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                  Worker Tabs Source:
+                <div className="ea-fbs-sublabel" style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                  <span className="ea-desktop-only">Worker Tabs Source:</span>
+                  <span className="ea-mobile-only">Worker Tabs Source</span>
                 </div>
-                <div style={{ ...appleTrackStyle, display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+                <div className="ea-fbs-seg-track" style={{ ...appleTrackStyle, display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
                   <button
                     type="button"
+                    className={`ea-fbs-seg-btn${workerTabMode === 'existing_tabs' && !isOpeningFreshTabs ? ' is-active' : ''}`}
                     onClick={() => {
                       setWorkerTabMode('existing_tabs');
                       updateSettings({ workerTabMode: 'existing_tabs' });
@@ -1745,6 +1774,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
                   <button
                     type="button"
+                    className={`ea-fbs-seg-btn${workerTabMode === 'new_tabs' || isOpeningFreshTabs ? ' is-active' : ''}`}
                     disabled={isOpeningFreshTabs}
                     onClick={handleOpenFreshTabs}
                     style={{
@@ -1772,8 +1802,9 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               {/* Worker Tab Count Selector (1, 2, 3, 4) */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                    Parallel Workers:
+                  <span className="ea-fbs-sublabel" style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                    <span className="ea-desktop-only">Parallel Workers:</span>
+                    <span className="ea-mobile-only">Parallel Workers</span>
                   </span>
                   <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
                     {isHero && stagingMode === 'direct_tab2'
@@ -1782,7 +1813,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   </span>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                <div className="ea-fbs-seg-track ea-fbs-workers-track" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
                   {[1, 2, 3, 4].map((count) => {
                     const effectiveCount = isHero && stagingMode === 'direct_tab2' ? 1 : workerTabCount;
                     const isSelected = effectiveCount === count;
@@ -1791,6 +1822,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                       <button
                         key={count}
                         type="button"
+                        className={`ea-fbs-seg-btn${isSelected ? ' is-active' : ''}`}
                         disabled={isDisabledForDirect}
                         onClick={() => {
                           if (isDisabledForDirect) return;
@@ -1922,6 +1954,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               {/* ── Memorized Worker Tabs Pipeline Display ── */}
               {reuseSessionTabs && !autoNewChatAndDelete && (
                 <div
+                  className="ea-fbs-mem-section"
                   style={{
                     paddingTop: '10px',
                     borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9',
@@ -1959,12 +1992,12 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                     </span>
                   </div>
 
-                  <div style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)', lineHeight: 1.4 }}>
+                  <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : 'var(--text-muted)', lineHeight: 1.4 }}>
                     Workflow targets and executes exclusively inside these remembered tab links. When browser reopens, these exact URLs are restored automatically.
                   </div>
 
                   {/* Tab Link Rows */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '2px' }}>
+                  <div className="ea-fbs-mem-list" style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '2px' }}>
                     {Array.from({ length: workerTabCount }).map((_, idx) => {
                       const mem = memorizedTabs[idx];
                       const tabNum = idx + 1;
@@ -1974,6 +2007,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                       return (
                         <div
                           key={tabNum}
+                          className="ea-fbs-mem-row"
                           style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -1988,6 +2022,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
                             <span
+                              className="ea-fbs-mem-idx"
                               style={{
                                 fontSize: '0.625rem',
                                 fontWeight: 700,
@@ -2008,9 +2043,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
                               }}
-                              title={mem?.url || 'Awaiting run to memorize tab link'}
+                              title={typeof window !== 'undefined' && window.innerWidth <= 768 ? undefined : (mem?.url || 'Awaiting run to memorize tab link')}
                             >
-                              {displayUrl}
+                              <span className="ea-desktop-only">{displayUrl}</span>
+                              <span className="ea-mobile-only">{mem?.url ? displayUrl : 'Awaiting next run'}</span>
                             </span>
                           </div>
 
@@ -2044,9 +2080,10 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                   </div>
 
                   {/* Actions: Refresh & Reset */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '4px' }}>
+                  <div className="ea-fbs-mem-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '4px' }}>
                     <button
                       type="button"
+                      className="ea-fbs-sync-tabs-btn"
                       disabled={isLoadingMemorizedTabs}
                       onClick={loadLiveMemorizedTabs}
                       style={{
@@ -2069,6 +2106,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                     {memorizedTabs.length > 0 && (
                       <button
                         type="button"
+                        className="ea-fbs-reset-tabs-btn"
                         onClick={async () => {
                           await clearMemorizedTabs(resolvedGroupName, boxConfig.browserProfileKey);
                           setMemorizedTabs([]);

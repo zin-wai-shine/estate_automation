@@ -225,68 +225,101 @@ const WorkflowCardSkeleton: React.FC = () => (
   </div>
 );
 
+const MOBILE_WORKFLOW_SKELETON_WIDTHS = ['38%', '46%', '36%', '48%', '62%', '50%', '39%', '47%', '58%', '54%'];
+
 /**
- * Matches the exact Create Workflow -> Workflow Formats page layout (Pinned, Groups, Other Workflows).
+ * Matches the exact Create Workflow -> Workflow Formats page layout (Pinned, Groups, Other Workflows on desktop;
+ * Import/Group pills + All Workflows single-row Apple cards on mobile).
  */
 export const WorkflowListSkeleton: React.FC = () => (
-  <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-    {/* Workflow Formats Header */}
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.25rem' }}>
-      <Skeleton width="34px" height="34px" borderRadius="8px" />
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <Skeleton width="150px" height="18px" />
-        <Skeleton width="68px" height="20px" borderRadius="999px" muted />
-      </div>
-    </div>
-
-    {/* Pinned Section */}
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-        <Skeleton width="14px" height="14px" borderRadius="4px" muted />
-        <Skeleton width="56px" height="13px" />
-        <Skeleton width="24px" height="18px" borderRadius="999px" muted />
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
-        <WorkflowCardSkeleton />
-        <WorkflowCardSkeleton />
-      </div>
-    </div>
-
-    {/* Group Section */}
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+  <>
+    <div className="ea-wf-list-skeleton-desktop" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+      {/* Workflow Formats Header */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.25rem' }}>
+        <Skeleton width="34px" height="34px" borderRadius="8px" />
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <Skeleton width="150px" height="18px" />
+          <Skeleton width="68px" height="20px" borderRadius="999px" muted />
+        </div>
+      </div>
+
+      {/* Pinned Section */}
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
           <Skeleton width="14px" height="14px" borderRadius="4px" muted />
-          <Skeleton width="110px" height="13px" />
+          <Skeleton width="56px" height="13px" />
           <Skeleton width="24px" height="18px" borderRadius="999px" muted />
         </div>
-        <div style={{ display: 'flex', gap: '6px' }}>
-          <Skeleton width="26px" height="26px" borderRadius="6px" muted />
-          <Skeleton width="26px" height="26px" borderRadius="6px" muted />
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
+          <WorkflowCardSkeleton />
+          <WorkflowCardSkeleton />
         </div>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
-        <WorkflowCardSkeleton />
-        <WorkflowCardSkeleton />
+
+      {/* Group Section */}
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Skeleton width="14px" height="14px" borderRadius="4px" muted />
+            <Skeleton width="110px" height="13px" />
+            <Skeleton width="24px" height="18px" borderRadius="999px" muted />
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <Skeleton width="26px" height="26px" borderRadius="6px" muted />
+            <Skeleton width="26px" height="26px" borderRadius="6px" muted />
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
+          <WorkflowCardSkeleton />
+          <WorkflowCardSkeleton />
+        </div>
+      </div>
+
+      {/* Other Workflows Section */}
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+          <Skeleton width="14px" height="14px" borderRadius="4px" muted />
+          <Skeleton width="118px" height="13px" />
+          <Skeleton width="24px" height="18px" borderRadius="999px" muted />
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
+          <WorkflowCardSkeleton />
+          <WorkflowCardSkeleton />
+          <WorkflowCardSkeleton />
+          <WorkflowCardSkeleton />
+          <WorkflowCardSkeleton />
+        </div>
       </div>
     </div>
 
-    {/* Other Workflows Section */}
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-        <Skeleton width="14px" height="14px" borderRadius="4px" muted />
-        <Skeleton width="118px" height="13px" />
-        <Skeleton width="24px" height="18px" borderRadius="999px" muted />
+    <div className="ea-wf-list-skeleton-mobile" style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+      {/* Mobile Action Pills: Import Project & New Group */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <Skeleton style={{ flex: '1 1 0' }} width="100%" height="46px" borderRadius="9999px" />
+        <Skeleton style={{ flex: '1 1 0' }} width="100%" height="46px" borderRadius="9999px" />
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
-        <WorkflowCardSkeleton />
-        <WorkflowCardSkeleton />
-        <WorkflowCardSkeleton />
-        <WorkflowCardSkeleton />
-        <WorkflowCardSkeleton />
+
+      {/* All Workflows Section Header */}
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.75rem' }}>
+          <Skeleton width="14px" height="14px" borderRadius="4px" muted />
+          <Skeleton width="96px" height="13px" />
+          <Skeleton width="26px" height="20px" borderRadius="9999px" muted />
+        </div>
+
+        {/* Single-row Apple Grouped Workflow Cards */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {MOBILE_WORKFLOW_SKELETON_WIDTHS.map((titleWidth, idx) => (
+            <div key={idx} className="ea-wf-list-skeleton-mobile-card">
+              <Skeleton width="22px" height="22px" borderRadius="6px" />
+              <Skeleton width={titleWidth} height="15px" style={{ marginRight: 'auto' }} />
+              <Skeleton width="6px" height="18px" borderRadius="9999px" muted />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
-  </div>
+  </>
 );
 
 /**

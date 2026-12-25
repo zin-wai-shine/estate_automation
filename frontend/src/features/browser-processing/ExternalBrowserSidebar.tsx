@@ -38,6 +38,8 @@ import {
   FiMaximize2,
   FiTrash2,
   FiDownload,
+  FiChevronLeft,
+  FiChevronRight,
 } from 'react-icons/fi';
 import { FaChrome } from 'react-icons/fa';
 import { Button } from '../../components/ui/Button';
@@ -1013,13 +1015,18 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
   const [copiedHeroPath, setCopiedHeroPath] = useState(false);
   const [downloadedModalToast, setDownloadedModalToast] = useState<string | null>(null);
-  const [previewModalImage, setPreviewModalImage] = useState<{
+  type PreviewLightboxItem = {
     url: string;
     title?: string;
     fileName?: string;
     filePath?: string;
     condoName?: string;
-  } | null>(null);
+  };
+  const [previewModalImage, setPreviewModalImage] = useState<(PreviewLightboxItem & {
+    items?: PreviewLightboxItem[];
+    currentIndex?: number;
+  }) | null>(null);
+  const lightboxTouchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const handleDownloadPreviewImage = async (img: { url: string; fileName?: string; filePath?: string } | null) => {
     if (!img) return;
@@ -1059,16 +1066,447 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     } catch (_) {}
   };
 
+  const stepPreviewModalImage = (delta: number) => {
+    setPreviewModalImage((prev) => {
+      if (!prev) return prev;
+      const items = prev.items && prev.items.length > 0 ? prev.items : [prev];
+      if (items.length <= 1) return prev;
+      const curIdx = typeof prev.currentIndex === 'number' && prev.currentIndex >= 0 && prev.currentIndex < items.length
+        ? prev.currentIndex
+        : Math.max(0, items.findIndex((it) => it.url === prev.url));
+      const nextIdx = (curIdx + delta + items.length) % items.length;
+      return {
+        ...items[nextIdx],
+        items,
+        currentIndex: nextIdx,
+      };
+    });
+  };
+
+  const selectPreviewModalIndex = (targetIdx: number) => {
+    setPreviewModalImage((prev) => {
+      if (!prev) return prev;
+      const items = prev.items && prev.items.length > 0 ? prev.items : [prev];
+      if (targetIdx < 0 || targetIdx >= items.length) return prev;
+      return {
+        ...items[targetIdx],
+        items,
+        currentIndex: targetIdx,
+      };
+    });
+  };
+
   useEffect(() => {
     if (!previewModalImage) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPreviewModalImage(null);
+      } else if (e.key === 'ArrowLeft') {
+        stepPreviewModalImage(-1);
+      } else if (e.key === 'ArrowRight') {
+        stepPreviewModalImage(1);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [previewModalImage]);
+
+  const renderPreviewLightboxModal = () => {
+    if (!previewModalImage || typeof document === 'undefined') return null;
+    const items = previewModalImage.items && previewModalImage.items.length > 0
+      ? previewModalImage.items
+      : [previewModalImage];
+    const hasMultiple = items.length > 1;
+    const activeIndex = typeof previewModalImage.currentIndex === 'number'
+      && previewModalImage.currentIndex >= 0
+      && previewModalImage.currentIndex < items.length
+      ? previewModalImage.currentIndex
+      : Math.max(0, items.findIndex((it) => it.url === previewModalImage.url));
+
+    return createPortal(
+      <div
+        className="ea-ext-lightbox-backdrop"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 999999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: 'rgba(0, 0, 0, 0.85)',
+          backdropFilter: 'blur(8px)',
+          padding: '20px',
+          boxSizing: 'border-box',
+        }}
+        onClick={() => setPreviewModalImage(null)}
+      >
+        <div
+          className="ea-ext-lightbox-card"
+          style={{
+            maxWidth: '92vw',
+            maxHeight: '92vh',
+            backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+            border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+            borderRadius: '12px',
+            boxShadow: '0 24px 48px rgba(0, 0, 0, 0.5), 0 8px 16px rgba(0, 0, 0, 0.25)',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            boxSizing: 'border-box',
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Modal Header */}
+          <div
+            className="ea-ext-lightbox-header"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '10px 16px',
+              borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+              backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
+              gap: '12px',
+            }}
+          >
+            <div className="ea-ext-lightbox-header-left" style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <div
+                className="ea-ext-lightbox-check-badge"
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '6px',
+                  backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                  color: '#10B981',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <FiCheckCircle size={14} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div
+                  className="ea-ext-lightbox-title"
+                  style={{
+                    fontSize: '0.8125rem',
+                    fontWeight: 700,
+                    color: isDark ? '#F3F4F6' : '#1E293B',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {previewModalImage.title || 'Full Resolution Image Preview'}
+                </div>
+                {hasMultiple && (
+                  <div className="ea-ext-lightbox-counter ea-mobile-only">
+                    {activeIndex + 1} of {items.length}
+                  </div>
+                )}
+                {previewModalImage.fileName && (
+                  <div
+                    className="ea-ext-lightbox-filename"
+                    style={{
+                      fontSize: '0.625rem',
+                      color: isDark ? '#8B949E' : '#64748B',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {previewModalImage.fileName}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="ea-ext-lightbox-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+              {previewModalImage.fileName && (
+                <button
+                  type="button"
+                  className="ea-ext-lightbox-reveal-btn"
+                  onClick={() => {
+                    fetch(`http://127.0.0.1:9224/reveal-file?file=${encodeURIComponent(previewModalImage.fileName || '')}`).catch(() => { });
+                  }}
+                  style={{
+                    height: '28px',
+                    padding: '0 10px',
+                    borderRadius: '6px',
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
+                    border: '1px solid var(--border-color)',
+                    color: isDark ? '#F3F4F6' : '#1E293B',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                  title="Reveal in Finder"
+                >
+                  <FiFolder size={12} />
+                  <span>Reveal in Finder</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="ea-ext-lightbox-download-btn"
+                onClick={() => handleDownloadPreviewImage(previewModalImage)}
+                style={{
+                  height: '28px',
+                  padding: '0 10px',
+                  borderRadius: '6px',
+                  backgroundColor: downloadedModalToast ? '#10B981' : '#2563EB',
+                  border: downloadedModalToast ? '1px solid #059669' : '1px solid #1D4ED8',
+                  color: '#FFFFFF',
+                  fontSize: '0.6875rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  textDecoration: 'none',
+                  boxShadow: '0 1px 3px rgba(37, 99, 235, 0.3)',
+                }}
+                title="Download image to ~/Downloads"
+              >
+                <FiDownload size={12} />
+                <span>{downloadedModalToast || 'Download'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="ea-ext-lightbox-close-btn"
+                onClick={() => setPreviewModalImage(null)}
+                style={{
+                  width: '28px',
+                  height: '28px',
+                  borderRadius: '6px',
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
+                  border: 'none',
+                  color: isDark ? '#9CA3AF' : '#6B7280',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.color = '#EF4444')}
+                onMouseLeave={(e) => (e.currentTarget.style.color = isDark ? '#9CA3AF' : '#6B7280')}
+                title="Close modal (Esc)"
+              >
+                <FiX size={16} />
+              </button>
+            </div>
+          </div>
+
+          {/* Modal Image Body */}
+          <div
+            className="ea-ext-lightbox-stage"
+            onTouchStart={(e) => {
+              const t = e.touches?.[0];
+              if (t) lightboxTouchStartRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+              if (!hasMultiple || !lightboxTouchStartRef.current) return;
+              const t = e.changedTouches?.[0];
+              if (!t) return;
+              const dx = t.clientX - lightboxTouchStartRef.current.x;
+              const dy = t.clientY - lightboxTouchStartRef.current.y;
+              lightboxTouchStartRef.current = null;
+              if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                stepPreviewModalImage(dx < 0 ? 1 : -1);
+              }
+            }}
+            style={{
+              padding: '14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: '#0a0a0a',
+              overflow: 'auto',
+              maxHeight: 'calc(92vh - 120px)',
+              position: 'relative',
+            }}
+          >
+            {hasMultiple && (
+              <button
+                type="button"
+                className="ea-ext-lightbox-nav-btn ea-ext-lightbox-nav-prev"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepPreviewModalImage(-1);
+                }}
+                aria-label="Previous image"
+                title="Previous (Left Arrow)"
+                style={{
+                  position: 'absolute',
+                  left: '14px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  zIndex: 4,
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '9999px',
+                  backgroundColor: 'rgba(20, 20, 22, 0.72)',
+                  border: '1px solid rgba(255, 255, 255, 0.18)',
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backdropFilter: 'blur(10px)',
+                }}
+              >
+                <FiChevronLeft size={20} />
+              </button>
+            )}
+
+            <img
+              className="ea-ext-lightbox-img"
+              src={previewModalImage.url}
+              alt={previewModalImage.title || 'Image Preview'}
+              style={{
+                maxWidth: '100%',
+                maxHeight: 'calc(80vh - 60px)',
+                width: 'auto',
+                height: 'auto',
+                objectFit: 'contain',
+                borderRadius: '6px',
+                boxShadow: '0 8px 30px rgba(0, 0, 0, 0.7)',
+                display: 'block',
+              }}
+            />
+
+            {hasMultiple && (
+              <button
+                type="button"
+                className="ea-ext-lightbox-nav-btn ea-ext-lightbox-nav-next"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepPreviewModalImage(1);
+                }}
+                aria-label="Next image"
+                title="Next (Right Arrow)"
+                style={{
+                  position: 'absolute',
+                  right: '14px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  zIndex: 4,
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '9999px',
+                  backgroundColor: 'rgba(20, 20, 22, 0.72)',
+                  border: '1px solid rgba(255, 255, 255, 0.18)',
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backdropFilter: 'blur(10px)',
+                }}
+              >
+                <FiChevronRight size={20} />
+              </button>
+            )}
+          </div>
+
+          {/* Mobile Apple Photos Bottom Thumbnail Switcher + Download Dock */}
+          <div className="ea-ext-lightbox-mobile-dock ea-mobile-only">
+            {hasMultiple && (
+              <div className="ea-ext-lightbox-thumbs">
+                {items.map((item, idx) => {
+                  const isActive = idx === activeIndex;
+                  return (
+                    <button
+                      key={`lb-thumb-${idx}-${item.url}`}
+                      type="button"
+                      className={`ea-ext-lightbox-thumb-btn${isActive ? ' is-active' : ''}`}
+                      onClick={() => selectPreviewModalIndex(idx)}
+                      aria-label={item.title || `Image ${idx + 1}`}
+                    >
+                      <img src={item.url} alt={item.title || `Image ${idx + 1}`} />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="ea-ext-lightbox-mobile-actions">
+              <button
+                type="button"
+                className="ea-ext-lightbox-mobile-download"
+                onClick={() => handleDownloadPreviewImage(previewModalImage)}
+              >
+                <FiDownload size={16} />
+                <span>{downloadedModalToast || 'Download'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Modal Footer (File path) */}
+          {previewModalImage.filePath && (
+            <div
+              className="ea-ext-lightbox-filepath"
+              style={{
+                padding: '8px 14px',
+                borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                fontSize: '0.625rem',
+              }}
+            >
+              <div
+                style={{
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                  color: isDark ? '#93C5FD' : '#1D4ED8',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  flex: 1,
+                }}
+                title={previewModalImage.filePath}
+              >
+                {previewModalImage.filePath}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(previewModalImage.filePath || '');
+                  setCopiedHeroPath(true);
+                  setTimeout(() => setCopiedHeroPath(false), 2000);
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: copiedHeroPath ? '#10B981' : (isDark ? '#9CA3AF' : '#6B7280'),
+                  fontSize: '0.625rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '3px',
+                  padding: '2px 6px',
+                  borderRadius: '4px',
+                  flexShrink: 0,
+                }}
+              >
+                {copiedHeroPath ? <FiCheck size={11} /> : <FiCopy size={11} />}
+                <span>{copiedHeroPath ? 'Copied' : 'Copy Path'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>,
+      document.body
+    );
+  };
 
   useEffect(() => {
     if (!showOrderModal) return;
@@ -3545,6 +3983,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   // ── Modular Process Cards (Shared across all node modes) ─────────────────
   const renderReferenceImageCard = () => (
     <div
+      className="ea-ext-hero-card ea-ext-hero-ref-card"
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -3561,10 +4000,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       </div>
 
       {referenceImage ? (
-        <div style={{ paddingLeft: '23px', display: 'flex', alignItems: 'center' }}>
+        <div className="ea-ext-hero-ref-img-wrap" style={{ paddingLeft: '23px', display: 'flex', alignItems: 'center' }}>
           <img
             src={referenceImage}
             alt="Reference Layout"
+            className="ea-ext-hero-ref-img"
             style={{
               width: '56px',
               height: '56px',
@@ -3578,261 +4018,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         </div>
       ) : null}
       {/* Full-view Image Modal (Lightbox) */}
-      {previewModalImage && createPortal(
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 999999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            backdropFilter: 'blur(8px)',
-            padding: '20px',
-            boxSizing: 'border-box',
-          }}
-          onClick={() => setPreviewModalImage(null)}
-        >
-          <div
-            style={{
-              maxWidth: '92vw',
-              maxHeight: '92vh',
-              backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-              borderRadius: '12px',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.5), 0 8px 16px rgba(0, 0, 0, 0.25)',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxSizing: 'border-box',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 16px',
-                borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
-                gap: '12px',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                <div
-                  style={{
-                    width: '26px',
-                    height: '26px',
-                    borderRadius: '6px',
-                    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                    color: '#10B981',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
-                  <FiCheckCircle size={14} />
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '0.8125rem',
-                      fontWeight: 700,
-                      color: isDark ? '#F3F4F6' : '#1E293B',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {previewModalImage.title || 'Full Resolution Image Preview'}
-                  </div>
-                  {previewModalImage.fileName && (
-                    <div
-                      style={{
-                        fontSize: '0.625rem',
-                        color: isDark ? '#8B949E' : '#64748B',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {previewModalImage.fileName}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                {previewModalImage.fileName && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      fetch(`http://127.0.0.1:9224/reveal-file?file=${encodeURIComponent(previewModalImage.fileName || '')}`).catch(() => { });
-                    }}
-                    style={{
-                      height: '28px',
-                      padding: '0 10px',
-                      borderRadius: '6px',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                      border: '1px solid var(--border-color)',
-                      color: isDark ? '#F3F4F6' : '#1E293B',
-                      fontSize: '0.6875rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                    }}
-                    title="Reveal in Finder"
-                  >
-                    <FiFolder size={12} />
-                    <span>Reveal in Finder</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleDownloadPreviewImage(previewModalImage)}
-                  style={{
-                    height: '28px',
-                    padding: '0 10px',
-                    borderRadius: '6px',
-                    backgroundColor: downloadedModalToast ? '#10B981' : '#2563EB',
-                    border: downloadedModalToast ? '1px solid #059669' : '1px solid #1D4ED8',
-                    color: '#FFFFFF',
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    textDecoration: 'none',
-                    boxShadow: '0 1px 3px rgba(37, 99, 235, 0.3)',
-                  }}
-                  title="Download image to ~/Downloads"
-                >
-                  <FiDownload size={12} />
-                  <span>{downloadedModalToast || 'Download'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPreviewModalImage(null)}
-                  style={{
-                    width: '28px',
-                    height: '28px',
-                    borderRadius: '6px',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                    border: 'none',
-                    color: isDark ? '#9CA3AF' : '#6B7280',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.color = '#EF4444')}
-                  onMouseLeave={(e) => (e.currentTarget.style.color = isDark ? '#9CA3AF' : '#6B7280')}
-                  title="Close modal (Esc)"
-                >
-                  <FiX size={16} />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Image Body */}
-            <div
-              style={{
-                padding: '14px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: '#0a0a0a',
-                overflow: 'auto',
-                maxHeight: 'calc(92vh - 120px)',
-              }}
-            >
-              <img
-                src={previewModalImage.url}
-                alt={previewModalImage.title || 'Image Preview'}
-                style={{
-                  maxWidth: '100%',
-                  maxHeight: 'calc(80vh - 60px)',
-                  width: 'auto',
-                  height: 'auto',
-                  objectFit: 'contain',
-                  borderRadius: '6px',
-                  boxShadow: '0 8px 30px rgba(0, 0, 0, 0.7)',
-                  display: 'block',
-                }}
-              />
-            </div>
-
-            {/* Modal Footer (File path) */}
-            {previewModalImage.filePath && (
-              <div
-                style={{
-                  padding: '8px 14px',
-                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                  backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  fontSize: '0.625rem',
-                }}
-              >
-                <div
-                  style={{
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                    color: isDark ? '#93C5FD' : '#1D4ED8',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    flex: 1,
-                  }}
-                  title={previewModalImage.filePath}
-                >
-                  {previewModalImage.filePath}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(previewModalImage.filePath || '');
-                    setCopiedHeroPath(true);
-                    setTimeout(() => setCopiedHeroPath(false), 2000);
-                  }}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: copiedHeroPath ? '#10B981' : (isDark ? '#9CA3AF' : '#6B7280'),
-                    fontSize: '0.625rem',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                    padding: '2px 6px',
-                    borderRadius: '4px',
-                    flexShrink: 0,
-                  }}
-                >
-                  {copiedHeroPath ? <FiCheck size={11} /> : <FiCopy size={11} />}
-                  <span>{copiedHeroPath ? 'Copied' : 'Copy Path'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
     </div>
   );
   const renderImagesToEnhanceCard = () => (
     <div
+      className="ea-ext-enhance-images-card"
       style={{
         borderRadius: '12px',
         backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
@@ -3844,9 +4034,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         boxShadow: isDark ? '0 1px 3px rgba(0,0,0,0.2)' : '0 1px 3px rgba(0,0,0,0.05)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+      <div className="ea-ext-enhance-images-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1, overflow: 'hidden' }}>
           <div
+            className="ea-ext-section-icon"
             style={{
               width: '26px',
               height: '26px',
@@ -3862,14 +4053,18 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             <FiImage size={13} />
           </div>
           <div
+            className="ea-ext-enhance-images-title"
             style={{
               fontSize: '0.78125rem',
               fontWeight: 600,
               color: 'var(--text-primary)',
               whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
             }}
           >
-            Image(s) to Enhance
+            <span className="ea-desktop-only">Image(s) to Enhance</span>
+            <span className="ea-mobile-only">Images</span>
           </div>
         </div>
 
@@ -3877,6 +4072,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           {receivedImages.length > 1 && (
             <button
               type="button"
+              className="ea-ext-enhance-images-toggle-btn"
               onClick={(e) => {
                 e.stopPropagation();
                 const allNums = receivedImages.map((p, i) => (typeof p.index === 'number' && p.index > 0 ? p.index : i + 1));
@@ -3923,6 +4119,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             </button>
           )}
           <span
+            className="ea-ext-enhance-images-count"
             style={{
               fontSize: '0.625rem',
               fontWeight: 700,
@@ -3940,13 +4137,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               justifyContent: 'center',
             }}
           >
-            {activeImages.length} of {receivedImages.length} Active
+            <span className="ea-desktop-only">{activeImages.length} of {receivedImages.length} Active</span>
+            <span className="ea-mobile-only">{activeImages.length}/{receivedImages.length} Active</span>
           </span>
         </div>
       </div>
 
       {receivedImages.length > 0 ? (
         <div
+          className="ea-ext-enhance-images-grid"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(4, 1fr)',
@@ -3969,6 +4168,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             return (
               <div
                 key={idx}
+                className="ea-ext-enhance-image-tile"
                 onClick={() => {
                   const currentSelected = imageSourceMode === 'selected'
                     ? selectedImageIndices
@@ -4086,258 +4286,6 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           No images received from &ldquo;Get Images&rdquo; yet. Connect Get Images to load photos.
         </div>
       )}
-      {/* Full-view Image Modal (Lightbox) */}
-      {previewModalImage && createPortal(
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 999999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            backdropFilter: 'blur(8px)',
-            padding: '20px',
-            boxSizing: 'border-box',
-          }}
-          onClick={() => setPreviewModalImage(null)}
-        >
-          <div
-            style={{
-              maxWidth: '92vw',
-              maxHeight: '92vh',
-              backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-              borderRadius: '12px',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.5), 0 8px 16px rgba(0, 0, 0, 0.25)',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxSizing: 'border-box',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 16px',
-                borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
-                gap: '12px',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                <div
-                  style={{
-                    width: '26px',
-                    height: '26px',
-                    borderRadius: '6px',
-                    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                    color: '#10B981',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
-                  <FiCheckCircle size={14} />
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '0.8125rem',
-                      fontWeight: 700,
-                      color: isDark ? '#F3F4F6' : '#1E293B',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {previewModalImage.title || 'Full Resolution Image Preview'}
-                  </div>
-                  {previewModalImage.fileName && (
-                    <div
-                      style={{
-                        fontSize: '0.625rem',
-                        color: isDark ? '#8B949E' : '#64748B',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {previewModalImage.fileName}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                {previewModalImage.fileName && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      fetch(`http://127.0.0.1:9224/reveal-file?file=${encodeURIComponent(previewModalImage.fileName || '')}`).catch(() => { });
-                    }}
-                    style={{
-                      height: '28px',
-                      padding: '0 10px',
-                      borderRadius: '6px',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                      border: '1px solid var(--border-color)',
-                      color: isDark ? '#F3F4F6' : '#1E293B',
-                      fontSize: '0.6875rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                    }}
-                    title="Reveal in Finder"
-                  >
-                    <FiFolder size={12} />
-                    <span>Reveal in Finder</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleDownloadPreviewImage(previewModalImage)}
-                  style={{
-                    height: '28px',
-                    padding: '0 10px',
-                    borderRadius: '6px',
-                    backgroundColor: downloadedModalToast ? '#10B981' : '#2563EB',
-                    border: downloadedModalToast ? '1px solid #059669' : '1px solid #1D4ED8',
-                    color: '#FFFFFF',
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    textDecoration: 'none',
-                    boxShadow: '0 1px 3px rgba(37, 99, 235, 0.3)',
-                  }}
-                  title="Download image to ~/Downloads"
-                >
-                  <FiDownload size={12} />
-                  <span>{downloadedModalToast || 'Download'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPreviewModalImage(null)}
-                  style={{
-                    width: '28px',
-                    height: '28px',
-                    borderRadius: '6px',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                    border: 'none',
-                    color: isDark ? '#9CA3AF' : '#6B7280',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.color = '#EF4444')}
-                  onMouseLeave={(e) => (e.currentTarget.style.color = isDark ? '#9CA3AF' : '#6B7280')}
-                  title="Close modal (Esc)"
-                >
-                  <FiX size={16} />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Image Body */}
-            <div
-              style={{
-                padding: '14px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: '#0a0a0a',
-                overflow: 'auto',
-                maxHeight: 'calc(92vh - 120px)',
-              }}
-            >
-              <img
-                src={previewModalImage.url}
-                alt={previewModalImage.title || 'Image Preview'}
-                style={{
-                  maxWidth: '100%',
-                  maxHeight: 'calc(80vh - 60px)',
-                  width: 'auto',
-                  height: 'auto',
-                  objectFit: 'contain',
-                  borderRadius: '6px',
-                  boxShadow: '0 8px 30px rgba(0, 0, 0, 0.7)',
-                  display: 'block',
-                }}
-              />
-            </div>
-
-            {/* Modal Footer (File path) */}
-            {previewModalImage.filePath && (
-              <div
-                style={{
-                  padding: '8px 14px',
-                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                  backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  fontSize: '0.625rem',
-                }}
-              >
-                <div
-                  style={{
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                    color: isDark ? '#93C5FD' : '#1D4ED8',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    flex: 1,
-                  }}
-                  title={previewModalImage.filePath}
-                >
-                  {previewModalImage.filePath}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(previewModalImage.filePath || '');
-                    setCopiedHeroPath(true);
-                    setTimeout(() => setCopiedHeroPath(false), 2000);
-                  }}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: copiedHeroPath ? '#10B981' : (isDark ? '#9CA3AF' : '#6B7280'),
-                    fontSize: '0.625rem',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                    padding: '2px 6px',
-                    borderRadius: '4px',
-                    flexShrink: 0,
-                  }}
-                >
-                  {copiedHeroPath ? <FiCheck size={11} /> : <FiCopy size={11} />}
-                  <span>{copiedHeroPath ? 'Copied' : 'Copy Path'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
     </div>
   );
 
@@ -4346,6 +4294,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       {/* Node Header Banner */}
       {!isHeroNode && (
         <div
+          className="ea-ext-node-hero-card"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -4358,6 +4307,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           }}
         >
           <div
+            className="ea-ext-node-hero-icon"
             style={{
               width: '32px',
               height: '32px',
@@ -4393,6 +4343,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   {connectedProfileNodeId && onOpenProfileNode && (
                     <button
                       type="button"
+                      className="ea-ext-node-view-btn"
                       onClick={() => onOpenProfileNode(connectedProfileNodeId)}
                       title="View Chrome Profile configuration"
                       style={{
@@ -4608,6 +4559,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           {/* PROFILE BROWSER BOX SIDEBAR: Render profile manager, tab groups, worker tabs, relative prompts & pipelines */}
           {/* SECTION B — CHROME PROFILE MANAGER */}
           <div
+            className="ea-ext-profile-card"
             style={{
               display: 'flex',
               flexDirection: 'column',
@@ -4618,12 +4570,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               border: '1px solid var(--border-color)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div className="ea-ext-profile-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                   Chrome Profile
                 </label>
                 <span
+                  className="ea-ext-profile-status"
                   style={{
                     fontSize: '0.625rem',
                     color: hasAssignedProfile ? '#10B981' : '#F59E0B',
@@ -4638,6 +4591,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               </div>
               {isProfileNode && hasAssignedProfile ? (
                 <span
+                  className="ea-ext-profile-limit-badge"
                   style={{
                     fontSize: '0.625rem',
                     fontWeight: 600,
@@ -4651,35 +4605,48 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   1 / 1 Profile
                 </span>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsAddProfileOpen(!isAddProfileOpen)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    padding: '2px 4px',
-                    borderRadius: '4px',
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    color: isAddProfileOpen ? '#EF4444' : 'var(--text-secondary)',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                    transition: 'opacity 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.75')}
-                  onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
-                >
-                  {isAddProfileOpen ? <FiX size={12} /> : <FiPlus size={12} />}
-                  <span>{isAddProfileOpen ? 'Close' : isProfileNode ? 'Add New' : 'Add'}</span>
-                </button>
+                <div className="ea-ext-profile-hdr-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="ea-ext-add-profile-btn"
+                    onClick={() => setIsAddProfileOpen(!isAddProfileOpen)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: '2px 4px',
+                      borderRadius: '4px',
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      color: isAddProfileOpen ? '#EF4444' : 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      transition: 'opacity 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.75')}
+                    onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
+                  >
+                    <FiPlus size={12} />
+                    <span className="ea-desktop-only">{isAddProfileOpen ? 'Close' : isProfileNode ? 'Add New' : 'Add'}</span>
+                    <span className="ea-mobile-only">{isAddProfileOpen ? 'Close' : 'Add'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ea-ext-profile-hdr-refresh ea-mobile-only"
+                    onClick={() => fetchBrowserProfiles().then((p) => setProfiles(p))}
+                    aria-label="Refresh profiles"
+                  >
+                    <FiRefreshCw size={13} />
+                  </button>
+                </div>
               )}
             </div>
 
             {/* Chrome Profile Card Box Selection */}
             {isProfileNode && hasAssignedProfile ? (
               <div
+                className="ea-ext-assigned-profile-row"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -4792,11 +4759,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                 {isProfileNode && !hasAssignedProfile && (
-                  <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                  <div className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
                     Select 1 profile below or click &ldquo;Add New&rdquo; to set up a new profile:
                   </div>
                 )}
                 <div
+                  className="ea-ext-profile-list"
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -4811,6 +4779,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     return (
                       <div
                         key={p.id}
+                        className={`ea-ext-profile-row${isSelected ? ' is-selected' : ''}`}
                         onClick={() => handleAssignSingleProfile(p)}
                       style={{
                         display: 'flex',
@@ -4842,6 +4811,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0, flex: 1 }}>
                         <div
+                          className="ea-ext-profile-avatar"
                           style={{
                             width: '30px',
                             height: '30px',
@@ -4854,11 +4824,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             flexShrink: 0,
                           }}
                         >
-                          <FiMonitor size={15} />
+                          <FiMonitor className="ea-desktop-only" size={15} />
+                          <span className="ea-mobile-only" style={{ fontSize: '0.875rem', fontWeight: 700, lineHeight: 1 }}>
+                            {(p.display_name || p.profile_key || '?').trim().charAt(0).toUpperCase()}
+                          </span>
                         </div>
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                             <span
+                              className="ea-ext-profile-name"
                               style={{
                                 fontSize: '0.75rem',
                                 fontWeight: 600,
@@ -4871,6 +4845,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               {p.display_name}
                             </span>
                             <span
+                              className="ea-ext-profile-key-chip ea-desktop-only"
                               style={{
                                 fontSize: '0.5625rem',
                                 padding: '1px 5px',
@@ -4886,6 +4861,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           </div>
                           {p.email ? (
                             <div
+                              className="ea-ext-profile-sub"
                               style={{
                                 fontSize: '0.625rem',
                                 color: 'var(--text-muted)',
@@ -4895,23 +4871,28 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 marginTop: '1px',
                               }}
                             >
-                              {p.email}
+                              <span>{p.email}</span>
+                              {p.profile_key && (
+                                <span className="ea-mobile-only"> · {p.profile_key}</span>
+                              )}
                             </div>
                           ) : (
-                            <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '1px' }}>
-                              {p.integration_id}
+                            <div className="ea-ext-profile-sub" style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '1px' }}>
+                              <span className="ea-desktop-only">{p.integration_id}</span>
+                              <span className="ea-mobile-only">{p.profile_key || p.integration_id}</span>
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', marginLeft: '6px', flexShrink: 0 }}>
+                      <div className="ea-ext-profile-radio" style={{ display: 'flex', alignItems: 'center', marginLeft: '6px', flexShrink: 0 }}>
                         {isSelected ? (
                           <span style={{ color: '#10B981', display: 'flex', alignItems: 'center' }}>
                             <FiCheckCircle size={16} />
                           </span>
                         ) : (
                           <span
+                            className="ea-ext-profile-radio-dot"
                             style={{
                               width: '14px',
                               height: '14px',
@@ -5146,7 +5127,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
+            <div className={`ea-ext-profile-actions${!hasAssignedProfile ? ' is-unassigned' : ''}`} style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
               <Button
                 size="sm"
                 variant="secondary"
@@ -5181,6 +5162,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
           {/* Connected Tab Groups on Canvas */}
           <div
+            className="ea-ext-connected-tg-card"
             style={{
               padding: '0.75rem 0.875rem',
               borderRadius: '8px',
@@ -5196,7 +5178,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <FiLayers style={{ color: 'var(--text-muted)' }} /> Connected Tab Groups
                 </label>
-                <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                   Modular Tab Group boxes attached below this profile on canvas
                 </div>
               </div>
@@ -5207,6 +5189,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 {connectedTabGroupNodes.map((tg) => (
                   <div
                     key={tg.id}
+                    className="ea-ext-tg-row"
                     onClick={() => onOpenTabGroupNode?.(tg.id)}
                     style={{
                       display: 'flex',
@@ -5283,6 +5266,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
           {/* Discovered Chrome Tab Groups */}
           <div
+            className="ea-ext-discovered-tg-card"
             style={{
               padding: '0.75rem 0.875rem',
               borderRadius: '8px',
@@ -5298,13 +5282,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <FiMonitor style={{ color: 'var(--text-muted)' }} /> Discovered Chrome Tab Groups
                 </label>
-                <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                   Attach any discovered tab group as an independent worker box below this profile
                 </div>
               </div>
               <Button
                 size="sm"
                 variant="ghost"
+                className="ea-ext-tg-refresh-btn"
                 onClick={() => {
                   const profId = activeProfile?.id || selectedProfileId;
                   const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro');
@@ -5349,6 +5334,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 return (
                   <div
                     key={group.id || group.name}
+                    className="ea-ext-discovered-tg-item"
                     style={{
                       padding: '0.65rem 0.75rem',
                       borderRadius: '6px',
@@ -5411,6 +5397,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           {/* SECTION: CONDO PROPERTY & GET IMAGES (from workflow) */}
           {!isHeroNode && boxConfig.showCondoProjectCard !== false && (
             <div
+              className="ea-ext-condo-card"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -5427,6 +5414,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
                     <div
+                      className="ea-ext-condo-icon"
                       style={{
                         width: '28px',
                         height: '28px',
@@ -5468,6 +5456,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                         <span>From {aboveBoxTitle}</span>
                         <span style={{ opacity: 0.4 }}>•</span>
                         <span
+                          className="ea-ext-condo-badge"
                           style={{
                             fontSize: '0.5625rem',
                             fontWeight: 700,
@@ -5487,6 +5476,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   </div>
                 </div>
                 <div
+                  className="ea-ext-condo-value"
                   style={{
                     padding: '0.55rem 0.75rem',
                     borderRadius: '7px',
@@ -5494,10 +5484,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     border: '1px solid var(--border-color)',
                     fontSize: '0.8125rem',
                     fontWeight: 700,
-                    color: 'var(--text-primary)',
+                    color: condoName ? 'var(--text-primary)' : 'var(--text-muted)',
                   }}
                 >
-                  {condoName}
+                  {condoName || 'No active project selected'}
                 </div>
               </div>
             </div>
@@ -5515,10 +5505,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               /* ═════════════════════════════════════════════════════════════════════ */
               /* 🍏 APPLE CLEAN DESIGN FOR FB HERO                                   */
               /* ═════════════════════════════════════════════════════════════════════ */
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div className="ea-ext-hero-stack" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 {/* Condo Name */}
                 {boxConfig.showCondoProjectCard !== false && (
                   <div
+                    className="ea-ext-hero-card ea-ext-hero-condo-row"
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -5527,10 +5518,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9',
                     }}
                   >
-                    <span style={{ fontSize: '0.75rem', fontWeight: 500, color: isDark ? '#7D828A' : '#64748B' }}>
+                    <span className="ea-ext-hero-label" style={{ fontSize: '0.75rem', fontWeight: 500, color: isDark ? '#7D828A' : '#64748B' }}>
                       Condo Name
                     </span>
-                    <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : '#0F172A' }}>
+                    <span className="ea-ext-hero-value" style={{ fontSize: '0.8125rem', fontWeight: 600, color: isDark ? '#ECEEF0' : '#0F172A' }}>
                       {condoName || condoSearchQuery || boxConfig.browserCondoName || boxConfig.title || 'Aspire Erawan Prime'}
                     </span>
                   </div>
@@ -5554,6 +5545,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
                       return (
                         <div
+                          className="ea-ext-hero-card ea-ext-hero-output-card"
                           style={{
                             display: 'flex',
                             flexDirection: 'column',
@@ -5563,12 +5555,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                            <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
+                            <span className="ea-ext-hero-label" style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
                               {isDownloaded ? 'Downloaded File Name' : 'Output Name Preview'}
                             </span>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <button
                                 type="button"
+                                className="ea-ext-hero-copy-btn"
                                 onClick={() => {
                                   if (!previewFileName) return;
                                   navigator.clipboard.writeText(previewFileName);
@@ -5601,6 +5594,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 <span>{copiedOutputName ? 'Copied' : 'Copy'}</span>
                               </button>
                               <span
+                                className="ea-ext-hero-preview-pill"
                                 style={{
                                   fontSize: '0.625rem',
                                   fontWeight: 600,
@@ -5615,6 +5609,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             </div>
                           </div>
                           <span
+                            className="ea-ext-hero-filename"
                             style={{
                               fontSize: '0.72rem',
                               fontWeight: 500,
@@ -5632,8 +5627,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     })()}
 
                     {/* 1. Prompt Section (Boxless) */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingBottom: '1rem', borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9' }}>
-                      <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
+                    <div className="ea-ext-hero-card ea-ext-hero-prompt-card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingBottom: '1rem', borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #F1F5F9' }}>
+                      <label className="ea-mobile-hide-hint" style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
                         Prompt
                       </label>
 
@@ -5644,13 +5639,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                         </span>
                       </div>
 
-                      <div style={{ paddingLeft: '23px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div className="ea-ext-hero-prompt-body" style={{ paddingLeft: '23px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         {/* Upstream AI Model display (Clean, Read-only / Disabled display in Main Box) */}
                         {promptSourceMode === 'upstream_ai' && (() => {
                           const selectedPromptOption = effectiveUpstreamPrompts.find((p) => p.id === selectedUpstreamAiId) || effectiveUpstreamPrompts[0];
                           const displayPromptName = selectedPromptOption ? `${selectedPromptOption.title} (AI Model)` : 'BoltHaven-FB Hero Prompt (AI Model)';
                           return (
                             <div
+                              className="ea-ext-hero-prompt-box"
                               style={{
                                 height: '34px',
                                 borderRadius: '6px',
@@ -5704,12 +5700,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
                     {/* 2. Attached Images Section (Boxless) */}
                     {((boxConfig.useReferenceImage !== false) || (boxConfig.useCondoImages !== false)) && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginTop: '4px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
+                      <div className="ea-ext-hero-attached-section" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginTop: '4px' }}>
+                        <div className="ea-ext-hero-attached-hdr" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span className="ea-ext-hero-section-label" style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#8B949E' : '#64748B' }}>
                             Attached Images
                           </span>
-                          <span style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
+                          <span className="ea-ext-hero-total-pill" style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B' }}>
                             {(boxConfig.useReferenceImage !== false && referenceImage ? 1 : 0) + (boxConfig.useCondoImages !== false ? attachmentSteps.filter((s: AttachmentStep) => s.enabled).reduce((a: number, b: AttachmentStep) => a + b.count, 0) : 0)} total photos
                           </span>
                         </div>
@@ -6210,6 +6206,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 {/* 2. Enhancement Prompt Card */}
                 {boxConfig.showEnhancementPrompt !== false && boxConfig.usePromptConfig !== false && (
                   <div
+                    className="ea-ext-prompt-card"
                     style={{
                       borderRadius: '12px',
                       backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
@@ -6224,6 +6221,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
                         <div
+                          className="ea-ext-prompt-icon"
                           style={{
                             width: '28px',
                             height: '28px',
@@ -6242,7 +6240,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                             Enhancement Prompt
                           </div>
-                          <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                          <div className="ea-ext-prompt-subtitle" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                             {promptSourceMode === 'custom'
                               ? 'Custom Prompt Override'
                               : selectedPromptKey
@@ -6253,6 +6251,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       </div>
 
                       <span
+                        className="ea-ext-prompt-badge"
                         style={{
                           fontSize: '0.5625rem',
                           fontWeight: 700,
@@ -6270,6 +6269,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
                     {/* Clean Read-Only Display of Active Prompt Template (Configured in Settings) */}
                     <div
+                      className="ea-ext-prompt-value"
                       style={{
                         height: '34px',
                         borderRadius: '6px',
@@ -6294,7 +6294,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     </div>
 
                     {/* View Prompt Button & Quick Copy Button */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
+                    <div className="ea-ext-prompt-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
                       <button
                         type="button"
                         onClick={() => {
@@ -6362,6 +6362,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
                     {/* Auto-Run Toggle & Status Bar (Integrated inside Enhancement Prompt Box) */}
                     <div
+                      className="ea-ext-prompt-autorun"
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -6384,11 +6385,20 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           }}
                         />
                         <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: autoRunEnabled ? '#10B981' : 'var(--text-secondary)' }}>
-                          {autoRunCountdown !== null
-                            ? `⚡ Auto-starting in ${autoRunCountdown}s...`
-                            : autoRunEnabled
-                              ? 'Auto-Run: Active (Auto-runs tabs & photos)'
-                              : 'Auto-Run: Off (Manual click)'}
+                          <span className="ea-desktop-only">
+                            {autoRunCountdown !== null
+                              ? `⚡ Auto-starting in ${autoRunCountdown}s...`
+                              : autoRunEnabled
+                                ? 'Auto-Run: Active (Auto-runs tabs & photos)'
+                                : 'Auto-Run: Off (Manual click)'}
+                          </span>
+                          <span className="ea-mobile-only">
+                            {autoRunCountdown !== null
+                              ? `Starting in ${autoRunCountdown}s...`
+                              : autoRunEnabled
+                                ? 'Auto-Run · Active'
+                                : 'Auto-Run'}
+                          </span>
                         </span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -6466,7 +6476,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
           {/* SECTION C — CHROME TAB GROUPS MULTI-PIPELINE (RELATIVE TO SELECTED PROFILE) */}
           {boxConfig.showTabGroupsPipelines !== false && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div className="ea-ext-tabgroups-section" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                 <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1, overflow: 'hidden' }}>
                   <FiLayers style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
@@ -6481,6 +6491,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 </label>
                 <button
                   type="button"
+                  className="ea-ext-tabgroups-refresh-btn"
                   onClick={() => {
                     const profId = activeProfile?.id || selectedProfileId;
                     const profKey = activeProfile?.profile_key || boxConfig.browserProfileKey || (profiles[0]?.profile_key || 'Pro');
@@ -6557,6 +6568,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   return (
                     <div
                       key={group.id || group.name || groupIdx}
+                      className="ea-ext-tabgroup-item"
                       style={{
                         padding: '0.75rem 0.875rem',
                         borderRadius: '8px',
@@ -6575,6 +6587,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             {group.name}
                           </span>
                           <span
+                            className="ea-ext-tabgroup-pill"
                             style={{
                               fontSize: '0.5625rem',
                               padding: '1px 6px',
@@ -6590,6 +6603,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
                         <button
                           type="button"
+                          className="ea-ext-tabgroup-open-btn"
                           onClick={async () => {
                             if (tabs.length > 0) {
                               try {
@@ -6666,9 +6680,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
                       {/* Worker Tabs in this Group (Clean Compact Grid) */}
                       {tabs.length > 0 && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '2px' }}>
-                          <div style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                            Pipeline workers ({tabs.length} live {tabs.length === 1 ? 'tab' : 'tabs'}):
+                        <div className="ea-ext-workers-wrap" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '2px' }}>
+                          <div className="ea-ext-workers-title" style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                            <span className="ea-desktop-only">
+                              Pipeline workers ({tabs.length} live {tabs.length === 1 ? 'tab' : 'tabs'}):
+                            </span>
+                            <span className="ea-mobile-only">
+                              Workers ({tabs.length})
+                            </span>
                           </div>
                           <div
                             style={{
@@ -6680,7 +6699,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             {tabs.map((tab, idx) => (
                               <div
                                 key={tab.id || idx}
-                                title={`${tab.title || `Worker Tab #${idx + 1}`}\n${tab.url || ''}`}
+                                className="ea-ext-worker-card"
+                                title={typeof window !== 'undefined' && window.innerWidth <= 768 ? undefined : `${tab.title || `Worker Tab #${idx + 1}`}\n${tab.url || ''}`}
                                 style={{
                                   display: 'flex',
                                   alignItems: 'center',
@@ -7207,6 +7227,19 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     });
                   }
 
+                  const enhancedGalleryItems = cardItems
+                    .filter((ci) => !ci.isMissing && ci.enhanced)
+                    .map((ci) => {
+                      const eImg = ci.enhanced!;
+                      const pNum = eImg.position || ci.position;
+                      return {
+                        url: withCacheBust(eImg.url, cacheBustTimestamp) || eImg.url,
+                        fileName: eImg.filename,
+                        title: `Enhanced Photo #${pNum}`,
+                        filePath: (eImg as any).full_path || (eImg.filename ? `/Users/zinwaishine/Desktop/Project_EA/backend/storage/uploads/facebook-import/enhanced/${eImg.filename}` : undefined),
+                      };
+                    });
+
                   return cardItems.map((item) => {
                     if (item.isMissing) {
                       return (
@@ -7343,11 +7376,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                         onMouseEnter={() => setHoveredEnhancedCardKey(cardKey)}
                         onMouseLeave={() => setHoveredEnhancedCardKey((prev) => (prev === cardKey ? null : prev))}
                         onClick={() => {
+                          const targetUrl = displayUrl || img.url;
+                          const clickedIdx = Math.max(0, enhancedGalleryItems.findIndex((gi) => gi.url === targetUrl));
                           setPreviewModalImage({
-                            url: displayUrl || img.url,
+                            url: targetUrl,
                             fileName: img.filename,
                             title: `Enhanced Photo #${posNum}`,
                             filePath: (img as any).full_path || (img.filename ? `/Users/zinwaishine/Desktop/Project_EA/backend/storage/uploads/facebook-import/enhanced/${img.filename}` : undefined),
+                            items: enhancedGalleryItems,
+                            currentIndex: clickedIdx,
                           });
                         }}
                         style={{
@@ -7468,11 +7505,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              const targetUrl = displayUrl || img.url;
+                              const clickedIdx = Math.max(0, enhancedGalleryItems.findIndex((gi) => gi.url === targetUrl));
                               setPreviewModalImage({
-                                url: displayUrl || img.url,
+                                url: targetUrl,
                                 fileName: img.filename,
                                 title: `Enhanced Photo #${posNum}`,
                                 filePath: (img as any).full_path || (img.filename ? `/Users/zinwaishine/Desktop/Project_EA/backend/storage/uploads/facebook-import/enhanced/${img.filename}` : undefined),
+                                items: enhancedGalleryItems,
+                                currentIndex: clickedIdx,
                               });
                             }}
                             style={{ ...overlayBtnStyle, color: '#34D399' }}
@@ -7525,10 +7566,11 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             if (displayQueueItems.length === 0) return null;
 
             return (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+              <div className="ea-ext-queue-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div className="ea-ext-queue-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
                   <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                    Smart Image Queue ({displayQueueItems.length} Images)
+                    <span className="ea-desktop-only">Smart Image Queue ({displayQueueItems.length} Images)</span>
+                    <span className="ea-mobile-only">Image Queue ({displayQueueItems.length})</span>
                   </label>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginLeft: 'auto' }}>
                     {missingPositions.length > 0 && enhancedImages.length > 0 && !isAutomating && !isRunningTwoStage && !isHeroNode && (
@@ -7567,6 +7609,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     )}
                     <button
                       type="button"
+                      className="ea-ext-queue-refresh-btn"
                       onClick={loadQueue}
                       style={{
                         height: '24px',
@@ -7589,6 +7632,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 </div>
 
                 <div
+                  className="ea-ext-queue-grid"
                   style={{
                     display: 'grid',
                     gridTemplateColumns: displayQueueItems.length > 1 ? 'repeat(2, 1fr)' : '1fr',
@@ -7618,7 +7662,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     return (
                       <div
                         key={job.id}
-                        title={`Image #${job.original_position} · Status: ${isCompleted ? 'COMPLETED' : isMissing ? 'MISSING' : job.status}`}
+                        className="ea-ext-queue-item"
+                        title={typeof window !== 'undefined' && window.innerWidth <= 768 ? undefined : `Image #${job.original_position} · Status: ${isCompleted ? 'COMPLETED' : isMissing ? 'MISSING' : job.status}`}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -7632,6 +7677,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                           <div
+                            className="ea-ext-queue-index"
                             style={{
                               width: '18px',
                               height: '18px',
@@ -7691,6 +7737,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             </button>
                           )}
                           <span
+                            className="ea-ext-queue-status"
                             style={{
                               padding: '1px 5px',
                               borderRadius: '4px',
@@ -8104,19 +8151,20 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               }}
             >
               {/* 1. Attached Photos in Chat Sequence */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <div className="ea-prompt-preview-section-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     <FiImage size={13} style={{ color: '#10B981' }} />
                     <span>Attached Images ({attachedPhotosList.length})</span>
                   </label>
-                  <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
+                  <span className="ea-prompt-preview-subnote" style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
                     Sequence in Chat Message
                   </span>
                 </div>
 
                 {attachedPhotosList.length > 0 ? (
                   <div
+                    className="ea-prompt-preview-grid"
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -8128,6 +8176,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     {attachedPhotosList.map((photo) => (
                       <div
                         key={`${photo.index}-${photo.url}`}
+                        className="ea-prompt-preview-photo-item"
                         style={{
                           width: '80px',
                           flexShrink: 0,
@@ -8137,6 +8186,23 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                         }}
                       >
                         <div
+                          className="ea-prompt-preview-photo-frame"
+                          onClick={() => {
+                            if (photo.url) {
+                              const validPhotos = attachedPhotosList.filter((p) => !!p.url);
+                              const galleryItems = validPhotos.map((p) => ({
+                                url: p.url,
+                                title: `#${p.index} · ${p.label || 'Attached Image'}`,
+                              }));
+                              const clickedIdx = Math.max(0, validPhotos.findIndex((p) => p.index === photo.index && p.url === photo.url));
+                              setPreviewModalImage({
+                                url: photo.url,
+                                title: `#${photo.index} · ${photo.label || 'Attached Image'}`,
+                                items: galleryItems,
+                                currentIndex: clickedIdx,
+                              });
+                            }
+                          }}
                           style={{
                             width: '80px',
                             height: '66px',
@@ -8145,6 +8211,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             overflow: 'hidden',
                             position: 'relative',
                             backgroundColor: isDark ? '#25282B' : '#F1F5F9',
+                            cursor: photo.url ? 'pointer' : 'default',
                           }}
                         >
                           {photo.url ? (
@@ -8159,6 +8226,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             </div>
                           )}
                           <span
+                            className="ea-prompt-preview-photo-index"
                             style={{
                               position: 'absolute',
                               top: 3,
@@ -8174,8 +8242,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           >
                             #{photo.index}
                           </span>
+                          {photo.url && (
+                            <span className="ea-mobile-only ea-prompt-preview-photo-eye" aria-hidden="true">
+                              <FiEye size={13} />
+                            </span>
+                          )}
                         </div>
                         <div
+                          className="ea-prompt-preview-photo-label"
                           style={{
                             fontSize: '0.625rem',
                             color: 'var(--text-muted)',
@@ -8209,7 +8283,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               </div>
 
               {/* 2. Chat Prompt Message Box */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <div className="ea-prompt-preview-section-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     <FiFileText size={13} style={{ color: '#3B82F6' }} />
@@ -8313,7 +8387,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   transition: 'all 0.15s ease',
                 }}
               >
-                <FiPlay size={12} />
+                <FiPlay size={12} style={{ fill: 'currentColor' }} />
                 <span>Run Now</span>
               </button>
             </div>
@@ -8322,257 +8396,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
         ) : null;
       })()}
       {/* Full-view Image Modal (Lightbox) */}
-      {previewModalImage && createPortal(
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 999999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            backdropFilter: 'blur(8px)',
-            padding: '20px',
-            boxSizing: 'border-box',
-          }}
-          onClick={() => setPreviewModalImage(null)}
-        >
-          <div
-            style={{
-              maxWidth: '92vw',
-              maxHeight: '92vh',
-              backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-              borderRadius: '12px',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.5), 0 8px 16px rgba(0, 0, 0, 0.25)',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxSizing: 'border-box',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 16px',
-                borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
-                gap: '12px',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                <div
-                  style={{
-                    width: '26px',
-                    height: '26px',
-                    borderRadius: '6px',
-                    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                    color: '#10B981',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
-                  <FiCheckCircle size={14} />
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '0.8125rem',
-                      fontWeight: 700,
-                      color: isDark ? '#F3F4F6' : '#1E293B',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {previewModalImage.title || 'Full Resolution Image Preview'}
-                  </div>
-                  {previewModalImage.fileName && (
-                    <div
-                      style={{
-                        fontSize: '0.625rem',
-                        color: isDark ? '#8B949E' : '#64748B',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {previewModalImage.fileName}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                {previewModalImage.fileName && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      fetch(`http://127.0.0.1:9224/reveal-file?file=${encodeURIComponent(previewModalImage.fileName || '')}`).catch(() => { });
-                    }}
-                    style={{
-                      height: '28px',
-                      padding: '0 10px',
-                      borderRadius: '6px',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                      border: '1px solid var(--border-color)',
-                      color: isDark ? '#F3F4F6' : '#1E293B',
-                      fontSize: '0.6875rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                    }}
-                    title="Reveal in Finder"
-                  >
-                    <FiFolder size={12} />
-                    <span>Reveal in Finder</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleDownloadPreviewImage(previewModalImage)}
-                  style={{
-                    height: '28px',
-                    padding: '0 10px',
-                    borderRadius: '6px',
-                    backgroundColor: downloadedModalToast ? '#10B981' : '#2563EB',
-                    border: downloadedModalToast ? '1px solid #059669' : '1px solid #1D4ED8',
-                    color: '#FFFFFF',
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    textDecoration: 'none',
-                    boxShadow: '0 1px 3px rgba(37, 99, 235, 0.3)',
-                  }}
-                  title="Download image to ~/Downloads"
-                >
-                  <FiDownload size={12} />
-                  <span>{downloadedModalToast || 'Download'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPreviewModalImage(null)}
-                  style={{
-                    width: '28px',
-                    height: '28px',
-                    borderRadius: '6px',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-                    border: 'none',
-                    color: isDark ? '#9CA3AF' : '#6B7280',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.color = '#EF4444')}
-                  onMouseLeave={(e) => (e.currentTarget.style.color = isDark ? '#9CA3AF' : '#6B7280')}
-                  title="Close modal (Esc)"
-                >
-                  <FiX size={16} />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Image Body */}
-            <div
-              style={{
-                padding: '14px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: '#0a0a0a',
-                overflow: 'auto',
-                maxHeight: 'calc(92vh - 120px)',
-              }}
-            >
-              <img
-                src={previewModalImage.url}
-                alt={previewModalImage.title || 'Image Preview'}
-                style={{
-                  maxWidth: '100%',
-                  maxHeight: 'calc(80vh - 60px)',
-                  width: 'auto',
-                  height: 'auto',
-                  objectFit: 'contain',
-                  borderRadius: '6px',
-                  boxShadow: '0 8px 30px rgba(0, 0, 0, 0.7)',
-                  display: 'block',
-                }}
-              />
-            </div>
-
-            {/* Modal Footer (File path) */}
-            {previewModalImage.filePath && (
-              <div
-                style={{
-                  padding: '8px 14px',
-                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                  backgroundColor: isDark ? '#181A1D' : '#F8FAFC',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  fontSize: '0.625rem',
-                }}
-              >
-                <div
-                  style={{
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                    color: isDark ? '#93C5FD' : '#1D4ED8',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    flex: 1,
-                  }}
-                  title={previewModalImage.filePath}
-                >
-                  {previewModalImage.filePath}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(previewModalImage.filePath || '');
-                    setCopiedHeroPath(true);
-                    setTimeout(() => setCopiedHeroPath(false), 2000);
-                  }}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: copiedHeroPath ? '#10B981' : (isDark ? '#9CA3AF' : '#6B7280'),
-                    fontSize: '0.625rem',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                    padding: '2px 6px',
-                    borderRadius: '4px',
-                    flexShrink: 0,
-                  }}
-                >
-                  {copiedHeroPath ? <FiCheck size={11} /> : <FiCopy size={11} />}
-                  <span>{copiedHeroPath ? 'Copied' : 'Copy Path'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
+      {renderPreviewLightboxModal()}
 
       {/* ── COMPACT IMAGE ORDER MODAL (Drag & Drop without renaming files) ── */}
       {showOrderModal && typeof document !== 'undefined' && createPortal(

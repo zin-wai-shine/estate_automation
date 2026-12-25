@@ -1087,6 +1087,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                 {title}
               </span>
               <span
+                className="ea-attach-count-badge"
                 style={{
                   fontSize: '0.6875rem',
                   fontWeight: 700,
@@ -1236,6 +1237,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                     {/* Source Selector Tabs / Badge */}
                     {isMainBox ? (
                       <span
+                        className="ea-attach-main-badge"
                         style={{
                           padding: '2px 8px',
                           borderRadius: '5px',
@@ -1267,6 +1269,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             <button
                               key={st}
                               type="button"
+                              className={isCurrent ? 'is-active' : undefined}
                               title={st === 'reference' ? 'Reference Image (persists across Clear Canvas until deleted)' : label}
                               onClick={() => handleUpdateStep(step.id, { sourceType: st })}
                               style={{
@@ -1323,12 +1326,13 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                         }}
                       >
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                          <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
+                          <span className="ea-attach-sublabel" style={{ fontSize: '0.6875rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#475569' }}>
                             Image Source
                           </span>
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                          <div className="ea-attach-source-track" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                             <button
                               type="button"
+                              className={`ea-attach-source-btn${(step.folderSourceType || 'local') === 'local' ? ' is-active' : ''}`}
                               onClick={() => {
                                 if ((step.folderSourceType || 'local') === 'local') return;
                                 handleUpdateStep(step.id, {
@@ -1359,6 +1363,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             </button>
                             <button
                               type="button"
+                              className={`ea-attach-source-btn${step.folderSourceType === 'gdrive' ? ' is-active' : ''}`}
                               onClick={() => {
                                 if (step.folderSourceType === 'gdrive') return;
                                 handleUpdateStep(step.id, {
@@ -1436,6 +1441,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                             <div style={{ display: 'flex', gap: '6px' }}>
                               <input
                                 type="text"
+                                className="ea-attach-path-input"
                                 value={step.folderBasePath ?? DEFAULT_CONDO_BASE_DIR}
                                 onChange={(e) => {
                                   const nextPath = e.target.value;
@@ -1463,6 +1469,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                               />
                               <button
                                 type="button"
+                                className="ea-attach-browse-btn"
                                 onClick={async () => {
                                   try {
                                     const r = await fetch('http://127.0.0.1:9224/pick-folder');
@@ -2485,7 +2492,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                     {/* Sub-bar with count & Manual Choose button */}
                     <div className="ea-attach-status-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                        <span style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: isDark ? '#8B949E' : '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {sourceImages.length > 0
                             ? `Found ${sourceImages.length} photo${sourceImages.length !== 1 ? 's' : ''} in ${selectedSource?.title || 'Workflow'}`
                             : `Found 0 photos in ${selectedSource?.title || 'Workflow'} (Awaiting results)`}
@@ -2543,6 +2550,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
 
                     {sourceImages.length === 0 && (
                       <div
+                        className="ea-mobile-hide-hint"
                         style={{
                           padding: '8px 10px',
                           borderRadius: '6px',
@@ -2680,6 +2688,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           {!hideAddGroup && (
             <button
               type="button"
+              className="ea-attach-add-group-btn"
               disabled={totalCondoImagesCount >= 10}
               onClick={(e) => {
                 e.preventDefault();

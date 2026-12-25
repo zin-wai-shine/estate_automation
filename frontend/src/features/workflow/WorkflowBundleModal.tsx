@@ -594,7 +594,12 @@ export const WorkflowBundleModal: React.FC<WorkflowBundleModalProps> = ({
               >
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', fontWeight: 600 }}>
                   <FiUpload size={13} style={{ color: 'var(--text-secondary)' }} />
-                  {importedFileName || 'Choose or drop .bolthaven.json'}
+                  {importedFileName || (
+                    <>
+                      <span className="ea-desktop-only">Choose or drop .bolthaven.json</span>
+                      <span className="ea-mobile-only">Choose .bolthaven.json</span>
+                    </>
+                  )}
                 </div>
                 {!parsedBundle && (
                   <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>

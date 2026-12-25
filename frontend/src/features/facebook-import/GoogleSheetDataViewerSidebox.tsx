@@ -22,6 +22,7 @@ import {
   FiAlertTriangle,
   FiSave,
   FiClock,
+  FiMoreHorizontal,
 } from 'react-icons/fi';
 import { SiGooglesheets } from 'react-icons/si';
 import { type DynamicAIBoxConfig } from './FacebookWorkflowCanvas';
@@ -72,6 +73,15 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
   const [editError, setEditError] = useState<string | null>(null);
 
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
+  const [showMobileHeaderMenu, setShowMobileHeaderMenu] = useState<boolean>(false);
+  const [selectedMobileRow, setSelectedMobileRow] = useState<{ item: SheetRowItem; displayNum: number } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setShowMobileHeaderMenu(false);
+      setSelectedMobileRow(null);
+    }
+  }, [isOpen]);
 
   // Global search & per-column search filters
   const [globalSearch, setGlobalSearch] = useState<string>('');
@@ -493,10 +503,11 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
         </div>
 
         {/* Action Controls */}
-        <div className="sheet-viewer-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        <div className="sheet-viewer-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, position: 'relative' }}>
           {/* Refresh Button */}
           <button
             type="button"
+            className="ea-desktop-only"
             onClick={() => fetchSheetData()}
             disabled={loading}
             title="Refresh rows from Google Sheets"
@@ -522,6 +533,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           {/* Export CSV Button */}
           <button
             type="button"
+            className="ea-desktop-only"
             onClick={handleExportCSV}
             disabled={rows.length === 0}
             title="Export filtered data as CSV file"
@@ -547,6 +559,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           {/* Open External Sheet */}
           {sheetUrl && (
             <a
+              className="ea-desktop-only"
               href={sheetUrl}
               target="_blank"
               rel="noopener noreferrer"
@@ -570,6 +583,17 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
               <span>Open Sheet</span>
             </a>
           )}
+
+          {/* Mobile Overflow Actions Trigger */}
+          <button
+            type="button"
+            className="ea-mobile-only sheet-viewer-more-btn"
+            onClick={() => setShowMobileHeaderMenu((prev) => !prev)}
+            title="More options"
+            aria-label="More options"
+          >
+            <FiMoreHorizontal size={18} />
+          </button>
 
           {/* Expand / Minimize Width */}
           <button
@@ -596,6 +620,7 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           {/* Close Button */}
           <button
             type="button"
+            className="sheet-viewer-close-btn"
             onClick={onClose}
             title="Close Data Viewer"
             style={{
@@ -615,6 +640,51 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           </button>
         </div>
       </div>
+
+      {/* Mobile Header Actions Menu */}
+      {showMobileHeaderMenu && (
+        <>
+          <div
+            className="ea-mobile-only sheet-viewer-mobile-menu-backdrop"
+            onClick={() => setShowMobileHeaderMenu(false)}
+          />
+          <div className="ea-mobile-only sheet-viewer-mobile-menu">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setShowMobileHeaderMenu(false);
+                fetchSheetData();
+              }}
+            >
+              <FiRefreshCw size={16} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
+              <span>Refresh Rows</span>
+            </button>
+            <button
+              type="button"
+              disabled={rows.length === 0}
+              onClick={() => {
+                setShowMobileHeaderMenu(false);
+                handleExportCSV();
+              }}
+            >
+              <FiDownload size={16} />
+              <span>Export CSV</span>
+            </button>
+            {sheetUrl && (
+              <a
+                href={sheetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setShowMobileHeaderMenu(false)}
+              >
+                <FiExternalLink size={16} />
+                <span>Open Google Sheet</span>
+              </a>
+            )}
+          </div>
+        </>
+      )}
 
       {/* ── Action Success Message Banner ────────────────────────────────────── */}
       {actionSuccessMessage && (
@@ -1165,10 +1235,25 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
                   const actualRowNumber = item.originalIndex + 1;
                   const isEven = rowIdx % 2 === 0;
                   const row = item.values;
+                  const isMobileRowSel =
+                    selectedMobileRow?.item.sheetRowNum === item.sheetRowNum &&
+                    selectedMobileRow?.item.originalIndex === item.originalIndex;
 
                   return (
                     <tr
                       key={`row-${item.sheetRowNum}-${item.originalIndex}`}
+                      className={isMobileRowSel ? 'is-mobile-selected' : undefined}
+                      onClick={() => {
+                        if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+                          setSelectedMobileRow((prev) =>
+                            prev &&
+                            prev.item.sheetRowNum === item.sheetRowNum &&
+                            prev.item.originalIndex === item.originalIndex
+                              ? null
+                              : { item, displayNum: actualRowNumber }
+                          );
+                        }
+                      }}
                       style={{
                         backgroundColor: isEven
                           ? (isDark ? 'transparent' : '#FFFFFF')
@@ -1369,6 +1454,59 @@ export const GoogleSheetDataViewerSidebox: React.FC<GoogleSheetDataViewerSidebox
           </table>
         )}
       </div>
+
+      {/* Mobile Selected Row Action Bar (revealed only when user taps a row on mobile) */}
+      {selectedMobileRow && (
+        <div className="ea-mobile-only sheet-viewer-row-action-bar">
+          <div className="sheet-viewer-row-action-info">
+            <span className="sheet-viewer-row-action-num">#{selectedMobileRow.displayNum}</span>
+            <span className="sheet-viewer-row-action-label">
+              {selectedMobileRow.item.values.find((v) => String(v || '').trim().length > 0) || 'Row Selected'}
+            </span>
+          </div>
+          <div className="sheet-viewer-row-action-btns">
+            <button
+              type="button"
+              className="sheet-viewer-row-edit-pill"
+              onClick={() => {
+                const target = selectedMobileRow;
+                setSelectedMobileRow(null);
+                setRowToEdit({
+                  item: target.item,
+                  displayNum: target.displayNum,
+                  draftValues: headers.map((_, cIdx) => target.item.values[cIdx] || ''),
+                });
+              }}
+            >
+              <FiEdit2 size={14} />
+              <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              className="sheet-viewer-row-delete-pill"
+              onClick={() => {
+                const target = selectedMobileRow;
+                setSelectedMobileRow(null);
+                setRowToDelete({
+                  item: target.item,
+                  displayNum: target.displayNum,
+                });
+              }}
+            >
+              <FiTrash2 size={14} />
+              <span>Delete</span>
+            </button>
+            <button
+              type="button"
+              className="sheet-viewer-row-dismiss-pill"
+              onClick={() => setSelectedMobileRow(null)}
+              aria-label="Clear selection"
+            >
+              <FiX size={14} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Table Footer & Pagination ───────────────────────────────────────── */}
       <div

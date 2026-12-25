@@ -8289,6 +8289,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
 
             return (
               <>
+                {/* Clean non-blurry status bar scrim on mobile canvas */}
+                <div className="mobile-canvas-top-clean" aria-hidden="true" />
+
                 {/* Mobile-only Top-Left: Single Apple HIG 44px Back Button */}
                 <button
                   type="button"
@@ -11008,8 +11011,8 @@ export const CreateWorkflowView: React.FC = () => {
         display: 'flex',
         flexDirection: 'column',
         flex: isCanvasOpen ? 1 : 'initial',
-        height: isCanvasOpen ? (isMobileView ? '100dvh' : '100vh') : (formats.length === 0 ? 'calc(100vh - 6rem)' : 'auto'),
-        minHeight: isCanvasOpen ? (isMobileView ? '100dvh' : '100vh') : (formats.length === 0 ? '620px' : 'auto'),
+        height: isCanvasOpen ? (isMobileView ? '100%' : '100vh') : (formats.length === 0 ? 'calc(100vh - 6rem)' : 'auto'),
+        minHeight: isCanvasOpen ? (isMobileView ? '100%' : '100vh') : (formats.length === 0 ? '620px' : 'auto'),
         width: '100%',
         boxSizing: 'border-box',
         gap: !isCanvasOpen && formats.length > 0 ? '1.25rem' : 0,
@@ -11138,7 +11141,7 @@ export const CreateWorkflowView: React.FC = () => {
         isCanvasOpen ? (
           <WorkflowCanvasSkeleton />
         ) : (
-          <div style={{ padding: isMobileView ? '0.5rem 0' : '0.25rem 0' }}>
+          <div style={{ padding: isMobileView ? 0 : '0.25rem 0' }}>
             <WorkflowListSkeleton />
           </div>
         )
