@@ -31,6 +31,7 @@ const PostHistoryView = lazyNamed(() => import('./features/autopost/PostHistoryV
 const AuthManagerView = lazyNamed(() => import('./features/autopost/AuthManagerView'), 'AuthManagerView');
 const WatermarkView = lazyNamed(() => import('./features/watermark/WatermarkView'), 'WatermarkView');
 const PropertiesListView = lazyNamed(() => import('./features/portal-properties/PropertiesListView'), 'PropertiesListView');
+const ContractsView = lazyNamed(() => import('./features/contracts/ContractsView'), 'ContractsView');
 
 const initialProperties: Property[] = [
   {
@@ -236,7 +237,10 @@ const MainApp: React.FC = () => {
   return (
     <AppLayout>
       <ErrorBoundary fallbackTitle="Page Error">
-        <Suspense fallback={<RouteSkeleton pathname={location.pathname} search={location.search} />}>
+        <Suspense
+          key={location.pathname.startsWith('/contracts') ? '/contracts' : location.pathname}
+          fallback={<RouteSkeleton pathname={location.pathname} search={location.search} />}
+        >
           <Routes>
             <Route path="/" element={<Navigate to="/create-workflow" replace />} />
             <Route path="/mobile" element={<Navigate to="/create-workflow" replace />} />
@@ -258,6 +262,9 @@ const MainApp: React.FC = () => {
             <Route path="/facebook-tokens" element={<AuthManagerView />} />
             <Route path="/create-workflow" element={<CreateWorkflowView />} />
             <Route path="/portal-properties" element={<PropertiesListView />} />
+            <Route path="/contracts" element={<ContractsView />} />
+            <Route path="/contracts/:contractId" element={<ContractsView />} />
+            <Route path="/contracts/:contractId/preview" element={<ContractsView />} />
             <Route path="/inbox" element={<PropertyInboxView properties={properties} onProcessProperty={(id) => handleProcessBatch([id])} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
             <Route path="/prompts" element={<PromptTemplatesView />} />
             <Route path="/testing" element={<TestingView />} />
@@ -278,7 +285,7 @@ export function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <BrowserRouter>
+        <BrowserRouter useTransitions={false}>
           <MainApp />
           <GlobalTooltip />
           <MacNotificationHost />

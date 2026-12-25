@@ -23,6 +23,7 @@ import {
   FiCompass,
   FiSliders,
   FiCpu,
+  FiClipboard,
 } from 'react-icons/fi';
 import { getRemainingPostsCount, subscribeRemainingPosts } from '../../features/remaining-posts/remainingPostsStorage';
 
@@ -161,6 +162,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         { id: 'portal-properties', label: 'Properties List', icon: <LuBuilding2 /> },
         { id: 'add-url', label: 'General URL', icon: <FiPlusSquare /> },
         { id: 'prompts', label: 'Prompt Templates', icon: <FiFileText /> },
+        { id: 'contracts', label: 'Contracts', icon: <FiClipboard /> },
       ],
     },
     {
@@ -185,6 +187,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     (activeTab === 'ai-models' ? { id: 'ai-models', label: 'AI Models & History', icon: <FiCpu /> } : allNavItems[0]);
 
   const isCurrentlyInCanvas = Boolean(isCanvasMode || isWorkflowCanvasRoute());
+  const isContractStudio = activeTab === 'contracts';
 
   useEffect(() => {
     const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -228,6 +231,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       return;
     }
 
+    if (id === 'contracts') {
+      window.dispatchEvent(new CustomEvent('contracts:show-files'));
+    }
+    setNavTip(null);
     navigate(`/${id}`);
     setIsMobileOpen(false);
   };
@@ -334,8 +341,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         position: isMobile && isCurrentlyInCanvas ? 'fixed' : 'relative',
         inset: isMobile && isCurrentlyInCanvas ? 0 : undefined,
         minHeight: isMobile ? '100lvh' : '100vh',
-        height: 'auto',
-        overflow: isMobile && isCurrentlyInCanvas ? 'hidden' : 'visible',
+        height: !isMobile && isContractStudio ? '100vh' : 'auto',
+        overflow: (isMobile && isCurrentlyInCanvas) || (!isMobile && isContractStudio) ? 'hidden' : 'visible',
         display: 'flex',
         flexDirection: 'column',
         backgroundColor: 'var(--bg-main)',
@@ -874,12 +881,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           flex: 1,
           marginLeft: isMobile ? 0 : currentSidebarWidth,
           marginTop: isMobile ? 0 : (isCurrentlyInCanvas ? 0 : '56px'),
-          height: isCurrentlyInCanvas ? (isMobile ? '100%' : '100vh') : 'auto',
+          height: isCurrentlyInCanvas ? (isMobile ? '100%' : '100vh') : (isContractStudio && !isMobile ? 'calc(100vh - 56px)' : 'auto'),
           minHeight: isMobile && isCurrentlyInCanvas ? 0 : undefined,
           display: 'flex',
           flexDirection: 'column',
           minWidth: 0,
-          overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',
+          overflow: isCurrentlyInCanvas || (isContractStudio && !isMobile) ? 'hidden' : 'visible',
           transition: 'margin-left 0.26s cubic-bezier(0.4, 0, 0.2, 1), margin-top 0.26s cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
@@ -887,19 +894,31 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           ref={mainRef}
           style={{
             flex: 1,
-            paddingTop: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(92px + env(safe-area-inset-top, 0px))' : '1.25rem'),
-            paddingRight: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-right, 0px))' : '1.25rem'),
-            paddingBottom: isCurrentlyInCanvas ? 0 : (isMobile ? 'calc(1rem + env(safe-area-inset-bottom, 0px))' : '1.25rem'),
-            paddingLeft: isCurrentlyInCanvas ? 0 : (isMobile ? 'max(0.75rem, env(safe-area-inset-left, 0px))' : '1.25rem'),
-            maxWidth: isCurrentlyInCanvas ? '100%' : '1400px',
+            paddingTop: isCurrentlyInCanvas
+              ? 0
+              : isContractStudio
+                ? (isMobile ? 'calc(76px + env(safe-area-inset-top, 0px))' : 0)
+                : (isMobile ? 'calc(92px + env(safe-area-inset-top, 0px))' : '1.25rem'),
+            paddingRight: isCurrentlyInCanvas || isContractStudio
+              ? 0
+              : (isMobile ? 'max(0.75rem, env(safe-area-inset-right, 0px))' : '1.25rem'),
+            paddingBottom: isCurrentlyInCanvas
+              ? 0
+              : isContractStudio
+                ? (isMobile ? 'env(safe-area-inset-bottom, 0px)' : 0)
+                : (isMobile ? 'calc(1rem + env(safe-area-inset-bottom, 0px))' : '1.25rem'),
+            paddingLeft: isCurrentlyInCanvas || isContractStudio
+              ? 0
+              : (isMobile ? 'max(0.75rem, env(safe-area-inset-left, 0px))' : '1.25rem'),
+            maxWidth: isCurrentlyInCanvas || isContractStudio ? '100%' : '1400px',
             width: '100%',
             margin: '0 auto',
             boxSizing: 'border-box',
             minHeight: isCurrentlyInCanvas ? 0 : undefined,
-            height: isCurrentlyInCanvas ? '100%' : 'auto',
-            display: isCurrentlyInCanvas ? 'flex' : 'block',
-            flexDirection: isCurrentlyInCanvas ? 'column' : 'initial',
-            overflow: isCurrentlyInCanvas ? 'hidden' : 'visible',
+            height: isCurrentlyInCanvas || (isContractStudio && !isMobile) ? '100%' : 'auto',
+            display: isCurrentlyInCanvas || isContractStudio ? 'flex' : 'block',
+            flexDirection: isCurrentlyInCanvas || isContractStudio ? 'column' : 'initial',
+            overflow: isCurrentlyInCanvas || (isContractStudio && !isMobile) ? 'hidden' : 'visible',
           }}
         >
           {children}

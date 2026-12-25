@@ -35,6 +35,21 @@ const STORAGE_GROUPS_KEY = 'estate_saved_workflow_groups_v1';
 const STORAGE_SELECTED_FORMAT_ID_KEY = 'estate_active_workflow_format_id_v2';
 const STORAGE_PINNED_FORMAT_ID_KEY = 'estate_pinned_workflow_format_id_v2';
 
+let inMemoryWorkflowFormats: WorkflowFormat[] | null = null;
+let lastSyncedBackendTimestamp = 0;
+
+export const getInMemoryWorkflowFormats = (): WorkflowFormat[] | null => inMemoryWorkflowFormats;
+
+export const setInMemoryWorkflowFormats = (formats: WorkflowFormat[] | null) => {
+  inMemoryWorkflowFormats = formats;
+};
+
+export const getLastWorkflowBackendTimestamp = (): number => lastSyncedBackendTimestamp;
+
+export const setLastWorkflowBackendTimestamp = (ts: number) => {
+  lastSyncedBackendTimestamp = ts;
+};
+
 export const getSavedWorkflowGroups = (): WorkflowGroup[] => {
   try {
     const raw = localStorage.getItem(STORAGE_GROUPS_KEY);
@@ -452,6 +467,7 @@ export const hasCachedWorkflowFormats = (): boolean => {
 
 export const setCachedWorkflowFormatsLocal = (formats: WorkflowFormat[]) => {
   const isolatedFormats = ensureFormatsAreIsolated(formats);
+  inMemoryWorkflowFormats = isolatedFormats;
   try {
     localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(isolatedFormats));
     localStorage.removeItem(STORAGE_FORMATS_COMPACT_KEY);
@@ -487,7 +503,9 @@ export const getSavedWorkflowFormats = (fallbackToDefaults = true): WorkflowForm
             config: sanitizeAndResolveCollisions(format.config, format.id),
           };
         });
-        return ensureFormatsAreIsolated(formatted, !isCompactWorkflowCache());
+        const isolated = ensureFormatsAreIsolated(formatted, !isCompactWorkflowCache());
+        inMemoryWorkflowFormats = isolated;
+        return isolated;
       }
     }
   } catch (e) {
@@ -496,7 +514,7 @@ export const getSavedWorkflowFormats = (fallbackToDefaults = true): WorkflowForm
   if (!fallbackToDefaults) {
     return [];
   }
-  return ensureFormatsAreIsolated(
+  const defaults = ensureFormatsAreIsolated(
     INITIAL_DEFAULT_FORMATS.map((f) => ({
       ...f,
       isPinned: f.isPinned !== undefined ? Boolean(f.isPinned) : (pinnedId ? formatIsPinned(f, pinnedId) : false),
@@ -504,6 +522,8 @@ export const getSavedWorkflowFormats = (fallbackToDefaults = true): WorkflowForm
     })),
     false
   );
+  inMemoryWorkflowFormats = defaults;
+  return defaults;
 };
 
 function formatIsPinned(f: WorkflowFormat, pinnedId: string): boolean {
@@ -526,6 +546,8 @@ let saveBackendDebounceTimer: any = null;
 
 export const saveWorkflowFormatsList = (formats: WorkflowFormat[], immediate = false) => {
   const isolatedFormats = ensureFormatsAreIsolated(formats);
+  inMemoryWorkflowFormats = isolatedFormats;
+  lastSyncedBackendTimestamp = 0;
 
   // Synchronously save to localStorage immediately so navigating back/away preserves all node positions
   setCachedWorkflowFormatsLocal(isolatedFormats);

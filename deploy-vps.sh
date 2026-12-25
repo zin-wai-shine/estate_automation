@@ -42,6 +42,7 @@ if [ "$WITH_DATA" = false ]; then
     --exclude 'backend/data/workflow_config.json'
     --exclude 'backend/data/prompt_templates.json'
     --exclude 'backend/data/crop_formats.json'
+    --exclude 'backend/data/contracts_store.json'
     --exclude 'backend/data/bolthaven.db'
   )
 fi

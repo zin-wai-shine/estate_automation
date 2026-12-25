@@ -2,6 +2,7 @@ import React from 'react';
 import ReactSelect, {
   components,
   type DropdownIndicatorProps,
+  type MenuProps,
   type SingleValueProps,
   type GroupBase,
   type StylesConfig,
@@ -27,6 +28,7 @@ export interface SelectProps {
   height?: string;
   isSearchable?: boolean;
   isDisabled?: boolean;
+  preserveSelection?: boolean;
   className?: string;
   id?: string;
 }
@@ -76,9 +78,29 @@ export const Select: React.FC<SelectProps> = ({
   height = '40px',
   isSearchable = false,
   isDisabled = false,
+  preserveSelection = false,
   className,
   id,
 }) => {
+  const [preserveOpen, setPreserveOpen] = React.useState(false);
+  const preserveWrapRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!preserveSelection || !preserveOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (preserveWrapRef.current?.contains(target) ||
+          target.closest('[data-preserve-menu="true"], .ea-select__menu'))
+      ) {
+        return;
+      }
+      setPreserveOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside, true);
+    return () => document.removeEventListener('mousedown', handleOutside, true);
+  }, [preserveSelection, preserveOpen]);
   const selectedOption = React.useMemo(() => {
     for (const opt of options) {
       if ('options' in opt && Array.isArray((opt as SelectGroup).options)) {
@@ -252,27 +274,68 @@ export const Select: React.FC<SelectProps> = ({
     }),
   };
 
-  return (
+  const PreserveMenu = React.useCallback(
+    (menuProps: MenuProps<SelectOption, false, GroupBase<SelectOption>>) => (
+      <components.Menu
+        {...menuProps}
+        innerProps={{
+          ...menuProps.innerProps,
+          ['data-preserve-menu' as string]: 'true',
+          onMouseDown: (e: React.MouseEvent<HTMLDivElement>) => {
+            // Prevent menu clicks from focusing Select's hidden input (preserving editor text selection)
+            e.preventDefault();
+          },
+        }}
+      />
+    ),
+    []
+  );
+
+  const selectEl = (
     <ReactSelect<SelectOption, false, GroupBase<SelectOption>>
       id={id}
       className={className}
       classNamePrefix="ea-select"
       value={selectedOption}
+      menuIsOpen={preserveSelection ? preserveOpen : undefined}
       onChange={(opt) => {
         if (opt) onChange(opt.value);
+        if (preserveSelection) setPreserveOpen(false);
       }}
       options={options as (SelectOption | GroupBase<SelectOption>)[]}
       styles={customStyles}
       components={{
         DropdownIndicator: CustomDropdownIndicator,
         SingleValue: CustomSingleValue,
+        ...(preserveSelection ? { Menu: PreserveMenu } : {}),
       }}
       placeholder={placeholder}
-      isSearchable={isSearchable}
+      isSearchable={preserveSelection ? false : isSearchable}
       isDisabled={isDisabled}
       menuPlacement="auto"
       menuPosition="fixed"
       menuPortalTarget={typeof document !== 'undefined' ? document.body : undefined}
     />
   );
+
+  if (preserveSelection) {
+    return (
+      <div
+        ref={preserveWrapRef}
+        onMouseDownCapture={(e) => {
+          const target = e.target as HTMLElement | null;
+          e.preventDefault();
+          if (target?.closest('[data-preserve-menu="true"], .ea-select__menu')) {
+            return;
+          }
+          e.stopPropagation();
+          if (!isDisabled) setPreserveOpen((o) => !o);
+        }}
+      >
+        {selectEl}
+      </div>
+    );
+  }
+
+  return selectEl;
 };

@@ -994,6 +994,74 @@ export const SettingsSkeleton: React.FC = () => (
 );
 
 /**
+ * Matches the Contracts Files & Templates library landing page layout.
+ */
+export const ContractFilesSkeleton: React.FC = () => (
+  <div className="contract-files-page">
+    <div className="contract-files-container">
+      <div className="contract-files-section">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <Skeleton width="180px" height="18px" />
+          <Skeleton width="310px" height="12px" muted />
+        </div>
+        <div className="contract-files-templates-strip">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
+                padding: '10px 12px',
+                borderRadius: '12px',
+                border: '1px solid var(--border-color)',
+                backgroundColor: 'var(--bg-secondary)',
+              }}
+            >
+              <Skeleton width="44px" height="54px" borderRadius="6px" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
+                <Skeleton width="76%" height="13px" />
+                <Skeleton width="52%" height="10px" muted />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="contract-files-section">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Skeleton width="128px" height="18px" />
+            <Skeleton width="28px" height="22px" borderRadius="9999px" muted />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Skeleton width="220px" height="34px" borderRadius="9px" muted />
+            <Skeleton width="62px" height="34px" borderRadius="8px" muted />
+          </div>
+        </div>
+        <div className="contract-files-grid">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div
+              key={i}
+              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}
+            >
+              <Skeleton
+                width="100%"
+                height="auto"
+                borderRadius="12px"
+                muted={i === 0}
+                style={{ aspectRatio: '3 / 4' }}
+              />
+              <Skeleton width="72%" height="13px" muted />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+);
+
+/**
  * Matches Auto Post / Watermark Studio / Facebook Import split workspace layout.
  */
 export const SplitWorkspaceSkeleton: React.FC = () => (
@@ -1125,6 +1193,10 @@ export const RouteSkeleton: React.FC<{
 
   if (p.startsWith('/settings') || p.startsWith('/ai-models')) {
     return <SettingsSkeleton />;
+  }
+
+  if (p.startsWith('/contracts')) {
+    return <ContractFilesSkeleton />;
   }
 
   if (p.startsWith('/watermark') || p.startsWith('/facebook-import') || p.startsWith('/testing')) {

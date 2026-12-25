@@ -34,6 +34,10 @@ import { addAIHistoryEntry, isAIProviderActive, findCustomAIModelById, resolveEx
 import {
   INITIAL_DEFAULT_FORMATS,
   getSavedWorkflowFormats,
+  getInMemoryWorkflowFormats,
+  setInMemoryWorkflowFormats,
+  getLastWorkflowBackendTimestamp,
+  setLastWorkflowBackendTimestamp,
   hasCachedWorkflowFormats,
   isCompactWorkflowCache,
   setCachedWorkflowFormatsLocal,
@@ -10213,67 +10217,81 @@ export const CreateWorkflowView: React.FC = () => {
   const isDark = actualTheme === 'dark';
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [formats, setFormats] = useState<WorkflowFormat[]>(() => getSavedWorkflowFormats(false));
-  const formatsRef = useRef<WorkflowFormat[]>(formats);
-  formatsRef.current = formats;
-  const [isLoadingFormats, setIsLoadingFormats] = useState<boolean>(() => !hasCachedWorkflowFormats());
-  const [loadFormatsError, setLoadFormatsError] = useState<string | null>(null);
-  const [activeFormatId, setActiveId] = useState<string>(() => getActiveWorkflowFormatId());
-  const [isCanvasOpen, setIsCanvasOpen] = useState<boolean>(() => {
+  const initialMountDataRef = useRef<{
+    formats: WorkflowFormat[];
+    activeId: string;
+    isCanvasOpen: boolean;
+    visibleFormatId: string | null;
+    mountedSessionIds: string[];
+    needsDeferredCacheRead: boolean;
+  } | null>(null);
+  if (initialMountDataRef.current === null) {
+    // Only use instant in-memory formats on initial render so navigating to Workflows never freezes on localStorage JSON parsing
+    const memList = getInMemoryWorkflowFormats();
+    const list = memList || [];
+    const activeId = getActiveWorkflowFormatId();
+    let urlId: string | null = null;
+    let canvasFlag = false;
+    let savedOpenFlag = false;
+    let savedOpen: string[] = [];
     try {
       const sp = new URLSearchParams(window.location.search);
-      if (sp.get('id') || sp.get('format') || sp.get('canvas') === 'true') return true;
-      return localStorage.getItem('ea_workflow_canvas_open') === 'true';
-    } catch {
-      return false;
+      urlId = sp.get('id') || sp.get('format');
+      canvasFlag = sp.get('canvas') === 'true';
+      savedOpenFlag = localStorage.getItem('ea_workflow_canvas_open') === 'true';
+      const raw = localStorage.getItem('ea_open_workflow_canvas_ids');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const validSet = new Set(list.map((f) => f.id));
+          savedOpen = parsed.filter(
+            (id): id is string => typeof id === 'string' && (list.length === 0 || validSet.has(id))
+          );
+        }
+      }
+    } catch {}
+
+    const canvasOpenOnInit = Boolean(urlId || canvasFlag) || savedOpenFlag;
+    const visId = urlId || (list.find((f) => f.id === activeId) || list[0])?.id || activeId || null;
+    const targetInitId = urlId || activeId;
+    const matched = list.find((f) => f.id === targetInitId) || list[0];
+    const idToMount = matched?.id || targetInitId;
+    if (canvasOpenOnInit && idToMount && !savedOpen.includes(idToMount)) {
+      savedOpen = [...savedOpen, idToMount];
     }
-  });
-  const [visibleFormatId, setVisibleFormatId] = useState<string | null>(() => {
-    const list = getSavedWorkflowFormats(false);
-    const sp = new URLSearchParams(window.location.search);
-    const urlId = sp.get('id') || sp.get('format');
-    if (urlId) return urlId;
-    const id = getActiveWorkflowFormatId();
-    return (list.find((f) => f.id === id) || list[0])?.id || id || null;
-  });
+
+    initialMountDataRef.current = {
+      formats: list,
+      activeId,
+      isCanvasOpen: canvasOpenOnInit,
+      visibleFormatId: visId,
+      mountedSessionIds: savedOpen,
+      needsDeferredCacheRead: memList === null,
+    };
+  }
+  const initMount = initialMountDataRef.current;
+
+  const [formats, setFormats] = useState<WorkflowFormat[]>(initMount.formats);
+  const formatsRef = useRef<WorkflowFormat[]>(formats);
+  formatsRef.current = formats;
+  const [isLoadingFormats, setIsLoadingFormats] = useState<boolean>(
+    () => initMount.formats.length === 0
+  );
+  const [loadFormatsError, setLoadFormatsError] = useState<string | null>(null);
+  const [activeFormatId, setActiveId] = useState<string>(initMount.activeId);
+  const [isCanvasOpen, setIsCanvasOpen] = useState<boolean>(initMount.isCanvasOpen);
+  const [visibleFormatId, setVisibleFormatId] = useState<string | null>(initMount.visibleFormatId);
   const editingFormat = useMemo(
     () => (visibleFormatId ? formats.find((f) => f.id === visibleFormatId) : undefined) || formats[0] || null,
     [formats, visibleFormatId]
   );
-  const [mountedSessionIds, setMountedSessionIds] = useState<string[]>(() => {
-    try {
-      const list = getSavedWorkflowFormats(false);
-      const validSet = new Set(list.map((f) => f.id));
-      let savedOpen: string[] = [];
-      try {
-        const raw = localStorage.getItem('ea_open_workflow_canvas_ids');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            savedOpen = parsed.filter(
-              (id): id is string => typeof id === 'string' && (list.length === 0 || validSet.has(id))
-            );
-          }
-        }
-      } catch {}
+  const [mountedSessionIds, setMountedSessionIds] = useState<string[]>(initMount.mountedSessionIds);
+  const [allowBackgroundSessions, setAllowBackgroundSessions] = useState<boolean>(false);
 
-      const sp = new URLSearchParams(window.location.search);
-      const urlId = sp.get('id') || sp.get('format');
-      const canvasOpenOnInit =
-        Boolean(urlId || sp.get('canvas') === 'true') ||
-        localStorage.getItem('ea_workflow_canvas_open') === 'true';
-      if (!canvasOpenOnInit) return savedOpen;
-      const targetInitId = urlId || getActiveWorkflowFormatId();
-      const matched = list.find((f) => f.id === targetInitId) || list[0];
-      const idToMount = matched?.id || targetInitId;
-      if (idToMount && !savedOpen.includes(idToMount)) {
-        return [...savedOpen, idToMount];
-      }
-      return savedOpen;
-    } catch {
-      return [];
-    }
-  });
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setAllowBackgroundSessions(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
   useEffect(() => {
     if (isLoadingFormats) return;
     try {
@@ -10512,12 +10530,15 @@ export const CreateWorkflowView: React.FC = () => {
     setHeaderCenterEl(document.getElementById('header-center-portal'));
     setHeaderActionEl(document.getElementById('header-action-portal'));
 
-    const applyPersistedEnabledToFormats = (list: WorkflowFormat[]): WorkflowFormat[] =>
-      ensureFormatsAreIsolated(list).map((f) =>
+    const applyPersistedEnabledToFormats = (list: WorkflowFormat[]): WorkflowFormat[] => {
+      const next = ensureFormatsAreIsolated(list).map((f) =>
         f && f.config ? { ...f, config: applyPersistedNodeEnabledToConfig(f.config, f.id) } : f
       );
+      setInMemoryWorkflowFormats(next);
+      return next;
+    };
 
-    const syncFromBackend = () => {
+    const syncFromBackend = (force = false) => {
       setLoadFormatsError(null);
       fetch('/api/workflow/config')
         .then((res) => {
@@ -10525,6 +10546,15 @@ export const CreateWorkflowView: React.FC = () => {
           return res.json();
         })
         .then((data) => {
+          if (
+            !force &&
+            data?.timestamp &&
+            data.timestamp === getLastWorkflowBackendTimestamp() &&
+            formatsRef.current.length > 0
+          ) {
+            setIsLoadingFormats(false);
+            return;
+          }
           if (data && Array.isArray(data.workflow_formats) && data.workflow_formats.length > 0) {
             try {
               const localRaw = localStorage.getItem('estate_saved_workflow_formats_v2');
@@ -10549,22 +10579,26 @@ export const CreateWorkflowView: React.FC = () => {
             } catch {}
 
             const syncedFormats = applyPersistedEnabledToFormats(data.workflow_formats);
+            if (data.timestamp) setLastWorkflowBackendTimestamp(data.timestamp);
             setFormats(syncedFormats);
             setIsLoadingFormats(false);
             setCachedWorkflowFormatsLocal(syncedFormats);
           } else if (data && (!data.workflow_formats || data.workflow_formats.length === 0)) {
             const rawLocal = localStorage.getItem('estate_saved_workflow_formats_v2');
             if (rawLocal === '[]') {
+              setInMemoryWorkflowFormats([]);
               setFormats([]);
               setIsLoadingFormats(false);
               return;
             }
             const local = getSavedWorkflowFormats(true);
+            setInMemoryWorkflowFormats(local);
             setFormats(local);
             setIsLoadingFormats(false);
             if (local.length > 0 && !isDefaultSeedWorkflowList(local)) {
               saveWorkflowFormatsList(local, true);
             } else if (local.length === 0) {
+              setInMemoryWorkflowFormats(INITIAL_DEFAULT_FORMATS);
               setFormats(INITIAL_DEFAULT_FORMATS);
             }
           } else {
@@ -10579,11 +10613,30 @@ export const CreateWorkflowView: React.FC = () => {
         });
     };
 
-    syncFromBackend();
-    const handleWfSync = () => syncFromBackend();
+    let rafId: number | null = null;
+    if (initMount.needsDeferredCacheRead) {
+      rafId = requestAnimationFrame(() => {
+        if (hasCachedWorkflowFormats()) {
+          const cachedList = getSavedWorkflowFormats(false);
+          if (cachedList.length > 0) {
+            setFormats(cachedList);
+            setIsLoadingFormats(false);
+            setVisibleFormatId((prev) =>
+              prev && cachedList.some((f) => f.id === prev) ? prev : cachedList[0].id
+            );
+          }
+        }
+        syncFromBackend(false);
+      });
+    } else {
+      syncFromBackend(false);
+    }
+
+    const handleWfSync = () => syncFromBackend(true);
     window.addEventListener('ea_workflow_updated', handleWfSync);
     window.addEventListener('ea_crop_formats_updated', handleWfSync);
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       window.removeEventListener('ea_workflow_updated', handleWfSync);
       window.removeEventListener('ea_crop_formats_updated', handleWfSync);
     };
@@ -11190,10 +11243,13 @@ export const CreateWorkflowView: React.FC = () => {
         <>
           {/* Active & Background Parallel Canvas Sessions (only the visible canvas mounts DOM/SVG; background runs render null) */}
           {(() => {
+            const activeSessionList = allowBackgroundSessions
+              ? mountedSessionIds
+              : mountedSessionIds.filter((id) => isCanvasOpen && visibleFormatId === id);
             const sessionIdsToRender =
-              isCanvasOpen && editingFormat && !mountedSessionIds.includes(editingFormat.id)
-                ? [...mountedSessionIds, editingFormat.id]
-                : mountedSessionIds;
+              isCanvasOpen && editingFormat && !activeSessionList.includes(editingFormat.id)
+                ? [...activeSessionList, editingFormat.id]
+                : activeSessionList;
             return sessionIdsToRender.map((sessId) => {
               const sessFormat = formats.find((f) => f.id === sessId);
               if (!sessFormat) return null;

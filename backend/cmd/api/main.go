@@ -390,6 +390,15 @@ func main() {
 	publicAPI.Post("/chat-search", handlers.PublicChatSearch)
 	publicAPI.Post("/inquiries", handlers.PublicCreateInquiry)
 
+	// Contracts Builder & Reusable Default Templates Routes
+	contractsAPI := app.Group("/api/contracts")
+	contractsAPI.Get("/", handlers.GetContractWorkspace)
+	contractsAPI.Post("/", handlers.UpsertContractDraft)
+	contractsAPI.Delete("/:id", handlers.DeleteContractDraft)
+	contractsAPI.Post("/templates", handlers.UpsertContractTemplate)
+	contractsAPI.Post("/templates/default", handlers.SetDefaultContractTemplate)
+	contractsAPI.Delete("/templates/:id", handlers.DeleteContractTemplate)
+
 	// Protected Auth Routes
 	authProtected := auth.Group("", middleware.Protected())
 	authProtected.Get("/me", handlers.GetMe)

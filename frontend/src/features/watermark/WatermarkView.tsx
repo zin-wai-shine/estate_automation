@@ -15,6 +15,7 @@ import {
   FiAlertCircle,
   FiPlus,
   FiChevronDown,
+  FiChevronUp,
   FiX,
   FiMoreHorizontal,
   FiMoreVertical,
@@ -26,6 +27,7 @@ import {
   FiZap,
   FiTarget,
   FiFolder,
+  FiFolderPlus,
   FiEdit2,
   FiLayers,
   FiShield,
@@ -866,6 +868,28 @@ export const WatermarkView: React.FC = () => {
 
   const hasUserEditedCanvasRef = useRef<boolean>(false);
   const previousSettingsRef = useRef<string>('');
+  const canvasStageRef = useRef<HTMLDivElement | null>(null);
+  const [canvasStageSize, setCanvasStageSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+
+  useEffect(() => {
+    const el = canvasStageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      setCanvasStageSize((prev) =>
+        Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+          ? prev
+          : { width: rect.width, height: rect.height }
+      );
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeStudioTab, studioMode]);
 
   // Track user edits while in Studio Canvas to avoid race conditions on initial format load
   useEffect(() => {
@@ -1143,6 +1167,9 @@ export const WatermarkView: React.FC = () => {
   }, [cropStudioFormats, formatSearchQuery, formatCategoryFilter]);
   const [isDownloadImageDropdownOpen, setIsDownloadImageDropdownOpen] = useState<boolean>(false);
   const [isDownloadingAllDirect, setIsDownloadingAllDirect] = useState<boolean>(false);
+  const [isSidebarDownloadMenuOpen, setIsSidebarDownloadMenuOpen] = useState<boolean>(false);
+  const [sidebarDownloadScope, setSidebarDownloadScope] = useState<'single' | 'batch'>('single');
+  const sidebarDownloadMenuRef = useRef<HTMLDivElement | null>(null);
   // Cut Slice Preview Animation states
   const [isCutting, setIsCutting] = useState<boolean>(false);
   const [isCutSpread, setIsCutSpread] = useState<boolean>(false);
@@ -1252,6 +1279,9 @@ export const WatermarkView: React.FC = () => {
       }
       if (downloadImageDropdownRef.current && !downloadImageDropdownRef.current.contains(e.target as Node)) {
         setIsDownloadImageDropdownOpen(false);
+      }
+      if (sidebarDownloadMenuRef.current && !sidebarDownloadMenuRef.current.contains(e.target as Node)) {
+        setIsSidebarDownloadMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -1484,14 +1514,55 @@ export const WatermarkView: React.FC = () => {
     showToast('Removed custom ratio');
   };
 
-  // Active Tile Crop Info for Grid Mode
+  // Active Grid Layout & Selected Tile
+  const currentGridLayout = useMemo(() => {
+    return SOCIAL_GRID_LAYOUTS.find((l) => l.id === gridLayoutId) || SOCIAL_GRID_LAYOUTS[1];
+  }, [gridLayoutId]);
+
+  const currentLayoutTile = useMemo(() => {
+    return currentGridLayout.tiles.find((t) => t.id === selectedTileId) || currentGridLayout.tiles[0];
+  }, [currentGridLayout, selectedTileId]);
+
   const currentTileCrop = (!applyToAllTiles && tileCropMap[selectedTileId])
     ? tileCropMap[selectedTileId]
     : { width: targetWidth, height: targetHeight, presetId: activePresetId };
 
-  const currentTileWidth = currentTileCrop.width || targetWidth;
-  const currentTileHeight = currentTileCrop.height || targetHeight;
   const currentTilePresetId = currentTileCrop.presetId || activePresetId;
+  const isCurrentGridCropNone = currentTilePresetId === 'original' || (applyToAllTiles && activePresetId === 'original');
+  const currentTileWidth = isCurrentGridCropNone
+    ? (activeImage?.width || 1536)
+    : Math.max(1, currentTileCrop.width || targetWidth);
+  const currentTileHeight = isCurrentGridCropNone
+    ? (activeImage?.height || 1024)
+    : Math.max(1, currentTileCrop.height || targetHeight);
+
+  // Active Tile Crop Info for Grid Mode: whole canvas uses Crop Size, split tiles divide that cropped canvas
+  const getEffectiveGridTileInfo = (tile: { id: number; w: number; h: number }) => {
+    const natW = activeImage?.width || 1536;
+    const natH = activeImage?.height || 1024;
+    const tileCrop = (!applyToAllTiles && tileCropMap[tile.id])
+      ? tileCropMap[tile.id]
+      : { width: targetWidth, height: targetHeight, presetId: activePresetId };
+    const isTileNone = tileCrop.presetId === 'original' || (applyToAllTiles && activePresetId === 'original');
+    const baseW = isTileNone ? natW : Math.max(1, tileCrop.width || targetWidth);
+    const baseH = isTileNone ? natH : Math.max(1, tileCrop.height || targetHeight);
+    const rawW = Math.max(1, Math.round(tile.w * natW));
+    const rawH = Math.max(1, Math.round(tile.h * natH));
+    const tileCountScale = currentGridLayout.tileCount <= 2 ? 1 : 2 / currentGridLayout.tileCount;
+    const outW = Math.max(1, Math.round(tile.w * baseW * tileCountScale));
+    const outH = Math.max(1, Math.round(tile.h * baseH * tileCountScale));
+    return {
+      tileCrop,
+      isNone: isTileNone,
+      baseW,
+      baseH,
+      rawW,
+      rawH,
+      outW,
+      outH,
+      aspect: baseW / Math.max(1, baseH),
+    };
+  };
 
   // Handle Select Tile Preset in Grid Mode (Auto-saves to localStorage)
   const handleSelectTilePreset = (preset: CropPreset) => {
@@ -1509,11 +1580,13 @@ export const WatermarkView: React.FC = () => {
         saveTileCropSettings(preset.width, preset.height, preset.id, true, tileCropMap);
       }
     } else {
+      const natW = activeImage?.width || 1536;
+      const natH = activeImage?.height || 1024;
       const newMap = {
         ...tileCropMap,
         [selectedTileId]: {
-          width: preset.width,
-          height: preset.height,
+          width: preset.id === 'original' ? natW : preset.width,
+          height: preset.id === 'original' ? natH : preset.height,
           presetId: preset.id,
         },
       };
@@ -1615,7 +1688,7 @@ export const WatermarkView: React.FC = () => {
             { ...newImgItem, width: tempImg.naturalWidth, height: tempImg.naturalHeight },
             file
           );
-          if (activePresetId === 'original' || studioMode === 'grid') {
+          if (activePresetId === 'original') {
             setTargetWidth(tempImg.naturalWidth);
             setTargetHeight(tempImg.naturalHeight);
           }
@@ -2104,98 +2177,119 @@ export const WatermarkView: React.FC = () => {
     }
   };
 
-  const currentGridLayout = useMemo(() => {
-    return SOCIAL_GRID_LAYOUTS.find((l) => l.id === gridLayoutId) || SOCIAL_GRID_LAYOUTS[1];
-  }, [gridLayoutId]);
+  // Build cropped base canvas for grid splitting so export matches the preview 1:1
+  const renderGridSplitTileCanvas = async (
+    img: HTMLImageElement,
+    tile: { id: number; x: number; y: number; w: number; h: number },
+    sourceImageObj: { name?: string } | undefined = activeImage
+  ): Promise<HTMLCanvasElement | null> => {
+    const info = getEffectiveGridTileInfo(tile);
+    const naturalW = img.naturalWidth || 1536;
+    const naturalH = img.naturalHeight || 1024;
+    const baseW = info.isNone ? naturalW : info.baseW;
+    const baseH = info.isNone ? naturalH : info.baseH;
 
-  const currentLayoutTile = useMemo(() => {
-    return currentGridLayout.tiles.find((t) => t.id === selectedTileId) || currentGridLayout.tiles[0];
-  }, [currentGridLayout, selectedTileId]);
+    // 1. Render full image cropped/fitted to baseW × baseH (exact crop size)
+    const baseCanvas = document.createElement('canvas');
+    baseCanvas.width = baseW;
+    baseCanvas.height = baseH;
+    const baseCtx = baseCanvas.getContext('2d');
+    if (!baseCtx) return null;
 
-  // Slice & Export Tiles (Social Grid Split Mode)
-  const handleSliceAndExportTiles = async () => {
-    if (!activeImage) return;
+    baseCtx.imageSmoothingEnabled = true;
+    baseCtx.imageSmoothingQuality = 'high';
+    baseCtx.fillStyle = fitMode === 'contain' ? (isDark ? '#0F172A' : '#1E293B') : '#FFFFFF';
+    baseCtx.fillRect(0, 0, baseW, baseH);
+
+    const focusCoord = FOCUS_COORDS[focusPosition] || { x: 0.5, y: 0.5 };
+    const srcAspect = naturalW / Math.max(1, naturalH);
+    const dstAspect = baseW / Math.max(1, baseH);
+
+    let drawW = baseW;
+    let drawH = baseH;
+    if (fitMode === 'cover') {
+      if (srcAspect > dstAspect) {
+        drawH = baseH * cropZoom;
+        drawW = drawH * srcAspect;
+      } else {
+        drawW = baseW * cropZoom;
+        drawH = drawW / srcAspect;
+      }
+    } else {
+      if (srcAspect > dstAspect) {
+        drawW = baseW * cropZoom;
+        drawH = drawW / srcAspect;
+      } else {
+        drawH = baseH * cropZoom;
+        drawW = drawH * srcAspect;
+      }
+    }
+
+    const drawX = (baseW - drawW) * focusCoord.x;
+    const drawY = (baseH - drawH) * focusCoord.y;
+    baseCtx.drawImage(img, drawX, drawY, drawW, drawH);
+
+    // 2. Slice the tile sub-region cleanly from cropped baseCanvas at exact split piece dimensions
+    const sx = Math.round(tile.x * baseW);
+    const sy = Math.round(tile.y * baseH);
+    const sw = Math.max(1, Math.round(tile.w * baseW));
+    const sh = Math.max(1, Math.round(tile.h * baseH));
+    const outW = info.outW;
+    const outH = info.outH;
+
+    const tileCanvas = document.createElement('canvas');
+    tileCanvas.width = outW;
+    tileCanvas.height = outH;
+    const tileCtx = tileCanvas.getContext('2d');
+    if (!tileCtx) return null;
+
+    tileCtx.imageSmoothingEnabled = true;
+    tileCtx.imageSmoothingQuality = 'high';
+    tileCtx.drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+
+    if (useWatermarkOnTiles && watermarkConfig.enabled) {
+      await drawWatermarkOnContext(tileCtx, outW, outH, watermarkConfig, {
+        project: sourceImageObj?.name?.replace(/\.[^/.]+$/, '') || 'Condo Listing',
+        phone: '081-234-5678',
+        line: '@estatebangkok',
+      });
+    }
+
+    return tileCanvas;
+  };
+
+  // Slice & Export Tiles as ZIP (supports single active image or full Cut Images batch)
+  const handleSliceAndExportTiles = async (targetList?: typeof images) => {
+    const queue = targetList && targetList.length > 0 ? targetList : (activeImage ? [activeImage] : []);
+    if (queue.length === 0) return;
     setIsSlicing(true);
     try {
-      const img = await loadImageElement(activeImage.originalUrl || activeImage.url);
       const layout = currentGridLayout;
       const zip = new JSZip();
-
-      const naturalW = img.naturalWidth;
-      const naturalH = img.naturalHeight;
-      const mime = getExportMimeType(activeImage.originalUrl || activeImage.url);
-      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
       const batchCode = `FB-${Math.floor(100000 + Math.random() * 900000)}`;
+      let totalFiles = 0;
 
-      for (let i = 0; i < layout.tiles.length; i++) {
-        const tile = layout.tiles[i];
-        const tileRawX = Math.round(tile.x * naturalW);
-        const tileRawY = Math.round(tile.y * naturalH);
-        const tileRawW = Math.round(tile.w * naturalW);
-        const tileRawH = Math.round(tile.h * naturalH);
+      for (let imgIdx = 0; imgIdx < queue.length; imgIdx++) {
+        const srcItem = queue[imgIdx];
+        const sourceUrl = srcItem.originalUrl || srcItem.url;
+        const img = await loadImageElement(sourceUrl);
+        const mime = getExportMimeType(sourceUrl);
+        const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+        const cleanBase = srcItem.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-');
+        const imgPrefix = queue.length > 1 ? `${String(imgIdx + 1).padStart(2, '0')}_${cleanBase}` : cleanBase;
 
-        const focusKey = tileFocusMap[tile.id] || 'center';
-        const focusCoord = FOCUS_COORDS[focusKey] || { x: 0.5, y: 0.5 };
+        for (let i = 0; i < layout.tiles.length; i++) {
+          const tile = layout.tiles[i];
+          const canvas = await renderGridSplitTileCanvas(img, tile, srcItem);
+          if (!canvas) continue;
 
-        // Determine this tile's target width and height
-        const tileCrop = (!applyToAllTiles && tileCropMap[tile.id])
-          ? tileCropMap[tile.id]
-          : { width: targetWidth, height: targetHeight, presetId: activePresetId };
-
-        const isNone = tileCrop.presetId === 'original' || (applyToAllTiles && activePresetId === 'original');
-
-        const tileOutW = isNone ? tileRawW : (tileCrop.width || tileRawW);
-        const tileOutH = isNone ? tileRawH : (tileCrop.height || tileRawH);
-
-        let cropW = tileRawW;
-        let cropH = tileRawH;
-
-        if (!isNone) {
-          const targetAspect = tileOutW / (tileOutH || 1);
-          const tileAspect = tileRawW / (tileRawH || 1);
-
-          if (tileAspect > targetAspect) {
-            cropW = Math.round(tileRawH * targetAspect);
-            cropH = tileRawH;
-          } else {
-            cropW = tileRawW;
-            cropH = Math.round(tileRawW / targetAspect);
-          }
+          const dataUrl = canvas.toDataURL(mime, 0.95);
+          const base64Data = dataUrl.split(',')[1];
+          const cleanTileName = tile.label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const fileName = `${imgPrefix}-tile${tile.id}-${cleanTileName}.${ext}`;
+          zip.file(fileName, base64Data, { base64: true });
+          totalFiles += 1;
         }
-
-        const maxOffsetX = Math.max(0, tileRawW - cropW);
-        const maxOffsetY = Math.max(0, tileRawH - cropH);
-        const localX = Math.round(maxOffsetX * focusCoord.x);
-        const localY = Math.round(maxOffsetY * focusCoord.y);
-
-        const sx = tileRawX + localX;
-        const sy = tileRawY + localY;
-
-        const canvas = document.createElement('canvas');
-        canvas.width = tileOutW;
-        canvas.height = tileOutH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) continue;
-
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, tileOutW, tileOutH);
-        ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, tileOutW, tileOutH);
-
-        if (useWatermarkOnTiles && watermarkConfig.enabled) {
-          await drawWatermarkOnContext(ctx, tileOutW, tileOutH, watermarkConfig, {
-            project: activeImage?.name?.replace(/\.[^/.]+$/, '') || 'Condo Listing',
-            phone: '081-234-5678',
-            line: '@estatebangkok',
-          });
-        }
-
-        const dataUrl = canvas.toDataURL(mime, 0.95);
-        const base64Data = dataUrl.split(',')[1];
-        const cleanTileName = tile.label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        const fileName = `${batchCode}-tile${tile.id}-${cleanTileName}.${ext}`;
-        zip.file(fileName, base64Data, { base64: true });
       }
 
       const zipBlob = await zip.generateAsync({ type: 'blob' });
@@ -2205,7 +2299,7 @@ export const WatermarkView: React.FC = () => {
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      showToast(`Sliced & exported ${layout.tileCount} grid tiles in ZIP!`);
+      showToast(`Sliced & exported ${totalFiles} split images in ZIP!`);
     } catch (err) {
       console.error(err);
       alert('Error slicing image into grid.');
@@ -2214,101 +2308,72 @@ export const WatermarkView: React.FC = () => {
     }
   };
 
-  // Slice & export tiles directly as individual image files
-  const handleSliceAndExportTilesDirect = async () => {
-    if (!activeImage) return;
+  // Slice & export all split parts directly as individual files or into a chosen folder
+  const handleSliceAndExportTilesDirect = async (
+    targetList?: typeof images,
+    options?: { pickFolder?: boolean }
+  ) => {
+    const queue = targetList && targetList.length > 0 ? targetList : (activeImage ? [activeImage] : []);
+    if (queue.length === 0) return;
+
+    // Request folder handle synchronously on user gesture before async image rendering
+    let dirHandle: any = null;
+    if (options?.pickFolder && typeof (window as any).showDirectoryPicker === 'function') {
+      try {
+        dirHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+
     setIsSlicing(true);
     try {
-      const img = await loadImageElement(activeImage.originalUrl || activeImage.url);
       const layout = currentGridLayout;
-      const naturalW = img.naturalWidth;
-      const naturalH = img.naturalHeight;
-      const mime = getExportMimeType(activeImage.originalUrl || activeImage.url);
-      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
-      const batchCode = `FB-${Math.floor(100000 + Math.random() * 900000)}`;
-
-      showToast(`Generating all ${layout.tileCount} slice images...`);
+      const totalExpected = queue.length * layout.tileCount;
+      showToast(`Preparing ${totalExpected} split image${totalExpected > 1 ? 's' : ''}...`);
 
       const generatedTiles: { blob: Blob; fileName: string }[] = [];
 
-      for (let i = 0; i < layout.tiles.length; i++) {
-        const tile = layout.tiles[i];
-        const tileRawX = Math.round(tile.x * naturalW);
-        const tileRawY = Math.round(tile.y * naturalH);
-        const tileRawW = Math.round(tile.w * naturalW);
-        const tileRawH = Math.round(tile.h * naturalH);
+      for (let imgIdx = 0; imgIdx < queue.length; imgIdx++) {
+        const srcItem = queue[imgIdx];
+        const sourceUrl = srcItem.originalUrl || srcItem.url;
+        const img = await loadImageElement(sourceUrl);
+        const mime = getExportMimeType(sourceUrl);
+        const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+        const cleanBase = srcItem.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-');
+        const imgPrefix = queue.length > 1 ? `${String(imgIdx + 1).padStart(2, '0')}_${cleanBase}` : cleanBase;
 
-        const focusKey = tileFocusMap[tile.id] || 'center';
-        const focusCoord = FOCUS_COORDS[focusKey] || { x: 0.5, y: 0.5 };
+        for (let i = 0; i < layout.tiles.length; i++) {
+          const tile = layout.tiles[i];
+          const canvas = await renderGridSplitTileCanvas(img, tile, srcItem);
+          if (!canvas) continue;
 
-        const tileCrop = (!applyToAllTiles && tileCropMap[tile.id])
-          ? tileCropMap[tile.id]
-          : { width: targetWidth, height: targetHeight, presetId: activePresetId };
+          const blob = await canvasToBlob(canvas, mime, 0.95);
+          const cleanTileName = tile.label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const fileName = `${imgPrefix}-tile${tile.id}-${cleanTileName}.${ext}`;
+          generatedTiles.push({ blob, fileName });
+        }
+      }
 
-        const isNone = tileCrop.presetId === 'original' || (applyToAllTiles && activePresetId === 'original');
-        const tileOutW = isNone ? tileRawW : (tileCrop.width || tileRawW);
-        const tileOutH = isNone ? tileRawH : (tileCrop.height || tileRawH);
-
-        let cropW = tileRawW;
-        let cropH = tileRawH;
-
-        if (!isNone) {
-          const targetAspect = tileOutW / (tileOutH || 1);
-          const tileAspect = tileRawW / (tileRawH || 1);
-
-          if (tileAspect > targetAspect) {
-            cropW = Math.round(tileRawH * targetAspect);
-            cropH = tileRawH;
-          } else {
-            cropW = tileRawW;
-            cropH = Math.round(tileRawW / targetAspect);
+      if (dirHandle) {
+        for (const item of generatedTiles) {
+          const fileHandle = await dirHandle.getFileHandle(item.fileName, { create: true });
+          const writable = await fileHandle.createWritable();
+          await writable.write(item.blob);
+          await writable.close();
+        }
+        showToast(`Saved ${generatedTiles.length} split images to "${dirHandle.name}"!`);
+      } else {
+        for (let i = 0; i < generatedTiles.length; i++) {
+          const item = generatedTiles[i];
+          const blobUrl = URL.createObjectURL(item.blob);
+          triggerFileDownload(blobUrl, item.fileName);
+          if (i < generatedTiles.length - 1) {
+            await new Promise((res) => setTimeout(res, 650));
           }
         }
-
-        const maxOffsetX = Math.max(0, tileRawW - cropW);
-        const maxOffsetY = Math.max(0, tileRawH - cropH);
-        const localX = Math.round(maxOffsetX * focusCoord.x);
-        const localY = Math.round(maxOffsetY * focusCoord.y);
-
-        const sx = tileRawX + localX;
-        const sy = tileRawY + localY;
-
-        const canvas = document.createElement('canvas');
-        canvas.width = tileOutW;
-        canvas.height = tileOutH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) continue;
-
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, tileOutW, tileOutH);
-        ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, tileOutW, tileOutH);
-
-        if (useWatermarkOnTiles && watermarkConfig.enabled) {
-          await drawWatermarkOnContext(ctx, tileOutW, tileOutH, watermarkConfig, {
-            project: activeImage?.name?.replace(/\.[^/.]+$/, '') || 'Condo Listing',
-            phone: '081-234-5678',
-            line: '@estatebangkok',
-          });
-        }
-
-        const blob = await canvasToBlob(canvas, mime, 0.95);
-        const cleanTileName = tile.label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        const fileName = `${batchCode}-tile${tile.id}-${cleanTileName}.${ext}`;
-        generatedTiles.push({ blob, fileName });
+        showToast(`Downloaded ${generatedTiles.length} split images (all parts)!`);
       }
-
-      for (let i = 0; i < generatedTiles.length; i++) {
-        const item = generatedTiles[i];
-        const blobUrl = URL.createObjectURL(item.blob);
-        triggerFileDownload(blobUrl, item.fileName);
-        if (i < generatedTiles.length - 1) {
-          await new Promise((res) => setTimeout(res, 650));
-        }
-      }
-
-      showToast(`Exported all ${layout.tileCount} grid tiles directly as images!`);
     } catch (err) {
       console.error('Error slicing tiles to images:', err);
       showToast('⚠️ Error exporting tiles as images.');
@@ -2691,7 +2756,41 @@ export const WatermarkView: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setIsDownloadImageDropdownOpen(false);
-                      handleSliceAndExportTilesDirect();
+                      handleSliceAndExportTilesDirect(images.length > 1 ? images : (activeImage ? [activeImage] : []), { pickFolder: true });
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-primary)',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      transition: 'background-color 0.15s ease',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover, #f1f5f9)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  >
+                    <div style={{ width: '30px', height: '30px', borderRadius: '6px', backgroundColor: 'rgba(37,99,235,0.08)', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <FiFolderPlus size={15} />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Choose Folder (Images)</span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                        Save {images.length > 1 ? images.length * currentGridLayout.tileCount : currentGridLayout.tileCount} tile images to folder
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsDownloadImageDropdownOpen(false);
+                      handleSliceAndExportTilesDirect(activeImage ? [activeImage] : []);
                     }}
                     style={{
                       width: '100%',
@@ -2714,18 +2813,54 @@ export const WatermarkView: React.FC = () => {
                       <FiImageIcon size={15} />
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-                      <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Download as Images</span>
+                      <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Download Split Tiles ({currentGridLayout.tileCount})</span>
                       <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                        Save {currentGridLayout.tileCount} tiles directly
+                        Save {currentGridLayout.tileCount} separate tile images
                       </span>
                     </div>
                   </button>
+
+                  {images.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDownloadImageDropdownOpen(false);
+                        handleSliceAndExportTilesDirect(images);
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--text-primary)',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        transition: 'background-color 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover, #f1f5f9)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <div style={{ width: '30px', height: '30px', borderRadius: '6px', backgroundColor: 'rgba(37,99,235,0.08)', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <FiLayers size={15} />
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                        <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Download All Splits ({images.length * currentGridLayout.tileCount})</span>
+                        <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                          All {currentGridLayout.tileCount} parts for {images.length} images
+                        </span>
+                      </div>
+                    </button>
+                  )}
 
                   <button
                     type="button"
                     onClick={() => {
                       setIsDownloadImageDropdownOpen(false);
-                      handleSliceAndExportTiles();
+                      handleSliceAndExportTiles(images.length > 1 ? images : (activeImage ? [activeImage] : []));
                     }}
                     style={{
                       width: '100%',
@@ -2750,7 +2885,7 @@ export const WatermarkView: React.FC = () => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
                       <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Download as ZIP</span>
                       <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                        Package {currentGridLayout.tileCount} tiles in .zip
+                        Package {images.length > 1 ? images.length * currentGridLayout.tileCount : currentGridLayout.tileCount} tiles in .zip
                       </span>
                     </div>
                   </button>
@@ -3538,7 +3673,7 @@ export const WatermarkView: React.FC = () => {
 
                 {studioMode === 'grid' ? (
                   <span style={{ color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                    {currentGridLayout.name} ({currentGridLayout.tileCount} Tiles • {currentTileWidth} × {currentTileHeight} px)
+                    {currentGridLayout.name} ({currentGridLayout.tileCount} Tiles • {!applyToAllTiles ? `Tile ${selectedTileId}: ` : ''}{currentTileWidth} × {currentTileHeight} px)
                   </span>
                 ) : activePresetId === 'original' ? (
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
@@ -3577,6 +3712,7 @@ export const WatermarkView: React.FC = () => {
 
             {/* Central Canvas Display */}
             <div
+              ref={canvasStageRef}
               onDragOver={(e) => {
                 e.preventDefault();
                 setIsDragOver(true);
@@ -3805,7 +3941,30 @@ export const WatermarkView: React.FC = () => {
                   Supported formats: JPG, PNG, WEBP, HEIC (Auto-converted for preview & export).
                 </span>
               </div>
-            ) : activeImage ? (
+            ) : activeImage ? (() => {
+              const natW = activeImage.width || 1536;
+              const natH = activeImage.height || 1024;
+              const canvasAspectRatio = studioMode === 'grid'
+                ? currentTileWidth / Math.max(1, currentTileHeight)
+                : (activePresetId === 'original'
+                    ? natW / Math.max(1, natH)
+                    : Math.max(1, targetWidth) / Math.max(1, targetHeight));
+
+              let frameW: number | undefined;
+              let frameH: number | undefined;
+              if (canvasStageSize.width > 0 && canvasStageSize.height > 0) {
+                const availW = Math.max(140, canvasStageSize.width - 56);
+                const availH = Math.max(140, canvasStageSize.height - 56);
+                if (availW / availH > canvasAspectRatio) {
+                  frameH = Math.floor(availH);
+                  frameW = Math.floor(availH * canvasAspectRatio);
+                } else {
+                  frameW = Math.floor(availW);
+                  frameH = Math.floor(availW / canvasAspectRatio);
+                }
+              }
+
+              return (
               <>
 
                 <motion.div
@@ -3815,15 +3974,11 @@ export const WatermarkView: React.FC = () => {
                   }}
                   style={{
                     position: 'relative',
-                    maxWidth: 'calc(100% - 56px)',
-                    maxHeight: 'calc(100% - 56px)',
-                    aspectRatio: studioMode === 'grid'
-                      ? (activeImage.width && activeImage.height
-                          ? `${activeImage.width} / ${activeImage.height}`
-                          : `${targetWidth} / ${targetHeight}`)
-                      : (activePresetId === 'original' && activeImage.width && activeImage.height
-                          ? `${activeImage.width} / ${activeImage.height}`
-                          : `${targetWidth} / ${targetHeight}`),
+                    width: frameW ? `${frameW}px` : undefined,
+                    height: frameH ? `${frameH}px` : undefined,
+                    maxWidth: '100%',
+                    maxHeight: '100%',
+                    aspectRatio: `${canvasAspectRatio}`,
                     borderRadius: 0,
                     overflow: isCutSpread ? 'visible' : 'hidden',
                     border: 'none',
@@ -3836,9 +3991,10 @@ export const WatermarkView: React.FC = () => {
                     alignItems: 'center',
                     justifyContent: 'center',
                     backgroundColor: fitMode === 'contain' ? (isDark ? '#0F172A' : '#1E293B') : 'transparent',
+                    transition: 'width 0.25s cubic-bezier(0.25, 1, 0.5, 1), height 0.25s cubic-bezier(0.25, 1, 0.5, 1)',
                   }}
                 >
-                  {/* Base In-Flow Image: Guarantees motion.div maintains proper intrinsic sizing and never collapses */}
+                  {/* Base In-Flow Image: Maintains sizing in Standard mode; decoupled from flow in Grid mode so dynamic tile aspect ratios never lock */}
                   <img
                     src={activeImage.originalUrl || activeImage.url}
                     alt={activeImage.name}
@@ -3846,6 +4002,8 @@ export const WatermarkView: React.FC = () => {
                       (e.currentTarget as HTMLImageElement).style.opacity = '0';
                     }}
                     style={{
+                      position: studioMode === 'grid' ? 'absolute' : 'relative',
+                      inset: studioMode === 'grid' ? 0 : undefined,
                       maxWidth: '100%',
                       maxHeight: '100%',
                       width: '100%',
@@ -3858,6 +4016,7 @@ export const WatermarkView: React.FC = () => {
                       transformOrigin: POSITION_CSS_MAP[focusPosition] || 'center center',
                       display: 'block',
                       visibility: studioMode === 'grid' ? 'hidden' : 'visible',
+                      pointerEvents: studioMode === 'grid' ? 'none' : 'auto',
                       transition: 'object-position 0.2s ease, transform 0.2s ease',
                     }}
                   />
@@ -4056,6 +4215,12 @@ export const WatermarkView: React.FC = () => {
                         const isSelected = selectedTileId === tile.id;
                         const tileFocusKey = tileFocusMap[tile.id] || 'center';
                         const shortFocus = getShortFocusLabel(tileFocusKey);
+                        const tileInfo = getEffectiveGridTileInfo(tile);
+                        const innerCropStyle: React.CSSProperties = {
+                          position: 'absolute',
+                          inset: 0,
+                          overflow: 'hidden',
+                        };
 
                         // Calculate outward spread vector from center
                         const cx = tile.x + tile.w / 2;
@@ -4082,6 +4247,10 @@ export const WatermarkView: React.FC = () => {
                               width: `${tile.w * 100}%`,
                               height: `${tile.h * 100}%`,
                               overflow: 'hidden',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              backgroundColor: 'transparent',
                               borderRadius: isCutSpread ? '8px' : 0,
                               boxShadow: isCutSpread
                                 ? (isDark
@@ -4095,35 +4264,37 @@ export const WatermarkView: React.FC = () => {
                             }}
                             title={isCutSpread ? `Tile ${tile.id} (${tile.label})` : `Click to focus Tile ${tile.id}`}
                           >
-                            {/* Inner cropped image slice positioned to perfectly match the sub-region */}
-                            <div
-                              style={{
-                                position: 'absolute',
-                                left: `${-tile.x * (100 / tile.w)}%`,
-                                top: `${-tile.y * (100 / tile.h)}%`,
-                                width: `${(1 / tile.w) * 100}%`,
-                                height: `${(1 / tile.h) * 100}%`,
-                              }}
-                            >
-                              <img
-                                src={activeImage.originalUrl || activeImage.url}
-                                alt={activeImage.name}
-                                onError={(e) => {
-                                  (e.currentTarget as HTMLImageElement).style.opacity = '0';
-                                }}
+                            {/* Seamless cropped image slice dividing the cropped canvas by tile bounds */}
+                            <div style={innerCropStyle}>
+                              <div
                                 style={{
-                                  width: '100%',
-                                  height: '100%',
-                                  borderRadius: 0,
-                                  border: 'none',
-                                  objectFit: fitMode === 'cover' ? 'cover' : 'contain',
-                                  objectPosition: POSITION_CSS_MAP[tileFocusKey] || POSITION_CSS_MAP[focusPosition] || 'center center',
-                                  transform: `scale(${cropZoom})`,
-                                  transformOrigin: POSITION_CSS_MAP[tileFocusKey] || POSITION_CSS_MAP[focusPosition] || 'center center',
-                                  display: 'block',
-                                  transition: 'object-position 0.2s ease, transform 0.2s ease',
+                                  position: 'absolute',
+                                  left: `${-tile.x * (100 / tile.w)}%`,
+                                  top: `${-tile.y * (100 / tile.h)}%`,
+                                  width: `${(1 / tile.w) * 100}%`,
+                                  height: `${(1 / tile.h) * 100}%`,
                                 }}
-                              />
+                              >
+                                <img
+                                  src={activeImage.originalUrl || activeImage.url}
+                                  alt={activeImage.name}
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).style.opacity = '0';
+                                  }}
+                                  style={{
+                                    width: '100%',
+                                    height: '100%',
+                                    borderRadius: 0,
+                                    border: 'none',
+                                    objectFit: fitMode === 'cover' ? 'cover' : 'contain',
+                                    objectPosition: POSITION_CSS_MAP[focusPosition] || 'center center',
+                                    transform: `scale(${cropZoom})`,
+                                    transformOrigin: POSITION_CSS_MAP[focusPosition] || 'center center',
+                                    display: 'block',
+                                    transition: 'object-position 0.2s ease, transform 0.2s ease',
+                                  }}
+                                />
+                              </div>
                             </div>
 
                             {/* Sliced Badge when spread apart */}
@@ -4149,7 +4320,7 @@ export const WatermarkView: React.FC = () => {
                                 }}
                               >
                                 <span style={{ color: 'var(--accent-primary)', fontWeight: 800 }}>Tile {tile.id}</span>
-                                <span style={{ opacity: 0.85, fontSize: '0.625rem' }}>({currentTileWidth}×{currentTileHeight})</span>
+                                <span style={{ opacity: 0.85, fontSize: '0.625rem' }}>({tileInfo.outW}×{tileInfo.outH})</span>
                               </div>
                             )}
 
@@ -4198,6 +4369,9 @@ export const WatermarkView: React.FC = () => {
                                   </span>
                                   <span style={{ color: 'var(--accent-primary)', fontSize: '0.625rem', fontWeight: 700 }}>
                                     {shortFocus}
+                                  </span>
+                                  <span style={{ opacity: 0.8, fontSize: '0.6rem', fontWeight: 500 }}>
+                                    {tileInfo.outW}×{tileInfo.outH}
                                   </span>
                                 </div>
                               </div>
@@ -4318,7 +4492,8 @@ export const WatermarkView: React.FC = () => {
                   )}
                 </motion.div>
               </>
-            ) : (
+              );
+            })() : (
               <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                 <FiAlertCircle size={32} style={{ marginBottom: '8px' }} />
                 <p style={{ fontSize: '0.875rem' }}>No photo selected</p>
@@ -5912,7 +6087,7 @@ export const WatermarkView: React.FC = () => {
                       <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>
                         {currentGridLayout.tiles.map((t) => {
                           const isCurrent = selectedTileId === t.id;
-                          const tCrop = tileCropMap[t.id] || { width: targetWidth, height: targetHeight };
+                          const tInfo = getEffectiveGridTileInfo(t);
                           return (
                             <button
                               key={t.id}
@@ -5939,7 +6114,7 @@ export const WatermarkView: React.FC = () => {
                               }}
                             >
                               <span>Tile {t.id}</span>
-                              <span style={{ opacity: 0.85, fontSize: '0.59375rem' }}>({tCrop.width}×{tCrop.height})</span>
+                              <span style={{ opacity: 0.85, fontSize: '0.59375rem' }}>({tInfo.outW}×{tInfo.outH})</span>
                             </button>
                           );
                         })}
@@ -7541,7 +7716,9 @@ export const WatermarkView: React.FC = () => {
 
           {/* Sticky Sidebar Download Footer */}
           <div
+            ref={sidebarDownloadMenuRef}
             style={{
+              position: 'relative',
               padding: '0.75rem 1rem',
               borderTop: isDark ? '1px solid var(--border-color)' : '1px solid var(--border-color)',
               backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
@@ -7551,9 +7728,152 @@ export const WatermarkView: React.FC = () => {
               flexShrink: 0,
             }}
           >
+            {/* Upward Download Destination Popover (Grid Split: Choose Folder / Images / ZIP) */}
+            {studioMode === 'grid' && isSidebarDownloadMenuOpen && activeImage && (() => {
+              const targetQueue = sidebarDownloadScope === 'batch' && images.length > 1 ? images : [activeImage];
+              const totalCount = targetQueue.length * currentGridLayout.tileCount;
+              return (
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 'calc(100% + 6px)',
+                    left: '1rem',
+                    right: '1rem',
+                    backgroundColor: isDark ? '#161B22' : '#FFFFFF',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '12px',
+                    boxShadow: isDark
+                      ? '0 -8px 28px rgba(0, 0, 0, 0.55)'
+                      : '0 -8px 24px rgba(0, 0, 0, 0.12)',
+                    zIndex: 1000,
+                    padding: '6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '3px',
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: '5px 10px 4px',
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    Export {totalCount} Split Images
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSidebarDownloadMenuOpen(false);
+                      handleSliceAndExportTilesDirect(targetQueue, { pickFolder: true });
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-primary)',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      transition: 'background-color 0.12s ease',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  >
+                    <div style={{ width: '28px', height: '28px', borderRadius: '7px', backgroundColor: 'rgba(37,99,235,0.12)', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <FiFolderPlus size={14} />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.78125rem', fontWeight: 600 }}>Choose Download Folder</span>
+                      <span style={{ fontSize: '0.65625rem', color: 'var(--text-muted)' }}>Save {totalCount} image files into folder</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSidebarDownloadMenuOpen(false);
+                      handleSliceAndExportTilesDirect(targetQueue);
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-primary)',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      transition: 'background-color 0.12s ease',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  >
+                    <div style={{ width: '28px', height: '28px', borderRadius: '7px', backgroundColor: 'rgba(59,130,246,0.1)', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <FiImageIcon size={14} />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.78125rem', fontWeight: 600 }}>Download Images Directly</span>
+                      <span style={{ fontSize: '0.65625rem', color: 'var(--text-muted)' }}>Save {totalCount} files to Downloads</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSidebarDownloadMenuOpen(false);
+                      handleSliceAndExportTiles(targetQueue);
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-primary)',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      transition: 'background-color 0.12s ease',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  >
+                    <div style={{ width: '28px', height: '28px', borderRadius: '7px', backgroundColor: 'rgba(16,185,129,0.12)', color: '#10B981', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <FiFolder size={14} />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.78125rem', fontWeight: 600 }}>Download ZIP File</span>
+                      <span style={{ fontSize: '0.65625rem', color: 'var(--text-muted)' }}>Package {totalCount} tiles in .zip</span>
+                    </div>
+                  </button>
+                </div>
+              );
+            })()}
+
             <button
               type="button"
-              onClick={handleDownloadSingle}
+              onClick={() => {
+                if (studioMode === 'grid') {
+                  setSidebarDownloadScope('single');
+                  setIsSidebarDownloadMenuOpen((prev) => !(prev && sidebarDownloadScope === 'single'));
+                } else {
+                  handleDownloadSingle();
+                }
+              }}
               disabled={!activeImage || isExporting || isSlicing || isDownloadingAllDirect}
               style={{
                 flex: 1,
@@ -7573,16 +7893,32 @@ export const WatermarkView: React.FC = () => {
                 opacity: !activeImage ? 0.5 : 1,
                 whiteSpace: 'nowrap',
               }}
-              title="Download active image"
+              title={studioMode === 'grid' ? `Choose folder, images, or ZIP for ${currentGridLayout.tileCount} split tiles` : 'Download active image'}
             >
-              <FiDownload size={13} />
-              <span>{images.length > 1 ? 'Download Current' : 'Download Image'}</span>
+              {isSlicing && studioMode === 'grid' ? (
+                <FiRefreshCw className="animate-spin" size={13} />
+              ) : (
+                <FiDownload size={13} />
+              )}
+              <span>
+                {studioMode === 'grid'
+                  ? (isSlicing ? 'Slicing...' : `Download Split (${currentGridLayout.tileCount})`)
+                  : (images.length > 1 ? 'Download Current' : 'Download Image')}
+              </span>
+              {studioMode === 'grid' && <FiChevronUp size={12} style={{ opacity: 0.7 }} />}
             </button>
 
             {images.length > 1 && (
               <button
                 type="button"
-                onClick={handleDownloadAllZip}
+                onClick={() => {
+                  if (studioMode === 'grid') {
+                    setSidebarDownloadScope('batch');
+                    setIsSidebarDownloadMenuOpen((prev) => !(prev && sidebarDownloadScope === 'batch'));
+                  } else {
+                    handleDownloadAllZip();
+                  }
+                }}
                 disabled={isExporting || isSlicing || isDownloadingAllDirect}
                 style={{
                   flex: 1,
@@ -7602,14 +7938,23 @@ export const WatermarkView: React.FC = () => {
                   opacity: isExporting || isSlicing || isDownloadingAllDirect ? 0.65 : 1,
                   whiteSpace: 'nowrap',
                 }}
-                title="Download all batch images as a single ZIP"
+                title={
+                  studioMode === 'grid'
+                    ? `Choose folder, images, or ZIP for all ${images.length * currentGridLayout.tileCount} split tiles`
+                    : 'Download all batch images as a single ZIP'
+                }
               >
-                {isExporting ? (
+                {isExporting || (isSlicing && studioMode === 'grid') ? (
                   <FiRefreshCw className="animate-spin" size={13} />
                 ) : (
                   <FiDownload size={13} />
                 )}
-                <span>{isExporting ? 'Zipping...' : `Download All (${images.length})`}</span>
+                <span>
+                  {studioMode === 'grid'
+                    ? (isSlicing ? 'Slicing...' : `Download All (${images.length * currentGridLayout.tileCount})`)
+                    : (isExporting ? 'Zipping...' : `Download All (${images.length})`)}
+                </span>
+                {studioMode === 'grid' && <FiChevronUp size={12} style={{ opacity: 0.7 }} />}
               </button>
             )}
           </div>
