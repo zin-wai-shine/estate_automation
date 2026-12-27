@@ -96,8 +96,8 @@
     "name": "Original - Bolthaven - Watermark",
     "description": "1080 × 1350 px • Fill (Cover)",
     "mode": "standard",
-    "targetWidth": 1080,
-    "targetHeight": 1920,
+    "targetWidth": 1200,
+    "targetHeight": 1200,
     "aspect": "4:5",
     "fitMode": "cover",
     "focusPosition": "center",
@@ -128,7 +128,7 @@
       "type": "text"
     },
     "createdAt": 1794102871718,
-    "updatedAt": 1795627680963
+    "updatedAt": 1798219937280
   },
   {
     "id": "format-1794017502812",

@@ -6,48 +6,52 @@ import {
   FiArrowDown,
   FiTag,
   FiGrid,
-  FiBookmark,
-  FiCheck,
-  FiLock,
-  FiUnlock,
-  FiCode,
   FiAlignLeft,
   FiAlignCenter,
   FiAlignRight,
+  FiAlignJustify,
   FiColumns,
   FiLayers,
   FiCrosshair,
   FiMoreHorizontal,
   FiChevronDown,
   FiX,
+  FiFileText,
+  FiEye,
+  FiEyeOff,
 } from 'react-icons/fi';
 import { Select } from '../../../components/ui/Select';
 import type {
+  ContractBlock,
   ContractDocument,
   ContractField,
   ContractFieldType,
   ContractTableBlock,
   ContractTableHeaderPosition,
   ContractTableStyle,
-  ContractTemplate,
 } from '../types';
 import {
+  getDisplayPageTitle,
   getEffectiveHeaderPosition,
   getNormalizedColumnWidths,
   normalizeFieldKey,
 } from '../utils/templateEngine';
 import type { TableSelectionRange } from './DocumentCanvas';
 
-export type InspectorTab = 'fields' | 'table' | 'defaults';
+export type InspectorTab = 'fields' | 'table' | 'sections';
 
 interface RightInspectorProps {
   doc: ContractDocument;
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
+  activePageId: string;
+  activeBlockId: string | null;
+  onSelectBlock: (blockId: string) => void;
+  onAddBlock: (type: 'text' | 'table') => void;
+  onMoveBlock: (blockId: string, dir: -1 | 1) => void;
+  onToggleBlockVisibility: (blockId: string) => void;
+  onDeleteBlock: (blockId: string) => void;
   focusedFieldKey: string | null;
-  showTagKeys: boolean;
-  onToggleShowTagKeys: () => void;
-  onToggleLockBodyMode: () => void;
   hasActiveTextCursor: boolean;
   hasActiveTableCell: boolean;
   pendingSelectedText: string;
@@ -86,14 +90,25 @@ interface RightInspectorProps {
   ) => void;
   onUpdateTableStyle: (patch: Partial<ContractTableStyle>) => void;
   onUpdateTableColumnWidths: (widths: number[]) => void;
-  onUpdateActiveCellStyle: (patch: { align?: 'left' | 'center' | 'right'; bold?: boolean; bg?: string }) => void;
-  templates: ContractTemplate[];
-  defaultTemplateId: string;
-  onApplyTemplate: (template: ContractTemplate) => void;
-  onSaveAsNewTemplate: (name: string, category: string, setAsDefault: boolean) => void;
-  onSetDefaultTemplate: (templateId: string) => void;
-  onDeleteTemplate: (templateId: string) => void;
+  onUpdateActiveCellStyle: (patch: { align?: 'left' | 'center' | 'right' | 'justify'; bold?: boolean; bg?: string }) => void;
 }
+
+const FIELD_FONT_SIZE_OPTIONS = [
+  { value: 'auto', label: 'Auto' },
+  { value: '10', label: '10 px' },
+  { value: '11', label: '11 px' },
+  { value: '12', label: '12 px' },
+  { value: '13', label: '13 px' },
+  { value: '14', label: '14 px' },
+  { value: '15', label: '15 px' },
+  { value: '16', label: '16 px' },
+  { value: '18', label: '18 px' },
+  { value: '20', label: '20 px' },
+  { value: '22', label: '22 px' },
+  { value: '24', label: '24 px' },
+  { value: '28', label: '28 px' },
+  { value: '32', label: '32 px' },
+];
 
 const FIELD_TYPE_OPTIONS = [
   { value: 'text', label: 'Text' },
@@ -117,21 +132,18 @@ const HEADER_POSITION_OPTIONS = [
   { value: 'none', label: 'None (Plain Cells)' },
 ];
 
-const TEMPLATE_CATEGORY_OPTIONS = [
-  { value: 'Real Estate', label: 'Real Estate' },
-  { value: 'Lease', label: 'Lease & Rental' },
-  { value: 'Sale', label: 'Sale & Booking' },
-  { value: 'General & Service', label: 'General & Service' },
-];
-
 export const RightInspector: React.FC<RightInspectorProps> = ({
   doc,
   activeTab,
   onChangeTab,
+  activePageId,
+  activeBlockId,
+  onSelectBlock,
+  onAddBlock,
+  onMoveBlock,
+  onToggleBlockVisibility,
+  onDeleteBlock,
   focusedFieldKey,
-  showTagKeys,
-  onToggleShowTagKeys,
-  onToggleLockBodyMode,
   hasActiveTextCursor,
   hasActiveTableCell,
   pendingSelectedText,
@@ -154,24 +166,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onUpdateTableStyle,
   onUpdateTableColumnWidths,
   onUpdateActiveCellStyle,
-  templates,
-  defaultTemplateId,
-  onApplyTemplate,
-  onSaveAsNewTemplate,
-  onSetDefaultTemplate,
-  onDeleteTemplate,
 }) => {
   const labelInputRef = useRef<HTMLInputElement | null>(null);
   const [showNewFieldForm, setShowNewFieldForm] = useState(false);
   const [openFieldMenuId, setOpenFieldMenuId] = useState<string | null>(null);
+  const [openSectionMenuId, setOpenSectionMenuId] = useState<string | null>(null);
   const [newLabel, setNewLabel] = useState('');
   const [newType, setNewType] = useState<ContractFieldType>('text');
   const [newValue, setNewValue] = useState('');
   const [listItemDrafts, setListItemDrafts] = useState<Record<string, string>>({});
-
-  const [tplName, setTplName] = useState('');
-  const [tplCategory, setTplCategory] = useState('Real Estate');
-  const [tplMakeDefault, setTplMakeDefault] = useState(true);
 
   useEffect(() => {
     if (assignDrawerOpenSignal > 0) {
@@ -229,15 +232,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     currentCellObj && ((currentCellObj.colSpan || 1) > 1 || (currentCellObj.rowSpan || 1) > 1)
   );
 
-  const handleSaveTemplate = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = tplName.trim() || `${doc.name} Default`;
-    onSaveAsNewTemplate(name, tplCategory, tplMakeDefault);
-    setTplName('');
-  };
+  const activePage = doc.pages.find((p) => p.id === activePageId) || doc.pages[0];
+  const activePageIndex = Math.max(0, doc.pages.findIndex((p) => p.id === activePage?.id));
+  const activeBlocks: ContractBlock[] = activePage ? activePage.blocks : [];
 
   return (
-    <aside className="contract-right-panel" onClick={() => setOpenFieldMenuId(null)}>
+    <aside
+      className="contract-right-panel"
+      onClick={() => {
+        setOpenFieldMenuId(null);
+        setOpenSectionMenuId(null);
+      }}
+    >
       {/* Segmented Apple Tabs */}
       <div className="contract-inspector-tabs">
         <button
@@ -256,38 +262,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </button>
         <button
           type="button"
-          className={activeTab === 'defaults' ? 'is-active' : ''}
-          onClick={() => onChangeTab('defaults')}
+          className={activeTab === 'sections' ? 'is-active' : ''}
+          onClick={() => onChangeTab('sections')}
         >
-          <FiBookmark /> Defaults
+          <FiLayers /> Sections
         </button>
       </div>
 
       {/* TAB 1: CLEAN APPLE ASSIGNED FIELDS FORM */}
       {activeTab === 'fields' && (
         <div className="contract-inspector-body">
-          {/* Calm utility bar */}
-          <div className="contract-mode-strip">
-            <button
-              type="button"
-              className={`contract-mode-chip ${doc.lockBodyMode ? 'is-active' : ''}`}
-              onClick={onToggleLockBodyMode}
-              title="Lock paragraphs so users only fill assigned values"
-            >
-              {doc.lockBodyMode ? <FiLock /> : <FiUnlock />}
-              <span>{doc.lockBodyMode ? 'Form Mode' : 'Editable Doc'}</span>
-            </button>
-            <button
-              type="button"
-              className={`contract-mode-chip ${showTagKeys ? 'is-active' : ''}`}
-              onClick={onToggleShowTagKeys}
-              title="Switch between filled text and {{tag}} tokens"
-            >
-              <FiCode />
-              <span>{showTagKeys ? '{{Tags}}' : 'Live Values'}</span>
-            </button>
-          </div>
-
           {/* Collapsible "+ Assign New Field" Bar */}
           <div className="contract-assign-accordion">
             <button
@@ -392,8 +376,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       <label className="contract-field-label">
                         {field.label}
                         <span className={`contract-field-status-badge ${isInDoc ? 'is-assigned' : 'is-unused'}`}>
-                          <span className="dot" />
-                          {isInDoc ? field.type : 'Saved · Not in doc'}
+                          {isInDoc ? field.type : 'Unused'}
                         </span>
                       </label>
                     <div
@@ -404,6 +387,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       <button
                         type="button"
                         className="contract-tiny-action"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onInsertExistingFieldAtCursor(field.key)}
                         title="Place at cursor in document"
                       >
@@ -461,6 +445,33 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                           </button>
                         </div>
                       )}
+                    </div>
+                  </div>
+
+                  <div className="contract-field-style-bar" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className={`contract-field-bold-btn ${field.bold ? 'is-active' : ''}`}
+                      onClick={() => onUpdateField(field.id, { bold: !field.bold })}
+                      title={field.bold ? 'Bold enabled — click for regular weight' : 'Regular weight — click to make Bold'}
+                    >
+                      <span className="b-glyph">B</span>
+                      <span>Bold</span>
+                    </button>
+                    <div className="contract-field-size-control">
+                      <span className="contract-field-size-label">Size</span>
+                      <Select
+                        options={FIELD_FONT_SIZE_OPTIONS}
+                        value={field.fontSize ? String(field.fontSize) : 'auto'}
+                        onChange={(val) =>
+                          onUpdateField(field.id, {
+                            fontSize: val === 'auto' ? undefined : Number(val),
+                          })
+                        }
+                        width="84px"
+                        height="28px"
+                        isSearchable={false}
+                      />
                     </div>
                   </div>
 
@@ -709,8 +720,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         type="button"
                         className={currentCellObj.align === 'right' ? 'is-active' : ''}
                         onClick={() => onUpdateActiveCellStyle({ align: 'right' })}
+                        title="Align Right"
                       >
                         <FiAlignRight />
+                      </button>
+                      <button
+                        type="button"
+                        className={currentCellObj.align === 'justify' ? 'is-active' : ''}
+                        onClick={() => onUpdateActiveCellStyle({ align: 'justify' })}
+                        title="Justify (Equal Left & Right)"
+                      >
+                        <FiAlignJustify />
                       </button>
                     </div>
                     <button
@@ -936,94 +956,118 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       )}
 
-      {/* TAB 3: CONTRACT DEFAULTS */}
-      {activeTab === 'defaults' && (
+      {/* TAB 3: SELECTED PAGE SECTIONS */}
+      {activeTab === 'sections' && (
         <div className="contract-inspector-body">
-          <form className="contract-inspector-group" onSubmit={handleSaveTemplate}>
-            <div className="contract-inspector-group-title">
-              <FiBookmark /> Save Current as Contract Default
+          <div className="contract-panel-card contract-sections-inspector-card">
+            <div className="contract-panel-card-header">
+              <div className="contract-panel-card-title">
+                <FiFileText />
+                <span>{getDisplayPageTitle(activePage?.title, activePageIndex)}</span>
+                <span className="contract-pages-count-badge">{activeBlocks.length}</span>
+              </div>
+              <div className="contract-panel-header-btns">
+                <button
+                  type="button"
+                  className="contract-icon-mini-btn"
+                  onClick={() => onAddBlock('text')}
+                  title="Add text section"
+                >
+                  <FiPlus /> Text
+                </button>
+                <button
+                  type="button"
+                  className="contract-icon-mini-btn"
+                  onClick={() => onAddBlock('table')}
+                  title="Add table"
+                >
+                  <FiGrid /> Table
+                </button>
+              </div>
             </div>
-            <p className="contract-help-copy">
-              Save paragraphs, assigned fields, tables, and styling as a reusable default.
-            </p>
-            <input
-              type="text"
-              className="contract-input-sm"
-              placeholder="Default template name..."
-              value={tplName}
-              onChange={(e) => setTplName(e.target.value)}
-            />
-            <div className="contract-assign-form-row">
-              <Select
-                options={TEMPLATE_CATEGORY_OPTIONS}
-                value={tplCategory}
-                height="34px"
-                onChange={(val) => setTplCategory(val)}
-              />
-              <label className="contract-inline-check">
-                <input
-                  type="checkbox"
-                  checked={tplMakeDefault}
-                  onChange={(e) => setTplMakeDefault(e.target.checked)}
-                />
-                <span>Starter</span>
-              </label>
-            </div>
-            <button type="submit" className="contract-primary-action-btn">
-              <FiBookmark /> Save Default
-            </button>
-          </form>
 
-          <div className="contract-fields-section-label">
-            <span>Contract Defaults ({templates.length})</span>
-          </div>
-
-          <div className="contract-fields-list">
-            {templates.map((tpl) => {
-              const isStarter = tpl.id === defaultTemplateId;
-              const isCurrent = doc.templateId === tpl.id;
-              return (
-                <div key={tpl.id} className={`contract-template-card ${isCurrent ? 'is-current' : ''}`}>
-                  <div className="contract-template-card-head">
-                    <div>
-                      <div className="contract-template-card-title">
-                        <strong>{tpl.name}</strong>
-                        {isStarter && <span className="contract-badge-starter">Default</span>}
-                      </div>
-                      <small>{tpl.category} · {tpl.fields.length} fields</small>
+            <div className="contract-section-list">
+              {activeBlocks.map((block, bIdx) => {
+                const isSelected = block.id === activeBlockId;
+                const isMenuOpen = openSectionMenuId === block.id;
+                return (
+                  <div
+                    key={block.id}
+                    className={`contract-section-row ${isSelected ? 'is-active' : ''} ${!block.visible ? 'is-hidden' : ''}`}
+                    onClick={() => onSelectBlock(block.id)}
+                  >
+                    <div className="contract-section-row-main">
+                      <span className="contract-section-kind-icon">
+                        {block.type === 'table' ? <FiGrid /> : <FiFileText />}
+                      </span>
+                      <span className="contract-section-row-title">
+                        {block.title || (block.type === 'table' ? 'Table' : 'Section')}
+                      </span>
                     </div>
-                    {!tpl.isBuiltIn && (
+
+                    <div
+                      className="contract-section-menu-wrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         type="button"
-                        className="contract-tiny-action is-danger"
-                        onClick={() => onDeleteTemplate(tpl.id)}
-                        title="Delete custom template"
+                        className="contract-tiny-action"
+                        onClick={() => setOpenSectionMenuId(isMenuOpen ? null : block.id)}
+                        title="Section options"
                       >
-                        <FiTrash2 />
+                        <FiMoreHorizontal />
                       </button>
-                    )}
+
+                      {isMenuOpen && (
+                        <div className="contract-popover-menu">
+                          <button
+                            type="button"
+                            disabled={bIdx === 0}
+                            onClick={() => {
+                              onMoveBlock(block.id, -1);
+                              setOpenSectionMenuId(null);
+                            }}
+                          >
+                            <FiArrowUp /> Move Up
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bIdx === activeBlocks.length - 1}
+                            onClick={() => {
+                              onMoveBlock(block.id, 1);
+                              setOpenSectionMenuId(null);
+                            }}
+                          >
+                            <FiArrowDown /> Move Down
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onToggleBlockVisibility(block.id);
+                              setOpenSectionMenuId(null);
+                            }}
+                          >
+                            {block.visible ? <FiEyeOff /> : <FiEye />}{' '}
+                            {block.visible ? 'Hide' : 'Show'}
+                          </button>
+                          <button
+                            type="button"
+                            className="is-danger"
+                            disabled={activeBlocks.length <= 1}
+                            onClick={() => {
+                              onDeleteBlock(block.id);
+                              setOpenSectionMenuId(null);
+                            }}
+                          >
+                            <FiTrash2 /> Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <p className="contract-template-card-desc">{tpl.description}</p>
-                  <div className="contract-btn-pair">
-                    <button
-                      type="button"
-                      className="contract-primary-action-btn"
-                      onClick={() => onApplyTemplate(tpl)}
-                    >
-                      Use Template
-                    </button>
-                    <button
-                      type="button"
-                      className="contract-secondary-btn"
-                      disabled={isStarter}
-                      onClick={() => onSetDefaultTemplate(tpl.id)}
-                    >
-                      {isStarter ? <><FiCheck /> Default</> : 'Set Default'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

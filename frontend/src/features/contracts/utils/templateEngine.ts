@@ -1,5 +1,10 @@
 import type {
+  ContractDocument,
   ContractField,
+  ContractPage,
+  ContractSignBox,
+  ContractSignPlaceConfig,
+  ContractStyle,
   ContractTableCell,
   ContractTableHeaderPosition,
   ContractTableStyle,
@@ -123,6 +128,36 @@ export function getFieldMap(fields: ContractField[]): Record<string, ContractFie
   return map;
 }
 
+export interface ResolvedTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fontSizePx?: number;
+}
+
+export function getFieldInlineCss(field?: ContractField): string {
+  if (!field) return '';
+  let css = '';
+  if (field.bold) css += 'font-weight:700;';
+  if (field.fontSize && Number.isFinite(field.fontSize) && field.fontSize > 0) {
+    css += `font-size:${field.fontSize}px;`;
+  }
+  return css;
+}
+
+export function getFieldInlineStyle(
+  field?: ContractField
+): { fontWeight?: number; fontSize?: string } | undefined {
+  if (!field || (!field.bold && !(field.fontSize && field.fontSize > 0))) return undefined;
+  const style: { fontWeight?: number; fontSize?: string } = {};
+  if (field.bold) style.fontWeight = 700;
+  if (field.fontSize && Number.isFinite(field.fontSize) && field.fontSize > 0) {
+    style.fontSize = `${field.fontSize}px`;
+  }
+  return style;
+}
+
 /**
  * Replaces raw {{field_key}} tokens in HTML with clean final resolved HTML for PDF/preview export.
  */
@@ -133,13 +168,15 @@ export function resolveHtmlForExport(html: string, fields: ContractField[]): str
   return normalized.replace(/\{\{\s*([a-zA-Z0-9_\u0E00-\u0E7F]+)\s*\}\}/g, (_match, key: string) => {
     const field = fieldMap[key];
     if (!field) return `[${key}]`;
+    const css = getFieldInlineCss(field);
     if (field.type === 'list') {
       const items = (field.listItems || []).filter((i) => i.trim().length > 0);
       if (items.length === 0) return '<p><em>(No items added)</em></p>';
-      return `<ul class="contract-resolved-list">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+      return `<ul class="contract-resolved-list"${css ? ` style="${css}"` : ''}>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
     }
     const val = formatFieldDisplayValue(field);
-    return escapeHtml(val).replace(/\n/g, '<br />');
+    const valHtml = escapeHtml(val).replace(/\n/g, '<br />');
+    return css ? `<span style="${css}">${valHtml}</span>` : valHtml;
   });
 }
 
@@ -156,29 +193,101 @@ export function resolveTextTokens(text: string, fields: ContractField[]): string
 }
 
 /**
+ * Replaces {{field_key}} tokens in plain text with HTML preserving per-field bold/fontSize styling.
+ */
+export function resolveTextTokensToHtml(text: string, fields: ContractField[]): string {
+  const fieldMap = getFieldMap(fields);
+  const src = text || '';
+  const regex = /\{\{\s*([a-zA-Z0-9_\u0E00-\u0E7F]+)\s*\}\}/g;
+  let out = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(src)) !== null) {
+    if (match.index > lastIndex) {
+      out += escapeHtml(src.slice(lastIndex, match.index)).replace(/\n/g, '<br />');
+    }
+    const key = match[1];
+    const field = fieldMap[key];
+    if (!field) {
+      out += `[${escapeHtml(key)}]`;
+    } else {
+      const valHtml = escapeHtml(formatFieldDisplayValue(field)).replace(/\n/g, '<br />');
+      const css = getFieldInlineCss(field);
+      out += css ? `<span style="${css}">${valHtml}</span>` : valHtml;
+    }
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < src.length) {
+    out += escapeHtml(src.slice(lastIndex)).replace(/\n/g, '<br />');
+  }
+  return out;
+}
+
+/**
+ * Splits plain text containing {{field_key}} tokens into styled runs for DOCX table cells and footers.
+ */
+export function resolveTextTokensToRuns(
+  text: string,
+  fields: ContractField[],
+  baseBold?: boolean,
+  baseFontSizePx?: number
+): ResolvedTextRun[] {
+  const fieldMap = getFieldMap(fields);
+  const src = text || '';
+  const regex = /\{\{\s*([a-zA-Z0-9_\u0E00-\u0E7F]+)\s*\}\}/g;
+  const runs: ResolvedTextRun[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(src)) !== null) {
+    if (match.index > lastIndex) {
+      runs.push({
+        text: src.slice(lastIndex, match.index),
+        bold: baseBold,
+        fontSizePx: baseFontSizePx,
+      });
+    }
+    const key = match[1];
+    const field = fieldMap[key];
+    runs.push({
+      text: field ? formatFieldDisplayValue(field) : `[${key}]`,
+      bold: field?.bold ? true : baseBold,
+      fontSizePx: field?.fontSize && field.fontSize > 0 ? field.fontSize : baseFontSizePx,
+    });
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < src.length || runs.length === 0) {
+    runs.push({
+      text: src.slice(lastIndex),
+      bold: baseBold,
+      fontSizePx: baseFontSizePx,
+    });
+  }
+  return runs;
+}
+
+/**
  * Converts stored {{field_key}} tokens into interactive non-editable inline pills for rich editor surface.
  */
 export function hydrateEditorHtml(
   html: string,
-  fields: ContractField[],
-  showTagKeyOnly = false
+  fields: ContractField[]
 ): string {
   const fieldMap = getFieldMap(fields);
   const clean = serializeEditorHtml(html);
   return clean.replace(/\{\{\s*([a-zA-Z0-9_\u0E00-\u0E7F]+)\s*\}\}/g, (_match, key: string) => {
     const field = fieldMap[key];
     const label = field ? field.label : key;
-    const removeIconSvg = `<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>`;
+    const css = getFieldInlineCss(field);
+    const labelStyleAttr = css ? ` style="${css}"` : '';
     if (field?.type === 'list') {
       const count = (field.listItems || []).filter((x) => x.trim()).length;
       const preview = count > 0
         ? `${label} (${count} items)`
         : `${label} (Empty list)`;
-      return `<span class="contract-inline-token is-list-token" contenteditable="false" data-token-key="${escapeHtml(key)}" title="Assigned List Field: ${escapeHtml(label)}"><span class="contract-token-label">${escapeHtml(showTagKeyOnly ? `{{${key}}}` : preview)}</span><button type="button" class="contract-token-remove-btn" data-remove-token-key="${escapeHtml(key)}" title="Remove field">${removeIconSvg}</button></span>`;
+      return `<span class="contract-inline-token is-list-token" contenteditable="false" data-token-key="${escapeHtml(key)}"><span class="contract-token-label"${labelStyleAttr}>${escapeHtml(preview)}</span></span>`;
     }
     const val = field ? formatFieldDisplayValue(field) : `[${key}]`;
-    const displayText = showTagKeyOnly ? `{{${key}}}` : val;
-    return `<span class="contract-inline-token" contenteditable="false" data-token-key="${escapeHtml(key)}" title="Assigned Field: ${escapeHtml(label)} — Click to edit"><span class="contract-token-label">${escapeHtml(displayText)}</span><button type="button" class="contract-token-remove-btn" data-remove-token-key="${escapeHtml(key)}" title="Remove field">${removeIconSvg}</button></span>`;
+    return `<span class="contract-inline-token" contenteditable="false" data-token-key="${escapeHtml(key)}"><span class="contract-token-label"${labelStyleAttr}>${escapeHtml(val)}</span></span>`;
   });
 }
 
@@ -312,4 +421,328 @@ export function getDisplayPageTitle(title: string | undefined, pageIndex: number
     return `Page ${pageIndex + 1}`;
   }
   return trimmed;
+}
+
+export type SignPlacePresetId =
+  | 'two_col_initials'
+  | 'two_col_formal'
+  | 'single_right'
+  | 'three_col_witness';
+
+function makeSignBoxId(): string {
+  return `sb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function findLikelyPartyFieldToken(
+  fields: ContractField[] | undefined,
+  party: 'lessor' | 'lessee' | 'witness'
+): string | null {
+  if (!fields || fields.length === 0) return null;
+  const patterns =
+    party === 'lessor'
+      ? ['lessor name', 'lessor_name', 'owner name', 'landlord', 'ผู้ให้เช่า', 'lessor']
+      : party === 'lessee'
+        ? ['lessee name', 'lessee_name', 'tenant name', 'renter', 'ผู้เช่า', 'lessee']
+        : ['witness', 'พยาน'];
+
+  for (const pat of patterns) {
+    const found = fields.find(
+      (f) =>
+        f.label.toLowerCase().includes(pat) ||
+        f.key.toLowerCase().includes(pat)
+    );
+    if (found) return `({{${found.key}}})`;
+  }
+  return null;
+}
+
+export function createDefaultSignPlaceConfig(
+  presetId: SignPlacePresetId = 'two_col_initials',
+  fields?: ContractField[]
+): ContractSignPlaceConfig {
+  const lessorName = findLikelyPartyFieldToken(fields, 'lessor') || '(Lessor Name)';
+  const lesseeName = findLikelyPartyFieldToken(fields, 'lessee') || '(Lessee Name)';
+
+  if (presetId === 'two_col_formal') {
+    return {
+      enabled: true,
+      scope: 'last_page',
+      columns: 2,
+      fontSize: 11.5,
+      boxes: [
+        {
+          id: makeSignBoxId(),
+          lineStyle: 'inline_signed',
+          prefixText: 'Signed',
+          labelText: 'ผู้ให้เช่า (Lessor)',
+          nameText: lessorName,
+          showDateLine: true,
+          dateLineText: '............ /............ /............',
+          align: 'left',
+        },
+        {
+          id: makeSignBoxId(),
+          lineStyle: 'inline_signed',
+          prefixText: 'Signed',
+          labelText: 'ผู้เช่า (Lessee)',
+          nameText: lesseeName,
+          showDateLine: true,
+          dateLineText: '............ /............ /............',
+          align: 'right',
+        },
+      ],
+    };
+  }
+
+  if (presetId === 'single_right') {
+    return {
+      enabled: true,
+      scope: 'last_page',
+      columns: 1,
+      fontSize: 11.5,
+      boxes: [
+        {
+          id: makeSignBoxId(),
+          lineStyle: 'inline_signed',
+          prefixText: 'Signed',
+          labelText: 'ผู้เช่า (Lessee)',
+          nameText: lesseeName,
+          showDateLine: true,
+          dateLineText: '............ /............ /............',
+          align: 'right',
+        },
+      ],
+    };
+  }
+
+  if (presetId === 'three_col_witness') {
+    return {
+      enabled: true,
+      scope: 'last_page',
+      columns: 3,
+      fontSize: 11,
+      boxes: [
+        {
+          id: makeSignBoxId(),
+          lineStyle: 'dotted_top',
+          labelText: 'ลงชื่อผู้ให้เช่า (Lessor)',
+          nameText: lessorName,
+          showDateLine: false,
+          align: 'left',
+        },
+        {
+          id: makeSignBoxId(),
+          lineStyle: 'dotted_top',
+          labelText: 'ลงชื่อผู้เช่า (Lessee)',
+          nameText: lesseeName,
+          showDateLine: false,
+          align: 'center',
+        },
+        {
+          id: makeSignBoxId(),
+          lineStyle: 'dotted_top',
+          labelText: 'พยาน (Witness)',
+          nameText: '(Witness)',
+          showDateLine: false,
+          align: 'right',
+        },
+      ],
+    };
+  }
+
+  // Default: 'two_col_initials' (matches Image 1 above footer)
+  return {
+    enabled: true,
+    scope: 'all_pages',
+    columns: 2,
+    fontSize: 11.5,
+    boxes: [
+      {
+        id: makeSignBoxId(),
+        lineStyle: 'dotted_top',
+        labelText: 'ลงชื่อผู้ให้เช่า (Lessor signed)',
+        nameText: '',
+        showDateLine: false,
+        align: 'left',
+      },
+      {
+        id: makeSignBoxId(),
+        lineStyle: 'dotted_top',
+        labelText: 'ลงชื่อผู้เช่า (Lessee signed)',
+        nameText: '',
+        showDateLine: false,
+        align: 'right',
+      },
+    ],
+  };
+}
+
+export function reconcileSignPlaceColumns(
+  prev: ContractSignPlaceConfig,
+  nextColumns: number,
+  fields?: ContractField[]
+): ContractSignPlaceConfig {
+  const cols = Math.max(1, Math.min(4, nextColumns));
+  const existing = [...(prev.boxes || [])];
+  const sampleStyle = existing[0]?.lineStyle || 'dotted_top';
+  const sampleDate = Boolean(existing[0]?.showDateLine);
+
+  const smartRoleForIndex = (idx: number): { label: string; name: string } => {
+    if (idx === 0) {
+      return {
+        label: sampleStyle === 'inline_signed' ? 'ผู้ให้เช่า (Lessor)' : 'ลงชื่อผู้ให้เช่า (Lessor signed)',
+        name: sampleStyle === 'inline_signed' ? findLikelyPartyFieldToken(fields, 'lessor') || '(Lessor Name)' : '',
+      };
+    }
+    if (idx === 1) {
+      return {
+        label: sampleStyle === 'inline_signed' ? 'ผู้เช่า (Lessee)' : 'ลงชื่อผู้เช่า (Lessee signed)',
+        name: sampleStyle === 'inline_signed' ? findLikelyPartyFieldToken(fields, 'lessee') || '(Lessee Name)' : '',
+      };
+    }
+    if (idx === 2) {
+      return {
+        label: 'พยาน (Witness)',
+        name: sampleStyle === 'inline_signed' ? '(Witness)' : '',
+      };
+    }
+    return {
+      label: `Signer ${idx + 1}`,
+      name: sampleStyle === 'inline_signed' ? `(Signer ${idx + 1})` : '',
+    };
+  };
+
+  while (existing.length < cols) {
+    const idx = existing.length;
+    const role = smartRoleForIndex(idx);
+    existing.push({
+      id: makeSignBoxId(),
+      lineStyle: sampleStyle,
+      prefixText: sampleStyle === 'inline_signed' ? 'Signed' : '',
+      labelText: role.label,
+      nameText: role.name,
+      showDateLine: sampleDate,
+      dateLineText: '............ /............ /............',
+      align:
+        cols === 1
+          ? 'right'
+          : idx === 0
+            ? 'left'
+            : idx === cols - 1
+              ? 'right'
+              : 'center',
+    });
+  }
+
+  const trimmed = existing.slice(0, Math.max(cols, existing.length > cols ? cols : existing.length));
+  // Re-balance default edge alignments when switching between 1 / 2 / 3 / 4 columns
+  const aligned: ContractSignBox[] = trimmed.map((box, idx) => {
+    if (cols === 1 && trimmed.length === 1) return box;
+    if (cols === 2 && idx === 1 && box.align === 'center') return { ...box, align: 'right' };
+    return box;
+  });
+
+  return {
+    ...prev,
+    columns: cols,
+    boxes: aligned,
+  };
+}
+
+export function replaceFieldTokens(
+  input: string,
+  key: string,
+  replacement: string,
+  targetOccurrence?: number
+): string {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tokenRegex = new RegExp(`\\{\\{\\s*${escaped}\\s*\\}\\}`, 'g');
+  if (targetOccurrence === undefined) {
+    return input.replace(tokenRegex, replacement);
+  }
+  let idx = 0;
+  return input.replace(tokenRegex, (match) => (idx++ === targetOccurrence ? replacement : match));
+}
+
+export function shouldShowFooterOnPage(
+  style: Pick<ContractStyle, 'showFooter' | 'footerScope' | 'footerPageIds'>,
+  pageId: string
+): boolean {
+  if (!style.showFooter) return false;
+  if (style.footerScope === 'selected_pages') {
+    return Boolean(style.footerPageIds?.includes(pageId));
+  }
+  return true;
+}
+
+export function shouldShowSignPlaceOnPage(
+  style: ContractStyle,
+  pageId: string,
+  visiblePageIndex: number,
+  totalVisiblePages: number,
+  isPageVisible = true
+): boolean {
+  const sp = style.signPlace;
+  if (!sp?.enabled || !sp.boxes || sp.boxes.length === 0) return false;
+  if (sp.scope === 'all_pages') return true;
+  if (sp.scope === 'last_page') {
+    if (!isPageVisible) return false;
+    return visiblePageIndex >= Math.max(0, totalVisiblePages - 1);
+  }
+  if (sp.scope === 'custom_pages') {
+    return Boolean(sp.pageIds?.includes(pageId));
+  }
+  return false;
+}
+
+export function getSignPlaceReserveHeight(signPlace?: ContractSignPlaceConfig): number {
+  if (!signPlace?.enabled || !signPlace.boxes?.length) return 0;
+  const cols = Math.max(1, signPlace.columns || 2);
+  const rows = Math.ceil(signPlace.boxes.length / cols);
+  const hasName = signPlace.boxes.some((b) => Boolean(b.nameText?.trim()));
+  const hasDate = signPlace.boxes.some((b) => Boolean(b.showDateLine));
+  const rowHeight = 46 + (hasName ? 22 : 0) + (hasDate ? 22 : 0);
+  return rows * rowHeight + Math.max(0, rows - 1) * 14 + 16;
+}
+
+export function collectSignPlaceText(signPlace?: ContractSignPlaceConfig): string {
+  if (!signPlace?.enabled || !signPlace.boxes?.length) return '';
+  return signPlace.boxes
+    .map((b) => [b.prefixText, b.labelText, b.nameText, b.dateLineText].filter(Boolean).join(' '))
+    .join(' ');
+}
+
+export function getEffectiveSignPlaceForPage(
+  doc: Pick<ContractDocument, 'style'>,
+  page: ContractPage,
+  visiblePageIndex: number,
+  totalVisiblePages: number
+): ContractSignPlaceConfig | null {
+  if (page.signPlace) {
+    return page.signPlace.enabled && page.signPlace.boxes?.length ? page.signPlace : null;
+  }
+  if (
+    shouldShowSignPlaceOnPage(
+      doc.style,
+      page.id,
+      visiblePageIndex,
+      totalVisiblePages,
+      page.visible !== false
+    ) &&
+    doc.style.signPlace?.boxes?.length
+  ) {
+    return doc.style.signPlace;
+  }
+  return null;
+}
+
+export function collectAllDocSignPlaceText(doc: Pick<ContractDocument, 'style' | 'pages'>): string {
+  const parts: string[] = [];
+  const globalTxt = collectSignPlaceText(doc.style.signPlace);
+  if (globalTxt) parts.push(globalTxt);
+  for (const p of doc.pages) {
+    const pTxt = collectSignPlaceText(p.signPlace);
+    if (pTxt) parts.push(pTxt);
+  }
+  return parts.join(' ');
 }

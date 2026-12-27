@@ -151,7 +151,7 @@ export const Select: React.FC<SelectProps> = ({
     valueContainer: (provided) => ({
       ...provided,
       height: '100%',
-      padding: '0 0.25rem 0 0.625rem',
+      padding: '0 0.125rem 0 0.55rem',
       display: isSearchable ? 'grid' : 'flex',
       alignItems: 'center',
       overflow: 'hidden',
@@ -201,7 +201,7 @@ export const Select: React.FC<SelectProps> = ({
       height: '100%',
       display: 'flex',
       alignItems: 'center',
-      paddingRight: '0.25rem',
+      paddingRight: '0.15rem',
       flexShrink: 0,
     }),
     indicatorSeparator: () => ({
@@ -209,7 +209,7 @@ export const Select: React.FC<SelectProps> = ({
     }),
     dropdownIndicator: (provided) => ({
       ...provided,
-      padding: '0 0.375rem',
+      padding: '0 0.3rem 0 0.125rem',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
@@ -218,6 +218,9 @@ export const Select: React.FC<SelectProps> = ({
     }),
     menu: (provided) => ({
       ...provided,
+      width: 'max-content',
+      minWidth: '100%',
+      maxWidth: '280px',
       backgroundColor: isLightMode ? '#FFFFFF' : '#25282B',
       border: isLightMode ? '1px solid #E2E8F0' : '1px solid rgba(255, 255, 255, 0.1)',
       borderRadius: '8px',

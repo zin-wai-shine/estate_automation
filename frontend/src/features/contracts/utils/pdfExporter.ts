@@ -3,11 +3,14 @@ import html2canvas from 'html2canvas';
 import type { ContractDocument, ContractPage, ContractTableBlock } from '../types';
 import {
   resolveHtmlForExport,
-  resolveTextTokens,
+  resolveTextTokensToHtml,
   escapeHtml,
   formatPageNumberLabel,
   isTableCellHeader,
   getNormalizedColumnWidths,
+  getEffectiveSignPlaceForPage,
+  getSignPlaceReserveHeight,
+  shouldShowFooterOnPage,
 } from './templateEngine';
 
 function buildTableHtmlForPdf(block: ContractTableBlock, doc: ContractDocument): string {
@@ -57,7 +60,7 @@ function buildTableHtmlForPdf(block: ContractTableBlock, doc: ContractDocument):
               ? `${bw}px solid ${bc}`
               : 'none';
 
-          const resolved = resolveTextTokens(cell.text, doc.fields);
+          const resolvedHtml = resolveTextTokensToHtml(cell.text, doc.fields);
           return `<td
             colspan="${cell.colSpan || 1}"
             rowspan="${cell.rowSpan || 1}"
@@ -73,7 +76,7 @@ function buildTableHtmlForPdf(block: ContractTableBlock, doc: ContractDocument):
               vertical-align:middle;
               word-break:break-word;
             "
-          >${escapeHtml(resolved).replace(/\n/g, '<br />')}</td>`;
+          >${resolvedHtml}</td>`;
         })
         .join('');
       return `<tr>${cellsHtml}</tr>`;
@@ -101,12 +104,76 @@ function buildTableHtmlForPdf(block: ContractTableBlock, doc: ContractDocument):
   </div>`;
 }
 
-export function getContractSheetBottomPadding(doc: ContractDocument): number {
+export function getContractSheetBottomPadding(
+  doc: ContractDocument,
+  page?: ContractPage,
+  visiblePageIndex = 0,
+  totalVisiblePages = 1
+): number {
   const basePad = doc.style.paddingY || 44;
   const pos = doc.style.pageNumberPosition || 'bottom-right';
   const hasBottomNum = Boolean(doc.style.showPageNumbers && pos.startsWith('bottom-'));
-  const footerReserve = doc.style.showFooter ? 78 : hasBottomNum ? 52 : basePad;
-  return Math.max(basePad, footerReserve);
+  const hasFooterOnPage = page
+    ? shouldShowFooterOnPage(doc.style, page.id)
+    : Boolean(doc.style.showFooter);
+  const footerReserve = hasFooterOnPage ? 78 : hasBottomNum ? 52 : basePad;
+  const effectiveSp = page
+    ? getEffectiveSignPlaceForPage(doc, page, visiblePageIndex, totalVisiblePages)
+    : doc.style.signPlace?.enabled && doc.style.signPlace.scope === 'all_pages'
+      ? doc.style.signPlace
+      : null;
+  const signReserve = effectiveSp ? getSignPlaceReserveHeight(effectiveSp) : 0;
+  return Math.max(basePad, footerReserve + signReserve);
+}
+
+function buildSignPlaceHtmlForPdf(
+  doc: ContractDocument,
+  page: ContractPage,
+  pageIndex: number,
+  totalPages: number,
+  horizontalInset: string,
+  hasFooterOrBottomNum: boolean
+): string {
+  const sp = getEffectiveSignPlaceForPage(doc, page, pageIndex, totalPages);
+  if (!sp) {
+    return '';
+  }
+  const cols = Math.max(1, Math.min(4, sp.columns || 2));
+  const bottomPx = hasFooterOrBottomNum ? 54 : 26;
+  const fontSize = sp.fontSize || 11.5;
+  const textColor = escapeHtml(doc.style.textColor || '#0A2540');
+
+  const boxesHtml = sp.boxes
+    .map((box) => {
+      const justifySelf =
+        box.align === 'left' ? 'start' : box.align === 'center' ? 'center' : 'end';
+      const lineHtml =
+        box.lineStyle === 'inline_signed'
+          ? `<div style="display:flex;align-items:flex-end;justify-content:center;gap:4px;white-space:nowrap;margin-bottom:5px;">
+              ${box.prefixText ? `<span>${escapeHtml(box.prefixText)}</span>` : ''}
+              <span style="display:inline-block;flex:1;min-width:96px;border-bottom:1.5px dotted ${textColor};margin-bottom:3px;"></span>
+              <span>${escapeHtml(box.labelText || '')}</span>
+            </div>`
+          : `<div style="width:185px;max-width:100%;border-bottom:1.5px dotted ${textColor};height:16px;margin:0 auto 5px auto;"></div>
+             <div>${escapeHtml(box.labelText || '')}</div>`;
+
+      const nameHtml = box.nameText?.trim()
+        ? `<div style="margin-top:3px;">${resolveTextTokensToHtml(box.nameText, doc.fields)}</div>`
+        : '';
+
+      const dateHtml = box.showDateLine
+        ? `<div style="margin-top:4px;opacity:0.86;">${escapeHtml(box.dateLineText || '............ /............ /............')}</div>`
+        : '';
+
+      return `<div style="justify-self:${justifySelf};text-align:center;min-width:190px;max-width:100%;font-size:${fontSize}px;line-height:1.45;color:${textColor};">
+        ${lineHtml}
+        ${nameHtml}
+        ${dateHtml}
+      </div>`;
+    })
+    .join('');
+
+  return `<div style="position:absolute;bottom:${bottomPx}px;left:${horizontalInset};right:${horizontalInset};display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));gap:14px 20px;align-items:end;">${boxesHtml}</div>`;
 }
 
 /**
@@ -127,13 +194,22 @@ export function buildContractPageInnerHtml(
     ? `<div style="position:absolute;${pos.startsWith('top-') ? 'top:16px;' : 'bottom:18px;'}${pos.endsWith('-left') ? `left:${horizontalInset};` : `right:${horizontalInset};`}font-size:11px;font-weight:500;opacity:0.7;color:${escapeHtml(doc.style.textColor || '#0A2540')};line-height:1;">${escapeHtml(formatPageNumberLabel(pageIndex + 1, totalPages, doc.style.pageNumberFormat || 'current_total'))}</div>`
     : '';
 
-  const resolvedFooter = doc.style.showFooter
-    ? resolveTextTokens(doc.style.footerText || '', doc.fields).trim()
+  const showFooterOnThisPage = shouldShowFooterOnPage(doc.style, page.id);
+  const resolvedFooterHtml = showFooterOnThisPage
+    ? resolveTextTokensToHtml(doc.style.footerText || '', doc.fields).trim()
     : '';
   const footerHtml =
-    doc.style.showFooter && resolvedFooter
-      ? `<div style="position:absolute;bottom:18px;left:${horizontalInset};right:${horizontalInset};${hasBottomNum && pos === 'bottom-right' ? 'padding-right:58px;' : ''}${hasBottomNum && pos === 'bottom-left' ? 'padding-left:58px;' : ''}text-align:${doc.style.footerAlign || 'left'};font-size:10.5px;font-style:italic;font-weight:500;line-height:1.35;opacity:0.78;color:${escapeHtml(doc.style.textColor || '#0A2540')};word-break:break-word;">${escapeHtml(resolvedFooter).replace(/\n/g, '<br />')}</div>`
+    showFooterOnThisPage && resolvedFooterHtml
+      ? `<div style="position:absolute;bottom:18px;left:${horizontalInset};right:${horizontalInset};${hasBottomNum && pos === 'bottom-right' ? 'padding-right:58px;' : ''}${hasBottomNum && pos === 'bottom-left' ? 'padding-left:58px;' : ''}text-align:${doc.style.footerAlign || 'left'};font-size:10.5px;font-style:italic;font-weight:500;line-height:1.35;opacity:0.78;color:${escapeHtml(doc.style.textColor || '#0A2540')};word-break:break-word;">${resolvedFooterHtml}</div>`
       : '';
+  const signPlaceHtml = buildSignPlaceHtmlForPdf(
+    doc,
+    page,
+    pageIndex,
+    totalPages,
+    horizontalInset,
+    Boolean(footerHtml || hasBottomNum)
+  );
 
   let headerBrand = '';
   if (pageIndex === 0) {
@@ -161,19 +237,27 @@ export function buildContractPageInnerHtml(
 
   return `
     <style>
+      .contract-pdf-text-block {
+        white-space: pre-wrap;
+        word-break: break-word;
+        overflow-wrap: break-word;
+        tab-size: 4;
+      }
       .contract-pdf-text-block h1, .contract-pdf-text-block h2, .contract-pdf-text-block h3 {
         color: ${escapeHtml(doc.style.headingColor || doc.style.textColor)};
-        margin: 14px 0 8px 0;
+        margin: 12px 0 8px 0;
         line-height: 1.3;
       }
       .contract-pdf-text-block h2 { font-size: 1.45em; font-weight: 700; }
       .contract-pdf-text-block h3 { font-size: 1.12em; font-weight: 600; }
-      .contract-pdf-text-block p { margin: 0 0 10px 0; }
+      .contract-pdf-text-block p { margin: 0 0 10px 0; min-height: 1em; }
+      .contract-pdf-text-block p:empty::after, .contract-pdf-text-block div:empty::after { content: '\\200b'; }
       .contract-pdf-text-block ul, .contract-pdf-text-block ol { margin: 6px 0 12px 22px; padding: 0; }
       .contract-pdf-text-block li { margin-bottom: 4px; }
     </style>
     ${headerBrand}
     ${blocksHtml}
+    ${signPlaceHtml}
     ${footerHtml}
     ${pageNumHtml}
   `;
@@ -212,7 +296,7 @@ export async function exportContractToPdf(doc: ContractDocument): Promise<void> 
       pageEl.style.fontFamily = doc.style.fontFamily || 'Inter, sans-serif';
       pageEl.style.fontSize = `${doc.style.fontSize || 13.5}px`;
       pageEl.style.lineHeight = `${doc.style.lineHeight || 1.6}`;
-      pageEl.style.padding = `${doc.style.paddingY || 44}px ${doc.style.paddingX || 48}px ${getContractSheetBottomPadding(doc)}px ${doc.style.paddingX || 48}px`;
+      pageEl.style.padding = `${doc.style.paddingY || 44}px ${doc.style.paddingX || 48}px ${getContractSheetBottomPadding(doc, page, i, pages.length)}px ${doc.style.paddingX || 48}px`;
       pageEl.style.boxSizing = 'border-box';
       pageEl.style.position = 'relative';
 

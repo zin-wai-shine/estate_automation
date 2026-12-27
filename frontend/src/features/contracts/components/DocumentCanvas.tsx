@@ -7,21 +7,30 @@ import {
   FiPlus,
   FiTag,
   FiGrid,
-  FiLock,
   FiSearch,
+  FiAlignLeft,
+  FiAlignCenter,
+  FiAlignRight,
+  FiType,
+  FiSquare,
 } from 'react-icons/fi';
 import type {
   ContractBlock,
   ContractDocument,
   ContractField,
+  ContractSignBoxAlign,
   ContractTableBlock,
   ContractTextBlock,
 } from '../types';
 import {
+  collectAllDocSignPlaceText,
   collectReferencedKeys,
   formatFieldDisplayValue,
   formatPageNumberLabel,
   getDisplayPageTitle,
+  getEffectiveSignPlaceForPage,
+  getFieldInlineCss,
+  getFieldInlineStyle,
   getNormalizedColumnWidths,
   hydrateEditorHtml,
   isTableCellHeader,
@@ -29,6 +38,7 @@ import {
   resolveTextTokens,
   serializeCellHtml,
   serializeEditorHtml,
+  shouldShowFooterOnPage,
 } from '../utils/templateEngine';
 import { getContractSheetBottomPadding } from '../utils/pdfExporter';
 
@@ -39,25 +49,27 @@ export interface SelectionCursorTarget {
   cellCoord?: { row: number; col: number };
 }
 
-export interface TokenRemovalTarget {
-  key: string;
-  blockId?: string;
-  cellCoord?: { row: number; col: number };
-  scope?: 'footer';
-  occurrenceIndex?: number;
-}
-
-function getTokenOccurrenceIndex(
-  container: HTMLElement | null,
-  tokenEl: HTMLElement | null,
-  key: string
-): number {
-  if (!container || !tokenEl) return 0;
-  const nodes = Array.from(container.querySelectorAll<HTMLElement>('[data-token-key]')).filter(
-    (el) => el.getAttribute('data-token-key') === key
-  );
-  const idx = nodes.indexOf(tokenEl);
-  return idx >= 0 ? idx : 0;
+export function isRangeInsideAssignedField(range: Range | null): boolean {
+  if (!range) return false;
+  const startEl =
+    range.startContainer.nodeType === 1
+      ? (range.startContainer as HTMLElement)
+      : range.startContainer.parentElement;
+  const endEl =
+    range.endContainer.nodeType === 1
+      ? (range.endContainer as HTMLElement)
+      : range.endContainer.parentElement;
+  if (startEl?.closest('[data-token-key]') || endEl?.closest('[data-token-key]')) {
+    return true;
+  }
+  if (!range.collapsed) {
+    const frag = range.cloneContents();
+    if (frag.querySelector('[data-token-key]')) {
+      frag.querySelectorAll('[data-token-key]').forEach((el) => el.remove());
+      if (!frag.textContent?.trim()) return true;
+    }
+  }
+  return false;
 }
 
 export interface TableSelectionRange {
@@ -87,46 +99,36 @@ interface TextBlockEditorProps {
   block: ContractTextBlock;
   fields: ContractField[];
   isActive: boolean;
-  lockBodyMode: boolean;
-  showTagKeys: boolean;
   onFocusBlock: () => void;
   onChangeHtml: (serializedHtml: string) => void;
   onSelectionCapture: (target: SelectionCursorTarget, range: Range | null, selectedText: string) => void;
   onClickToken: (tokenKey: string) => void;
-  onRequestRemoveToken: (target: TokenRemovalTarget) => void;
 }
 
 const TextBlockEditor: React.FC<TextBlockEditorProps> = ({
   block,
   fields,
-  lockBodyMode,
-  showTagKeys,
   onFocusBlock,
   onChangeHtml,
   onSelectionCapture,
   onClickToken,
-  onRequestRemoveToken,
 }) => {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastSerializedRef = useRef<string>('');
-  const lastShowTagKeysRef = useRef<boolean>(showTagKeys);
   const isEditingLocallyRef = useRef<boolean>(false);
 
-  // Sync hydrated HTML whenever stored content, field values, or tag display mode changes
+  // Sync hydrated HTML whenever stored content or field values change
   useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
 
     const canonicalStored = serializeEditorHtml(block.contentHtml);
     const currentDomSerialized = serializeEditorHtml(el.innerHTML);
-    const tagModeChanged = lastShowTagKeysRef.current !== showTagKeys;
-    lastShowTagKeysRef.current = showTagKeys;
 
     // If DOM already matches stored content (active typing or execCommand formatting), refresh token pills only so selection stays intact
     if (
-      !tagModeChanged &&
-      (currentDomSerialized === canonicalStored ||
-        (isEditingLocallyRef.current && lastSerializedRef.current === canonicalStored))
+      currentDomSerialized === canonicalStored ||
+      (isEditingLocallyRef.current && lastSerializedRef.current === canonicalStored)
     ) {
       lastSerializedRef.current = canonicalStored;
       const tokenSpans = el.querySelectorAll<HTMLElement>('[data-token-key]');
@@ -135,15 +137,15 @@ const TextBlockEditor: React.FC<TextBlockEditorProps> = ({
         const key = span.getAttribute('data-token-key');
         if (!key) return;
         const field = fieldMap.get(key);
-        const labelEl = span.querySelector('.contract-token-label') || span;
-        if (showTagKeys) {
-          labelEl.textContent = `{{${key}}}`;
-        } else if (field?.type === 'list') {
+        const labelEl = (span.querySelector('.contract-token-label') || span) as HTMLElement;
+        if (field?.type === 'list') {
           const count = (field.listItems || []).filter((x) => x.trim()).length;
           labelEl.textContent = `${field.label} (${count} items)`;
         } else {
           labelEl.textContent = field ? formatFieldDisplayValue(field) : `[${key}]`;
         }
+        labelEl.style.fontWeight = field?.bold ? '700' : '';
+        labelEl.style.fontSize = field?.fontSize && field.fontSize > 0 ? `${field.fontSize}px` : '';
       });
       return;
     }
@@ -151,11 +153,11 @@ const TextBlockEditor: React.FC<TextBlockEditorProps> = ({
     const wasFocused = document.activeElement === el;
     const contentChanged = lastSerializedRef.current !== canonicalStored;
     lastSerializedRef.current = canonicalStored;
-    el.innerHTML = hydrateEditorHtml(canonicalStored, fields, showTagKeys);
+    el.innerHTML = hydrateEditorHtml(canonicalStored, fields);
     if (wasFocused && contentChanged) {
       placeCaretAtEnd(el);
     }
-  }, [block.contentHtml, fields, showTagKeys]);
+  }, [block.contentHtml, fields]);
 
   const emitHtmlChange = () => {
     const el = editorRef.current;
@@ -174,7 +176,7 @@ const TextBlockEditor: React.FC<TextBlockEditorProps> = ({
     if (!sel || sel.rangeCount === 0 || !editorRef.current) return;
     const range = sel.getRangeAt(0);
     if (!editorRef.current.contains(range.commonAncestorContainer)) return;
-    const selectedText = sel.toString().trim();
+    const selectedText = isRangeInsideAssignedField(range) ? '' : sel.toString().trim();
     onSelectionCapture(
       { blockId: block.id, blockType: 'text', selectedText },
       range.cloneRange(),
@@ -185,58 +187,16 @@ const TextBlockEditor: React.FC<TextBlockEditorProps> = ({
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     onFocusBlock();
     const target = e.target as HTMLElement;
-    const removeEl = target.closest('[data-remove-token-key]') as HTMLElement | null;
-    if (removeEl) {
-      e.preventDefault();
-      e.stopPropagation();
-      const remKey = removeEl.getAttribute('data-remove-token-key');
-      if (remKey) {
-        const tokenEl = removeEl.closest('[data-token-key]') as HTMLElement | null;
-        const container = (e.currentTarget as HTMLElement) || editorRef.current;
-        const occurrenceIndex = getTokenOccurrenceIndex(container, tokenEl, remKey);
-        onRequestRemoveToken({ key: remKey, blockId: block.id, occurrenceIndex });
-      }
-      return;
-    }
     const tokenEl = target.closest('[data-token-key]') as HTMLElement | null;
     if (tokenEl) {
+      window.getSelection()?.removeAllRanges();
+      onSelectionCapture({ blockId: block.id, blockType: 'text', selectedText: '' }, null, '');
       const key = tokenEl.getAttribute('data-token-key');
       if (key) onClickToken(key);
       return;
     }
     captureCaret();
   };
-
-  if (lockBodyMode) {
-    // Locked Fill Mode: Render clean resolved output with clickable tokens for quick jump to right form
-    const cleanHtml = block.contentHtml;
-    const fieldMap = new Map(fields.map((f) => [f.key, f]));
-    const interactiveHtml = serializeEditorHtml(cleanHtml).replace(
-      /\{\{\s*([a-zA-Z0-9_\u0E00-\u0E7F]+)\s*\}\}/g,
-      (_m, key: string) => {
-        const field = fieldMap.get(key);
-        if (field?.type === 'list') {
-          const items = (field.listItems || []).filter((x) => x.trim());
-          if (items.length === 0) {
-            return `<span class="contract-preview-token" data-token-key="${key}">[${field.label}]</span>`;
-          }
-          return `<ul class="contract-resolved-list contract-preview-list-token" data-token-key="${key}">${items
-            .map((it) => `<li>${it.replace(/</g, '&lt;')}</li>`)
-            .join('')}</ul>`;
-        }
-        const val = field ? formatFieldDisplayValue(field) : `[${key}]`;
-        return `<span class="contract-preview-token" data-token-key="${key}">${val.replace(/</g, '&lt;')}</span>`;
-      }
-    );
-
-    return (
-      <div
-        className="contract-text-block-editor is-locked"
-        onClick={handleClick}
-        dangerouslySetInnerHTML={{ __html: interactiveHtml }}
-      />
-    );
-  }
 
   const isVisuallyEmpty = useMemo(() => {
     const plain = (block.contentHtml || '')
@@ -259,6 +219,11 @@ const TextBlockEditor: React.FC<TextBlockEditorProps> = ({
         onFocusBlock();
         captureCaret();
       }}
+      onMouseDown={(e) => {
+        if (e.button === 2 && (e.target as HTMLElement).closest('[data-token-key]')) {
+          e.preventDefault();
+        }
+      }}
       onInput={(e) => {
         if ((e.currentTarget as HTMLElement).getAttribute('data-formatting') === '1') return;
         emitHtmlChange();
@@ -275,10 +240,12 @@ interface TableBlockViewProps {
   block: ContractTableBlock;
   doc: ContractDocument;
   isActive: boolean;
-  showTagKeys: boolean;
   selectionRange: TableSelectionRange | null;
   activeCell: { row: number; col: number } | null;
   rangeSelectMode: boolean;
+  showCaptionInput: boolean;
+  captionInputRef?: React.RefObject<HTMLInputElement | null>;
+  onBlurCaption?: () => void;
   onFocusTable: () => void;
   onSelectCell: (row: number, col: number, shiftKey: boolean) => void;
   onUpdateCellText: (row: number, col: number, newText: string) => void;
@@ -286,7 +253,6 @@ interface TableBlockViewProps {
   onUpdateCaption: (caption: string) => void;
   onSelectionCapture: (target: SelectionCursorTarget, range: Range | null, selectedText: string) => void;
   onClickToken: (fieldKey: string) => void;
-  onRequestRemoveToken: (target: TokenRemovalTarget) => void;
 }
 
 interface EditableCellContentProps {
@@ -297,7 +263,6 @@ interface EditableCellContentProps {
   rawText: string;
   displayText: string;
   fields: ContractField[];
-  showTagKeys: boolean;
   isHeaderCell: boolean;
   editable: boolean;
   align?: 'left' | 'center' | 'right';
@@ -307,7 +272,6 @@ interface EditableCellContentProps {
   onChangeText: (text: string) => void;
   onSelectionCapture: (target: SelectionCursorTarget, range: Range | null, selectedText: string) => void;
   onClickToken: (tokenKey: string) => void;
-  onRequestRemoveToken: (target: TokenRemovalTarget) => void;
 }
 
 const EditableCellContent: React.FC<EditableCellContentProps> = ({
@@ -318,7 +282,6 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
   rawText,
   displayText,
   fields,
-  showTagKeys,
   isHeaderCell,
   editable,
   align = 'left',
@@ -328,7 +291,6 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
   onChangeText,
   onSelectionCapture,
   onClickToken,
-  onRequestRemoveToken,
 }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const lastRawRef = useRef<string>('');
@@ -347,15 +309,15 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
         const key = span.getAttribute('data-token-key');
         if (!key) return;
         const field = fieldMap.get(key);
-        const labelEl = span.querySelector('.contract-token-label') || span;
-        if (showTagKeys) {
-          labelEl.textContent = `{{${key}}}`;
-        } else if (field?.type === 'list') {
+        const labelEl = (span.querySelector('.contract-token-label') || span) as HTMLElement;
+        if (field?.type === 'list') {
           const count = (field.listItems || []).filter((x) => x.trim()).length;
           labelEl.textContent = `${field.label} (${count} items)`;
         } else {
           labelEl.textContent = field ? formatFieldDisplayValue(field) : `[${key}]`;
         }
+        labelEl.style.fontWeight = field?.bold ? '700' : '';
+        labelEl.style.fontSize = field?.fontSize && field.fontSize > 0 ? `${field.fontSize}px` : '';
       });
       return;
     }
@@ -364,21 +326,21 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
     const contentChanged = lastRawRef.current !== canonical;
     lastRawRef.current = canonical;
     if (hasTokens) {
-      el.innerHTML = hydrateEditorHtml(canonical, fields, showTagKeys);
+      el.innerHTML = hydrateEditorHtml(canonical, fields);
     } else {
       el.textContent = canonical;
     }
     if (wasFocused && contentChanged) {
       placeCaretAtEnd(el);
     }
-  }, [rawText, fields, showTagKeys, hasTokens]);
+  }, [rawText, fields, hasTokens]);
 
   const captureCaret = () => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || !ref.current) return;
     const range = sel.getRangeAt(0);
     if (!ref.current.contains(range.commonAncestorContainer)) return;
-    const selectedText = sel.toString().trim();
+    const selectedText = isRangeInsideAssignedField(range) ? '' : sel.toString().trim();
     onSelectionCapture(
       { blockId, blockType: 'table', selectedText, cellCoord: { row: rowIdx, col: colIdx } },
       range.cloneRange(),
@@ -393,25 +355,6 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
           className={`contract-cell-editable ${isHeaderCell ? 'is-on-header' : ''}`}
           style={{ color, textAlign: align, fontWeight, fontSize: `${fontSize}px` }}
           onClick={(e) => {
-            const removeEl = (e.target as HTMLElement).closest('[data-remove-token-key]') as HTMLElement | null;
-            const remKey = removeEl?.getAttribute('data-remove-token-key');
-            if (remKey) {
-              e.preventDefault();
-              e.stopPropagation();
-              const tokenEl = removeEl?.closest('[data-token-key]') as HTMLElement | null;
-              const occurrenceIndex = getTokenOccurrenceIndex(
-                e.currentTarget as HTMLElement,
-                tokenEl,
-                remKey
-              );
-              onRequestRemoveToken({
-                key: remKey,
-                blockId,
-                cellCoord: { row: rowIdx, col: colIdx },
-                occurrenceIndex,
-              });
-              return;
-            }
             const tokenEl = (e.target as HTMLElement).closest('[data-token-key]') as HTMLElement | null;
             const key = tokenEl?.getAttribute('data-token-key');
             if (key) {
@@ -420,7 +363,7 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
             }
           }}
           dangerouslySetInnerHTML={{
-            __html: hydrateEditorHtml(rawText, fields, showTagKeys),
+            __html: hydrateEditorHtml(rawText, fields),
           }}
         />
       );
@@ -444,21 +387,8 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
       className={`contract-cell-editable ${isHeaderCell ? 'is-on-header' : ''}`}
       style={{ color, textAlign: align, fontWeight, fontSize: `${fontSize}px` }}
       onMouseDown={(e) => {
-        const removeEl = (e.target as HTMLElement).closest('[data-remove-token-key]') as HTMLElement | null;
-        if (removeEl) {
+        if (e.button === 2 && (e.target as HTMLElement).closest('[data-token-key]')) {
           e.preventDefault();
-          e.stopPropagation();
-          const remKey = removeEl.getAttribute('data-remove-token-key');
-          if (remKey) {
-            const tokenEl = removeEl.closest('[data-token-key]') as HTMLElement | null;
-            const occurrenceIndex = getTokenOccurrenceIndex(ref.current, tokenEl, remKey);
-            onRequestRemoveToken({
-              key: remKey,
-              blockId,
-              cellCoord: { row: rowIdx, col: colIdx },
-              occurrenceIndex,
-            });
-          }
         }
       }}
       onFocus={captureCaret}
@@ -467,7 +397,13 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
       onClick={(e) => {
         const target = e.target as HTMLElement;
         const tokenEl = target.closest('[data-token-key]') as HTMLElement | null;
-        if (tokenEl && !target.closest('[data-remove-token-key]')) {
+        if (tokenEl) {
+          window.getSelection()?.removeAllRanges();
+          onSelectionCapture(
+            { blockId, blockType: 'table', selectedText: '', cellCoord: { row: rowIdx, col: colIdx } },
+            null,
+            ''
+          );
           const key = tokenEl.getAttribute('data-token-key');
           if (key) onClickToken(key);
         }
@@ -496,10 +432,12 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
   block,
   doc,
   isActive,
-  showTagKeys,
   selectionRange,
   activeCell,
   rangeSelectMode,
+  showCaptionInput,
+  captionInputRef,
+  onBlurCaption,
   onFocusTable,
   onSelectCell,
   onUpdateCellText,
@@ -569,20 +507,26 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
     dividerOffsets.push(accum);
   }
 
+  const hasCaption = Boolean((block.caption || '').trim());
+
   return (
     <div
       className="contract-table-block-wrap"
       onClick={() => onFocusTable()}
     >
-      {(block.caption !== undefined || !doc.lockBodyMode) && (
+      {(hasCaption || showCaptionInput) && (
         <input
+          ref={captionInputRef}
           type="text"
           className="contract-table-caption-input"
           value={block.caption || ''}
-          readOnly={Boolean(doc.lockBodyMode)}
-          placeholder={doc.lockBodyMode ? '' : 'Optional table title / caption...'}
+          placeholder="Table caption..."
           onChange={(e) => onUpdateCaption(e.target.value)}
-          style={{ color: doc.style.headingColor }}
+          onBlur={() => onBlurCaption?.()}
+          style={{
+            color: doc.style.headingColor,
+            fontSize: `${(ts.fontSize || 13) + 1}px`,
+          }}
         />
       )}
 
@@ -595,8 +539,7 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
           overflow: draggingDividerIdx !== null ? 'visible' : 'hidden',
         }}
       >
-        {!doc.lockBodyMode &&
-          dividerOffsets.map((pct, dIdx) => (
+        {dividerOffsets.map((pct, dIdx) => (
             <div
               key={dIdx}
               className={`contract-col-resize-handle ${draggingDividerIdx === dIdx ? 'is-dragging' : ''} ${isActive ? 'is-table-active' : ''}`}
@@ -632,7 +575,7 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
                       cell.colSpan || 1
                     );
                     const isSingleActive =
-                      activeCell?.row === rIdx && activeCell?.col === cIdx;
+                      isActive && activeCell?.row === rIdx && activeCell?.col === cIdx;
                     const inRange = isCellInSelection(rIdx, cIdx);
 
                     const bg = cell.bg
@@ -692,9 +635,8 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
                           rawText={cell.text}
                           displayText={displayVal}
                           fields={doc.fields}
-                          showTagKeys={showTagKeys}
                           isHeaderCell={isHeader}
-                          editable={!doc.lockBodyMode && !rangeSelectMode}
+                          editable={!rangeSelectMode}
                           align={cell.align || 'left'}
                           fontWeight={isHeader || cell.bold ? 600 : 400}
                           fontSize={ts.fontSize}
@@ -702,7 +644,6 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
                           onChangeText={(nextText) => onUpdateCellText(rIdx, cIdx, nextText)}
                           onSelectionCapture={onSelectionCapture}
                           onClickToken={onClickToken}
-                          onRequestRemoveToken={onRequestRemoveToken}
                         />
                       </td>
                     );
@@ -720,16 +661,18 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
 interface DocumentCanvasProps {
   doc: ContractDocument;
   zoom: number;
+  pageViewMode?: 'single' | 'scroll' | 'grid';
   activePageId: string;
+  selectedPageId?: string | null;
   activeBlockId: string | null;
-  showTagKeys: boolean;
   selectionRange: TableSelectionRange | null;
   activeCell: { row: number; col: number } | null;
   rangeSelectMode: boolean;
   floatingAssignPrompt: { text: string; top: number; left: number } | null;
   onFocusPage: (pageId: string) => void;
   onFocusBlock: (pageId: string, blockId: string) => void;
-  onClearSelection: () => void;
+  onSelectWholeBlock?: (pageId: string, blockId: string) => void;
+  onClearSelection: (selectedPageId?: string) => void;
   onMoveBlock: (pageId: string, blockId: string, dir: -1 | 1) => void;
   onDuplicateBlock: (pageId: string, blockId: string) => void;
   onDeleteBlock: (pageId: string, blockId: string) => void;
@@ -741,7 +684,6 @@ interface DocumentCanvasProps {
   onSelectTableCell: (pageId: string, blockId: string, row: number, col: number, shiftKey: boolean) => void;
   onSelectionCapture: (target: SelectionCursorTarget, range: Range | null, selectedText: string) => void;
   onClickToken: (fieldKey: string) => void;
-  onRequestRemoveToken: (target: TokenRemovalTarget) => void;
   onAssignExistingFieldAtCursor: (fieldKey: string) => void;
   onOpenCreateFieldFromPicker: (prefillLabel?: string) => void;
   onQuickAssignFromSelection: () => void;
@@ -750,20 +692,31 @@ interface DocumentCanvasProps {
     overflowingBlockIds: string[],
     focusBlockId?: string | null
   ) => void;
+  onSelectSignBox?: (boxId: string, pageId: string) => void;
+  onUpdateSignBoxAlign?: (boxId: string, align: ContractSignBoxAlign, pageId: string) => void;
+  onBlockContextMenu?: (
+    e: React.MouseEvent,
+    pageId: string,
+    blockId: string,
+    cellCoord?: { row: number; col: number },
+    isTokenTarget?: boolean
+  ) => void;
 }
 
 export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
   doc,
   zoom,
+  pageViewMode = 'scroll',
   activePageId,
+  selectedPageId = null,
   activeBlockId,
-  showTagKeys,
   selectionRange,
   activeCell,
   rangeSelectMode,
   floatingAssignPrompt,
   onFocusPage,
   onFocusBlock,
+  onSelectWholeBlock,
   onClearSelection,
   onMoveBlock,
   onDuplicateBlock,
@@ -776,20 +729,31 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
   onSelectTableCell,
   onSelectionCapture,
   onClickToken,
-  onRequestRemoveToken,
   onAssignExistingFieldAtCursor,
   onOpenCreateFieldFromPicker,
   onQuickAssignFromSelection,
   onAutoOverflowPage,
+  onSelectSignBox,
+  onUpdateSignBoxAlign,
+  onBlockContextMenu,
 }) => {
   const scale = zoom / 100;
   const [pickerBlockId, setPickerBlockId] = useState<string | null>(null);
   const [pickerQuery, setPickerQuery] = useState('');
+  const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
+  const [captionBlockId, setCaptionBlockId] = useState<string | null>(null);
+  const captionInputRef = useRef<HTMLInputElement | null>(null);
   const lastOverflowSigRef = useRef<string>('');
 
   const pickerFieldItems = useMemo(() => {
+    const extraTokens = [
+      doc.style.showFooter ? doc.style.footerText : '',
+      collectAllDocSignPlaceText(doc),
+    ]
+      .filter(Boolean)
+      .join(' ');
     const usedKeySet = new Set(
-      collectReferencedKeys(doc.pages, doc.style.showFooter ? doc.style.footerText : undefined)
+      collectReferencedKeys(doc.pages, extraTokens || undefined)
     );
     const usedFields = doc.fields.filter((f) => usedKeySet.has(f.key));
     const seenLabels = new Set(usedFields.map((f) => f.label.trim().toLowerCase()));
@@ -807,7 +771,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
       ...usedFields.map((field) => ({ field, isUnused: false })),
       ...uniqueUnusedFields.map((field) => ({ field, isUnused: true })),
     ];
-  }, [doc.fields, doc.pages, doc.style.showFooter, doc.style.footerText]);
+  }, [doc]);
 
   useEffect(() => {
     setPickerBlockId(null);
@@ -818,12 +782,20 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
   useEffect(() => {
     if (typeof window === 'undefined' || doc.pages.length === 0) return;
     const rafId = requestAnimationFrame(() => {
-      const bottomPad = getContractSheetBottomPadding(doc);
-      const maxBodyBottom = 1123 - bottomPad + 2;
+      const visiblePagesOnly = doc.pages.filter((p) => p.visible);
+      let visIdx = -1;
 
       for (let pIdx = 0; pIdx < doc.pages.length; pIdx++) {
         const pg = doc.pages[pIdx];
         if (!pg.visible) continue;
+        visIdx += 1;
+        const bottomPad = getContractSheetBottomPadding(
+          doc,
+          pg,
+          visIdx,
+          visiblePagesOnly.length || doc.pages.length
+        );
+        const maxBodyBottom = 1123 - bottomPad + 2;
         const sheetEl = document.querySelector<HTMLElement>(
           `.contract-paper-sheet[data-page-id="${pg.id}"]`
         );
@@ -882,24 +854,146 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
     doc.style.footerText,
     doc.style.showPageNumbers,
     doc.style.pageNumberPosition,
-    scale,
+    doc.style.signPlace,
     onAutoOverflowPage,
   ]);
 
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const activePageIdRef = useRef(activePageId);
+  const scrollSyncedPageRef = useRef<string | null>(null);
+  const ignoreScrollSyncUntilRef = useRef(0);
+  const scrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    activePageIdRef.current = activePageId;
+    if (scrollSyncedPageRef.current === activePageId) {
+      scrollSyncedPageRef.current = null;
+    } else {
+      // Skip scroll-based re-selection briefly while smooth scrollIntoView runs after a click
+      ignoreScrollSyncUntilRef.current = Date.now() + 650;
+    }
+  }, [activePageId]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const syncActivePageFromScroll = React.useCallback(() => {
+    const container = canvasRef.current;
+    if (!container || pageViewMode === 'single' || doc.pages.length <= 1) return;
+    if (Date.now() < ignoreScrollSyncUntilRef.current) return;
+
+    const sheets = Array.from(
+      container.querySelectorAll<HTMLElement>('.contract-paper-sheet[data-page-id]')
+    );
+    if (sheets.length === 0) return;
+
+    const cRect = container.getBoundingClientRect();
+    if (cRect.height <= 0) return;
+
+    // Detect bottom-of-scroll clearly so the final page always selects when reached
+    const nearBottom =
+      container.scrollHeight > container.clientHeight + 8 &&
+      container.scrollTop + container.clientHeight >= container.scrollHeight - 20;
+
+    let bestPageId: string | null = null;
+    if (nearBottom) {
+      bestPageId = sheets[sheets.length - 1].dataset.pageId || null;
+    } else {
+      const focalY = cRect.top + cRect.height * 0.42;
+      const focalX = cRect.left + cRect.width * 0.5;
+      let bestDist = Infinity;
+
+      for (const sheet of sheets) {
+        const pid = sheet.dataset.pageId;
+        if (!pid) continue;
+        const rect = sheet.getBoundingClientRect();
+        const dy =
+          rect.top <= focalY && rect.bottom >= focalY
+            ? 0
+            : Math.min(Math.abs(rect.top - focalY), Math.abs(rect.bottom - focalY));
+        const dx =
+          pageViewMode === 'grid'
+            ? rect.left <= focalX && rect.right >= focalX
+              ? 0
+              : Math.min(Math.abs(rect.left - focalX), Math.abs(rect.right - focalX)) * 0.35
+            : 0;
+        const dist = dy + dx;
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestPageId = pid;
+        }
+      }
+    }
+
+    if (bestPageId && bestPageId !== activePageIdRef.current) {
+      scrollSyncedPageRef.current = bestPageId;
+      activePageIdRef.current = bestPageId;
+      onFocusPage(bestPageId);
+    }
+  }, [doc.pages.length, onFocusPage, pageViewMode]);
+
+  React.useLayoutEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    if (!el.dataset.wheelZoomActive) {
+      el.style.setProperty('--contract-scale', String(scale));
+    }
+  }, [scale]);
+
+  useEffect(() => {
+    if (canvasRef.current) {
+      canvasRef.current.scrollTop = 0;
+    }
+  }, [pageViewMode]);
+
   return (
     <div
+      ref={canvasRef}
       className="contract-canvas-scroll"
+      onScroll={() => {
+        if (scrollRafRef.current !== null) return;
+        scrollRafRef.current = requestAnimationFrame(() => {
+          scrollRafRef.current = null;
+          syncActivePageFromScroll();
+        });
+      }}
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest('.contract-paper-block, .contract-floating-assign-bubble')) {
+        if (
+          (e.target as HTMLElement).closest(
+            '.contract-paper-block, .contract-floating-assign-bubble, .contract-sign-place-band, .contract-page-footer-band'
+          )
+        ) {
           return;
         }
+        const paperOuter = (e.target as HTMLElement).closest<HTMLElement>(
+          '.contract-paper-outer[data-page-outer-id]'
+        );
+        const clickedPageId = paperOuter?.dataset.pageOuterId;
         setPickerBlockId(null);
         setPickerQuery('');
         window.getSelection()?.removeAllRanges();
-        onClearSelection();
+        if (clickedPageId) {
+          onFocusPage(clickedPageId);
+        }
+        onClearSelection(clickedPageId);
+      }}
+      onContextMenu={(e) => {
+        const activePg = doc.pages.find((p) => p.id === activePageId) || doc.pages[0];
+        if (!activePg) return;
+        const fallbackBlock =
+          activePg.blocks.find((b) => b.id === activeBlockId) ||
+          [...activePg.blocks].reverse().find((b) => b.visible) ||
+          activePg.blocks[0];
+        if (!fallbackBlock) return;
+        onBlockContextMenu?.(e, activePg.id, fallbackBlock.id);
       }}
     >
-      {floatingAssignPrompt && !doc.lockBodyMode && (
+      {floatingAssignPrompt && (
         <button
           type="button"
           className="contract-floating-assign-bubble"
@@ -917,14 +1011,7 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
         </button>
       )}
 
-      {doc.lockBodyMode && (
-        <div className="contract-lock-banner">
-          <FiLock />
-          <span>Default Form Mode active — Click any highlighted place or edit values in Assigned Fields.</span>
-        </div>
-      )}
-
-      <div className="contract-pages-stack">
+      <div className={`contract-pages-stack ${pageViewMode === 'grid' ? 'is-grid-view' : ''} ${pageViewMode === 'single' ? 'is-single-view' : ''}`}>
         {(() => {
           const visiblePagesOnly = doc.pages.filter((p) => p.visible);
           const totalVisibleCount = visiblePagesOnly.length || doc.pages.length;
@@ -932,8 +1019,12 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
 
           return doc.pages.map((page, pageIdx) => {
             const isPageActive = page.id === activePageId;
+            const isPageSelected = page.id === selectedPageId;
             const visibleBlocks = page.blocks.filter((b) => b.visible);
             if (page.visible) visibleOrder += 1;
+            if (pageViewMode === 'single' && doc.pages.length > 1 && !isPageActive) {
+              return null;
+            }
             const pageNumPos = doc.style.pageNumberPosition || 'bottom-right';
             const pageNumLabel =
               doc.style.showPageNumbers && page.visible
@@ -945,7 +1036,20 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                 : null;
             const horizontalInset = `${Math.max(24, doc.style.paddingX || 48)}px`;
             const hasBottomNum = Boolean(doc.style.showPageNumbers && pageNumPos.startsWith('bottom-'));
-            const sheetPaddingBottom = getContractSheetBottomPadding(doc);
+            const currentVisIndex = page.visible ? visibleOrder - 1 : pageIdx;
+            const sheetPaddingBottom = getContractSheetBottomPadding(
+              doc,
+              page,
+              currentVisIndex,
+              totalVisibleCount
+            );
+            const effectiveSignPlace = getEffectiveSignPlaceForPage(
+              doc,
+              page,
+              currentVisIndex,
+              totalVisibleCount
+            );
+            const showFooterOnThisPage = shouldShowFooterOnPage(doc.style, page.id);
             const rawFooterText = doc.style.footerText || '';
             const footerTokens = parseTextWithTokens(rawFooterText);
             const fieldMap = new Map(doc.fields.map((f) => [f.key, f]));
@@ -953,11 +1057,8 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
             return (
               <div
                 key={page.id}
-                className={`contract-paper-outer ${!page.visible ? 'is-page-hidden' : ''}`}
-                style={{
-                  width: `${794 * scale}px`,
-                  minHeight: `${1123 * scale}px`,
-                }}
+                data-page-outer-id={page.id}
+                className={`contract-paper-outer ${!page.visible ? 'is-page-hidden' : ''} ${isPageSelected ? 'is-page-selected' : ''}`}
                 onClick={() => onFocusPage(page.id)}
               >
                 <div className="contract-paper-page-chip-row">
@@ -967,23 +1068,159 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                   </span>
                 </div>
 
-                <div
-                  className="contract-paper-sheet"
-                  data-page-id={page.id}
-                  style={{
-                    width: '794px',
-                    minHeight: '1123px',
-                    transform: `scale(${scale})`,
-                    transformOrigin: 'top left',
-                    backgroundColor: doc.style.pageBg || '#FFFFFF',
-                    color: doc.style.textColor || '#0A2540',
-                    fontFamily: doc.style.fontFamily || 'Inter, sans-serif',
-                    fontSize: `${doc.style.fontSize || 13.5}px`,
-                    lineHeight: doc.style.lineHeight || 1.6,
-                    padding: `${doc.style.paddingY || 44}px ${doc.style.paddingX || 48}px ${sheetPaddingBottom}px ${doc.style.paddingX || 48}px`,
-                  }}
-                >
-                  {doc.style.showFooter && (
+                <div className="contract-paper-frame">
+                  <div
+                    className="contract-paper-sheet"
+                    data-page-id={page.id}
+                    onContextMenu={(e) => {
+                      e.stopPropagation();
+                      const targetEl = e.target as HTMLElement;
+                      const blkEl = targetEl.closest('[id^="contract-block-"]') as HTMLElement | null;
+                      const matchedBlockId = blkEl?.id.replace(/^contract-block-/, '');
+                      const fallbackBlk =
+                        [...visibleBlocks].reverse().find((b) => b.type === 'text') ||
+                        visibleBlocks[visibleBlocks.length - 1] ||
+                        page.blocks[0];
+                      const resolvedBlockId = matchedBlockId || fallbackBlk?.id || '';
+                      if (!resolvedBlockId) return;
+
+                      const cellWrap = targetEl.closest('[data-cell-editor-id]') as HTMLElement | null;
+                      let cellCoord: { row: number; col: number } | undefined;
+                      if (cellWrap) {
+                        const parts = (cellWrap.getAttribute('data-cell-editor-id') || '').split(':');
+                        if (parts.length === 3) {
+                          const r = parseInt(parts[1], 10);
+                          const c = parseInt(parts[2], 10);
+                          if (!Number.isNaN(r) && !Number.isNaN(c)) cellCoord = { row: r, col: c };
+                        }
+                      }
+                      onBlockContextMenu?.(
+                        e,
+                        page.id,
+                        resolvedBlockId,
+                        cellCoord,
+                        Boolean(targetEl.closest('[data-token-key]'))
+                      );
+                    }}
+                    style={{
+                      width: '794px',
+                      minHeight: '1123px',
+                      backgroundColor: doc.style.pageBg || '#FFFFFF',
+                      color: doc.style.textColor || '#0A2540',
+                      fontFamily: doc.style.fontFamily || 'Inter, sans-serif',
+                      fontSize: `${doc.style.fontSize || 13.5}px`,
+                      lineHeight: doc.style.lineHeight || 1.6,
+                      padding: `${doc.style.paddingY || 44}px ${doc.style.paddingX || 48}px ${sheetPaddingBottom}px ${doc.style.paddingX || 48}px`,
+                    }}
+                  >
+                  {effectiveSignPlace && (
+                    <div
+                      className="contract-sign-place-band"
+                      style={{
+                        left: horizontalInset,
+                        right: horizontalInset,
+                        bottom: showFooterOnThisPage || hasBottomNum ? '54px' : '26px',
+                        gridTemplateColumns: `repeat(${Math.max(1, Math.min(4, effectiveSignPlace.columns || 2))}, minmax(0, 1fr))`,
+                        fontSize: `${effectiveSignPlace.fontSize || 11.5}px`,
+                        color: doc.style.textColor || '#0A2540',
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {effectiveSignPlace.boxes.map((box) => {
+                        const justifySelf =
+                          box.align === 'left'
+                            ? 'start'
+                            : box.align === 'center'
+                              ? 'center'
+                              : 'end';
+                        const nameSegs = parseTextWithTokens(box.nameText || '');
+                        return (
+                          <div
+                            key={box.id}
+                            className="contract-sign-box-item"
+                            style={{ justifySelf }}
+                            onClick={() => onSelectSignBox?.(box.id, page.id)}
+                          >
+                            <div
+                              className="contract-sign-box-hover-bar"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {(
+                                [
+                                  { id: 'left', icon: <FiAlignLeft />, label: 'Place Left' },
+                                  { id: 'center', icon: <FiAlignCenter />, label: 'Place Center' },
+                                  { id: 'right', icon: <FiAlignRight />, label: 'Place Right' },
+                                ] as Array<{
+                                  id: ContractSignBoxAlign;
+                                  icon: React.ReactNode;
+                                  label: string;
+                                }>
+                              ).map((al) => (
+                                <button
+                                  key={al.id}
+                                  type="button"
+                                  className={box.align === al.id ? 'is-active' : ''}
+                                  title={al.label}
+                                  onClick={() => onUpdateSignBoxAlign?.(box.id, al.id, page.id)}
+                                >
+                                  {al.icon}
+                                </button>
+                              ))}
+                            </div>
+
+                            {box.lineStyle === 'inline_signed' ? (
+                              <div className="contract-sign-inline-row">
+                                {box.prefixText ? <span>{box.prefixText}</span> : null}
+                                <span className="contract-sign-dotted-fill" />
+                                <span>{box.labelText}</span>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="contract-sign-dotted-top" />
+                                <div>{box.labelText}</div>
+                              </>
+                            )}
+
+                            {box.nameText && box.nameText.trim().length > 0 && (
+                              <div className="contract-sign-name-line">
+                                {nameSegs.map((seg, sIdx) => {
+                                  if (seg.type === 'text') {
+                                    return <React.Fragment key={sIdx}>{seg.value}</React.Fragment>;
+                                  }
+                                  const fld = fieldMap.get(seg.value);
+                                  const display = fld
+                                    ? formatFieldDisplayValue(fld)
+                                    : `[${seg.value}]`;
+                                  return (
+                                    <span
+                                      key={sIdx}
+                                      className="contract-sign-token-chip"
+                                      style={getFieldInlineStyle(fld)}
+                                      title="Click to edit field"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onClickToken(seg.value);
+                                      }}
+                                    >
+                                      {display}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {box.showDateLine && (
+                              <div className="contract-sign-date-line">
+                                {box.dateLineText || '............ /............ /............'}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {showFooterOnThisPage && (
                     <div
                       className="contract-page-footer-band"
                       style={{
@@ -1000,80 +1237,34 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                       {rawFooterText.trim().length === 0 ? (
                         'Page Footer'
                       ) : (
-                        (() => {
-                          const keyCounters: Record<string, number> = {};
-                          return footerTokens.map((seg, sIdx) => {
-                            if (seg.type === 'text') {
-                              return <React.Fragment key={sIdx}>{seg.value}</React.Fragment>;
-                            }
-                            const key = seg.value;
-                            const occIdx = keyCounters[key] || 0;
-                            keyCounters[key] = occIdx + 1;
-                            const fld = fieldMap.get(key);
-                            const label = fld ? fld.label : key;
-                            const display = showTagKeys
-                              ? `{{${key}}}`
-                              : fld
-                                ? formatFieldDisplayValue(fld)
-                                : `[${key}]`;
-                            if (doc.lockBodyMode) {
-                              return (
-                                <span
-                                  key={sIdx}
-                                  className="contract-preview-token"
-                                  data-token-key={key}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onClickToken(key);
-                                  }}
-                                >
-                                  {display}
-                                </span>
-                              );
-                            }
-                            return (
+                        footerTokens.map((seg, sIdx) => {
+                          if (seg.type === 'text') {
+                            return <React.Fragment key={sIdx}>{seg.value}</React.Fragment>;
+                          }
+                          const key = seg.value;
+                          const fld = fieldMap.get(key);
+                          const display = fld
+                            ? formatFieldDisplayValue(fld)
+                            : `[${key}]`;
+                          return (
+                            <span
+                              key={sIdx}
+                              className="contract-inline-token"
+                              data-token-key={key}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onClickToken(key);
+                              }}
+                            >
                               <span
-                                key={sIdx}
-                                className="contract-inline-token"
-                                data-token-key={key}
-                                title={`Assigned Field: ${label} — Click to edit`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onClickToken(key);
-                                }}
+                                className="contract-token-label"
+                                style={getFieldInlineStyle(fld)}
                               >
-                                <span className="contract-token-label">{display}</span>
-                                <button
-                                  type="button"
-                                  className="contract-token-remove-btn"
-                                  title="Remove field from footer"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    onRequestRemoveToken({
-                                      key,
-                                      scope: 'footer',
-                                      occurrenceIndex: occIdx,
-                                    });
-                                  }}
-                                >
-                                  <svg
-                                    width="9"
-                                    height="9"
-                                    viewBox="0 0 12 12"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                    strokeLinecap="round"
-                                    aria-hidden="true"
-                                  >
-                                    <path d="M3 3l6 6M9 3l-6 6" />
-                                  </svg>
-                                </button>
+                                {display}
                               </span>
-                            );
-                          });
-                        })()
+                            </span>
+                          );
+                        })
                       )}
                     </div>
                   )}
@@ -1130,80 +1321,158 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                 >
                   {visibleBlocks.map((block: ContractBlock, bIdx) => {
                     const isBlockActive = block.id === activeBlockId;
+                    const isBlockHovered = hoveredBlockId === block.id;
+                    const showFloatingBar =
+                      pickerBlockId === block.id ||
+                      (hoveredBlockId ? isBlockHovered : isBlockActive);
+                    const hasTableTarget = Boolean(
+                      (isBlockActive && activeCell) ||
+                        (selectionRange && selectionRange.blockId === block.id)
+                    );
+                    const showAssignTagBtn = block.type !== 'table' || hasTableTarget;
                     return (
                       <div
                         key={block.id}
                         id={`contract-block-${block.id}`}
                         className={`contract-paper-block ${isBlockActive ? 'is-active' : ''}`}
+                        onMouseEnter={() => {
+                          setHoveredBlockId(block.id);
+                        }}
+                        onMouseLeave={() => {
+                          setHoveredBlockId((curr) => (curr === block.id ? null : curr));
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           onFocusBlock(page.id, block.id);
                         }}
                       >
-                        {/* Dark compact block toolbar + Assign Setup Field Search Picker */}
-                        {isBlockActive && !doc.lockBodyMode && (
+                        {/* Grouped frosted action bar + Assign Setup Field Picker */}
+                        {showFloatingBar && (
                           <div
                             className="contract-block-floating-bar"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <button
-                              type="button"
-                              className={`contract-bar-assign-btn ${pickerBlockId === block.id ? 'is-open' : ''}`}
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setPickerBlockId((curr) => (curr === block.id ? null : block.id));
-                                setPickerQuery('');
-                              }}
-                              title="Assign setup field at cursor"
-                            >
-                              <FiTag />
-                            </button>
+                            {showAssignTagBtn && (
+                              <>
+                                <div className="contract-bar-group">
+                                  <button
+                                    type="button"
+                                    className={`contract-bar-assign-btn ${pickerBlockId === block.id ? 'is-open' : ''}`}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      if (!isBlockActive) onFocusBlock(page.id, block.id);
+                                      setPickerBlockId((curr) => (curr === block.id ? null : block.id));
+                                      setPickerQuery('');
+                                    }}
+                                    title="Assign setup field at cursor"
+                                  >
+                                    <FiTag />
+                                  </button>
+                                </div>
+                                <span className="contract-bar-divider" />
+                              </>
+                            )}
+
+                            {block.type === 'table' && (
+                              <>
+                                <div className="contract-bar-group">
+                                  <button
+                                    type="button"
+                                    className={
+                                      captionBlockId === block.id || Boolean((block.caption || '').trim())
+                                        ? 'is-open'
+                                        : ''
+                                    }
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      if (!isBlockActive) onFocusBlock(page.id, block.id);
+                                      if (captionBlockId === block.id && !(block.caption || '').trim()) {
+                                        setCaptionBlockId(null);
+                                        return;
+                                      }
+                                      setCaptionBlockId(block.id);
+                                      setTimeout(() => captionInputRef.current?.focus(), 20);
+                                    }}
+                                    title="Add or edit table caption"
+                                  >
+                                    <FiType />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={
+                                      isBlockActive && !activeCell && !selectionRange ? 'is-open' : ''
+                                    }
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      setPickerBlockId(null);
+                                      onSelectWholeBlock?.(page.id, block.id);
+                                    }}
+                                    title="Select whole table"
+                                  >
+                                    <FiSquare />
+                                  </button>
+                                </div>
+                                <span className="contract-bar-divider" />
+                              </>
+                            )}
+
+                            <div className="contract-bar-group">
+                              <button
+                                type="button"
+                                onClick={() => onAddBlockAfter(page.id, block.id, 'text')}
+                                title="Add text block below"
+                              >
+                                <FiPlus />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onAddBlockAfter(page.id, block.id, 'table')}
+                                title="Insert table below"
+                              >
+                                <FiGrid />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDuplicateBlock(page.id, block.id)}
+                                title="Duplicate block"
+                              >
+                                <FiCopy />
+                              </button>
+                            </div>
+
                             <span className="contract-bar-divider" />
-                            <button
-                              type="button"
-                              onClick={() => onAddBlockAfter(page.id, block.id, 'text')}
-                              title="Add text block below"
-                            >
-                              <FiPlus />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onAddBlockAfter(page.id, block.id, 'table')}
-                              title="Insert table below"
-                            >
-                              <FiGrid />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDuplicateBlock(page.id, block.id)}
-                              title="Duplicate block"
-                            >
-                              <FiCopy />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={bIdx === 0}
-                              onClick={() => onMoveBlock(page.id, block.id, -1)}
-                              title="Move block up"
-                            >
-                              <FiArrowUp />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={bIdx === visibleBlocks.length - 1}
-                              onClick={() => onMoveBlock(page.id, block.id, 1)}
-                              title="Move block down"
-                            >
-                              <FiArrowDown />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={page.blocks.length <= 1}
-                              onClick={() => onDeleteBlock(page.id, block.id)}
-                              title="Delete block"
-                            >
-                              <FiTrash2 />
-                            </button>
+
+                            <div className="contract-bar-group">
+                              <button
+                                type="button"
+                                disabled={bIdx === 0}
+                                onClick={() => onMoveBlock(page.id, block.id, -1)}
+                                title="Move block up"
+                              >
+                                <FiArrowUp />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={bIdx === visibleBlocks.length - 1}
+                                onClick={() => onMoveBlock(page.id, block.id, 1)}
+                                title="Move block down"
+                              >
+                                <FiArrowDown />
+                              </button>
+                            </div>
+
+                            <span className="contract-bar-divider" />
+
+                            <div className="contract-bar-group">
+                              <button
+                                type="button"
+                                disabled={page.blocks.length <= 1}
+                                onClick={() => onDeleteBlock(page.id, block.id)}
+                                title="Delete block"
+                              >
+                                <FiTrash2 />
+                              </button>
+                            </div>
 
                             {pickerBlockId === block.id && (
                               <div
@@ -1285,23 +1554,26 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                             block={block}
                             fields={doc.fields}
                             isActive={isBlockActive}
-                            lockBodyMode={Boolean(doc.lockBodyMode)}
-                            showTagKeys={showTagKeys}
                             onFocusBlock={() => onFocusBlock(page.id, block.id)}
                             onChangeHtml={(html) => onUpdateTextBlock(page.id, block.id, html)}
                             onSelectionCapture={onSelectionCapture}
                             onClickToken={onClickToken}
-                            onRequestRemoveToken={onRequestRemoveToken}
                           />
                         ) : (
                           <TableBlockView
                             block={block}
                             doc={doc}
                             isActive={isBlockActive}
-                            showTagKeys={showTagKeys}
                             selectionRange={selectionRange}
                             activeCell={activeCell}
                             rangeSelectMode={rangeSelectMode}
+                            showCaptionInput={captionBlockId === block.id}
+                            captionInputRef={captionBlockId === block.id ? captionInputRef : undefined}
+                            onBlurCaption={() => {
+                              if (!(block.caption || '').trim()) {
+                                setCaptionBlockId(null);
+                              }
+                            }}
                             onFocusTable={() => onFocusBlock(page.id, block.id)}
                             onSelectCell={(r, c, shift) =>
                               onSelectTableCell(page.id, block.id, r, c, shift)
@@ -1317,13 +1589,13 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                             }
                             onSelectionCapture={onSelectionCapture}
                             onClickToken={onClickToken}
-                            onRequestRemoveToken={onRequestRemoveToken}
                           />
                         )}
                       </div>
                     );
                   })}
                 </div>
+              </div>
               </div>
             </div>
           );

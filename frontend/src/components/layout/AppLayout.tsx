@@ -188,6 +188,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
   const isCurrentlyInCanvas = Boolean(isCanvasMode || isWorkflowCanvasRoute());
   const isContractStudio = activeTab === 'contracts';
+  const isContractWorkspaceView = !isMobile && isContractStudio && /^\/contracts\/.+/.test(location.pathname);
 
   useEffect(() => {
     const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -382,7 +383,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           flexShrink: 0,
           backgroundColor: isMobile ? 'transparent' : 'var(--bg-secondary)',
           borderBottom: isMobile ? 'none' : '1px solid var(--border-color)',
-          display: isMobile && isCurrentlyInCanvas ? 'none' : 'flex',
+          display: (isMobile && isCurrentlyInCanvas) || isContractWorkspaceView ? 'none' : 'flex',
           alignItems: 'center',
           position: 'fixed',
           top: 0,
@@ -576,7 +577,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             ? 0
             : (isCurrentlyInCanvas
               ? (isCanvasSidebarVisible ? 0 : 'calc(84px + env(safe-area-inset-top, 0px))')
-              : '56px'),
+              : (isContractWorkspaceView ? 0 : '56px')),
           bottom: 0,
           left: 0,
           right: isMobile ? 0 : 'auto',
@@ -601,6 +602,38 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           overflow: 'hidden',
         }}
       >
+        {/* Desktop Workspace Brand Header inside Sidebar when top navbar is hidden */}
+        {isContractWorkspaceView && !isMobile && (
+          <div
+            style={{
+              height: '46px',
+              minHeight: '46px',
+              padding: isCollapsed ? '0 0.5rem' : '0 1.25rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: isCollapsed ? 'center' : 'flex-start',
+              borderBottom: '1px solid var(--border-color)',
+              boxSizing: 'border-box',
+              flexShrink: 0,
+            }}
+          >
+            {!isCollapsed ? (
+              <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
+                <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
+                  Bave
+                </h1>
+                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
+                  AI Automation Studio
+                </span>
+              </div>
+            ) : (
+              <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                Bave
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Mobile Full-Page Apple Header with Close Button */}
         {isMobile && (
           <div className="ea-mobile-nav-header">
@@ -880,8 +913,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         style={{
           flex: 1,
           marginLeft: isMobile ? 0 : currentSidebarWidth,
-          marginTop: isMobile ? 0 : (isCurrentlyInCanvas ? 0 : '56px'),
-          height: isCurrentlyInCanvas ? (isMobile ? '100%' : '100vh') : (isContractStudio && !isMobile ? 'calc(100vh - 56px)' : 'auto'),
+          marginTop: isMobile ? 0 : (isCurrentlyInCanvas || isContractWorkspaceView ? 0 : '56px'),
+          height: isCurrentlyInCanvas || isContractWorkspaceView ? (isMobile ? '100%' : '100vh') : (isContractStudio && !isMobile ? 'calc(100vh - 56px)' : 'auto'),
           minHeight: isMobile && isCurrentlyInCanvas ? 0 : undefined,
           display: 'flex',
           flexDirection: 'column',

@@ -1,10 +1,13 @@
 import JSZip from 'jszip';
-import type { ContractDocument, ContractTableBlock } from '../types';
+import type { ContractDocument, ContractSignPlaceConfig, ContractTableBlock } from '../types';
 import {
   resolveHtmlForExport,
   resolveTextTokens,
+  resolveTextTokensToRuns,
   isTableCellHeader,
   getNormalizedColumnWidths,
+  getEffectiveSignPlaceForPage,
+  shouldShowFooterOnPage,
 } from './templateEngine';
 
 function xmlEscape(str: string): string {
@@ -346,11 +349,18 @@ function tableBlockToDocxXml(
               ? hexClean(ts.headerTextColor, 'FFFFFF')
               : hexClean(doc.style.textColor, '0F172A');
 
-          const resolvedText = resolveTextTokens(cell.text, doc.fields);
+          const cellRuns = resolveTextTokensToRuns(cell.text, doc.fields, isHeaderCell || cell.bold, ts.fontSize);
           const halfPts = Math.round((ts.fontSize || 13) * 0.75 * 2);
-          const align = cell.align === 'center' ? 'center' : cell.align === 'right' ? 'right' : 'left';
+          const align =
+            cell.align === 'center'
+              ? 'center'
+              : cell.align === 'right'
+                ? 'right'
+                : cell.align === 'justify'
+                  ? 'both'
+                  : 'left';
 
-          const pXml = buildParagraphXml([{ text: resolvedText, bold: isHeaderCell || cell.bold }], {
+          const pXml = buildParagraphXml(cellRuns, {
             fontName,
             halfPts,
             colorHex: textHex,
@@ -402,6 +412,101 @@ function tableBlockToDocxXml(
   </w:tbl><w:p><w:pPr><w:spacing w:after="120"/></w:pPr></w:p>`;
 }
 
+function buildSignPlaceDocxXml(
+  sp: ContractSignPlaceConfig | null | undefined,
+  doc: ContractDocument,
+  fontName: string,
+  textHex: string
+): string {
+  if (!sp?.enabled || !sp.boxes?.length) return '';
+  const cols = Math.max(1, Math.min(4, sp.columns || 2));
+  const contentWidthTwips = 9360;
+  const colWidthTwip = Math.round(contentWidthTwips / cols);
+  const tblGrid = `<w:tblGrid>${Array.from({ length: cols })
+    .map(() => `<w:gridCol w:w="${colWidthTwip}"/>`)
+    .join('')}</w:tblGrid>`;
+  const halfPts = Math.round((sp.fontSize || 11.5) * 0.75 * 2);
+
+  let trXml = '';
+  for (let i = 0; i < sp.boxes.length; i += cols) {
+    const slice = sp.boxes.slice(i, i + cols);
+    let cellsXml = '';
+    for (let c = 0; c < cols; c++) {
+      const box = slice[c];
+      if (!box) {
+        cellsXml += `<w:tc><w:tcPr><w:tcW w:w="${colWidthTwip}" w:type="dxa"/></w:tcPr><w:p/></w:tc>`;
+        continue;
+      }
+      const align = box.align || 'center';
+      let cellParas = '';
+      if (box.lineStyle === 'inline_signed') {
+        const lineStr = `${box.prefixText || ''}............................${box.labelText || ''}`.trim();
+        cellParas += buildParagraphXml([{ text: lineStr }], {
+          fontName,
+          halfPts,
+          colorHex: textHex,
+          align,
+          spacingAfter: 60,
+        });
+      } else {
+        cellParas += buildParagraphXml([{ text: '........................................' }], {
+          fontName,
+          halfPts,
+          colorHex: textHex,
+          align,
+          spacingAfter: 40,
+        });
+        cellParas += buildParagraphXml([{ text: box.labelText || '' }], {
+          fontName,
+          halfPts,
+          colorHex: textHex,
+          align,
+          spacingAfter: 40,
+        });
+      }
+
+      if (box.nameText?.trim()) {
+        const nameRuns = resolveTextTokensToRuns(box.nameText, doc.fields, false, sp.fontSize || 11.5);
+        cellParas += buildParagraphXml(nameRuns, {
+          fontName,
+          halfPts,
+          colorHex: textHex,
+          align,
+          spacingAfter: 40,
+        });
+      }
+
+      if (box.showDateLine) {
+        cellParas += buildParagraphXml(
+          [{ text: box.dateLineText || '............ /............ /............' }],
+          {
+            fontName,
+            halfPts,
+            colorHex: textHex,
+            align,
+            spacingAfter: 60,
+          }
+        );
+      }
+
+      cellsXml += `<w:tc><w:tcPr><w:tcW w:w="${colWidthTwip}" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar></w:tcPr>${cellParas}</w:tc>`;
+    }
+    trXml += `<w:tr>${cellsXml}</w:tr>`;
+  }
+
+  return `<w:p><w:pPr><w:spacing w:before="140" w:after="40"/></w:pPr></w:p><w:tbl>
+    <w:tblPr>
+      <w:tblW w:w="${contentWidthTwips}" w:type="dxa"/>
+      <w:tblLayout w:type="fixed"/>
+      <w:tblBorders>
+        <w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>
+      </w:tblBorders>
+    </w:tblPr>
+    ${tblGrid}
+    ${trXml}
+  </w:tbl>`;
+}
+
 export async function exportContractToDocx(doc: ContractDocument): Promise<void> {
   const zip = new JSZip();
   const fontName = extractPrimaryFont(doc.style.fontFamily);
@@ -425,6 +530,13 @@ export async function exportContractToDocx(doc: ContractDocument): Promise<void>
 
   const visiblePages = doc.pages.filter((p) => p.visible);
   const pagesToExport = visiblePages.length > 0 ? visiblePages : doc.pages;
+
+  const hasCustomPageSignPlace = pagesToExport.some((p) => Boolean(p.signPlace));
+  const useUniformFooterSignPlace =
+    !hasCustomPageSignPlace &&
+    Boolean(doc.style.signPlace?.enabled && doc.style.signPlace.scope === 'all_pages');
+  const useUniformDocFooter =
+    Boolean(doc.style.showFooter) && doc.style.footerScope !== 'selected_pages';
 
   let bodyXml = '';
   pagesToExport.forEach((page, pIdx) => {
@@ -473,6 +585,28 @@ export async function exportContractToDocx(doc: ContractDocument): Promise<void>
         bodyXml += tableBlockToDocxXml(block, doc, fontName);
       }
     }
+
+    if (!useUniformFooterSignPlace) {
+      const pageSignPlace = getEffectiveSignPlaceForPage(doc, page, pIdx, pagesToExport.length);
+      if (pageSignPlace) {
+        bodyXml += buildSignPlaceDocxXml(pageSignPlace, doc, fontName, textHex);
+      }
+    }
+
+    if (!useUniformDocFooter && shouldShowFooterOnPage(doc.style, page.id)) {
+      const pageRawFooter = (doc.style.footerText || '').trim();
+      if (pageRawFooter && resolveTextTokens(pageRawFooter, doc.fields).trim()) {
+        const pageFooterAlign = doc.style.footerAlign || 'left';
+        const runsXml = resolveTextTokensToRuns(pageRawFooter, doc.fields, false, 10.5)
+          .map((run) => {
+            const szVal = Math.round(((run.fontSizePx && run.fontSizePx > 0 ? run.fontSizePx : 10.5) * 0.75) * 2);
+            const boldXml = run.bold ? '<w:b/>' : '';
+            return `<w:r><w:rPr><w:rFonts w:ascii="${xmlEscape(fontName)}" w:hAnsi="${xmlEscape(fontName)}" w:cs="${xmlEscape(fontName)}"/><w:i/>${boldXml}<w:sz w:val="${szVal}"/><w:szCs w:val="${szVal}"/><w:color w:val="${textHex}"/></w:rPr><w:t xml:space="preserve">${xmlEscape(run.text)}</w:t></w:r>`;
+          })
+          .join('');
+        bodyXml += `<w:p><w:pPr><w:jc w:val="${pageFooterAlign}"/><w:spacing w:before="140" w:after="40"/></w:pPr>${runsXml}</w:p>`;
+      }
+    }
   });
 
   const showPageNum = Boolean(doc.style.showPageNumbers);
@@ -481,10 +615,11 @@ export async function exportContractToDocx(doc: ContractDocument): Promise<void>
   const pageNumAlign = pageNumPos.endsWith('-left') ? 'left' : 'right';
   const pageNumFormat = doc.style.pageNumberFormat || 'current_total';
 
-  const resolvedFooterText = doc.style.showFooter
-    ? resolveTextTokens(doc.style.footerText || '', doc.fields).trim()
+  const rawFooterText = useUniformDocFooter ? (doc.style.footerText || '').trim() : '';
+  const resolvedFooterText = rawFooterText
+    ? resolveTextTokens(rawFooterText, doc.fields).trim()
     : '';
-  const hasFooterText = Boolean(doc.style.showFooter && resolvedFooterText);
+  const hasFooterText = Boolean(useUniformDocFooter && resolvedFooterText);
   const footerAlign = doc.style.footerAlign || 'left';
 
   const pageNumRunXml =
@@ -492,9 +627,13 @@ export async function exportContractToDocx(doc: ContractDocument): Promise<void>
       ? `<w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:rFonts w:ascii="${xmlEscape(fontName)}" w:hAnsi="${xmlEscape(fontName)}" w:cs="${xmlEscape(fontName)}"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="${textHex}"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>`
       : `<w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:rFonts w:ascii="${xmlEscape(fontName)}" w:hAnsi="${xmlEscape(fontName)}" w:cs="${xmlEscape(fontName)}"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="${textHex}"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple><w:r><w:rPr><w:rFonts w:ascii="${xmlEscape(fontName)}" w:hAnsi="${xmlEscape(fontName)}" w:cs="${xmlEscape(fontName)}"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="${textHex}"/></w:rPr><w:t>/</w:t></w:r><w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:rFonts w:ascii="${xmlEscape(fontName)}" w:hAnsi="${xmlEscape(fontName)}" w:cs="${xmlEscape(fontName)}"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="${textHex}"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>`;
 
+  const signPlaceFooterXml = useUniformFooterSignPlace
+    ? buildSignPlaceDocxXml(doc.style.signPlace, doc, fontName, textHex)
+    : '';
+
   const hasBottomPageNum = showPageNum && !pageNumIsTop;
   const hasTopPageNum = showPageNum && pageNumIsTop;
-  const hasFooterPart = hasBottomPageNum || hasFooterText;
+  const hasFooterPart = hasBottomPageNum || hasFooterText || Boolean(signPlaceFooterXml);
 
   const headerPartXml = hasTopPageNum
     ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -503,13 +642,24 @@ export async function exportContractToDocx(doc: ContractDocument): Promise<void>
 </w:hdr>`
     : '';
 
+  const footerRunsXml = hasFooterText
+    ? resolveTextTokensToRuns(rawFooterText, doc.fields, false, 10.5)
+        .map((run) => {
+          const szVal = Math.round(((run.fontSizePx && run.fontSizePx > 0 ? run.fontSizePx : 10.5) * 0.75) * 2);
+          const boldXml = run.bold ? '<w:b/>' : '';
+          return `<w:r><w:rPr><w:rFonts w:ascii="${xmlEscape(fontName)}" w:hAnsi="${xmlEscape(fontName)}" w:cs="${xmlEscape(fontName)}"/><w:i/>${boldXml}<w:sz w:val="${szVal}"/><w:szCs w:val="${szVal}"/><w:color w:val="${textHex}"/></w:rPr><w:t xml:space="preserve">${xmlEscape(run.text)}</w:t></w:r>`;
+        })
+        .join('')
+    : '';
+
   const footerTextParaXml = hasFooterText
-    ? `<w:p><w:pPr><w:jc w:val="${footerAlign}"/><w:spacing w:after="40"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${xmlEscape(fontName)}" w:hAnsi="${xmlEscape(fontName)}" w:cs="${xmlEscape(fontName)}"/><w:i/><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="${textHex}"/></w:rPr><w:t xml:space="preserve">${xmlEscape(resolvedFooterText)}</w:t></w:r></w:p>`
+    ? `<w:p><w:pPr><w:jc w:val="${footerAlign}"/><w:spacing w:after="40"/></w:pPr>${footerRunsXml}</w:p>`
     : '';
 
   const footerPartXml = hasFooterPart
     ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  ${signPlaceFooterXml}
   ${footerTextParaXml}
   ${hasBottomPageNum ? `<w:p><w:pPr><w:jc w:val="${pageNumAlign}"/></w:pPr>${pageNumRunXml}</w:p>` : ''}
 </w:ftr>`

@@ -955,7 +955,7 @@ async function requestAIGeneration(payload: Record<string, any>, signal?: AbortS
           const errDetail = data?.error || data?.message;
           if (errDetail && typeof errDetail === 'string') {
             lastAIGenerationError = errDetail;
-            if (/no credits|quota exceeded|billing|invalid api key|context deadline exceeded|client\.timeout/i.test(errDetail)) {
+            if (/no credits|quota exceeded|upstream_quota_exhausted|quota_exhausted|insufficient_quota|billing|invalid api key|context deadline exceeded|client\.timeout/i.test(errDetail)) {
               return '';
             }
           }

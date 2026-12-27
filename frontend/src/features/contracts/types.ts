@@ -9,6 +9,8 @@ export interface ContractField {
   listItems?: string[];
   placeholder?: string;
   hint?: string;
+  bold?: boolean;
+  fontSize?: number;
 }
 
 export interface ContractTableCell {
@@ -17,7 +19,7 @@ export interface ContractTableCell {
   colSpan?: number;
   rowSpan?: number;
   mergedInto?: { row: number; col: number } | null;
-  align?: 'left' | 'center' | 'right';
+  align?: 'left' | 'center' | 'right' | 'justify';
   bold?: boolean;
   bg?: string;
   color?: string;
@@ -66,6 +68,7 @@ export interface ContractPage {
   title: string;
   visible: boolean;
   blocks: ContractBlock[];
+  signPlace?: ContractSignPlaceConfig;
 }
 
 export type ContractPageNumberPosition =
@@ -75,6 +78,29 @@ export type ContractPageNumberPosition =
   | 'bottom-right';
 
 export type ContractPageNumberFormat = 'current_total' | 'number_only';
+
+export type ContractSignBoxAlign = 'left' | 'center' | 'right';
+export type ContractSignPlaceScope = 'all_pages' | 'last_page' | 'custom_pages';
+
+export interface ContractSignBox {
+  id: string;
+  lineStyle?: 'dotted_top' | 'inline_signed';
+  prefixText?: string;
+  labelText: string;
+  nameText?: string;
+  showDateLine?: boolean;
+  dateLineText?: string;
+  align: ContractSignBoxAlign;
+}
+
+export interface ContractSignPlaceConfig {
+  enabled: boolean;
+  scope: ContractSignPlaceScope;
+  pageIds?: string[];
+  columns: number;
+  fontSize?: number;
+  boxes: ContractSignBox[];
+}
 
 export interface ContractStyle {
   pageBg: string;
@@ -96,6 +122,9 @@ export interface ContractStyle {
   showFooter?: boolean;
   footerText?: string;
   footerAlign?: 'left' | 'center' | 'right';
+  footerScope?: 'all_pages' | 'selected_pages';
+  footerPageIds?: string[];
+  signPlace?: ContractSignPlaceConfig;
 }
 
 export interface ContractDocument {
@@ -103,7 +132,6 @@ export interface ContractDocument {
   name: string;
   templateId?: string;
   templateName?: string;
-  lockBodyMode?: boolean;
   updatedAt: number;
   style: ContractStyle;
   fields: ContractField[];

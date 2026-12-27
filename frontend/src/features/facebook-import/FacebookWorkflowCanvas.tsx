@@ -5083,11 +5083,20 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (lower.includes('not found') || lower.includes('removed') || lower.includes('deleted')) {
             return '💡 Tip: The Facebook post was removed, deleted, or has expired.';
         }
-        if (lower.includes('chat/completions') || lower.includes('generate ai') || lower.includes('client.timeout') || lower.includes('context deadline exceeded')) {
-            return '💡 Tip: The AI model request timed out waiting for the API provider. Try a faster model (e.g. claude-haiku-5-5 or gpt-5.6-luna) or retry.';
+        if (lower.includes('upstream_quota_exhausted') || lower.includes('quota_exhausted') || lower.includes('insufficient_quota') || lower.includes('quota exceeded')) {
+            return '💡 Tip: The API provider\'s upstream channel for this model has exhausted its server quota (not your token balance and not a timeout). Switch the node to another enabled model (e.g. gpt-6.3-astra, gpt-5.6-luna) or retry later.';
         }
-        if (lower.includes('timeout') || lower.includes('time out')) {
-            return '💡 Tip: Headless browser timed out loading the Facebook page. Check your internet connection or retry.';
+        if (lower.includes('rate limit') || lower.includes('http 429')) {
+            return '💡 Tip: Rate limit reached (HTTP 429). Wait a moment before retrying or switch to another enabled model.';
+        }
+        if (lower.includes('client.timeout') || lower.includes('context deadline exceeded') || lower.includes('timeout') || lower.includes('time out') || lower.includes('http 504') || lower.includes('http 524')) {
+            if (lower.includes('chat/completions') || lower.includes('generate ai')) {
+                return '💡 Tip: The AI model request timed out waiting for the API provider. Try a faster model (e.g. claude-haiku-5-5 or gpt-5.6-luna) or retry.';
+            }
+            return '💡 Tip: Request timed out. Check your connection or retry.';
+        }
+        if (lower.includes('chat/completions') || lower.includes('generate ai')) {
+            return '💡 Tip: The AI provider returned an error for this model. Try switching to another enabled model (e.g. gpt-6.3-astra or gpt-5.6-luna) or check provider status.';
         }
         if (lower.includes('invalid') || lower.includes('not_facebook')) {
             return '💡 Tip: The provided URL is not a recognized Facebook post format. Please verify the URL or switch to "Manual Input".';

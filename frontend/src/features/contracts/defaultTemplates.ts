@@ -351,20 +351,54 @@ export const BUILTIN_CONTRACT_TEMPLATES: ContractTemplate[] = [
   },
 ];
 
+export function rekeyContractPagesAndBlocks(
+  pages: ContractTemplate['pages'],
+  style: ContractTemplate['style']
+): { pages: ContractTemplate['pages']; style: ContractTemplate['style'] } {
+  const pageIdMap = new Map<string, string>();
+  const stamp = Date.now().toString(36);
+  const rekeyedPages = (pages || []).map((page, pIdx) => {
+    const newPageId = `page_${stamp}_${Math.random().toString(36).slice(2, 6)}_${pIdx + 1}`;
+    pageIdMap.set(page.id, newPageId);
+    const rekeyedBlocks = (page.blocks || []).map((blk, bIdx) => ({
+      ...blk,
+      id: `${blk.type === 'table' ? 'tbl' : 'txt'}_${stamp}_${Math.random().toString(36).slice(2, 6)}_${bIdx + 1}`,
+    }));
+    return {
+      ...page,
+      id: newPageId,
+      blocks: rekeyedBlocks,
+    };
+  });
+
+  const nextStyle = { ...style };
+  if (nextStyle.signPlace?.pageIds?.length) {
+    nextStyle.signPlace = {
+      ...nextStyle.signPlace,
+      pageIds: nextStyle.signPlace.pageIds.map((pid) => pageIdMap.get(pid) || pid),
+    };
+  }
+  if (nextStyle.footerPageIds?.length) {
+    nextStyle.footerPageIds = nextStyle.footerPageIds.map((pid) => pageIdMap.get(pid) || pid);
+  }
+
+  return { pages: rekeyedPages, style: nextStyle };
+}
+
 export function cloneTemplateToDocument(
   template: ContractTemplate,
   docName?: string
 ): ContractDocument {
   const deep = JSON.parse(JSON.stringify(template)) as ContractTemplate;
+  const rekeyed = rekeyContractPagesAndBlocks(deep.pages, deep.style);
   return {
     id: `contract_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     name: docName || `${deep.name} Draft`,
     templateId: deep.id,
     templateName: deep.name,
-    lockBodyMode: false,
     updatedAt: Date.now(),
-    style: deep.style,
+    style: rekeyed.style,
     fields: deep.fields,
-    pages: deep.pages,
+    pages: rekeyed.pages,
   };
 }

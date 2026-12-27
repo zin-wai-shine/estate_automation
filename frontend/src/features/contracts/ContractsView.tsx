@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   FiRotateCcw,
   FiRotateCw,
   FiPlus,
-  FiDownload,
   FiFileText,
   FiTag,
   FiGrid,
@@ -15,13 +13,21 @@ import {
   FiAlignLeft,
   FiAlignCenter,
   FiAlignRight,
+  FiAlignJustify,
   FiBookmark,
-  FiTrash2,
   FiChevronDown,
   FiX,
   FiMinus,
   FiArrowLeft,
   FiEye,
+  FiEdit2,
+  FiPenTool,
+  FiList,
+  FiCheck,
+  FiSlash,
+  FiHash,
+  FiMaximize2,
+  FiMinimize2,
 } from 'react-icons/fi';
 import { Select } from '../../components/ui/Select';
 import type {
@@ -29,20 +35,23 @@ import type {
   ContractDocument,
   ContractField,
   ContractFieldType,
-  ContractStyle,
+  ContractSignPlaceConfig,
   ContractTableBlock,
   ContractTableCell,
   ContractTableStyle,
   ContractTemplate,
 } from './types';
-import { BUILTIN_CONTRACT_TEMPLATES, cloneTemplateToDocument } from './defaultTemplates';
+import { BUILTIN_CONTRACT_TEMPLATES, cloneTemplateToDocument, rekeyContractPagesAndBlocks } from './defaultTemplates';
 import {
+  collectAllDocSignPlaceText,
   collectReferencedKeys,
   createCell,
   DEFAULT_TABLE_STYLE,
   escapeHtml,
+  getEffectiveSignPlaceForPage,
   hydrateEditorHtml,
   normalizeFieldKey,
+  replaceFieldTokens,
   serializeCellHtml,
   serializeEditorHtml,
 } from './utils/templateEngine';
@@ -63,11 +72,20 @@ import {
   getContractSheetBottomPadding,
 } from './utils/pdfExporter';
 import { LeftPanel } from './components/LeftPanel';
+import { SignPlacePopover } from './components/SignPlacePopover';
+import { PageNumbersPopover } from './components/PageNumbersPopover';
+import { PageFooterPopover } from './components/PageFooterPopover';
+import { InsertTablePopover, type NewTableConfig } from './components/InsertTablePopover';
+import { FileMenuPopover, type ContractPageViewMode } from './components/FileMenuPopover';
+import {
+  ContractContextMenu,
+  type ContractContextMenuState,
+} from './components/ContractContextMenu';
 import {
   DocumentCanvas,
+  isRangeInsideAssignedField,
   type SelectionCursorTarget,
   type TableSelectionRange,
-  type TokenRemovalTarget,
 } from './components/DocumentCanvas';
 import { RightInspector, type InspectorTab } from './components/RightInspector';
 import { ContractFilesView } from './components/ContractFilesView';
@@ -82,13 +100,52 @@ const INLINE_FONT_OPTIONS = [
   { value: 'ui-monospace, "SF Mono", Menlo, monospace', label: 'Mono' },
 ];
 
-const INLINE_SIZE_STEPS = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36];
-const INLINE_SIZE_OPTIONS = INLINE_SIZE_STEPS.map((sz) => ({
-  value: String(sz),
-  label: `${sz} px`,
-}));
+const INLINE_SIZE_STEPS = [9, 10, 11, 12, 13, 14, 15, 16, 18, 24, 30, 36, 48, 60, 72];
 
-function createDefaultTableBlock(title = 'Schedule & Cost Table'): ContractTableBlock {
+const BLOCK_STYLE_OPTIONS = [
+  { value: 'P', label: 'Normal text', tag: 'p', previewSize: 13, previewWeight: 400 },
+  { value: 'H1', label: 'Title', tag: 'h1', previewSize: 22, previewWeight: 700 },
+  { value: 'H4', label: 'Subtitle', tag: 'h4', previewSize: 14, previewWeight: 500, muted: true },
+  { value: 'H2', label: 'Heading 1', tag: 'h2', previewSize: 18, previewWeight: 700 },
+  { value: 'H3', label: 'Heading 2', tag: 'h3', previewSize: 15, previewWeight: 600 },
+];
+
+function createDefaultTableBlock(
+  title = 'Schedule & Cost Table',
+  cfg?: NewTableConfig
+): ContractTableBlock {
+  if (cfg) {
+    const rCount = Math.max(1, Math.min(20, cfg.rows));
+    const cCount = Math.max(1, Math.min(10, cfg.cols));
+    return {
+      id: `tbl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type: 'table',
+      title,
+      visible: true,
+      caption: cfg.caption || undefined,
+      tableStyle: {
+        ...DEFAULT_TABLE_STYLE,
+        headerPosition: cfg.headerPosition,
+        hasHeaderRow: cfg.headerPosition !== 'none',
+        gridMode: cfg.gridMode,
+        borderRadius: cfg.borderRadius,
+      },
+      rows: Array.from({ length: rCount }, (_, rIdx) =>
+        Array.from({ length: cCount }, (__, cIdx) => {
+          if (cfg.headerPosition === 'top' && rIdx === 0) {
+            return createCell(`Header ${cIdx + 1}`, { bold: true });
+          }
+          if (cfg.headerPosition === 'left' && cIdx === 0) {
+            return createCell(`Label ${rIdx + 1}`, { bold: true });
+          }
+          if (cfg.headerPosition === 'right' && cIdx === cCount - 1) {
+            return createCell(`Label ${rIdx + 1}`, { bold: true });
+          }
+          return createCell('');
+        })
+      ),
+    };
+  }
   return {
     id: `tbl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     type: 'table',
@@ -109,10 +166,14 @@ function createDefaultTableBlock(title = 'Schedule & Cost Table'): ContractTable
 }
 
 export const ContractsView: React.FC = () => {
-  const { contractId: routeContractId } = useParams<{ contractId?: string }>();
+  const { contractId: routeContractId, pageId: routePageId } = useParams<{
+    contractId?: string;
+    pageId?: string;
+  }>();
   const navigate = useNavigate();
   const location = useLocation();
   const decodedRouteContractId = routeContractId ? decodeURIComponent(routeContractId) : undefined;
+  const decodedRoutePageId = routePageId ? decodeURIComponent(routePageId) : undefined;
   const isPreviewRoute = Boolean(
     decodedRouteContractId && location.pathname.endsWith('/preview')
   );
@@ -121,6 +182,11 @@ export const ContractsView: React.FC = () => {
     : decodedRouteContractId
       ? 'editor'
       : 'files';
+
+  const buildContractEditorRoute = useCallback((docId: string, pageId?: string) => {
+    const base = `/contracts/${encodeURIComponent(docId)}`;
+    return pageId ? `${base}/pages/${encodeURIComponent(pageId)}` : base;
+  }, []);
 
   const initialWorkspace = useMemo(() => loadLocalWorkspace(), []);
 
@@ -150,7 +216,6 @@ export const ContractsView: React.FC = () => {
 
   useEffect(() => {
     const onShowFiles = () => {
-      setShowExportBox(false);
       if (location.pathname !== '/contracts') {
         navigate('/contracts');
       }
@@ -176,27 +241,10 @@ export const ContractsView: React.FC = () => {
     return contracts.find((c) => c.id === activeDocId) || contracts[0] || fallbackDoc;
   }, [decodedRouteContractId, contracts, activeDocId, fallbackDoc]);
 
-  useEffect(() => {
-    if (decodedRouteContractId) {
-      const matched = contracts.find((c) => c.id === decodedRouteContractId);
-      if (matched && matched.id !== activeDocId) {
-        setActiveDocId(matched.id);
-        setActivePageId(matched.pages[0]?.id || '');
-        setActiveBlockId(matched.pages[0]?.blocks[0]?.id || null);
-        setActiveCell(null);
-        setSelectionRange(null);
-        setFloatingAssignPrompt(null);
-      }
-      return;
-    }
-    if (contracts.length === 0) {
-      if (activeDocId !== '') setActiveDocId('');
-      return;
-    }
-    if (activeDoc && activeDoc.id !== activeDocId) {
-      setActiveDocId(activeDoc.id);
-    }
-  }, [decodedRouteContractId, contracts, activeDoc, activeDocId]);
+  const lastSyncedRouteRef = useRef<{ contractId?: string; pageId?: string }>({
+    contractId: decodedRouteContractId,
+    pageId: decodedRoutePageId,
+  });
 
   // Fetch remote contracts/templates on mount
   useEffect(() => {
@@ -222,53 +270,204 @@ export const ContractsView: React.FC = () => {
     };
   }, []);
 
-  const [activePageId, setActivePageId] = useState<string>(() => activeDoc?.pages[0]?.id || '');
-  const [activeBlockId, setActiveBlockId] = useState<string | null>(
-    () => activeDoc?.pages[0]?.blocks[0]?.id || null
-  );
+  const [activePageId, setActivePageId] = useState<string>(() => {
+    if (decodedRoutePageId && activeDoc?.pages.some((p) => p.id === decodedRoutePageId)) {
+      return decodedRoutePageId;
+    }
+    return activeDoc?.pages[0]?.id || '';
+  });
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(() => {
+    const startPage =
+      (decodedRoutePageId && activeDoc?.pages.find((p) => p.id === decodedRoutePageId)) ||
+      activeDoc?.pages[0];
+    return startPage?.blocks[0]?.id || null;
+  });
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (decodedRouteContractId) {
+      const matched = contracts.find((c) => c.id === decodedRouteContractId);
+      if (!matched) return;
+      const docChanged = matched.id !== activeDocId;
+      const routeChanged =
+        lastSyncedRouteRef.current.contractId !== decodedRouteContractId ||
+        lastSyncedRouteRef.current.pageId !== decodedRoutePageId;
+      lastSyncedRouteRef.current = {
+        contractId: decodedRouteContractId,
+        pageId: decodedRoutePageId,
+      };
+      const validRoutePage =
+        decodedRoutePageId && matched.pages.some((p) => p.id === decodedRoutePageId)
+          ? decodedRoutePageId
+          : undefined;
+      const fallbackPageId = matched.pages[0]?.id || '';
+
+      if (docChanged) {
+        const targetPageId = validRoutePage || fallbackPageId;
+        const targetPage = matched.pages.find((p) => p.id === targetPageId) || matched.pages[0];
+        setActiveDocId(matched.id);
+        setActivePageId(targetPageId);
+        setActiveBlockId(targetPage?.blocks[0]?.id || null);
+        setActiveCell(null);
+        setSelectionRange(null);
+        setFloatingAssignPrompt(null);
+      } else if (routeChanged && validRoutePage && validRoutePage !== activePageId) {
+        const targetPage = matched.pages.find((p) => p.id === validRoutePage);
+        setActivePageId(validRoutePage);
+        setActiveBlockId(targetPage?.blocks[0]?.id || null);
+        setActiveCell(null);
+        setSelectionRange(null);
+        setFloatingAssignPrompt(null);
+      }
+
+      if (studioMode === 'editor' && fallbackPageId && !validRoutePage) {
+        navigate(buildContractEditorRoute(matched.id, fallbackPageId), { replace: true });
+      }
+      return;
+    }
+    lastSyncedRouteRef.current = { contractId: undefined, pageId: undefined };
+    if (contracts.length === 0) {
+      if (activeDocId !== '') setActiveDocId('');
+      return;
+    }
+    if (activeDoc && activeDoc.id !== activeDocId) {
+      setActiveDocId(activeDoc.id);
+    }
+  }, [
+    decodedRouteContractId,
+    decodedRoutePageId,
+    studioMode,
+    contracts,
+    activeDoc,
+    activeDocId,
+    activePageId,
+    navigate,
+    buildContractEditorRoute,
+  ]);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('fields');
   const [focusedFieldKey, setFocusedFieldKey] = useState<string | null>(null);
+  const [signPlaceOpen, setSignPlaceOpen] = useState(false);
+  const [signPlaceTargetTab, setSignPlaceTargetTab] = useState<'global' | string | undefined>(undefined);
+  const [focusedSignBoxId, setFocusedSignBoxId] = useState<string | null>(null);
+  const signPlaceTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [pageNumbersOpen, setPageNumbersOpen] = useState(false);
+  const pageNumbersTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [pageFooterOpen, setPageFooterOpen] = useState(false);
+  const pageFooterTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [insertTableOpen, setInsertTableOpen] = useState(false);
+  const insertTableTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const fileMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [pageViewMode, setPageViewMode] = useState<ContractPageViewMode>('scroll');
   const [assignDrawerOpenSignal, setAssignDrawerOpenSignal] = useState(0);
   const [blockFormatValue, setBlockFormatValue] = useState('P');
   const [inlineFontFamily, setInlineFontFamily] = useState('inherit');
   const [inlineFontSize, setInlineFontSize] = useState('14');
-  const [showTagKeys, setShowTagKeys] = useState(false);
-  const [showExportBox, setShowExportBox] = useState(false);
-  const [headerPortalEl, setHeaderPortalEl] = useState<HTMLElement | null>(null);
-  const exportBoxRef = useRef<HTMLDivElement | null>(null);
+  const [alignMode, setAlignMode] = useState<'left' | 'center' | 'right' | 'justify'>('left');
+  const [openToolbarMenu, setOpenToolbarMenu] = useState<'style' | 'size' | 'align' | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContractContextMenuState | null>(null);
+  const toolbarCenterRef = useRef<HTMLDivElement | null>(null);
+  const [isFullPage, setIsFullPage] = useState(false);
 
   useEffect(() => {
-    const syncPortal = () => {
-      setHeaderPortalEl(document.getElementById('header-action-portal'));
-    };
-    syncPortal();
-    window.addEventListener('resize', syncPortal);
-    return () => window.removeEventListener('resize', syncPortal);
-  }, []);
-
-  useEffect(() => {
-    if (!showExportBox) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (exportBoxRef.current && !exportBoxRef.current.contains(e.target as Node)) {
-        setShowExportBox(false);
+    if (!openToolbarMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (toolbarCenterRef.current && !toolbarCenterRef.current.contains(e.target as Node)) {
+        setOpenToolbarMenu(null);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowExportBox(false);
+      if (e.key === 'Escape') setOpenToolbarMenu(null);
     };
-    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [showExportBox]);
+  }, [openToolbarMenu]);
   const [zoom, setZoom] = useState<number>(() => {
     if (typeof window === 'undefined') return 66;
     if (window.innerWidth <= 768) return 46;
     const estCenter = window.innerWidth - 250 - 278 - 334 - 52;
     return Math.max(55, Math.min(85, Math.floor((estCenter / 794) * 100)));
   });
+  const zoomRef = useRef<number>(zoom);
+  const zoomExactRef = useRef<number>(zoom);
+  const studioModeRef = useRef(studioMode);
+  studioModeRef.current = studioMode;
+  const wheelRafRef = useRef<number | null>(null);
+  const wheelDeltaRef = useRef<number>(0);
+  const wheelClientRef = useRef<{ x: number; y: number } | null>(null);
+  const wheelUiSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wheelLastUiCommitRef = useRef<number>(0);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+    const canvasEl = document.querySelector<HTMLElement>('.contract-canvas-scroll');
+    if (!canvasEl?.dataset.wheelZoomActive && Math.round(zoomExactRef.current) !== zoom) {
+      zoomExactRef.current = zoom;
+    }
+  }, [zoom]);
+
+  const computeFitZoom = useCallback(() => {
+    if (typeof window === 'undefined') return 66;
+    if (window.innerWidth <= 768) {
+      return Math.max(38, Math.min(54, Math.floor(((window.innerWidth - 28) / 794) * 100)));
+    }
+    const canvasEl = document.querySelector('.contract-canvas-scroll');
+    const avail = canvasEl ? canvasEl.clientWidth - 48 : window.innerWidth - 250 - 278 - 334 - 48;
+    return Math.max(55, Math.min(90, Math.floor((avail / 794) * 100)));
+  }, []);
+
+  const syncScrollAndScaleDom = useCallback(
+    (prevScale: number, nextScale: number, clientX?: number, clientY?: number) => {
+      const canvasEl = document.querySelector<HTMLElement>('.contract-canvas-scroll');
+      if (!canvasEl) return;
+
+      const rect = canvasEl.getBoundingClientRect();
+      const prevScrollLeft = canvasEl.scrollLeft;
+      const prevScrollTop = canvasEl.scrollTop;
+      const anchorX =
+        clientX !== undefined && clientX >= rect.left && clientX <= rect.right
+          ? clientX - rect.left
+          : rect.width / 2;
+      const anchorY =
+        clientY !== undefined && clientY >= rect.top && clientY <= rect.bottom
+          ? clientY - rect.top
+          : rect.height / 2;
+
+      const ratio = nextScale / (prevScale || 1);
+      const nextTop = (prevScrollTop + anchorY - 20) * ratio + 20 - anchorY;
+      const nextWidth = 794 * nextScale;
+      const availW = canvasEl.clientWidth - 48;
+      const nextLeft =
+        nextWidth <= availW ? 0 : (prevScrollLeft + anchorX - 24) * ratio + 24 - anchorX;
+
+      canvasEl.style.setProperty('--contract-scale', String(nextScale));
+      canvasEl.scrollTop = Math.max(0, nextTop);
+      canvasEl.scrollLeft = Math.max(0, nextLeft);
+    },
+    []
+  );
+
+  const applyZoom = useCallback(
+    (nextFloat: number, clientX?: number, clientY?: number) => {
+      const clampedFloat = Math.max(35, Math.min(200, nextFloat));
+      const prevScale = (zoomExactRef.current || zoomRef.current || 100) / 100;
+      zoomExactRef.current = clampedFloat;
+      const nextInt = Math.round(clampedFloat);
+      const nextScale = nextInt / 100;
+      if (nextInt === zoomRef.current) return;
+      zoomRef.current = nextInt;
+
+      const canvasEl = document.querySelector<HTMLElement>('.contract-canvas-scroll');
+      if (canvasEl) delete canvasEl.dataset.wheelZoomActive;
+      syncScrollAndScaleDom(prevScale, nextScale, clientX, clientY);
+      setZoom(nextInt);
+    },
+    [syncScrollAndScaleDom]
+  );
   const [mobilePane, setMobilePane] = useState<'canvas' | 'assign' | 'structure'>('canvas');
   const [exportingType, setExportingType] = useState<'pdf' | 'docx' | null>(null);
 
@@ -321,20 +520,91 @@ export const ContractsView: React.FC = () => {
   // Responsive zoom adjust on resize for small & desktop viewports
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth <= 768) {
-        const fit = Math.max(38, Math.min(54, Math.floor(((window.innerWidth - 28) / 794) * 100)));
-        setZoom(fit);
-      } else {
-        const canvasEl = document.querySelector('.contract-canvas-scroll');
-        const avail = canvasEl ? canvasEl.clientWidth - 48 : window.innerWidth - 250 - 278 - 334 - 48;
-        const fit = Math.max(55, Math.min(90, Math.floor((avail / 794) * 100)));
-        setZoom(fit);
-      }
+      setZoom(computeFitZoom());
     };
     onResize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, []);
+  }, [computeFitZoom]);
+
+  useEffect(() => {
+    if (studioMode === 'files' && isFullPage) {
+      setIsFullPage(false);
+      return;
+    }
+    if (studioMode !== 'editor') return;
+    const raf = requestAnimationFrame(() => {
+      applyZoom(computeFitZoom());
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isFullPage, studioMode, computeFitZoom, applyZoom]);
+
+  // Canva-style 60fps Command/Ctrl + Scroll & pinch zoom in/out
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (studioModeRef.current !== 'editor') return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.contract-studio-root')) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (rawDelta === 0) return;
+
+      const normalized =
+        e.deltaMode === 1 ? rawDelta * 24 : e.deltaMode === 2 ? rawDelta * 120 : rawDelta;
+      const sensitivity = e.ctrlKey && !e.metaKey ? 0.45 : 0.14;
+      const deltaPercent = Math.max(-10, Math.min(10, -normalized * sensitivity));
+
+      wheelDeltaRef.current += deltaPercent;
+      wheelClientRef.current = { x: e.clientX, y: e.clientY };
+
+      if (!wheelRafRef.current) {
+        wheelRafRef.current = requestAnimationFrame(() => {
+          wheelRafRef.current = null;
+          const pending = wheelDeltaRef.current;
+          wheelDeltaRef.current = 0;
+          if (pending === 0) return;
+
+          const canvasEl = document.querySelector<HTMLElement>('.contract-canvas-scroll');
+          if (canvasEl) canvasEl.dataset.wheelZoomActive = '1';
+
+          const prevFloat = zoomExactRef.current;
+          const nextFloat = Math.max(35, Math.min(200, prevFloat + pending));
+          zoomExactRef.current = nextFloat;
+
+          const anchor = wheelClientRef.current;
+          syncScrollAndScaleDom(prevFloat / 100, nextFloat / 100, anchor?.x, anchor?.y);
+
+          const now = performance.now();
+          const rounded = Math.round(nextFloat);
+          if (now - wheelLastUiCommitRef.current >= 75 && rounded !== zoomRef.current) {
+            wheelLastUiCommitRef.current = now;
+            zoomRef.current = rounded;
+            setZoom(rounded);
+          }
+
+          if (wheelUiSyncTimerRef.current) clearTimeout(wheelUiSyncTimerRef.current);
+          wheelUiSyncTimerRef.current = setTimeout(() => {
+            const el = document.querySelector<HTMLElement>('.contract-canvas-scroll');
+            if (el) delete el.dataset.wheelZoomActive;
+            const finalInt = Math.round(zoomExactRef.current);
+            zoomRef.current = finalInt;
+            setZoom(finalInt);
+          }, 120);
+        });
+      }
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    return () => {
+      window.removeEventListener('wheel', onWheel, true);
+      if (wheelRafRef.current) cancelAnimationFrame(wheelRafRef.current);
+      if (wheelUiSyncTimerRef.current) clearTimeout(wheelUiSyncTimerRef.current);
+    };
+  }, [syncScrollAndScaleDom]);
 
   const persistDocumentDebounced = useCallback(
     (nextDoc: ContractDocument, allContracts: ContractDocument[]) => {
@@ -421,10 +691,13 @@ export const ContractsView: React.FC = () => {
       prevSnapshot.contracts[0];
     if (restoredDoc) {
       persistDocumentDebounced(restoredDoc, prevSnapshot.contracts);
+      if (studioMode === 'editor') {
+        navigate(buildContractEditorRoute(restoredDoc.id, prevSnapshot.activePageId), { replace: true });
+      }
     } else {
       saveLocalWorkspace({ contracts: prevSnapshot.contracts });
     }
-  }, [persistDocumentDebounced]);
+  }, [persistDocumentDebounced, studioMode, navigate, buildContractEditorRoute]);
 
   const handleRedo = useCallback(() => {
     const stack = redoStackRef.current;
@@ -528,7 +801,32 @@ export const ContractsView: React.FC = () => {
         return;
       }
 
-      if (key !== 'z' && key !== 'y') return;
+      if (studioModeRef.current === 'editor' && (key === '=' || key === '+' || key === '-' || key === '_' || key === '0')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (key === '0') {
+          applyZoom(computeFitZoom());
+        } else if (key === '=' || key === '+') {
+          applyZoom(zoomRef.current + 10);
+        } else {
+          applyZoom(zoomRef.current - 10);
+        }
+        return;
+      }
+
+        if (key === '\\') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleExecFormat('removeFormat');
+          return;
+        }
+        if (key === 'f' && e.shiftKey && studioModeRef.current !== 'files') {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsFullPage((v) => !v);
+          return;
+        }
+        if (key !== 'z' && key !== 'y') return;
 
       if (
         targetEl &&
@@ -555,7 +853,7 @@ export const ContractsView: React.FC = () => {
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, applyZoom, computeFitZoom]);
 
   const activePage = useMemo(
     () => activeDoc.pages.find((p) => p.id === activePageId) || activeDoc.pages[0],
@@ -631,13 +929,27 @@ export const ContractsView: React.FC = () => {
         const cellEl = document.querySelector<HTMLElement>(`[data-cell-editor-id="${cellId}"]`);
         if (cellEl && savedRangeRef.current && cellEl.contains(savedRangeRef.current.commonAncestorContainer)) {
           const range = savedRangeRef.current.cloneRange();
+          const existingTok = (
+            range.startContainer.nodeType === Node.ELEMENT_NODE
+              ? (range.startContainer as HTMLElement)
+              : range.startContainer.parentElement
+          )?.closest('[data-token-key]');
+          if (existingTok && cellEl.contains(existingTok)) {
+            range.setStartAfter(existingTok);
+            range.collapse(true);
+          }
           const tmp = document.createElement('div');
-          tmp.innerHTML = hydrateEditorHtml(`{{${field.key}}}`, [field], showTagKeys);
+          tmp.innerHTML = hydrateEditorHtml(`{{${field.key}}}`, [field]);
           const chipNode = tmp.firstElementChild;
           if (chipNode) {
             range.deleteContents();
             range.insertNode(chipNode);
-            chipNode.after(document.createTextNode('\u00A0'));
+            const space = document.createTextNode(' ');
+            chipNode.after(space);
+            const nextRange = document.createRange();
+            nextRange.setStartAfter(space);
+            nextRange.collapse(true);
+            savedRangeRef.current = nextRange;
             const nextCellText = serializeCellHtml(cellEl.innerHTML);
             updateActiveDoc((prev) => ({
               ...prev,
@@ -663,7 +975,6 @@ export const ContractsView: React.FC = () => {
                     }
               ),
             }));
-            savedRangeRef.current = null;
             setFloatingAssignPrompt(null);
             return;
           }
@@ -717,15 +1028,29 @@ export const ContractsView: React.FC = () => {
 
       if (editorEl && savedRangeRef.current && editorEl.contains(savedRangeRef.current.commonAncestorContainer)) {
         const range = savedRangeRef.current.cloneRange();
+        const existingTok = (
+          range.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (range.startContainer as HTMLElement)
+            : range.startContainer.parentElement
+        )?.closest('[data-token-key]');
+        if (existingTok && editorEl.contains(existingTok)) {
+          range.setStartAfter(existingTok);
+          range.collapse(true);
+        }
         const tmp = document.createElement('div');
-        tmp.innerHTML = hydrateEditorHtml(`{{${field.key}}}`, [field], showTagKeys);
+        tmp.innerHTML = hydrateEditorHtml(`{{${field.key}}}`, [field]);
         const chipNode = tmp.firstElementChild;
         if (chipNode) {
           range.deleteContents();
           range.insertNode(chipNode);
-          // Add single space after inserted pill for comfortable typing
-          const space = document.createTextNode('\u00A0');
+          // Add single breakable space after inserted pill for clean text flow
+          const space = document.createTextNode(' ');
           chipNode.after(space);
+
+          // Bookmark caret position after re-hydration
+          const nextTokenIdx = Array.from(
+            editorEl.querySelectorAll('[data-token-key]')
+          ).indexOf(chipNode);
 
           const nextSerialized = serializeEditorHtml(editorEl.innerHTML);
           updateActiveDoc((prev) => ({
@@ -744,7 +1069,27 @@ export const ContractsView: React.FC = () => {
                   }
             ),
           }));
-          savedRangeRef.current = null;
+
+          requestAnimationFrame(() => {
+            const freshEl = document.querySelector<HTMLElement>(
+              `[data-block-editor-id="${targetBlockId}"]`
+            );
+            const insertedTok =
+              freshEl && nextTokenIdx >= 0
+                ? freshEl.querySelectorAll('[data-token-key]')[nextTokenIdx]
+                : null;
+            if (insertedTok) {
+              const restored = document.createRange();
+              const nextSib = insertedTok.nextSibling;
+              if (nextSib && nextSib.nodeType === Node.TEXT_NODE) {
+                restored.setStart(nextSib, Math.min(1, nextSib.textContent?.length || 0));
+              } else {
+                restored.setStartAfter(insertedTok);
+              }
+              restored.collapse(true);
+              savedRangeRef.current = restored;
+            }
+          });
           setFloatingAssignPrompt(null);
           return;
         }
@@ -777,7 +1122,6 @@ export const ContractsView: React.FC = () => {
       cursorTarget,
       activePage,
       activeBlockId,
-      showTagKeys,
       updateActiveDoc,
     ]
   );
@@ -847,17 +1191,52 @@ export const ContractsView: React.FC = () => {
     setFocusedFieldKey(newField.key);
   };
 
-  type RemoveConfirmState =
-    | { scope: 'document'; field: ContractField; target: TokenRemovalTarget }
-    | { scope: 'sidebar'; field: ContractField };
+  type RemoveConfirmState = { scope: 'document' | 'sidebar'; field: ContractField };
   const [confirmRemove, setConfirmRemove] = useState<RemoveConfirmState | null>(null);
 
+  useEffect(() => {
+    if (!isFullPage) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        signPlaceOpen ||
+        pageNumbersOpen ||
+        pageFooterOpen ||
+        insertTableOpen ||
+        fileMenuOpen ||
+        openToolbarMenu ||
+        contextMenu ||
+        confirmRemove ||
+        confirmDeleteDoc
+      ) {
+        return;
+      }
+      setIsFullPage(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [
+    isFullPage,
+    signPlaceOpen,
+    pageNumbersOpen,
+    pageFooterOpen,
+    insertTableOpen,
+    fileMenuOpen,
+    openToolbarMenu,
+    contextMenu,
+    confirmRemove,
+    confirmDeleteDoc,
+  ]);
+
   const referencedKeys = useMemo(() => {
-    return collectReferencedKeys(
-      activeDoc.pages,
-      activeDoc.style.showFooter ? activeDoc.style.footerText : undefined
-    );
-  }, [activeDoc.pages, activeDoc.style.showFooter, activeDoc.style.footerText]);
+    const extra = [
+      activeDoc.style.showFooter ? activeDoc.style.footerText : '',
+      collectAllDocSignPlaceText(activeDoc),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return collectReferencedKeys(activeDoc.pages, extra || undefined);
+  }, [activeDoc]);
 
   const handleQuickAssignFromSelection = () => {
     if (!floatingAssignPrompt) return;
@@ -885,95 +1264,6 @@ export const ContractsView: React.FC = () => {
     );
   };
 
-  const replaceFieldTokens = (
-    input: string,
-    key: string,
-    replacement: string,
-    targetOccurrence?: number
-  ) => {
-    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const tokenRegex = new RegExp(`\\{\\{\\s*${escaped}\\s*\\}\\}`, 'g');
-    if (targetOccurrence === undefined) {
-      return input.replace(tokenRegex, replacement);
-    }
-    let idx = 0;
-    return input.replace(tokenRegex, (match) => (idx++ === targetOccurrence ? replacement : match));
-  };
-
-  // Unlinks badge(s) in document back to plain text while keeping the field saved in the sidebar
-  const handleRemoveTokenFromDocument = (field: ContractField, target: TokenRemovalTarget) => {
-    const plainText =
-      field.type === 'list'
-        ? (field.listItems || []).filter((x) => x.trim()).join(', ')
-        : field.value || '';
-
-    if (target.scope === 'footer') {
-      updateActiveDoc((prev) => ({
-        ...prev,
-        style: {
-          ...prev.style,
-          footerText: replaceFieldTokens(
-            prev.style.footerText || '',
-            field.key,
-            plainText,
-            target.occurrenceIndex
-          ),
-        },
-      }));
-      return;
-    }
-
-    updateActiveDoc((prev) => ({
-      ...prev,
-      style: !target.blockId && !target.cellCoord && prev.style.footerText
-        ? {
-            ...prev.style,
-            footerText: replaceFieldTokens(prev.style.footerText, field.key, plainText),
-          }
-        : prev.style,
-      pages: prev.pages.map((p) => ({
-        ...p,
-        blocks: p.blocks.map((b) => {
-          if (target.blockId && b.id !== target.blockId) return b;
-          if (b.type === 'text' && !target.cellCoord) {
-            const cleaned = replaceFieldTokens(
-              serializeEditorHtml(b.contentHtml),
-              field.key,
-              escapeHtml(plainText),
-              target.blockId ? target.occurrenceIndex : undefined
-            );
-            return { ...b, contentHtml: cleaned };
-          }
-          if (b.type === 'table' && (target.cellCoord || !target.blockId)) {
-            return {
-              ...b,
-              rows: b.rows.map((r, rIdx) =>
-                r.map((cell, cIdx) => {
-                  if (
-                    target.cellCoord &&
-                    (target.cellCoord.row !== rIdx || target.cellCoord.col !== cIdx)
-                  ) {
-                    return cell;
-                  }
-                  return {
-                    ...cell,
-                    text: replaceFieldTokens(
-                      cell.text,
-                      field.key,
-                      plainText,
-                      target.cellCoord ? target.occurrenceIndex : undefined
-                    ),
-                  };
-                })
-              ),
-            };
-          }
-          return b;
-        }),
-      })),
-    }));
-  };
-
   const handleAssignFieldToFooter = (
     payload: { existingKey?: string; label?: string; value?: string },
     selStart: number,
@@ -988,7 +1278,15 @@ export const ContractsView: React.FC = () => {
         const cleanLabel = (payload.label || '').trim() || 'Footer Field';
         const val = payload.value !== undefined ? payload.value : cleanLabel;
         const usedKeys = new Set(
-          collectReferencedKeys(prev.pages, prev.style.showFooter ? prev.style.footerText : undefined)
+          collectReferencedKeys(
+            prev.pages,
+            [
+              prev.style.showFooter ? prev.style.footerText : '',
+              collectAllDocSignPlaceText(prev),
+            ]
+              .filter(Boolean)
+              .join(' ') || undefined
+          )
         );
         const reusable = prev.fields.find(
           (f) =>
@@ -1041,10 +1339,10 @@ export const ContractsView: React.FC = () => {
     }
   };
 
-  const handleDeleteField = (fieldId: string) => {
+  const handleDeleteField = (fieldId: string, removeFromSidebar = true) => {
     updateActiveDoc((prev) => {
       const target = prev.fields.find((f) => f.id === fieldId);
-      const nextFields = prev.fields.filter((f) => f.id !== fieldId);
+      const nextFields = removeFromSidebar ? prev.fields.filter((f) => f.id !== fieldId) : prev.fields;
       if (!target) return { ...prev, fields: nextFields };
 
       const plainReplacement =
@@ -1095,11 +1393,14 @@ export const ContractsView: React.FC = () => {
   };
 
   const handleClearUnusedFields = () => {
+    const extra = [
+      activeDoc.style.showFooter ? activeDoc.style.footerText : '',
+      collectAllDocSignPlaceText(activeDoc),
+    ]
+      .filter(Boolean)
+      .join(' ');
     const used = new Set(
-      collectReferencedKeys(
-        activeDoc.pages,
-        activeDoc.style.showFooter ? activeDoc.style.footerText : undefined
-      )
+      collectReferencedKeys(activeDoc.pages, extra || undefined)
     );
     updateActiveDoc((prev) => ({
       ...prev,
@@ -1107,10 +1408,18 @@ export const ContractsView: React.FC = () => {
     }));
   };
 
-  const handleAddBlock = (pageId: string, type: 'text' | 'table', afterBlockId?: string) => {
+  const handleAddBlock = (
+    pageId: string,
+    type: 'text' | 'table',
+    afterBlockId?: string,
+    tableConfig?: NewTableConfig
+  ) => {
     const newBlock: ContractBlock =
       type === 'table'
-        ? createDefaultTableBlock(`Table ${activePage.blocks.filter((b) => b.type === 'table').length + 1}`)
+        ? createDefaultTableBlock(
+            `Table ${activePage.blocks.filter((b) => b.type === 'table').length + 1}`,
+            tableConfig
+          )
         : {
             id: `txt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             type: 'text',
@@ -1170,6 +1479,9 @@ export const ContractsView: React.FC = () => {
   };
 
   const handleDeleteBlock = (pageId: string, blockId: string) => {
+    const targetPage = activeDoc.pages.find((p) => p.id === pageId);
+    if (!targetPage || targetPage.blocks.length <= 1) return;
+    if (!targetPage.blocks.some((b) => b.id === blockId)) return;
     updateActiveDoc((prev) => ({
       ...prev,
       pages: prev.pages.map((p) => {
@@ -1177,6 +1489,36 @@ export const ContractsView: React.FC = () => {
         return { ...p, blocks: p.blocks.filter((b) => b.id !== blockId) };
       }),
     }));
+    if (activeBlockIdRef.current === blockId) {
+      setActiveBlockId(null);
+      setActiveCell(null);
+      setSelectionRange(null);
+      setCursorTarget(null);
+    }
+  };
+
+  const handleDeletePage = (pid: string) => {
+    if (activeDoc.pages.length <= 1) return;
+    const delIdx = activeDoc.pages.findIndex((p) => p.id === pid);
+    const remainingPages = activeDoc.pages.filter((p) => p.id !== pid);
+    const fallbackPage =
+      remainingPages[Math.min(Math.max(0, delIdx), remainingPages.length - 1)] ||
+      remainingPages[0];
+    updateActiveDoc((prev) => ({
+      ...prev,
+      pages: prev.pages
+        .filter((p) => p.id !== pid)
+        .map((p, idx) =>
+          !p.title?.trim() || /^Page\s+\d+$/i.test(p.title.trim())
+            ? { ...p, title: `Page ${idx + 1}` }
+            : p
+        ),
+    }));
+    if (pid === activePage.id && fallbackPage) {
+      setActivePageId(fallbackPage.id);
+      setActiveBlockId(fallbackPage.blocks[0]?.id || null);
+      navigate(buildContractEditorRoute(activeDoc.id, fallbackPage.id), { replace: true });
+    }
   };
 
   const handleToggleBlockVisibility = (blockId: string) => {
@@ -1195,6 +1537,91 @@ export const ContractsView: React.FC = () => {
     }));
   };
 
+  const keyboardActionRef = useRef({
+    activeDoc,
+    confirmDeleteDoc,
+    confirmRemove,
+    selectedPageId,
+    handleDeleteBlock,
+    handleDeletePage,
+  });
+  keyboardActionRef.current = {
+    activeDoc,
+    confirmDeleteDoc,
+    confirmRemove,
+    selectedPageId,
+    handleDeleteBlock,
+    handleDeletePage,
+  };
+
+  // Delete / Backspace removes the currently selected page or block when not editing text
+  useEffect(() => {
+    const onDeleteKey = (e: KeyboardEvent) => {
+      if (studioModeRef.current !== 'editor') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const ae = (document.activeElement as HTMLElement | null) || (e.target as HTMLElement | null);
+      const {
+        activeDoc: curDoc,
+        confirmDeleteDoc: delDocModal,
+        confirmRemove: delFieldModal,
+        selectedPageId: selPageId,
+        handleDeleteBlock: deleteBlk,
+        handleDeletePage: deletePg,
+      } = keyboardActionRef.current;
+
+      if (delDocModal || delFieldModal) return;
+
+      if (e.key === 'Escape' && ae) {
+        const editableFocus = ae.closest<HTMLElement>(
+          '[data-block-editor-id], [data-cell-editor-id], .contract-table-caption-input'
+        );
+        if (editableFocus) {
+          editableFocus.blur();
+          window.getSelection()?.removeAllRanges();
+        }
+        return;
+      }
+
+      if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.shiftKey) return;
+
+      if (
+        ae &&
+        (ae.tagName === 'INPUT' ||
+          ae.tagName === 'TEXTAREA' ||
+          ae.tagName === 'SELECT' ||
+          ae.isContentEditable ||
+          Boolean(ae.closest('[contenteditable="true"], [data-native-undo="true"]')))
+      ) {
+        return;
+      }
+
+      const pageCard = ae?.closest<HTMLElement>('.contract-page-thumb-card[data-page-card-id]');
+      const focusedPageId = pageCard?.getAttribute('data-page-card-id') || selPageId;
+      if (focusedPageId && curDoc.pages.length > 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedPageId(null);
+        deletePg(focusedPageId);
+        return;
+      }
+
+      const bid = activeBlockIdRef.current;
+      const pid = activePageIdRef.current;
+      if (bid && pid) {
+        const targetPage = curDoc.pages.find((p) => p.id === pid);
+        if (targetPage && targetPage.blocks.length > 1 && targetPage.blocks.some((b) => b.id === bid)) {
+          e.preventDefault();
+          e.stopPropagation();
+          deleteBlk(pid, bid);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onDeleteKey);
+    return () => window.removeEventListener('keydown', onDeleteKey);
+  }, []);
+
   const handleSelectTableCell = (
     pageId: string,
     blockId: string,
@@ -1203,6 +1630,7 @@ export const ContractsView: React.FC = () => {
     shiftKey: boolean
   ) => {
     setActivePageId(pageId);
+    setSelectedPageId(null);
     setActiveBlockId(blockId);
     setInspectorTab('table');
     setCursorTarget({ blockId, blockType: 'table', selectedText: '', cellCoord: { row, col } });
@@ -1415,6 +1843,13 @@ export const ContractsView: React.FC = () => {
 
     if (isTableCell && cellCoord && cursorTarget && editorEl) {
       const nextText = serializeCellHtml(editorEl.innerHTML).replace(/\n$/, '');
+      const alignCmdMap: Record<string, ContractTableCell['align']> = {
+        justifyLeft: 'left',
+        justifyCenter: 'center',
+        justifyRight: 'right',
+        justifyFull: 'justify',
+      };
+      const nextAlign = alignCmdMap[cmd];
       updateActiveDoc((prev) => ({
         ...prev,
         pages: prev.pages.map((p) =>
@@ -1429,7 +1864,7 @@ export const ContractsView: React.FC = () => {
                     rows: b.rows.map((row, rIdx) =>
                       row.map((cell, cIdx) =>
                         rIdx === cellCoord.row && cIdx === cellCoord.col
-                          ? { ...cell, text: nextText }
+                          ? { ...cell, text: nextText, ...(nextAlign ? { align: nextAlign } : {}) }
                           : cell
                       )
                     ),
@@ -1670,7 +2105,12 @@ export const ContractsView: React.FC = () => {
       }, false);
 
       if (focusBlockId) {
-        if (destinationPageId) setActivePageId(destinationPageId);
+        if (destinationPageId) {
+          setActivePageId(destinationPageId);
+          if (studioMode === 'editor') {
+            navigate(buildContractEditorRoute(activeDoc.id, destinationPageId), { replace: true });
+          }
+        }
         setActiveBlockId(focusBlockId);
         requestAnimationFrame(() => {
           const targetEl = document.querySelector<HTMLElement>(
@@ -1701,13 +2141,14 @@ export const ContractsView: React.FC = () => {
   const handleOpenContractFile = (docId: string) => {
     const target = contractsRef.current.find((c) => c.id === docId);
     if (!target) return;
+    const firstPageId = target.pages[0]?.id || '';
     setActiveDocId(target.id);
-    setActivePageId(target.pages[0]?.id || '');
+    setActivePageId(firstPageId);
     setActiveBlockId(target.pages[0]?.blocks[0]?.id || null);
     setActiveCell(null);
     setSelectionRange(null);
     setFloatingAssignPrompt(null);
-    navigate(`/contracts/${encodeURIComponent(target.id)}`);
+    navigate(buildContractEditorRoute(target.id, firstPageId));
   };
 
   const handleCreateNewContractFromLibrary = (tpl?: ContractTemplate) => {
@@ -1722,9 +2163,10 @@ export const ContractsView: React.FC = () => {
     const fresh = cloneTemplateToDocument(starter, docTitle);
     const nextList = [fresh, ...contractsRef.current];
     contractsRef.current = nextList;
+    const firstPageId = fresh.pages[0]?.id || '';
     setContracts(nextList);
     setActiveDocId(fresh.id);
-    setActivePageId(fresh.pages[0]?.id || '');
+    setActivePageId(firstPageId);
     setActiveBlockId(fresh.pages[0]?.blocks[0]?.id || null);
     setActiveCell(null);
     setSelectionRange(null);
@@ -1734,24 +2176,29 @@ export const ContractsView: React.FC = () => {
     setMobilePane('canvas');
     saveLocalWorkspace({ contracts: nextList });
     saveContractDraftRemote(fresh);
-    navigate(`/contracts/${encodeURIComponent(fresh.id)}`);
+    navigate(buildContractEditorRoute(fresh.id, firstPageId));
   };
 
   const handleDuplicateContractById = (docId: string) => {
     const source = contractsRef.current.find((c) => c.id === docId);
     if (!source) return;
     pushHistorySnapshot(true);
+    const clonedSource = JSON.parse(JSON.stringify(source)) as ContractDocument;
+    const rekeyed = rekeyContractPagesAndBlocks(clonedSource.pages, clonedSource.style);
     const copy: ContractDocument = {
-      ...JSON.parse(JSON.stringify(source)),
+      ...clonedSource,
       id: `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: `${source.name || 'Untitled Contract'} (Copy)`,
       updatedAt: Date.now(),
+      style: rekeyed.style,
+      pages: rekeyed.pages,
     };
     const nextList = [copy, ...contractsRef.current];
     contractsRef.current = nextList;
     setContracts(nextList);
     saveLocalWorkspace({ contracts: nextList });
     saveContractDraftRemote(copy);
+    return copy;
   };
 
   const handleRenameContractById = (docId: string, nextName: string) => {
@@ -1776,22 +2223,6 @@ export const ContractsView: React.FC = () => {
     }
     saveLocalWorkspace({ contracts: remaining });
     deleteContractDraftRemote(docId);
-  };
-
-  const handleCreateNewDraft = () => {
-    handleCreateNewContractFromLibrary();
-  };
-
-  const handleDeleteCurrentDraft = () => {
-    if (!activeDocIdRef.current) return;
-    const deletedId = activeDocIdRef.current;
-    handleDeleteContractById(deletedId);
-    const remaining = contractsRef.current;
-    if (remaining.length === 0) {
-      navigate('/contracts');
-    } else if (studioMode !== 'files') {
-      navigate(`/contracts/${encodeURIComponent(remaining[0].id)}`, { replace: true });
-    }
   };
 
   const handleSaveAsNewTemplate = async (
@@ -1875,40 +2306,29 @@ export const ContractsView: React.FC = () => {
     }
   };
 
+  const headerTitleInput = (
+    <input
+      type="text"
+      className="contract-title-input contract-nav-title-input"
+      value={activeDoc.name}
+      onChange={(e) =>
+        updateActiveDoc((prev) => ({ ...prev, name: e.target.value }), 'contract-title')
+      }
+      placeholder="Contract title..."
+      aria-label="Contract title"
+    />
+  );
+
   const headerDocumentControls = (
     <div className="contract-navbar-controls">
-      <Select
-        width="155px"
-        height="32px"
-        options={contracts.map((c) => ({ value: c.id, label: c.name || 'Untitled Contract' }))}
-        value={activeDoc.id}
-        onChange={(val) => {
-          setActiveDocId(val);
-          if (studioMode !== 'files') {
-            navigate(`/contracts/${encodeURIComponent(val)}`);
-          }
-        }}
-        placeholder="Select contract..."
-      />
-
-      <input
-        type="text"
-        className="contract-title-input contract-nav-title-input"
-        value={activeDoc.name}
-        onChange={(e) =>
-          updateActiveDoc((prev) => ({ ...prev, name: e.target.value }), 'contract-title')
-        }
-        placeholder="Contract title..."
-      />
-
       <div className="contract-nav-zoom-wrap">
         <Select
-          width="74px"
-          height="32px"
+          width="82px"
+          height="28px"
           value={String(zoom)}
           options={[
             { value: 'fit', label: 'Fit' },
-            ...(!['50', '66', '80', '100', '120'].includes(String(zoom))
+            ...(!['50', '66', '80', '100', '120', '150', '200'].includes(String(zoom))
               ? [{ value: String(zoom), label: `${zoom}%` }]
               : []),
             { value: '50', label: '50%' },
@@ -1916,14 +2336,14 @@ export const ContractsView: React.FC = () => {
             { value: '80', label: '80%' },
             { value: '100', label: '100%' },
             { value: '120', label: '120%' },
+            { value: '150', label: '150%' },
+            { value: '200', label: '200%' },
           ]}
           onChange={(val) => {
             if (val === 'fit') {
-              const canvasEl = document.querySelector('.contract-canvas-scroll');
-              const avail = canvasEl ? canvasEl.clientWidth - 48 : window.innerWidth - 250 - 278 - 334 - 48;
-              setZoom(Math.max(40, Math.min(100, Math.floor((avail / 794) * 100))));
+              applyZoom(computeFitZoom());
             } else {
-              setZoom(parseInt(val, 10));
+              applyZoom(parseInt(val, 10));
             }
           }}
         />
@@ -1931,109 +2351,23 @@ export const ContractsView: React.FC = () => {
 
       <button
         type="button"
-        className="contract-toolbar-btn"
-        onClick={() => {
-          setInspectorTab('defaults');
-          if (window.innerWidth <= 768) setMobilePane('assign');
-        }}
+        className="contract-toolbar-circle-btn"
+        onClick={() => navigate(`/contracts/${encodeURIComponent(activeDoc.id)}/preview`)}
+        title="Preview contract"
+        aria-label="Preview contract"
       >
-        <FiBookmark /> Defaults
+        <FiEye />
       </button>
 
       <button
         type="button"
-        className="contract-toolbar-btn"
-        onClick={() => {
-          setShowExportBox(false);
-          navigate(`/contracts/${encodeURIComponent(activeDoc.id)}/preview`);
-        }}
-        title="Preview final contract"
+        className={`contract-toolbar-circle-btn ${isFullPage ? 'is-active' : ''}`}
+        onClick={() => setIsFullPage((v) => !v)}
+        title={isFullPage ? 'Exit full view (Esc)' : 'Expand full view (⇧⌘F)'}
+        aria-label={isFullPage ? 'Exit full view' : 'Expand full view'}
       >
-        <FiEye /> Preview
+        {isFullPage ? <FiMinimize2 /> : <FiMaximize2 />}
       </button>
-
-      <div className="contract-export-box-wrap" ref={exportBoxRef}>
-        <button
-          type="button"
-          className="contract-export-btn is-pdf"
-          disabled={exportingType !== null}
-          onClick={() => setShowExportBox((v) => !v)}
-        >
-          <FiDownload />
-          <span>
-            {exportingType === 'pdf'
-              ? 'Exporting PDF…'
-              : exportingType === 'docx'
-                ? 'Exporting DOCX…'
-                : 'Export'}
-          </span>
-          <FiChevronDown className={showExportBox ? 'is-rotated' : ''} />
-        </button>
-
-        {showExportBox && (
-          <>
-            <div
-              className="contract-export-backdrop"
-              onClick={() => setShowExportBox(false)}
-            />
-            <div className="contract-export-popover" role="dialog" aria-label="Export Contract">
-              <div className="contract-export-popover-head">
-                <div>
-                  <strong>Export Contract</strong>
-                  <small>
-                    {activeDoc.name} · {activeDoc.pages.filter((p) => p.visible).length || activeDoc.pages.length} page(s)
-                  </small>
-                </div>
-                <button
-                  type="button"
-                  className="contract-tiny-action ea-mobile-only-inline"
-                  onClick={() => setShowExportBox(false)}
-                >
-                  <FiX />
-                </button>
-              </div>
-
-              <div className="contract-export-options">
-                <button
-                  type="button"
-                  className="contract-export-option-row"
-                  disabled={exportingType !== null}
-                  onClick={async () => {
-                    setShowExportBox(false);
-                    await handleExportPdf();
-                  }}
-                >
-                  <span className="contract-export-opt-icon">
-                    <FiDownload />
-                  </span>
-                  <span className="contract-export-opt-body">
-                    <strong>Download as PDF (.pdf)</strong>
-                    <small>High-resolution A4 file ready to sign &amp; share</small>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="contract-export-option-row"
-                  disabled={exportingType !== null}
-                  onClick={async () => {
-                    setShowExportBox(false);
-                    await handleExportDocx();
-                  }}
-                >
-                  <span className="contract-export-opt-icon">
-                    <FiFileText />
-                  </span>
-                  <span className="contract-export-opt-body">
-                    <strong>Download as Word (.docx)</strong>
-                    <small>Editable in Microsoft Word &amp; Google Docs</small>
-                  </span>
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
     </div>
   );
 
@@ -2041,58 +2375,57 @@ export const ContractsView: React.FC = () => {
     <div className="contract-navbar-controls">
       <button
         type="button"
-        className="contract-toolbar-btn"
-        onClick={() => {
-          setShowExportBox(false);
-          navigate(`/contracts/${encodeURIComponent(activeDoc.id)}`);
-        }}
-        title="Back to contract editor"
+        className="contract-toolbar-btn is-primary"
+        onClick={() => navigate(buildContractEditorRoute(activeDoc.id, activePage?.id))}
+        title="Edit contract"
       >
-        <FiArrowLeft /> Back to Editor
+        <FiEdit2 /> Edit
       </button>
 
       <button
         type="button"
-        className="contract-toolbar-btn"
-        onClick={() => {
-          setShowExportBox(false);
-          navigate('/contracts');
-        }}
-        title="All contract files"
+        className={`contract-toolbar-circle-btn ${isFullPage ? 'is-active' : ''}`}
+        onClick={() => setIsFullPage((v) => !v)}
+        title={isFullPage ? 'Exit full view (Esc)' : 'Expand full view (⇧⌘F)'}
+        aria-label={isFullPage ? 'Exit full view' : 'Expand full view'}
       >
-        Files
-      </button>
-
-      <button
-        type="button"
-        className="contract-toolbar-btn"
-        disabled={exportingType !== null}
-        onClick={handleExportPdf}
-      >
-        <FiDownload /> {exportingType === 'pdf' ? 'Exporting…' : 'PDF'}
-      </button>
-
-      <button
-        type="button"
-        className="contract-toolbar-btn"
-        disabled={exportingType !== null}
-        onClick={handleExportDocx}
-      >
-        <FiFileText /> {exportingType === 'docx' ? 'Exporting…' : 'Word'}
+        {isFullPage ? <FiMinimize2 /> : <FiMaximize2 />}
       </button>
     </div>
   );
 
   const routeDocFound = !decodedRouteContractId || contracts.some((c) => c.id === decodedRouteContractId);
+  const fullPageActive = isFullPage && studioMode !== 'files';
+
+  const handleOpenPageFooterForPage = (targetPid: string) => {
+    setSignPlaceOpen(false);
+    setPageNumbersOpen(false);
+    setInsertTableOpen(false);
+    setFileMenuOpen(false);
+    if (targetPid !== activePageIdRef.current) {
+      setActivePageId(targetPid);
+      navigate(buildContractEditorRoute(activeDoc.id, targetPid), { replace: true });
+    }
+    updateActiveDoc((prev) => {
+      const currIds = prev.style.footerPageIds || [];
+      const nextIds =
+        prev.style.footerScope === 'selected_pages'
+          ? Array.from(new Set([...currIds, targetPid]))
+          : [targetPid];
+      return {
+        ...prev,
+        style: {
+          ...prev.style,
+          footerScope: 'selected_pages',
+          footerPageIds: nextIds,
+        },
+      };
+    }, 'style');
+    setPageFooterOpen(true);
+  };
 
   return (
-    <div className="contract-studio-root">
-      {headerPortalEl &&
-        (studioMode === 'editor'
-          ? createPortal(headerDocumentControls, headerPortalEl)
-          : studioMode === 'preview'
-            ? createPortal(headerPreviewControls, headerPortalEl)
-            : null)}
+    <div className={`contract-studio-root ${fullPageActive ? 'is-full-page' : ''}`}>
 
       {studioMode === 'files' ? (
         <ContractFilesView
@@ -2134,9 +2467,10 @@ export const ContractsView: React.FC = () => {
         </div>
       ) : studioMode === 'preview' ? (
         <div className="contract-preview-page">
-          {!headerPortalEl && (
-            <header className="contract-preview-topbar">{headerPreviewControls}</header>
-          )}
+          <header className="contract-preview-topbar">
+            <div className="contract-preview-title-wrap">{headerTitleInput}</div>
+            {headerPreviewControls}
+          </header>
           <div className="contract-preview-scroll">
             {(() => {
               const visiblePages = activeDoc.pages.filter((p) => p.visible);
@@ -2161,7 +2495,7 @@ export const ContractsView: React.FC = () => {
                       fontFamily: activeDoc.style.fontFamily || 'Inter, sans-serif',
                       fontSize: `${activeDoc.style.fontSize || 13.5}px`,
                       lineHeight: `${activeDoc.style.lineHeight || 1.6}`,
-                      padding: `${activeDoc.style.paddingY || 44}px ${activeDoc.style.paddingX || 48}px ${getContractSheetBottomPadding(activeDoc)}px ${activeDoc.style.paddingX || 48}px`,
+                      padding: `${activeDoc.style.paddingY || 44}px ${activeDoc.style.paddingX || 48}px ${getContractSheetBottomPadding(activeDoc, pg, idx, pagesToShow.length)}px ${activeDoc.style.paddingX || 48}px`,
                       zoom: previewScale < 1 ? previewScale : undefined,
                     }}
                     dangerouslySetInnerHTML={{
@@ -2178,166 +2512,534 @@ export const ContractsView: React.FC = () => {
           {/* Studio Sub-Toolbar (Calm Apple Studio Bar beneath app navbar) */}
           <header className="contract-sub-toolbar">
             <div className="contract-sub-left">
-              {!headerPortalEl && headerDocumentControls}
+              <div className="contract-docs-dropdown-wrap">
+                <button
+                  ref={fileMenuTriggerRef}
+                  type="button"
+                  className={`contract-file-menu-trigger ${fileMenuOpen ? 'is-open' : ''}`}
+                  onClick={() => {
+                    setSignPlaceOpen(false);
+                    setPageNumbersOpen(false);
+                    setPageFooterOpen(false);
+                    setInsertTableOpen(false);
+                    setFileMenuOpen((v) => !v);
+                  }}
+                  title="File options"
+                >
+                  <FiFileText />
+                  <span>File</span>
+                  <FiChevronDown className={fileMenuOpen ? 'is-rotated' : ''} />
+                </button>
+                <FileMenuPopover
+                  open={fileMenuOpen}
+                  pageViewMode={pageViewMode}
+                  exportingType={exportingType}
+                  triggerRef={fileMenuTriggerRef}
+                  onClose={() => setFileMenuOpen(false)}
+                  onAllFiles={() => navigate('/contracts')}
+                  onNewContract={() => handleCreateNewContractFromLibrary()}
+                  onDuplicateContract={() => {
+                    const copy = handleDuplicateContractById(activeDoc.id);
+                    if (copy) {
+                      navigate(buildContractEditorRoute(copy.id, copy.pages[0]?.id));
+                    }
+                  }}
+                  onChangePageView={(mode) => setPageViewMode(mode)}
+                  onExportPdf={handleExportPdf}
+                  onExportDocx={handleExportDocx}
+                />
+              </div>
 
+              {headerTitleInput}
+              <span className="contract-toolbar-divider ea-desktop-only-flex" aria-hidden="true" />
+            </div>
+
+        {/* Rich-Text + Element Controls (Grouped Clean Strip) */}
+        <div className="contract-sub-center" ref={toolbarCenterRef}>
+          <div className="contract-docs-toolbar-pill">
+            <div className="contract-toolbar-group">
               <button
                 type="button"
-                className="contract-toolbar-btn"
-                onClick={() => {
-                  setShowExportBox(false);
-                  navigate('/contracts');
+                className="contract-toolbar-icon-btn"
+                disabled={undoCount === 0}
+                onClick={handleUndo}
+                title="Undo (⌘Z / Ctrl+Z)"
+              >
+                <FiRotateCcw />
+              </button>
+              <button
+                type="button"
+                className="contract-toolbar-icon-btn"
+                disabled={redoCount === 0}
+                onClick={handleRedo}
+                title="Redo (⌘⇧Z / Ctrl+Y)"
+              >
+                <FiRotateCw />
+              </button>
+            </div>
+
+            <span className="contract-toolbar-divider ea-desktop-only-flex" aria-hidden="true" />
+
+            {/* Text Style Dropdown (Normal text, Title, Subtitle, Heading 1, Heading 2) */}
+            <div className="contract-docs-dropdown-wrap ea-desktop-only-flex">
+              <button
+                type="button"
+                className={`contract-docs-menu-trigger ${openToolbarMenu === 'style' ? 'is-open' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setOpenToolbarMenu((cur) => (cur === 'style' ? null : 'style'));
                 }}
-                title="Back to all contract files"
+                title="Text styles"
               >
-                <FiArrowLeft /> Files
+                <span>
+                  {BLOCK_STYLE_OPTIONS.find((o) => o.value === blockFormatValue)?.label || 'Normal text'}
+                </span>
+                <FiChevronDown />
               </button>
+              {openToolbarMenu === 'style' && (
+                <div className="contract-docs-menu contract-docs-style-menu" role="menu">
+                  {BLOCK_STYLE_OPTIONS.map((opt) => {
+                    const active = blockFormatValue === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`contract-docs-style-item ${active ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setBlockFormatValue(opt.value);
+                          handleExecFormat('formatBlock', opt.value);
+                          setOpenToolbarMenu(null);
+                        }}
+                      >
+                        <span className="contract-docs-check-slot">
+                          {active && <FiCheck />}
+                        </span>
+                        <span
+                          className="contract-docs-style-preview"
+                          style={{
+                            fontSize: `${opt.previewSize}px`,
+                            fontWeight: opt.previewWeight,
+                            opacity: opt.muted ? 0.68 : 1,
+                          }}
+                        >
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
+            <span className="contract-toolbar-divider ea-desktop-only-flex" aria-hidden="true" />
+
+            <div className="contract-docs-font-wrap ea-desktop-only-flex">
+              <Select
+                width="88px"
+                height="26px"
+                preserveSelection
+                value={inlineFontFamily}
+                options={INLINE_FONT_OPTIONS}
+                onChange={(val) => handleApplyTextStyle('fontFamily', val)}
+              />
+            </div>
+
+            <span className="contract-toolbar-divider ea-desktop-only-flex" aria-hidden="true" />
+
+            {/* Clean Numeric Size Stepper + Vertical Number List (- [ 14 ] +) */}
+            <div className="contract-docs-size-group ea-desktop-only-flex">
               <button
                 type="button"
-                className="contract-toolbar-btn"
-                onClick={handleCreateNewDraft}
-                title="New contract from default"
-              >
-                <FiPlus /> New
-              </button>
-
-          {contracts.length > 1 && (
-            <button
-              type="button"
-              className="contract-toolbar-icon-btn is-danger"
-              onClick={handleDeleteCurrentDraft}
-              title="Delete draft"
-            >
-              <FiTrash2 />
-            </button>
-          )}
-        </div>
-
-        {/* Rich-Text + Element Controls */}
-        <div className="contract-sub-center">
-          <div className="contract-format-group">
-            <button
-              type="button"
-              className="contract-toolbar-icon-btn"
-              disabled={undoCount === 0}
-              onClick={handleUndo}
-              title="Undo (⌘Z / Ctrl+Z)"
-            >
-              <FiRotateCcw />
-            </button>
-            <button
-              type="button"
-              className="contract-toolbar-icon-btn"
-              disabled={redoCount === 0}
-              onClick={handleRedo}
-              title="Redo (⌘⇧Z / Ctrl+Y)"
-            >
-              <FiRotateCw />
-            </button>
-          </div>
-
-          <div className="contract-format-group ea-desktop-only-flex">
-            <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('bold'); }} title="Bold"><FiBold /></button>
-            <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('italic'); }} title="Italic"><FiItalic /></button>
-            <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('underline'); }} title="Underline"><FiUnderline /></button>
-            <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('justifyLeft'); }} title="Align Left"><FiAlignLeft /></button>
-            <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('justifyCenter'); }} title="Align Center"><FiAlignCenter /></button>
-            <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('justifyRight'); }} title="Align Right"><FiAlignRight /></button>
-          </div>
-
-          <div className="ea-desktop-only-flex">
-            <Select
-              width="98px"
-              height="32px"
-              preserveSelection
-              value={blockFormatValue}
-              options={[
-                { value: 'P', label: 'Paragraph' },
-                { value: 'H2', label: 'Heading 1' },
-                { value: 'H3', label: 'Heading 2' },
-                { value: 'UL', label: 'Bullet List' },
-                { value: 'OL', label: 'Numbered List' },
-              ]}
-              onChange={(val) => {
-                setBlockFormatValue(val);
-                if (val === 'UL') handleExecFormat('insertUnorderedList');
-                else if (val === 'OL') handleExecFormat('insertOrderedList');
-                else handleExecFormat('formatBlock', val);
-              }}
-            />
-          </div>
-
-          <div className="contract-font-toolbar-group ea-desktop-only-flex">
-            <Select
-              width="84px"
-              height="32px"
-              preserveSelection
-              value={inlineFontFamily}
-              options={INLINE_FONT_OPTIONS}
-              onChange={(val) => handleApplyTextStyle('fontFamily', val)}
-            />
-            <div className="contract-size-stepper">
-              <button
-                type="button"
-                className="contract-size-step-btn"
+                className="contract-toolbar-icon-btn"
                 onMouseDown={(e) => {
                   e.preventDefault();
                   stepInlineFontSize(-1);
                 }}
-                title="Decrease text size"
+                title="Decrease font size"
               >
                 <FiMinus />
               </button>
-              <Select
-                width="60px"
-                height="28px"
-                preserveSelection
-                value={inlineFontSize}
-                options={
-                  INLINE_SIZE_OPTIONS.some((o) => o.value === inlineFontSize)
-                    ? INLINE_SIZE_OPTIONS
-                    : [{ value: inlineFontSize, label: `${inlineFontSize} px` }, ...INLINE_SIZE_OPTIONS]
-                }
-                onChange={(val) => handleApplyTextStyle('fontSize', val)}
-              />
+              <div className="contract-docs-dropdown-wrap">
+                <button
+                  type="button"
+                  className={`contract-docs-size-box ${openToolbarMenu === 'size' ? 'is-open' : ''}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setOpenToolbarMenu((cur) => (cur === 'size' ? null : 'size'));
+                  }}
+                  title="Font size"
+                >
+                  {inlineFontSize}
+                </button>
+                {openToolbarMenu === 'size' && (
+                  <div className="contract-docs-menu contract-docs-size-menu" role="menu">
+                    {INLINE_SIZE_STEPS.map((sz) => {
+                      const sVal = String(sz);
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          className={`contract-docs-size-item ${inlineFontSize === sVal ? 'is-active' : ''}`}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleApplyTextStyle('fontSize', sVal);
+                            setOpenToolbarMenu(null);
+                          }}
+                        >
+                          {sz}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
-                className="contract-size-step-btn"
+                className="contract-toolbar-icon-btn"
                 onMouseDown={(e) => {
                   e.preventDefault();
                   stepInlineFontSize(1);
                 }}
-                title="Increase text size"
+                title="Increase font size"
               >
                 <FiPlus />
               </button>
             </div>
-          </div>
 
-          <div className="contract-format-group">
+            <span className="contract-toolbar-divider ea-desktop-only-flex" aria-hidden="true" />
+
+            <div className="contract-format-inline ea-desktop-only-flex">
+              <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('bold'); }} title="Bold (⌘B)"><FiBold /></button>
+              <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('italic'); }} title="Italic (⌘I)"><FiItalic /></button>
+              <button type="button" className="contract-toolbar-icon-btn" onMouseDown={(e) => { e.preventDefault(); handleExecFormat('underline'); }} title="Underline (⌘U)"><FiUnderline /></button>
+            </div>
+
+            <span className="contract-toolbar-divider ea-desktop-only-flex" aria-hidden="true" />
+
+            <div className="contract-toolbar-group ea-desktop-only-flex">
+              <div className="contract-docs-dropdown-wrap">
+                <button
+                  type="button"
+                  className={`contract-docs-menu-trigger is-align-trigger ${openToolbarMenu === 'align' ? 'is-open' : ''}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setOpenToolbarMenu((cur) => (cur === 'align' ? null : 'align'));
+                  }}
+                  title="Align"
+                >
+                  {alignMode === 'center' ? (
+                    <FiAlignCenter />
+                  ) : alignMode === 'right' ? (
+                    <FiAlignRight />
+                  ) : alignMode === 'justify' ? (
+                    <FiAlignJustify />
+                  ) : (
+                    <FiAlignLeft />
+                  )}
+                  <FiChevronDown />
+                </button>
+                {openToolbarMenu === 'align' && (
+                  <div className="contract-docs-menu contract-docs-align-menu" role="menu">
+                    {(
+                      [
+                        { id: 'left', cmd: 'justifyLeft', icon: <FiAlignLeft />, label: 'Align Left' },
+                        { id: 'center', cmd: 'justifyCenter', icon: <FiAlignCenter />, label: 'Align Center' },
+                        { id: 'right', cmd: 'justifyRight', icon: <FiAlignRight />, label: 'Align Right' },
+                        { id: 'justify', cmd: 'justifyFull', icon: <FiAlignJustify />, label: 'Justify' },
+                      ] as const
+                    ).map((al) => (
+                      <button
+                        key={al.id}
+                        type="button"
+                        className={alignMode === al.id ? 'is-active' : ''}
+                        title={al.label}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setAlignMode(al.id);
+                          handleExecFormat(al.cmd);
+                          setOpenToolbarMenu(null);
+                        }}
+                      >
+                        {al.icon}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="contract-toolbar-icon-btn"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleExecFormat('insertUnorderedList');
+                }}
+                title="Bulleted list"
+              >
+                <FiList />
+              </button>
+              <button
+                type="button"
+                className="contract-toolbar-icon-btn"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleExecFormat('insertOrderedList');
+                }}
+                title="Numbered list"
+              >
+                <span className="contract-ol-glyph">1.</span>
+              </button>
+            </div>
+
+            <span className="contract-toolbar-divider ea-desktop-only-flex" aria-hidden="true" />
+
             <button
               type="button"
-              className="contract-toolbar-btn is-borderless"
-              onClick={() => {
-                setInspectorTab('fields');
-                setAssignDrawerOpenSignal((s) => s + 1);
-                if (window.innerWidth <= 768) setMobilePane('assign');
+              className="contract-toolbar-icon-btn ea-desktop-only-flex"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleExecFormat('removeFormat');
               }}
-              title="Assign editable field at cursor"
+              title="Clear formatting (⌘\)"
             >
-              <FiTag /> Assign
-            </button>
-            <button
-              type="button"
-              className="contract-toolbar-btn is-borderless"
-              onClick={() => handleAddBlock(activePage.id, 'table', activeBlockId || undefined)}
-              title="Insert adjustable table"
-            >
-              <FiGrid /> + Table
+              <FiSlash />
             </button>
           </div>
         </div>
+
+        <div className="contract-sub-right">
+          <div className="contract-format-group contract-right-tools-strip">
+            <div className="contract-toolbar-group">
+              <button
+                type="button"
+                className="contract-toolbar-icon-btn"
+                onClick={() => {
+                  setInspectorTab('fields');
+                  setAssignDrawerOpenSignal((s) => s + 1);
+                  if (window.innerWidth <= 768) setMobilePane('assign');
+                }}
+                title="Assign field at cursor"
+                aria-label="Assign field at cursor"
+              >
+                <FiTag />
+              </button>
+              <button
+                ref={signPlaceTriggerRef}
+                type="button"
+                className={`contract-toolbar-icon-btn contract-sign-trigger-btn ${signPlaceOpen ? 'is-open' : ''} ${Boolean(getEffectiveSignPlaceForPage(activeDoc, activePage, Math.max(0, activeDoc.pages.findIndex((p) => p.id === activePage.id)), activeDoc.pages.length)) ? 'has-active-sign' : ''}`}
+                onClick={() => {
+                  setPageNumbersOpen(false);
+                  setPageFooterOpen(false);
+                  setInsertTableOpen(false);
+                  setFileMenuOpen(false);
+                  setSignPlaceTargetTab(selectedPageId || (activePage.signPlace ? activePage.id : 'global'));
+                  setSignPlaceOpen((v) => !v);
+                }}
+                title="Sign Place"
+                aria-label="Sign Place"
+              >
+                <FiPenTool />
+              </button>
+              <div className="contract-docs-dropdown-wrap">
+                <button
+                  ref={insertTableTriggerRef}
+                  type="button"
+                  className={`contract-toolbar-icon-btn ${insertTableOpen ? 'is-open' : ''}`}
+                  onClick={() => {
+                    setSignPlaceOpen(false);
+                    setPageNumbersOpen(false);
+                    setPageFooterOpen(false);
+                    setFileMenuOpen(false);
+                    setInsertTableOpen((v) => !v);
+                  }}
+                  title="Insert table"
+                  aria-label="Insert table"
+                >
+                  <FiGrid />
+                </button>
+                <InsertTablePopover
+                  open={insertTableOpen}
+                  triggerRef={insertTableTriggerRef}
+                  onClose={() => setInsertTableOpen(false)}
+                  onInsert={(cfg) =>
+                    handleAddBlock(activePage.id, 'table', activeBlockId || undefined, cfg)
+                  }
+                />
+              </div>
+            </div>
+
+            <span className="contract-toolbar-divider" aria-hidden="true" />
+
+            <div className="contract-toolbar-group">
+              <div className="contract-docs-dropdown-wrap">
+                <button
+                  ref={pageNumbersTriggerRef}
+                  type="button"
+                  className={`contract-toolbar-icon-btn ${pageNumbersOpen ? 'is-open' : ''} ${activeDoc.style.showPageNumbers ? 'has-active-sign' : ''}`}
+                  onClick={() => {
+                    setSignPlaceOpen(false);
+                    setPageFooterOpen(false);
+                    setInsertTableOpen(false);
+                    setFileMenuOpen(false);
+                    setPageNumbersOpen((v) => !v);
+                  }}
+                  title="Page Numbers"
+                  aria-label="Page Numbers"
+                >
+                  <FiHash />
+                </button>
+                <PageNumbersPopover
+                  open={pageNumbersOpen}
+                  style={activeDoc.style}
+                  triggerRef={pageNumbersTriggerRef}
+                  onClose={() => setPageNumbersOpen(false)}
+                  onUpdateStyle={(patch) =>
+                    updateActiveDoc(
+                      (prev) => ({ ...prev, style: { ...prev.style, ...patch } }),
+                      'style'
+                    )
+                  }
+                />
+              </div>
+
+              <button
+                ref={pageFooterTriggerRef}
+                type="button"
+                className={`contract-toolbar-icon-btn ${pageFooterOpen ? 'is-open' : ''} ${activeDoc.style.showFooter ? 'has-active-sign' : ''}`}
+                onClick={() => {
+                  if (!pageFooterOpen && selectedPageId) {
+                    handleOpenPageFooterForPage(selectedPageId);
+                    return;
+                  }
+                  setSignPlaceOpen(false);
+                  setPageNumbersOpen(false);
+                  setInsertTableOpen(false);
+                  setFileMenuOpen(false);
+                  setPageFooterOpen((v) => !v);
+                }}
+                title="Page Footer"
+                aria-label="Page Footer"
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="4" y="3" width="16" height="18" rx="2" />
+                  <line x1="7" y1="16" x2="17" y2="16" strokeWidth="2.5" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <span className="contract-toolbar-divider" aria-hidden="true" />
+
+          {headerDocumentControls}
+        </div>
       </header>
+
+      <ContractContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+        onCut={() => {
+          const txt = contextMenu?.selectedText || '';
+          if (txt && navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(txt).catch(() => undefined);
+          }
+          handleExecFormat('delete');
+        }}
+        onCopy={() => {
+          const txt = contextMenu?.selectedText || '';
+          if (txt && navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(txt).catch(() => undefined);
+          } else {
+            handleExecFormat('copy');
+          }
+        }}
+        onPaste={async () => {
+          try {
+            const clip = await navigator.clipboard.readText();
+            if (clip) {
+              handleExecFormat('insertText', clip);
+            }
+          } catch {
+            handleExecFormat('paste');
+          }
+        }}
+        onDeleteSelection={() => handleExecFormat('delete')}
+        onAssignField={() => {
+          setInspectorTab('fields');
+          setAssignDrawerOpenSignal((s) => s + 1);
+          if (window.innerWidth <= 768) setMobilePane('assign');
+        }}
+        onInsertTable={() => {
+          if (contextMenu) handleAddBlock(contextMenu.pageId, 'table', contextMenu.blockId);
+        }}
+        onAddTableRow={() => handleTableAction('addRowBelow')}
+        onAddTableCol={() => handleTableAction('addColRight')}
+        onOpenSignPlace={() => {
+          const pid = contextMenu?.pageId || activePage.id;
+          setPageNumbersOpen(false);
+          setPageFooterOpen(false);
+          setInsertTableOpen(false);
+          setFileMenuOpen(false);
+          if (pid !== activePageIdRef.current) {
+            setActivePageId(pid);
+            navigate(buildContractEditorRoute(activeDoc.id, pid), { replace: true });
+          }
+          setFocusedSignBoxId(null);
+          setSignPlaceTargetTab(pid);
+          setSignPlaceOpen(true);
+        }}
+        onOpenPageFooter={() => {
+          handleOpenPageFooterForPage(contextMenu?.pageId || activePage.id);
+        }}
+      />
+
+      <SignPlacePopover
+        open={signPlaceOpen}
+        doc={activeDoc}
+        activePageId={activePage.id}
+        initialTarget={signPlaceTargetTab}
+        focusedBoxId={focusedSignBoxId}
+        triggerRef={signPlaceTriggerRef}
+        onClose={() => setSignPlaceOpen(false)}
+        onUpdateGlobalSignPlace={(next: ContractSignPlaceConfig) =>
+          updateActiveDoc((prev) => ({
+            ...prev,
+            style: { ...prev.style, signPlace: next },
+          }), 'style')
+        }
+        onUpdatePageSignPlace={(pid: string, next: ContractSignPlaceConfig | undefined) =>
+          updateActiveDoc((prev) => ({
+            ...prev,
+            pages: prev.pages.map((p) => (p.id === pid ? { ...p, signPlace: next } : p)),
+          }), 'style')
+        }
+      />
+
+      <PageFooterPopover
+        open={pageFooterOpen}
+        doc={activeDoc}
+        activePageId={activePage.id}
+        triggerRef={pageFooterTriggerRef}
+        onClose={() => setPageFooterOpen(false)}
+        onUpdateStyle={(patch) =>
+          updateActiveDoc((prev) => ({ ...prev, style: { ...prev.style, ...patch } }), 'style')
+        }
+        onAssignFieldToFooter={handleAssignFieldToFooter}
+        onClickToken={(fieldKey) => {
+          setFocusedFieldKey(fieldKey);
+          setInspectorTab('fields');
+          if (window.innerWidth <= 768) setMobilePane('assign');
+        }}
+      />
 
       {/* Mobile Mode Switcher (Apple Segmented Control) */}
       <div className="contract-mobile-switcher">
@@ -2368,96 +3070,211 @@ export const ContractsView: React.FC = () => {
       <div className={`contract-workspace-grid mobile-pane-${mobilePane}`}>
         <LeftPanel
           doc={activeDoc}
-          templates={templates}
           activePageId={activePage.id}
-          activeBlockId={activeBlockId}
           onSelectPage={(pid) => {
             setActivePageId(pid);
+            setSelectedPageId(null);
             const targetP = activeDoc.pages.find((p) => p.id === pid);
             setActiveBlockId(targetP?.blocks[0]?.id || null);
             if (window.innerWidth <= 768) setMobilePane('canvas');
+            navigate(buildContractEditorRoute(activeDoc.id, pid));
+            requestAnimationFrame(() => {
+              document
+                .querySelector(`.contract-paper-sheet[data-page-id="${pid}"]`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
           }}
-          onAddPage={() => {
-            const npId = `page_${Date.now()}`;
-            const nbId = `txt_${Date.now()}`;
-            updateActiveDoc((prev) => ({
-              ...prev,
-              pages: [
-                ...prev.pages,
-                {
-                  id: npId,
-                  title: `Page ${prev.pages.length + 1}`,
-                  visible: true,
-                  blocks: [
-                    {
-                      id: nbId,
-                      type: 'text',
-                      title: 'Page Section',
-                      visible: true,
-                      contentHtml: '<h3>Continued Agreement Terms</h3><p>Add clauses or insert tables on this page.</p>',
-                    },
-                  ],
-                },
-              ],
-            }));
-            setActivePageId(npId);
-            setActiveBlockId(nbId);
-          }}
-          onTogglePageVisibility={(pid) => {
-            updateActiveDoc((prev) => ({
-              ...prev,
-              pages: prev.pages.map((p) => (p.id === pid ? { ...p, visible: !p.visible } : p)),
-            }));
-          }}
-          onDeletePage={(pid) => {
-            if (activeDoc.pages.length <= 1) return;
-            updateActiveDoc((prev) => ({
-              ...prev,
-              pages: prev.pages
-                .filter((p) => p.id !== pid)
-                .map((p, idx) =>
+          onAddPage={(position) => {
+            const stamp = Date.now().toString(36);
+            const npId = `page_${stamp}_${Math.random().toString(36).slice(2, 6)}`;
+            const nbId = `txt_${stamp}_${Math.random().toString(36).slice(2, 6)}`;
+            const targetActiveId = activePage.id;
+            updateActiveDoc((prev) => {
+              const curIdx = prev.pages.findIndex((p) => p.id === targetActiveId);
+              let insertIdx = prev.pages.length;
+              if (position === 'first') {
+                insertIdx = 0;
+              } else if (position === 'above') {
+                insertIdx = Math.max(0, curIdx);
+              } else if (position === 'below') {
+                insertIdx = curIdx >= 0 ? curIdx + 1 : prev.pages.length;
+              }
+
+              const newPage = {
+                id: npId,
+                title: `Page ${insertIdx + 1}`,
+                visible: true,
+                blocks: [
+                  {
+                    id: nbId,
+                    type: 'text' as const,
+                    title: 'Page Section',
+                    visible: true,
+                    contentHtml: '<h3>Continued Agreement Terms</h3><p>Add clauses or insert tables on this page.</p>',
+                  },
+                ],
+              };
+
+              const nextPages = [...prev.pages];
+              nextPages.splice(insertIdx, 0, newPage);
+              return {
+                ...prev,
+                pages: nextPages.map((p, idx) =>
                   !p.title?.trim() || /^Page\s+\d+$/i.test(p.title.trim())
                     ? { ...p, title: `Page ${idx + 1}` }
                     : p
                 ),
-            }));
+              };
+            });
+            setActivePageId(npId);
+            setActiveBlockId(nbId);
+            navigate(buildContractEditorRoute(activeDoc.id, npId));
+            requestAnimationFrame(() => {
+              document
+                .querySelector(`.contract-paper-sheet[data-page-id="${npId}"]`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
           }}
-          onSelectBlock={(bid) => {
-            setActiveBlockId(bid);
-            const blk = activePage.blocks.find((b) => b.id === bid);
-            if (blk?.type === 'table') setInspectorTab('table');
-            if (window.innerWidth <= 768) setMobilePane('canvas');
-            const el = document.getElementById(`contract-block-${bid}`);
-            el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          onMovePage={(pid, toIndex) => {
+            updateActiveDoc((prev) => {
+              const fromIdx = prev.pages.findIndex((p) => p.id === pid);
+              if (fromIdx < 0) return prev;
+              const clampedIdx = Math.max(0, Math.min(prev.pages.length - 1, toIndex));
+              if (fromIdx === clampedIdx) return prev;
+              const nextPages = [...prev.pages];
+              const [moved] = nextPages.splice(fromIdx, 1);
+              nextPages.splice(clampedIdx, 0, moved);
+              return {
+                ...prev,
+                pages: nextPages.map((p, idx) =>
+                  !p.title?.trim() || /^Page\s+\d+$/i.test(p.title.trim())
+                    ? { ...p, title: `Page ${idx + 1}` }
+                    : p
+                ),
+              };
+            });
+            setActivePageId(pid);
+            navigate(buildContractEditorRoute(activeDoc.id, pid), { replace: true });
+            requestAnimationFrame(() => {
+              document
+                .querySelector(`.contract-paper-sheet[data-page-id="${pid}"]`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
           }}
-          onAddBlock={(type) => handleAddBlock(activePage.id, type, activeBlockId || undefined)}
-          onMoveBlock={(bid, dir) => handleMoveBlock(activePage.id, bid, dir)}
-          onToggleBlockVisibility={handleToggleBlockVisibility}
-          onDeleteBlock={(bid) => handleDeleteBlock(activePage.id, bid)}
-          onUpdateStyle={(patch: Partial<ContractStyle>) =>
-            updateActiveDoc((prev) => ({ ...prev, style: { ...prev.style, ...patch } }), 'style')
-          }
-          onAssignFieldToFooter={handleAssignFieldToFooter}
-          onSelectTemplate={handleApplyTemplate}
-          onOpenTemplatesTab={() => {
-            setInspectorTab('defaults');
-            if (window.innerWidth <= 768) setMobilePane('assign');
-          }}
+          onDeletePage={handleDeletePage}
         />
 
         <DocumentCanvas
           doc={activeDoc}
           zoom={zoom}
+          pageViewMode={pageViewMode}
           activePageId={activePage.id}
+          selectedPageId={selectedPageId}
           activeBlockId={activeBlockId}
-          showTagKeys={showTagKeys}
           selectionRange={selectionRange}
           activeCell={activeCell}
           rangeSelectMode={rangeSelectMode}
           floatingAssignPrompt={floatingAssignPrompt}
-          onFocusPage={(pid) => setActivePageId(pid)}
+          onBlockContextMenu={(e, pageId, blockId, cellCoord, isTokenTarget) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const sel = window.getSelection();
+            const tokenSel = Boolean(
+              isTokenTarget ||
+                (sel && sel.rangeCount > 0 && isRangeInsideAssignedField(sel.getRangeAt(0)))
+            );
+            if (tokenSel) {
+              sel?.removeAllRanges();
+              setFloatingAssignPrompt(null);
+            }
+            const selectedText = tokenSel ? '' : sel ? sel.toString() : '';
+            if (!tokenSel && sel && sel.rangeCount > 0) {
+              savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+            }
+            if (pageId !== activePageIdRef.current) {
+              setActivePageId(pageId);
+              navigate(buildContractEditorRoute(activeDoc.id, pageId), { replace: true });
+            }
+            setSelectedPageId(null);
+            setActiveBlockId(blockId);
+            if (cellCoord) {
+              setActiveCell(cellCoord);
+              setCursorTarget({
+                blockId,
+                blockType: 'table',
+                cellCoord,
+                selectedText: selectedText.trim(),
+              });
+            } else {
+              setCursorTarget({
+                blockId,
+                blockType: 'text',
+                selectedText: selectedText.trim(),
+              });
+            }
+            setContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              pageId,
+              blockId,
+              cellCoord,
+              selectedText,
+              isTokenTarget: tokenSel,
+            });
+          }}
+          onSelectSignBox={(boxId, pageId) => {
+            setFocusedSignBoxId(boxId);
+            const targetPg = activeDoc.pages.find((p) => p.id === pageId);
+            setSignPlaceTargetTab(targetPg?.signPlace ? pageId : 'global');
+            setSignPlaceOpen(true);
+          }}
+          onUpdateSignBoxAlign={(boxId, align, pageId) => {
+            updateActiveDoc((prev) => {
+              const targetPg = prev.pages.find((p) => p.id === pageId);
+              if (targetPg?.signPlace) {
+                return {
+                  ...prev,
+                  pages: prev.pages.map((p) =>
+                    p.id !== pageId || !p.signPlace
+                      ? p
+                      : {
+                          ...p,
+                          signPlace: {
+                            ...p.signPlace,
+                            boxes: p.signPlace.boxes.map((b) =>
+                              b.id === boxId ? { ...b, align } : b
+                            ),
+                          },
+                        }
+                  ),
+                };
+              }
+              const sp = prev.style.signPlace;
+              if (!sp) return prev;
+              return {
+                ...prev,
+                style: {
+                  ...prev.style,
+                  signPlace: {
+                    ...sp,
+                    boxes: sp.boxes.map((b) => (b.id === boxId ? { ...b, align } : b)),
+                  },
+                },
+              };
+            }, 'style');
+          }}
+          onFocusPage={(pid) => {
+            if (pid !== activePageIdRef.current) {
+              setActivePageId(pid);
+              navigate(buildContractEditorRoute(activeDoc.id, pid), { replace: true });
+            }
+          }}
           onFocusBlock={(pid, bid) => {
-            setActivePageId(pid);
+            if (pid !== activePageIdRef.current) {
+              setActivePageId(pid);
+              navigate(buildContractEditorRoute(activeDoc.id, pid), { replace: true });
+            }
+            setSelectedPageId(null);
             setActiveBlockId(bid);
             const pg = activeDoc.pages.find((p) => p.id === pid);
             const blk = pg?.blocks.find((b) => b.id === bid);
@@ -2469,7 +3286,26 @@ export const ContractsView: React.FC = () => {
               setRangeSelectMode(false);
             }
           }}
-          onClearSelection={() => {
+          onSelectWholeBlock={(pid, bid) => {
+            if (pid !== activePageIdRef.current) {
+              setActivePageId(pid);
+              navigate(buildContractEditorRoute(activeDoc.id, pid), { replace: true });
+            }
+            setSelectedPageId(null);
+            setActiveBlockId(bid);
+            setActiveCell(null);
+            setSelectionRange(null);
+            setRangeSelectMode(false);
+            setCursorTarget(null);
+            savedRangeRef.current = null;
+            window.getSelection()?.removeAllRanges();
+            const ae = document.activeElement as HTMLElement | null;
+            if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+              ae.blur();
+            }
+          }}
+          onClearSelection={(clickedPageId) => {
+            setSelectedPageId(clickedPageId || null);
             setActiveBlockId(null);
             setActiveCell(null);
             setSelectionRange(null);
@@ -2478,6 +3314,10 @@ export const ContractsView: React.FC = () => {
             setFloatingAssignPrompt(null);
             setFocusedFieldKey(null);
             savedRangeRef.current = null;
+            const ae = document.activeElement as HTMLElement | null;
+            if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+              ae.blur();
+            }
           }}
           onMoveBlock={handleMoveBlock}
           onDuplicateBlock={handleDuplicateBlock}
@@ -2578,12 +3418,6 @@ export const ContractsView: React.FC = () => {
               input?.focus();
             }, 60);
           }}
-          onRequestRemoveToken={(target) => {
-            const field = activeDoc.fields.find((f) => f.key === target.key);
-            if (field) {
-              setConfirmRemove({ scope: 'document', field, target });
-            }
-          }}
           onAssignExistingFieldAtCursor={(key) => handleInsertExistingFieldAtCursor(key)}
           onOpenCreateFieldFromPicker={() => {
             setInspectorTab('fields');
@@ -2600,12 +3434,20 @@ export const ContractsView: React.FC = () => {
           doc={activeDoc}
           activeTab={inspectorTab}
           onChangeTab={setInspectorTab}
+          activePageId={activePage.id}
+          selectedPageId={selectedPageId}
+          activeBlockId={activeBlockId}
+          onSelectBlock={(bid) => {
+            setActiveBlockId(bid);
+            if (window.innerWidth <= 768) setMobilePane('canvas');
+            const el = document.getElementById(`contract-block-${bid}`);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+          onAddBlock={(type) => handleAddBlock(activePage.id, type, activeBlockId || undefined)}
+          onMoveBlock={(bid, dir) => handleMoveBlock(activePage.id, bid, dir)}
+          onToggleBlockVisibility={handleToggleBlockVisibility}
+          onDeleteBlock={(bid) => handleDeleteBlock(activePage.id, bid)}
           focusedFieldKey={focusedFieldKey}
-          showTagKeys={showTagKeys}
-          onToggleShowTagKeys={() => setShowTagKeys((v) => !v)}
-          onToggleLockBodyMode={() =>
-            updateActiveDoc((prev) => ({ ...prev, lockBodyMode: !prev.lockBodyMode }))
-          }
           hasActiveTextCursor={Boolean(cursorTarget?.blockType === 'text')}
           hasActiveTableCell={Boolean(activeTableBlock && activeCell)}
           pendingSelectedText={cursorTarget?.selectedText || ''}
@@ -2617,9 +3459,7 @@ export const ContractsView: React.FC = () => {
           onUpdateField={handleUpdateField}
           onUnlinkFieldFromDoc={(fieldId) => {
             const target = activeDoc.fields.find((f) => f.id === fieldId);
-            if (target) {
-              setConfirmRemove({ scope: 'document', field: target, target: { key: target.key } });
-            }
+            if (target) setConfirmRemove({ scope: 'document', field: target });
           }}
           onDeleteField={(fieldId) => {
             const target = activeDoc.fields.find((f) => f.id === fieldId);
@@ -2705,12 +3545,6 @@ export const ContractsView: React.FC = () => {
               ),
             }));
           }}
-          templates={templates}
-          defaultTemplateId={defaultTemplateId}
-          onApplyTemplate={handleApplyTemplate}
-          onSaveAsNewTemplate={handleSaveAsNewTemplate}
-          onSetDefaultTemplate={handleSetDefaultTemplate}
-          onDeleteTemplate={handleDeleteTemplate}
         />
       </div>
         </>
@@ -2775,7 +3609,7 @@ export const ContractsView: React.FC = () => {
             <p>
               {confirmRemove.scope === 'document' ? (
                 <>
-                  Remove <strong>{confirmRemove.field.label}</strong> from this document spot? Its text stays as normal editable text, and the field stays saved in your sidebar.
+                  Remove <strong>{confirmRemove.field.label}</strong> badges from this document? Its text stays as normal editable text, and the field stays saved in your sidebar.
                 </>
               ) : (
                 <>
@@ -2795,11 +3629,10 @@ export const ContractsView: React.FC = () => {
                 type="button"
                 className="contract-confirm-btn-delete"
                 onClick={() => {
-                  if (confirmRemove.scope === 'document') {
-                    handleRemoveTokenFromDocument(confirmRemove.field, confirmRemove.target);
-                  } else {
-                    handleDeleteField(confirmRemove.field.id);
-                  }
+                  handleDeleteField(
+                    confirmRemove.field.id,
+                    confirmRemove.scope === 'sidebar'
+                  );
                   setConfirmRemove(null);
                 }}
               >

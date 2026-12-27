@@ -264,7 +264,9 @@ const MainApp: React.FC = () => {
             <Route path="/portal-properties" element={<PropertiesListView />} />
             <Route path="/contracts" element={<ContractsView />} />
             <Route path="/contracts/:contractId" element={<ContractsView />} />
+            <Route path="/contracts/:contractId/pages/:pageId" element={<ContractsView />} />
             <Route path="/contracts/:contractId/preview" element={<ContractsView />} />
+            <Route path="/contracts/:contractId/pages/:pageId/preview" element={<ContractsView />} />
             <Route path="/inbox" element={<PropertyInboxView properties={properties} onProcessProperty={(id) => handleProcessBatch([id])} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
             <Route path="/prompts" element={<PromptTemplatesView />} />
             <Route path="/testing" element={<TestingView />} />

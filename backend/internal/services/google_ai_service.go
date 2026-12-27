@@ -60,7 +60,16 @@ func NewGoogleAIService() *GoogleAIService {
 	}
 
 	return &GoogleAIService{
-		client: &http.Client{Timeout: 180 * time.Second},
+		// Allow long-running AI streams without killing active responses at 180s;
+		// ResponseHeaderTimeout still bounds hung connections waiting for initial headers.
+		client: &http.Client{
+			Timeout: 0,
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				ResponseHeaderTimeout: 10 * time.Minute,
+				IdleConnTimeout:       90 * time.Second,
+			},
+		},
 		apiKey: apiKey,
 		model:  model,
 	}

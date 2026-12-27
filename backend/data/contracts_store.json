@@ -1,106 +1,264 @@
 {
   "contracts": [
     {
-      "id": "contract_1798184548103_30z0",
-      "name": "Default Contract",
+      "id": "contract_1798311256090_6dhq",
+      "name": "Untitled Contract 3",
       "templateId": "tpl_blank_contract",
       "templateName": "Blank Contract (Clean Start)",
       "lockBodyMode": false,
-      "updatedAt": 1798189993421,
+      "updatedAt": 1798311256090,
       "style": {
         "pageBg": "#FFFFFF",
         "textColor": "#0F172A",
         "headingColor": "#0F172A",
         "accentColor": "#0F172A",
         "fontFamily": "Sarabun, Inter, sans-serif",
-        "fontSize": 13,
+        "fontSize": 13.5,
+        "lineHeight": 1.65,
+        "paddingX": 46,
+        "paddingY": 42,
+        "logoText": "",
+        "logoPosition": "right",
+        "logoHeight": 34
+      },
+      "fields": [],
+      "pages": [
+        {
+          "id": "page_my4s39qy_qoig_1",
+          "title": "Page 1",
+          "visible": true,
+          "blocks": [
+            {
+              "id": "txt_my4s39qy_qji8_1",
+              "type": "text",
+              "title": "Page 1 Content",
+              "visible": true,
+              "contentHtml": "\u003cp\u003e\u003cbr\u003e\u003c/p\u003e"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contract_1798233532406_tt7p",
+      "name": "Default Format",
+      "templateId": "tpl_blank_contract",
+      "templateName": "Blank Contract (Clean Start)",
+      "lockBodyMode": false,
+      "updatedAt": 1798323597753,
+      "style": {
+        "pageBg": "#FFFFFF",
+        "textColor": "#0F172A",
+        "headingColor": "#0F172A",
+        "accentColor": "#0F172A",
+        "fontFamily": "Sarabun, Inter, sans-serif",
+        "fontSize": 13.5,
         "lineHeight": 1.65,
         "paddingX": 46,
         "paddingY": 42,
         "logoText": "",
         "logoPosition": "right",
         "logoHeight": 34,
-        "showPageNumbers": true,
-        "pageNumberPosition": "bottom-right",
-        "pageNumberFormat": "number_only",
         "showFooter": true,
         "footerAlign": "left",
-        "footerText": "Lease Agreement Room No.105/399, 11flr,105 Sanphawut Rd, Bang Na Tai, Bang Na, Bangkok 10260"
+        "showPageNumbers": true,
+        "pageNumberPosition": "bottom-right",
+        "pageNumberFormat": "current_total",
+        "signPlace": {
+          "enabled": true,
+          "scope": "all_pages",
+          "columns": 2,
+          "fontSize": 11.5,
+          "boxes": [
+            {
+              "id": "sb_my4f3ozz_m8zz",
+              "lineStyle": "dotted_top",
+              "labelText": "ลงชื่อผู้ให้เช่า (Lessor signed)",
+              "nameText": "",
+              "showDateLine": false,
+              "align": "left"
+            },
+            {
+              "id": "sb_my4vcu0x_c8u3",
+              "lineStyle": "dotted_top",
+              "prefixText": "",
+              "labelText": "ลงชื่อผู้เช่า (Lessee signed)",
+              "nameText": "",
+              "showDateLine": false,
+              "dateLineText": "............ /............ /............",
+              "align": "right"
+            }
+          ],
+          "pageIds": [
+            "blank_p1"
+          ]
+        },
+        "footerText": "Lease Agreement Room No.{{room_number}}, {{floor_number}}flr,{{google_map_address}}",
+        "footerScope": "all_pages",
+        "footerPageIds": [
+          "blank_p1",
+          "page_1798234197008_5ojo"
+        ]
       },
       "fields": [
         {
-          "id": "fld_1798188098975_jf0g",
+          "id": "fld_1798319545876_dcit",
+          "key": "condo_name",
+          "label": "Condo Name",
+          "type": "text",
+          "value": "Regent Home Bangna Condo"
+        },
+        {
+          "id": "fld_1798233998312_px2i",
+          "key": "lessee_nationality",
+          "label": "Lessee Nationality",
+          "type": "text",
+          "value": "Lessee Nationality"
+        },
+        {
+          "id": "fld_1798233982963_dw8q",
+          "key": "lessee_passport_number",
+          "label": "Lessee Passport Number",
+          "type": "text",
+          "value": "Lessee Passport Number"
+        },
+        {
+          "id": "fld_1798233962055_qjg9",
+          "key": "lessee_name",
+          "label": "Lessee Name",
+          "type": "text",
+          "value": "Lessee Name"
+        },
+        {
+          "id": "fld_1798233936227_n7jn",
           "key": "lessor_nationality",
           "label": "Lessor Nationality",
           "type": "text",
-          "value": "Refundable security"
+          "value": "Thailand"
         },
         {
-          "id": "fld_1798188083213_o5e3",
+          "id": "fld_1798233885392_k6qs",
+          "key": "nationality",
+          "label": "Nationality",
+          "type": "text",
+          "value": "Nationality"
+        },
+        {
+          "id": "fld_1798233867573_kyk8",
           "key": "lessor_id_number",
           "label": "Lessor ID Number",
           "type": "text",
           "value": "Lessor ID Number"
         },
         {
-          "id": "fld_1798188062129_6l3k",
+          "id": "fld_1798233841447_932a",
           "key": "lessor_name",
           "label": "Lessor Name",
           "type": "text",
           "value": "Lessor Name"
         },
         {
-          "id": "fld_1798187879940_1mt3",
-          "key": "condo_name",
-          "label": "Condo Name",
+          "id": "fld_1798313069723_p2g8",
+          "key": "room_number",
+          "label": "Room Number",
           "type": "text",
-          "value": "Condo Name"
+          "value": "105/399"
+        },
+        {
+          "id": "fld_1798313086723_lrlu",
+          "key": "floor_number",
+          "label": "Floor Number",
+          "type": "text",
+          "value": "11"
+        },
+        {
+          "id": "fld_1798313121116_0r9b",
+          "key": "google_map_address",
+          "label": "Google Map Address",
+          "type": "text",
+          "value": "105 Sanphawut Rd, Bang Na Tai, Bang Na, Bangkok 10260"
         }
       ],
       "pages": [
         {
-          "id": "blank_p1",
+          "id": "page_my4ykit0_p01z",
           "title": "Page 1",
           "visible": true,
           "blocks": [
             {
-              "id": "blank_b1",
+              "id": "txt_my4ykit0_xouu",
               "type": "text",
-              "title": "Page 1 Content",
+              "title": "Page Section",
               "visible": true,
-              "contentHtml": "\u003cdiv\u003e\u003cdiv\u003e\u003cdiv style=\"line-height: 1.973; direction: ltr; letter-spacing: 0.001em; text-align: justify;\"\u003e\u003cp style=\"text-align: center;\"\u003e\u003cspan style=\"font-weight: 700; color: rgb(0, 0, 0);\"\u003e\u003cspan style=\"font-size: 16px;\"\u003eสัญญาเช่าคอนโด (Lease Agreement)\u0026nbsp;\u003c/span\u003e\u003c/span\u003e\u003c/p\u003e\u003c/div\u003e\u003c/div\u003e\u003c/div\u003e"
-            },
+              "contentHtml": "\u003ch2 style=\"color: rgb(15, 23, 42); font-size: 16px; letter-spacing: 0.02128px; text-align: center;\"\u003e\u003cspan style=\"color: rgb(0, 0, 0); letter-spacing: 0.001em;\"\u003eสัญญาเช่าคอนโด (Lease Agreement)\u0026nbsp;\u003c/span\u003e\u003c/h2\u003e\u003cbr\u003e"
+            }
+          ],
+          "signPlace": {
+            "enabled": false,
+            "scope": "all_pages",
+            "columns": 2,
+            "fontSize": 11.5,
+            "boxes": [
+              {
+                "id": "sb_my4zf9gl_m8hb",
+                "lineStyle": "dotted_top",
+                "labelText": "ลงชื่อผู้ให้เช่า (Lessor signed)",
+                "nameText": "",
+                "showDateLine": false,
+                "align": "left"
+              },
+              {
+                "id": "sb_my4zf9gl_q5p1",
+                "lineStyle": "dotted_top",
+                "prefixText": "",
+                "labelText": "ลงชื่อผู้เช่า (Lessee signed)",
+                "nameText": "",
+                "showDateLine": false,
+                "dateLineText": "............ /............ /............",
+                "align": "right"
+              }
+            ],
+            "pageIds": [
+              "blank_p1"
+            ]
+          }
+        },
+        {
+          "id": "blank_p1",
+          "title": "Page 2",
+          "visible": true,
+          "blocks": [
             {
-              "id": "txt_1798187827809_9v1f",
+              "id": "txt_1798233637317_gfci",
               "type": "text",
               "title": "Section 2",
               "visible": true,
-              "contentHtml": "\u003ch3\u003e\u003cdiv\u003e\u003cdiv\u003e\u003cdiv style=\"line-height: 1.4; direction: ltr; letter-spacing: 0em; text-align: justify;\"\u003e\u003cp style=\"\"\u003e\u003cspan style=\"font-size: 14px;\"\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eสัญญาเช่าฉบับนี้ทําขึ้น \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e{{condo_name}}\u0026nbsp;\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eณ วันที่\u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e 18 มิถุนายน \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eพ.ศ.\u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e 2569\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e. (This Lease Agreement is made at \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003eRegent Home Bangna Condo on 18th June 2026\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e)\u003c/span\u003e\u003c/span\u003e\u003c/p\u003e\u003c/div\u003e\u003cdiv style=\"line-height: 1.4; direction: ltr; letter-spacing: 0em; text-align: justify;\"\u003e\u003cp style=\"\"\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e\u003cspan style=\"font-size: 14px;\"\u003eสัญญาฉบับนี้ทำขึ้นระหว่าง ซึ่งต่อไปในสัญญานี้จะเรียกว่า “เจ้าของ/ผู้ให้เช่า” (Hereinafter referred)  to as the “Owner /Lessor”)\u0026nbsp;\u003c/span\u003e\u003c/span\u003e\u003c/p\u003e\u003c/div\u003e\u003c/div\u003e\u003c/div\u003e\u003c/h3\u003e"
+              "contentHtml": "\u003ch3\u003e\u003cdiv style=\"line-height: 1.4; direction: ltr; letter-spacing: 0em; text-align: justify;\"\u003e\u003cp style=\"text-align: justify;\"\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e\u003cspan style=\"font-size: 16px;\"\u003eสัญญาเช่าฉบับนี้ทําขึ้น \u003c/span\u003e\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e{{condo_name}}\u003cspan style=\"font-size: 16px;\"\u003e\u0026nbsp;\u003c/span\u003e\u003c/span\u003e\u003cspan style=\"font-size: 16px;\"\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eณ วันที่\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e 18 มิถุนายน \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eพ.ศ.\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e 2569\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e. (This Lease Agreement is made at \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003eRegent Home Bangna Condo on 18th June 2026\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e)Regent Home Bangna Condo\u0026nbsp;\u003c/span\u003e\u003c/span\u003e\u003c/p\u003e\u003cp style=\"text-align: justify;\"\u003e\u003cspan style=\"font-size: 16px; color: rgb(0, 0, 0); font-weight: 400; letter-spacing: 0em; background-color: transparent;\"\u003eสัญญาฉบับนี้ทำขึ้นระหว่าง ซึ่งต่อไปในสัญญานี้จะเรียกว่า “เจ้าของ/ผู้ให้เช่า” (Hereinafter referred)  to as the “Owner /Lessor”)\u0026nbsp;\u003c/span\u003e\u003c/p\u003e\u003c/div\u003e\u003c/h3\u003e"
             },
             {
-              "id": "tbl_1798187899306_3trp",
+              "id": "tbl_1798233659370_zkl2",
               "type": "table",
               "title": "Table 1",
               "visible": true,
               "caption": "",
               "tableStyle": {
-                "borderRadius": 10,
-                "borderWidth": 1,
+                "borderRadius": 8,
+                "borderWidth": 0.5,
                 "borderColor": "#CBD5E1",
                 "headerBg": "#E5E7EB",
                 "headerTextColor": "#111827",
                 "striped": false,
                 "stripedBg": "#F8FAFC",
-                "cellPadding": 10,
+                "cellPadding": 7,
                 "gridMode": "all",
-                "fontSize": 13,
+                "fontSize": 16,
                 "hasHeaderRow": false,
                 "headerPosition": "left"
               },
               "rows": [
                 [
                   {
-                    "id": "cell_vmg15gf",
+                    "id": "cell_ntmx921",
                     "text": "ชื่อเจ้าของ/ผู้ให้เช่า (Owner/Lessor) ",
                     "colSpan": 1,
                     "rowSpan": 1,
@@ -109,7 +267,7 @@
                     "bold": true
                   },
                   {
-                    "id": "cell_3djs2vc",
+                    "id": "cell_ueh6ex3",
                     "text": "{{lessor_name}} ",
                     "colSpan": 1,
                     "rowSpan": 1,
@@ -120,15 +278,15 @@
                 ],
                 [
                   {
-                    "id": "cell_w22aypv",
-                    "text": "หมายเลขพาสปอร์ต (Passport No.)",
+                    "id": "cell_vp03k7p",
+                    "text": "หมายเลขพาสปอร์ต (ID No.)",
                     "colSpan": 1,
                     "rowSpan": 1,
                     "mergedInto": null,
                     "align": "left"
                   },
                   {
-                    "id": "cell_imx4tmi",
+                    "id": "cell_vg3waln",
                     "text": "{{lessor_id_number}} ",
                     "colSpan": 1,
                     "rowSpan": 1,
@@ -138,7 +296,7 @@
                 ],
                 [
                   {
-                    "id": "cell_jvmwaam",
+                    "id": "cell_g7nad4g",
                     "text": "สัญชาติ (Nationality) ",
                     "colSpan": 1,
                     "rowSpan": 1,
@@ -146,7 +304,7 @@
                     "align": "left"
                   },
                   {
-                    "id": "cell_hp0oe4w",
+                    "id": "cell_fgq0gzh",
                     "text": "{{lessor_nationality}} ",
                     "colSpan": 1,
                     "rowSpan": 1,
@@ -156,16 +314,130 @@
                 ]
               ],
               "columnWidths": [
-                51.2,
-                48.8
+                50,
+                50
               ]
             },
             {
-              "id": "txt_1798189202214_e2n1",
-              "type": "text",
-              "title": "Section 4",
+              "id": "table_1798233767684",
+              "type": "table",
+              "title": "Table 1 (Copy)",
               "visible": true,
-              "contentHtml": "\u003ch3\u003eNew Contract Section\u003c/h3\u003e\u003cp\u003eEnter paragraph details or place assigned fields anywhere between words.\u003c/p\u003e"
+              "caption": "",
+              "tableStyle": {
+                "borderRadius": 7,
+                "borderWidth": 1,
+                "borderColor": "#CBD5E1",
+                "headerBg": "#E5E7EB",
+                "headerTextColor": "#111827",
+                "striped": false,
+                "stripedBg": "#F8FAFC",
+                "cellPadding": 10,
+                "gridMode": "all",
+                "fontSize": 16,
+                "hasHeaderRow": false,
+                "headerPosition": "left"
+              },
+              "rows": [
+                [
+                  {
+                    "id": "cell_ntmx921",
+                    "text": "ชื่อผู้เช่า (Name’s Lessee ) ",
+                    "colSpan": 1,
+                    "rowSpan": 1,
+                    "mergedInto": null,
+                    "align": "left",
+                    "bold": true
+                  },
+                  {
+                    "id": "cell_ueh6ex3",
+                    "text": "{{lessee_name}} ",
+                    "colSpan": 1,
+                    "rowSpan": 1,
+                    "mergedInto": null,
+                    "align": "left",
+                    "bold": true
+                  }
+                ],
+                [
+                  {
+                    "id": "cell_vp03k7p",
+                    "text": "หมายเลขพาสปอร์ต (Passport No.)",
+                    "colSpan": 1,
+                    "rowSpan": 1,
+                    "mergedInto": null,
+                    "align": "left"
+                  },
+                  {
+                    "id": "cell_vg3waln",
+                    "text": "{{lessee_passport_number}} ",
+                    "colSpan": 1,
+                    "rowSpan": 1,
+                    "mergedInto": null,
+                    "align": "left"
+                  }
+                ],
+                [
+                  {
+                    "id": "cell_g7nad4g",
+                    "text": "สัญชาติ (Nationality) ",
+                    "colSpan": 1,
+                    "rowSpan": 1,
+                    "mergedInto": null,
+                    "align": "left"
+                  },
+                  {
+                    "id": "cell_fgq0gzh",
+                    "text": "{{lessee_nationality}} ",
+                    "colSpan": 1,
+                    "rowSpan": 1,
+                    "mergedInto": null,
+                    "align": "left"
+                  }
+                ]
+              ]
+            },
+            {
+              "id": "txt_1798234740832_4lez",
+              "type": "text",
+              "title": "Section 6",
+              "visible": true,
+              "contentHtml": "\u003cul style=\"font-weight: 600; letter-spacing: 0em; line-height: 1.4; direction: ltr; text-align: justify;\"\u003e\u003cli style=\"text-align: justify; list-style: none;\"\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e\u003cspan style=\"font-size: 16px;\"\u003eทั้งสองฝ่ายตกลงทําสัญญากันไว้มีข้อความและรายละเอียดดัง ต่อไปนี้:\u003c/span\u003e\u003c/span\u003e\u003c/li\u003e\u003cli style=\"text-align: justify; list-style: none;\"\u003e\u003cspan style=\"color: rgb(0, 0, 0); font-weight: 400; letter-spacing: 0.001em;\"\u003e\u003cspan style=\"font-size: 16px;\"\u003eBoth parties agreed to enter a contract with the following contents and details:\u003c/span\u003e\u003c/span\u003e\u003c/li\u003e\u003c/ul\u003e"
+            },
+            {
+              "id": "txt_1798323375739_2z4w",
+              "type": "text",
+              "title": "Section 5",
+              "visible": true,
+              "contentHtml": "\u003ch3 style=\"color: rgb(15, 23, 42);\"\u003e\u003cdiv style=\"text-align: justify;\"\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e1. \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eผู้ให้เช่าตกลงให้เช่า และผู้เช่าตกลงรับเช่าห้องชุด เลขที่ \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e105/399\u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e ขนาด \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e28 ตร.ม \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eชั้น \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e11 \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eชื่อโครงการ \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003eRegent Home Bangna Condo \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eซึ่งตั้งอยู่ \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e105 ถนน สรรพาวุธ แขวงบางนาใต้ เขตบางนา กรุงเทพมหานคร 10260.\u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e \u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eซึ่งต่อไปในสัญญา จะเรียกว่า\u003c/span\u003e\u003cspan style=\"font-size: 15px; letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e‘‘ทรัพย์สิน”\u003c/span\u003e\u003c/div\u003e\u003cdiv style=\"line-height: 1.4; direction: ltr; text-align: justify;\"\u003e\u003cdiv style=\"font-size: 15px; letter-spacing: 0em;\"\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e\u0026nbsp;(The Lessee agrees t\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eo rent apartment number \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e105/399,\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e Size \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e28\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003esq.m, \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e11th\u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003e floor. Project name: \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003eRegent Home Bangna Condo \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eLocated at \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; color: rgb(0, 0, 0);\"\u003e105 Sanphawut Rd, Bang Na Tai, Bang Na, Bangkok 10260. \u003c/span\u003e\u003cspan style=\"letter-spacing: 0em; font-weight: 400; color: rgb(0, 0, 0);\"\u003eHereinafter in this contract it will be referred to as the “Property”.)\u003c/span\u003e\u003c/div\u003e\u003c/div\u003e\u003cul style=\"letter-spacing: 0em; line-height: 1.4; direction: ltr; text-align: justify;\"\u003e\u003cli style=\"list-style: none;\"\u003e\u003cspan style=\"font-size: 15px;\"\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e2. \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eผู้เช่าตกลงเช่าทรัพย์สิน ตามกำหนดระยะเวลาสัญญาเป็นเวลา \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e1 ปี\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e.\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e (The rental period is set for \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e1year.\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e) นับตั้งแต่ วันที่ \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e18 \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eเดือน\u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e มิถุนายน \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eพ.ศ. \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e2569 \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eจนถึงวันที่\u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eวันที่\u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e 17 \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eเดือน\u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e มิถุนายน \u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003eพ.ศ. \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e2570\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e. (The contract starts on \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e18th June 2026\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e and end on \u003c/span\u003e\u003cspan style=\"color: rgb(0, 0, 0);\"\u003e17th June 2027.\u003c/span\u003e\u003cspan style=\"font-weight: 400; color: rgb(0, 0, 0);\"\u003e)\u0026nbsp;\u003c/span\u003e\u003c/span\u003e\u003c/li\u003e\u003c/ul\u003e\u003c/h3\u003e"
+            }
+          ]
+        },
+        {
+          "id": "page_1798234197008_5ojo",
+          "title": "Page 3",
+          "visible": true,
+          "blocks": [
+            {
+              "id": "txt_1798234195268_r6pm",
+              "type": "text",
+              "title": "Section 5",
+              "visible": true,
+              "contentHtml": ""
+            }
+          ]
+        },
+        {
+          "id": "page_my4v4it9_ch2g",
+          "title": "Page 4",
+          "visible": true,
+          "blocks": [
+            {
+              "id": "txt_my4v4it9_x01o",
+              "type": "text",
+              "title": "Page Section",
+              "visible": true,
+              "contentHtml": "\u003ch3\u003eContinued Agreement Terms\u003c/h3\u003e\u003cp\u003eAdd clauses or insert tables on this page.\u003c/p\u003e"
             }
           ]
         }
@@ -173,5 +445,5 @@
     }
   ],
   "templates": [],
-  "updatedAt": 1798189993976
+  "updatedAt": 1798323598305
 }
