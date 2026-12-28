@@ -34,6 +34,7 @@ import {
   getDisplayPageTitle,
   getEffectiveHeaderPosition,
   getNormalizedColumnWidths,
+  getTableCellPadding,
   normalizeFieldKey,
 } from '../utils/templateEngine';
 import type { TableSelectionRange } from './DocumentCanvas';
@@ -796,17 +797,34 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
                 <label className="contract-range-row">
                   <div>
-                    <span>Cell Padding</span>
-                    <small>{activeTableBlock.tableStyle.cellPadding}px</small>
+                    <span>Padding Top / Bottom</span>
+                    <small>{getTableCellPadding(activeTableBlock.tableStyle).y}px</small>
                   </div>
                   <input
                     type="range"
-                    min={4}
-                    max={18}
+                    min={0}
+                    max={24}
                     step={1}
-                    value={activeTableBlock.tableStyle.cellPadding}
+                    value={getTableCellPadding(activeTableBlock.tableStyle).y}
                     onChange={(e) =>
-                      onUpdateTableStyle({ cellPadding: parseInt(e.target.value, 10) })
+                      onUpdateTableStyle({ cellPaddingY: parseInt(e.target.value, 10) })
+                    }
+                  />
+                </label>
+
+                <label className="contract-range-row">
+                  <div>
+                    <span>Padding Left / Right</span>
+                    <small>{getTableCellPadding(activeTableBlock.tableStyle).x}px</small>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={28}
+                    step={1}
+                    value={getTableCellPadding(activeTableBlock.tableStyle).x}
+                    onChange={(e) =>
+                      onUpdateTableStyle({ cellPaddingX: parseInt(e.target.value, 10) })
                     }
                   />
                 </label>

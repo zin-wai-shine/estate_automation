@@ -287,28 +287,15 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
     if (reset[0]?.key) setSelectedKey(reset[0].key);
   };
 
-  const panelBg = 'var(--bg-secondary)';
-  const borderCol = 'var(--border-color)';
-  const keyBaseBg = isDark ? 'var(--bg-surface-hover)' : '#FFFFFF';
-  const keyBorder = isDark ? 'var(--border-color-hover, #3C3E45)' : '#CBD5E1';
+  const keyBaseBg = isDark ? '#2C2C2E' : '#F2F2F7';
+  const keyBorder = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(60, 60, 67, 0.15)';
+  const hairline = isDark ? 'rgba(84, 84, 88, 0.45)' : 'rgba(60, 60, 67, 0.14)';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? '0.875rem' : '1.125rem', flex: 1, height: '100%', minHeight: 0, overflow: 'hidden' }}>
-      {/* Visual Keyboard Section */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '14px',
-          padding: compact ? '14px 16px' : '16px 18px',
-          borderRadius: '0px',
-          backgroundColor: 'var(--bg-main)',
-          border: 'none',
-          borderBottom: `1px solid ${borderCol}`,
-          alignItems: 'center',
-          flexShrink: 0,
-        }}
-      >
-        {/* Left Modifier Pills (interactive filter & modifier toggle like DaVinci Resolve) */}
+    <div className="ea-shortcuts-root">
+      {/* Visual Keyboard Section (Desktop) */}
+      <div className="ea-shortcuts-keyboard-wrap">
+        {/* Left Modifier Pills */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', width: '92px', flexShrink: 0 }}>
           {([
             { id: 'shift', label: '⇧ Shift' },
@@ -325,18 +312,17 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                 title={`Filter / toggle ${mod.label} shortcuts`}
                 style={{
                   height: '32px',
-                  borderRadius: '999px',
-                  border: isModActive ? '1px solid #326EE6' : `1px solid ${keyBorder}`,
-                  backgroundColor: isModActive ? '#326EE6' : (isDark ? '#1D2026' : '#FFFFFF'),
-                  color: isModActive ? '#FFFFFF' : 'var(--text-muted)',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: isModActive ? (isDark ? '#0A84FF' : '#007AFF') : keyBaseBg,
+                  color: isModActive ? '#FFFFFF' : 'var(--text-secondary)',
                   fontSize: '0.72rem',
-                  fontWeight: isModActive ? 700 : 500,
+                  fontWeight: isModActive ? 600 : 500,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   userSelect: 'none',
                   cursor: 'pointer',
-                  boxShadow: isDark ? 'inset 0 1px 0 rgba(255,255,255,0.04)' : 'none',
                   transition: 'all 0.15s ease',
                 }}
               >
@@ -391,28 +377,25 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                       height: rIdx === 0 ? '26px' : '37px',
                       minWidth: 0,
                       padding: '0 5px',
-                      borderRadius: '6px',
+                      borderRadius: '8px',
                       border: isSelected
-                        ? '1.5px solid #EF4444'
+                        ? `1.5px solid ${isDark ? '#0A84FF' : '#007AFF'}`
                         : hasBinding
-                          ? '1px solid #326EE6'
+                          ? `1px solid ${isDark ? 'rgba(10, 132, 255, 0.45)' : 'rgba(0, 122, 255, 0.35)'}`
                           : `1px solid ${keyBorder}`,
                       background: isSelected
-                        ? (isDark ? 'linear-gradient(180deg, #363C48 0%, #282D36 100%)' : '#EFF6FF')
+                        ? (isDark ? 'rgba(10, 132, 255, 0.28)' : 'rgba(0, 122, 255, 0.16)')
                         : hasBinding
-                          ? (isDark ? 'linear-gradient(135deg, #273754 54%, #326EE6 54%)' : '#DBEAFE')
-                          : (isDark ? 'linear-gradient(180deg, #30353E 0%, #242830 100%)' : keyBaseBg),
-                      color: isDark ? '#F1F5F9' : '#0F172A',
+                          ? (isDark ? 'rgba(10, 132, 255, 0.14)' : 'rgba(0, 122, 255, 0.08)')
+                          : keyBaseBg,
+                      color: isSelected ? (isDark ? '#FFFFFF' : '#007AFF') : (isDark ? '#E5E5EA' : '#111827'),
                       fontSize: k.label.length > 2 ? '0.625rem' : '0.75rem',
-                      fontWeight: hasBinding || isSelected ? 700 : 500,
+                      fontWeight: hasBinding || isSelected ? 600 : 500,
                       cursor: isBindable ? 'pointer' : 'default',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       overflow: 'hidden',
-                      boxShadow: isDark
-                        ? 'inset 0 1px 0 rgba(255,255,255,0.07), 0 2px 3px rgba(0,0,0,0.45)'
-                        : '0 1px 0 rgba(0,0,0,0.08)',
                       transition: 'all 0.12s ease',
                     }}
                   >
@@ -423,9 +406,9 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                           position: 'absolute',
                           bottom: '2px',
                           right: '4px',
-                          fontSize: '0.5625rem',
+                          fontSize: '0.55rem',
                           fontWeight: 700,
-                          color: '#FFFFFF',
+                          color: isDark ? '#60A5FA' : '#007AFF',
                           lineHeight: 1,
                           zIndex: 1,
                         }}
@@ -442,30 +425,15 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
       </div>
 
       {/* Bottom Split Panels: Active Key (Left) | Commands (Right) */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1.35fr',
-          gridTemplateRows: 'minmax(0, 1fr)',
-          gap: '12px',
-          flex: 1,
-          minHeight: 0,
-          overflow: 'hidden',
-          padding: compact ? '0 12px 12px 12px' : '0 14px 14px 14px',
-          boxSizing: 'border-box',
-        }}
-      >
+      <div className="ea-shortcuts-grid">
         {/* Left Panel: Active Key */}
         <div
+          className="ea-set-card ea-shortcuts-panel"
           style={{
             display: 'flex',
             flexDirection: 'column',
             minHeight: 0,
             height: '100%',
-            borderRadius: '8px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: panelBg,
-            overflow: 'hidden',
           }}
         >
           <div
@@ -473,26 +441,24 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '8px 10px',
-              borderBottom: `1px solid ${borderCol}`,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : '#F1F5F9',
+              padding: '10px 14px',
+              borderBottom: `0.5px solid ${hairline}`,
               flexShrink: 0,
             }}
           >
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+            <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
               Active Key
             </span>
             <span
               style={{
-                minWidth: '26px',
-                height: '22px',
-                padding: '0 7px',
-                borderRadius: '5px',
-                border: `1px solid ${keyBorder}`,
+                minWidth: '28px',
+                height: '24px',
+                padding: '0 8px',
+                borderRadius: '6px',
                 backgroundColor: keyBaseBg,
                 color: 'var(--text-primary)',
-                fontSize: '0.6875rem',
-                fontWeight: 700,
+                fontSize: '0.71875rem',
+                fontWeight: 600,
                 fontFamily: 'monospace',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -506,38 +472,38 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: '85px 1fr',
-              padding: '5px 10px',
-              fontSize: '0.625rem',
+              gridTemplateColumns: '90px 1fr',
+              padding: '6px 14px',
+              fontSize: '0.6875rem',
               fontWeight: 600,
               color: 'var(--text-muted)',
-              borderBottom: `1px solid ${borderCol}`,
+              borderBottom: `0.5px solid ${hairline}`,
               flexShrink: 0,
             }}
           >
-            <span>Panel</span>
-            <span>Commands</span>
+            <span>Group</span>
+            <span>Command</span>
           </div>
 
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
             {activeKeyBindings.length > 0 ? (
-              activeKeyBindings.map((b) => (
+              activeKeyBindings.map((b, idx) => (
                 <div
                   key={b.id}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '85px 1fr',
-                    padding: '7px 10px',
-                    fontSize: '0.72rem',
-                    borderBottom: `1px solid ${isDark ? 'rgba(255,255,255,0.04)' : '#F1F5F9'}`,
+                    gridTemplateColumns: '90px 1fr',
+                    padding: '9px 14px',
+                    fontSize: '0.78125rem',
+                    borderTop: idx > 0 ? `0.5px solid ${hairline}` : 'none',
                   }}
                 >
                   <span style={{ color: 'var(--text-muted)' }}>{b.category}</span>
-                  <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{b.label}</span>
+                  <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{b.label}</span>
                 </div>
               ))
             ) : (
-              <div style={{ padding: '14px 10px', fontSize: '0.72rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+              <div style={{ padding: '16px 14px', fontSize: '0.78125rem', color: 'var(--text-muted)' }}>
                 No command assigned to "{formatShortcutKey(selectedKey)}".
               </div>
             )}
@@ -546,15 +512,12 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
 
         {/* Right Panel: Commands */}
         <div
+          className="ea-set-card ea-shortcuts-panel"
           style={{
             display: 'flex',
             flexDirection: 'column',
             minHeight: 0,
             height: '100%',
-            borderRadius: '8px',
-            border: `1px solid ${borderCol}`,
-            backgroundColor: panelBg,
-            overflow: 'hidden',
           }}
         >
           <div
@@ -563,15 +526,15 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: '8px',
-              padding: '7px 10px',
-              borderBottom: `1px solid ${borderCol}`,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : '#F1F5F9',
+              padding: '10px 14px',
+              borderBottom: `0.5px solid ${hairline}`,
+              flexWrap: 'wrap',
               flexShrink: 0,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <FaKeyboard size={12} color="#60A5FA" />
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+              <FaKeyboard size={13} style={{ color: 'var(--text-muted)' }} />
+              <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Commands
               </span>
             </div>
@@ -581,15 +544,14 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '5px',
-                  height: '24px',
-                  padding: '0 8px',
-                  borderRadius: '5px',
-                  border: `1px solid ${borderCol}`,
-                  backgroundColor: isDark ? '#121417' : '#FFFFFF',
+                  gap: '6px',
+                  height: '28px',
+                  padding: '0 10px',
+                  borderRadius: '9999px',
+                  backgroundColor: keyBaseBg,
                 }}
               >
-                <FiSearch size={11} color="var(--text-muted)" />
+                <FiSearch size={12} color="var(--text-muted)" />
                 <input
                   type="text"
                   value={searchQuery}
@@ -597,12 +559,12 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search..."
                   style={{
-                    width: '155px',
+                    width: '130px',
                     border: 'none',
                     outline: 'none',
                     background: 'transparent',
                     color: 'var(--text-primary)',
-                    fontSize: '0.6875rem',
+                    fontSize: '0.75rem',
                   }}
                 />
               </div>
@@ -611,45 +573,17 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                 type="button"
                 onClick={handleReset}
                 title="Reset shortcuts to default"
-                style={{
-                  height: '24px',
-                  padding: '0 8px',
-                  borderRadius: '5px',
-                  border: `1px solid ${borderCol}`,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
-                  color: 'var(--text-secondary)',
-                  fontSize: '0.6875rem',
-                  fontWeight: 600,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  cursor: 'pointer',
-                }}
+                className="ea-set-pill-btn"
+                style={{ height: '28px', padding: '0 10px', fontSize: '0.71875rem' }}
               >
-                <FiRotateCcw size={10} />
+                <FiRotateCcw size={11} />
                 <span>Reset</span>
               </button>
             </div>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 200px',
-              padding: '5px 10px',
-              fontSize: '0.625rem',
-              fontWeight: 600,
-              color: 'var(--text-muted)',
-              borderBottom: `1px solid ${borderCol}`,
-              flexShrink: 0,
-            }}
-          >
-            <span>Command</span>
-            <span style={{ textAlign: 'center' }}>Keystroke</span>
-          </div>
-
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-            {filteredCommands.map((item) => {
+            {filteredCommands.map((item, cIdx) => {
               const keys = getShortcutKeys(item);
               const isCapturingForCmd = capturingTarget?.cmdId === item.id;
               const isAdding = isCapturingForCmd && capturingTarget?.mode === 'add';
@@ -679,38 +613,26 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                     if (keys[0]) setSelectedKey(getShortcutBaseKey(keys[0]));
                   }}
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 200px',
+                    display: 'flex',
                     alignItems: 'center',
-                    padding: '7px 10px',
-                    fontSize: '0.75rem',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    padding: '9px 14px',
+                    fontSize: '0.8125rem',
                     cursor: 'pointer',
                     backgroundColor: isSelectedRow
-                      ? (isDark ? 'rgba(50, 110, 230, 0.12)' : '#EFF6FF')
+                      ? (isDark ? 'rgba(10, 132, 255, 0.12)' : 'rgba(0, 122, 255, 0.08)')
                       : 'transparent',
-                    borderBottom: `1px solid ${isDark ? 'rgba(255,255,255,0.04)' : '#F1F5F9'}`,
+                    borderTop: cIdx > 0 ? `0.5px solid ${hairline}` : 'none',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
                     <span style={{ color: 'var(--text-primary)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {item.label}
                     </span>
                     {isSaved && (
-                      <span
-                        style={{
-                          fontSize: '0.5625rem',
-                          fontWeight: 700,
-                          padding: '1px 5px',
-                          borderRadius: '999px',
-                          backgroundColor: '#059669',
-                          color: '#FFFFFF',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '2px',
-                          flexShrink: 0,
-                        }}
-                      >
-                        <FiCheck size={9} /> Saved
+                      <span className="ea-set-tag is-ok" style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                        <FiCheck size={10} /> Saved
                       </span>
                     )}
                   </div>
@@ -719,10 +641,10 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
+                      justifyContent: 'flex-end',
                       gap: '5px',
                       flexWrap: 'wrap',
-                      position: 'relative',
+                      flexShrink: 0,
                     }}
                   >
                     {keys.map((k, idx) => {
@@ -738,14 +660,14 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                           }}
                           title="Press any key (Esc to cancel)"
                           style={{
-                            height: '24px',
-                            padding: '0 9px',
-                            borderRadius: '5px',
-                            border: '1.5px solid #EF4444',
-                            backgroundColor: isDark ? '#1D2026' : '#FFFFFF',
-                            color: '#3B82F6',
+                            height: '26px',
+                            padding: '0 10px',
+                            borderRadius: '7px',
+                            border: `1px solid ${isDark ? '#0A84FF' : '#007AFF'}`,
+                            backgroundColor: isDark ? 'rgba(10, 132, 255, 0.14)' : 'rgba(0, 122, 255, 0.08)',
+                            color: isDark ? '#60A5FA' : '#007AFF',
                             fontSize: '0.6875rem',
-                            fontWeight: 700,
+                            fontWeight: 600,
                             fontFamily: 'monospace',
                             whiteSpace: 'nowrap',
                             cursor: 'pointer',
@@ -760,14 +682,13 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                         <div
                           key={`${k}-${idx}`}
                           style={{
-                            height: '24px',
-                            padding: '0 6px 0 8px',
-                            borderRadius: '5px',
-                            border: `1px solid ${keyBorder}`,
+                            height: '26px',
+                            padding: '0 6px 0 9px',
+                            borderRadius: '7px',
                             backgroundColor: keyBaseBg,
                             color: 'var(--text-primary)',
-                            fontSize: '0.6875rem',
-                            fontWeight: 700,
+                            fontSize: '0.71875rem',
+                            fontWeight: 600,
                             fontFamily: 'monospace',
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -829,14 +750,14 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                         }}
                         title="Press any key to add (Esc to cancel)"
                         style={{
-                          height: '24px',
-                          padding: '0 9px',
-                          borderRadius: '5px',
-                          border: '1.5px solid #EF4444',
-                          backgroundColor: isDark ? '#1D2026' : '#FFFFFF',
-                          color: '#3B82F6',
+                          height: '26px',
+                          padding: '0 10px',
+                          borderRadius: '7px',
+                          border: `1px solid ${isDark ? '#0A84FF' : '#007AFF'}`,
+                          backgroundColor: isDark ? 'rgba(10, 132, 255, 0.14)' : 'rgba(0, 122, 255, 0.08)',
+                          color: isDark ? '#60A5FA' : '#007AFF',
                           fontSize: '0.6875rem',
-                          fontWeight: 700,
+                          fontWeight: 600,
                           fontFamily: 'monospace',
                           whiteSpace: 'nowrap',
                           cursor: 'pointer',
@@ -856,10 +777,10 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                         }}
                         title="Add shortcut"
                         style={{
-                          width: '22px',
-                          height: '22px',
-                          borderRadius: '5px',
-                          border: '1px solid transparent',
+                          width: '24px',
+                          height: '24px',
+                          borderRadius: '6px',
+                          border: 'none',
                           backgroundColor: 'transparent',
                           color: 'var(--text-muted)',
                           cursor: 'pointer',
@@ -880,12 +801,12 @@ export const CanvasShortcutsManager: React.FC<CanvasShortcutsManagerProps> = ({
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          color: '#F59E0B',
+                          color: '#FF9F0A',
                           cursor: 'help',
                           flexShrink: 0,
                         }}
                       >
-                        <FiAlertTriangle size={14} />
+                        <FiAlertTriangle size={13} />
                       </span>
                     )}
                   </div>

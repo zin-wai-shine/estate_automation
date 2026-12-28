@@ -26,10 +26,15 @@ import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import { Select } from '../../components/ui/Select';
 import {
-  fetchBrowserProfiles,
-  formatBrowserProfileOptionLabel,
   type BrowserProfile,
 } from '../browser-processing/browserAutomationService';
+import { SyncedBrowserProfileControl } from '../browser-processing/SyncedBrowserProfileControl';
+import {
+  BROWSER_SYNC_CONFIG_EVENT,
+  fetchGlobalBrowserSyncConfig,
+  resolveEffectiveNodeProfile,
+  type GlobalBrowserSyncConfig,
+} from '../../services/browserSyncService';
 import {
   fetchGroupLinks,
   formatGroupMemberCount,
@@ -212,6 +217,12 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
     cUser: String(box.groupFbUserId || ''),
   });
   const [profilesList, setProfilesList] = useState<BrowserProfile[]>([]);
+  const [globalSyncConfig, setGlobalSyncConfig] = useState<GlobalBrowserSyncConfig>({
+    defaultProfileKey: '',
+    defaultProfileName: '',
+    activeFbProfileKey: '',
+    syncedProfiles: [],
+  });
   const [isRefreshingProfiles, setIsRefreshingProfiles] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ ok: boolean; msg: string } | null>(() =>
@@ -329,30 +340,43 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   const selectedPageName = String(box.groupFbPageName || '');
   const managedPages: FbManagedPage[] = Array.isArray(box.groupFbPages) ? box.groupFbPages : [];
   const accountName = String(box.groupFbAccountName || '');
-  const activeProfileKey = String(box.groupProfileKey || profilesList[0]?.profile_key || 'Profile 14');
-  const matchedProfile = profilesList.find((p) => p.profile_key === activeProfileKey);
-  const activeProfileName = String(
-    box.groupProfileName || matchedProfile?.display_name || activeProfileKey
-  );
+  const resolvedProfile = resolveEffectiveNodeProfile({
+    sourceMode: box.groupProfileSource,
+    existingProfileKey: box.groupExistingProfileKey,
+    existingProfileName: box.groupExistingProfileName,
+    currentProfileKey: box.groupProfileKey,
+    currentProfileName: box.groupProfileName,
+    defaultProfileKey: globalSyncConfig.defaultProfileKey,
+    defaultProfileName: globalSyncConfig.defaultProfileName,
+    profilesList,
+    syncedProfiles: globalSyncConfig.syncedProfiles,
+    fallbackProfileKey: 'Profile 14',
+  });
+  const activeProfileKey = resolvedProfile.profileKey;
+  const activeProfileName = resolvedProfile.profileName;
 
   const loadProfiles = async () => {
     setIsRefreshingProfiles(true);
     try {
-      const list = await fetchBrowserProfiles();
+      const { config: syncCfg, profiles: list } = await fetchGlobalBrowserSyncConfig();
+      setGlobalSyncConfig(syncCfg);
       if (Array.isArray(list) && list.length > 0) {
         setProfilesList(list);
-        if (!box.groupProfileKey) {
-          onUpdateBox({
-            groupProfileKey: list[0].profile_key,
-            groupProfileName: list[0].display_name || list[0].profile_key,
-          });
-        }
       }
     } catch (_) {
     } finally {
       setIsRefreshingProfiles(false);
     }
   };
+
+  useEffect(() => {
+    const onSyncChanged = (e: Event) => {
+      const detail = (e as CustomEvent<GlobalBrowserSyncConfig>).detail;
+      if (detail) setGlobalSyncConfig(detail);
+    };
+    window.addEventListener(BROWSER_SYNC_CONFIG_EVENT, onSyncChanged);
+    return () => window.removeEventListener(BROWSER_SYNC_CONFIG_EVENT, onSyncChanged);
+  }, []);
 
   const textSources = joinedSources.filter(
     (s) => s.id !== 'get-images' && (!Array.isArray(s.images) || s.images.length === 0 || Boolean((s.text || '').trim()))
@@ -1066,7 +1090,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
           ]}
         />
 
-        {/* Browser Profile (Session Sync) — uses synced Chrome profile session safely */}
+        {/* Browser Profile (Settings Existing Synced vs Current Process) */}
         {processMode === 'direct_isolated' && (
           <div
             style={{
@@ -1079,229 +1103,147 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               gap: '0.75rem',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
-                Browser Profile (Session Sync)
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                {fbStatus.connected && (
-                  <span
-                    style={{
-                      fontSize: '0.625rem',
-                      fontWeight: 600,
-                      padding: '0.16rem 0.5rem',
-                      borderRadius: '999px',
-                      backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                      color: '#10B981',
-                      maxWidth: '155px',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    Connected ({accountName || fbStatus.cUser || 'Active'})
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={isRefreshingProfiles}
-                  onClick={loadProfiles}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: isDark ? '#93C5FD' : '#2563EB',
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    cursor: isRefreshingProfiles ? 'wait' : 'pointer',
-                    padding: 0,
-                  }}
-                >
-                  {isRefreshingProfiles ? 'Refreshing...' : 'Refresh'}
-                </button>
-              </div>
-            </div>
-
-            <div style={{ width: '100%', minWidth: 0 }}>
-              <Select
-                width="100%"
-                options={
-                  profilesList.length > 0
-                    ? profilesList.map((p) => ({
-                        value: p.profile_key,
-                        label: formatBrowserProfileOptionLabel(p),
-                      }))
-                    : [
-                        {
-                          value: activeProfileKey,
-                          label:
-                            activeProfileName !== activeProfileKey
-                              ? `${activeProfileName} (${activeProfileKey})`
-                              : `Chrome Profile (${activeProfileKey})`,
-                        },
-                      ]
-                }
-                value={activeProfileKey}
-                onChange={async (val) => {
-                  const matched = profilesList.find((p) => p.profile_key === val);
-                  const nextName = matched?.display_name || val;
-                  onUpdateBox({
-                    groupProfileKey: val,
-                    groupProfileName: nextName,
-                  });
-                  // Automatically bind cached cookies for the newly chosen Chrome profile so this box never stays on the old profile's session
-                  try {
-                    const pcRes = await fetch(
-                      `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(val)}&profileName=${encodeURIComponent(nextName)}`,
-                      { signal: AbortSignal.timeout(2500) }
-                    ).catch(() => null);
-                    const pcData = await pcRes?.json().catch(() => null);
-                    const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
-                    if (syncedCookies.length > 0 && bridge?.groupPostSetCookies) {
-                      const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
-                      if (setRes?.connected) {
-                        const cUser = String(setRes.cUser || '');
-                        setFbStatus({ connected: true, cUser });
-                        setSyncStatus({ ok: true, msg: `Switched to ${nextName} (${syncedCookies.length} cookies)` });
-                        onUpdateBox({
-                          groupProfileKey: val,
-                          groupProfileName: nextName,
-                          groupSyncMessage: `Loaded ${nextName} session`,
-                          groupFbAccountName: nextName,
-                          groupFbConnected: true,
-                          ...(cUser ? { groupFbUserId: cUser } : {}),
-                          groupFbPostAsType: 'account',
-                          groupFbPageId: '',
-                          groupFbPageName: '',
-                          groupFbPageUrl: '',
-                          groupFbPages: [],
-                        });
-                        setTimeout(() => handleFetchManagedPages(true), 250);
-                        return;
-                      }
+            <SyncedBrowserProfileControl
+              title="Browser Profile"
+              sourceMode={box.groupProfileSource}
+              existingProfileKey={box.groupExistingProfileKey}
+              existingProfileName={box.groupExistingProfileName}
+              currentProfileKey={box.groupProfileKey}
+              currentProfileName={box.groupProfileName}
+              defaultProfileKey={globalSyncConfig.defaultProfileKey}
+              defaultProfileName={globalSyncConfig.defaultProfileName}
+              profilesList={profilesList}
+              syncedProfiles={globalSyncConfig.syncedProfiles}
+              isDark={isDark}
+              isSyncing={isSyncing}
+              isRefreshing={isRefreshingProfiles}
+              syncFeedback={syncStatus}
+              onChangeSourceMode={(mode) => {
+                onUpdateBox({ groupProfileSource: mode });
+              }}
+              onSelectExistingProfile={async (val, name) => {
+                const targetKey = val === '__default__' ? (globalSyncConfig.defaultProfileKey || activeProfileKey) : val;
+                const targetName = val === '__default__' ? (globalSyncConfig.defaultProfileName || targetKey) : name;
+                onUpdateBox({
+                  groupProfileSource: 'existing',
+                  groupExistingProfileKey: val,
+                  groupExistingProfileName: targetName,
+                });
+                try {
+                  const pcRes = await fetch(
+                    `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(targetKey)}&profileName=${encodeURIComponent(targetName)}`,
+                    { signal: AbortSignal.timeout(2500) }
+                  ).catch(() => null);
+                  const pcData = await pcRes?.json().catch(() => null);
+                  const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
+                  if (syncedCookies.length > 0 && bridge?.groupPostSetCookies) {
+                    const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
+                    if (setRes?.connected) {
+                      const cUser = String(setRes.cUser || '');
+                      setFbStatus({ connected: true, cUser });
+                      setSyncStatus({ ok: true, msg: `Using ${targetName} (${syncedCookies.length} cookies)` });
+                      onUpdateBox({
+                        groupProfileSource: 'existing',
+                        groupExistingProfileKey: val,
+                        groupExistingProfileName: targetName,
+                        groupSyncMessage: `Loaded ${targetName} session`,
+                        groupFbAccountName: targetName,
+                        groupFbConnected: true,
+                        ...(cUser ? { groupFbUserId: cUser } : {}),
+                      });
+                      setTimeout(() => handleFetchManagedPages(true), 250);
                     }
-                  } catch (_) {}
-                  // No cached cookies for the new profile yet -> clear stale auth on this box so user syncs the newly selected profile cleanly
-                  if (bridge?.groupPostLogout) {
-                    await bridge.groupPostLogout(box.id).catch(() => {});
                   }
-                  setFbStatus({ connected: false, cUser: '' });
-                  setSyncStatus(null);
-                  onUpdateBox({
-                    groupProfileKey: val,
-                    groupProfileName: nextName,
-                    groupSyncMessage: '',
-                    groupFbConnected: false,
-                    groupFbUserId: '',
-                    groupFbAccountName: '',
-                    groupFbPostAsType: 'account',
-                    groupFbPageId: '',
-                    groupFbPageName: '',
-                    groupFbPageUrl: '',
-                    groupFbPages: [],
-                  });
-                }}
-                height="38px"
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button
-                type="button"
-                disabled={isSyncing}
-                onClick={handleSyncBrowserSession}
-                style={{
-                  flex: 1,
-                  height: '36px',
-                  padding: '0 0.75rem',
-                  borderRadius: '8px',
-                  border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-                  backgroundColor: isDark ? '#25282D' : '#FFFFFF',
-                  color: isDark ? '#E2E8F0' : '#0F172A',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  cursor: isSyncing ? 'wait' : 'pointer',
-                  whiteSpace: 'nowrap',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                }}
-              >
-                <FiRefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
-                <span>{isSyncing ? 'Syncing...' : 'Sync Session'}</span>
-              </button>
-
-              <button
-                type="button"
-                title="Open selected profile in Internal Browser"
-                onClick={handleOpenAccountBrowser}
-                style={{
-                  flex: 1,
-                  height: '36px',
-                  padding: '0 0.75rem',
-                  borderRadius: '8px',
-                  border: isDark ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid #93C5FD',
-                  backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#EFF6FF',
-                  color: isDark ? '#7DD3FC' : '#1D4ED8',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                }}
-              >
-                <FiExternalLink size={12} />
-                <span>Open Browser</span>
-              </button>
-
-              {fbStatus.connected && (
+                } catch (_) {}
+              }}
+              onSelectCurrentProfile={async (val, name) => {
+                onUpdateBox({
+                  groupProfileSource: 'current',
+                  groupProfileKey: val,
+                  groupProfileName: name,
+                });
+                try {
+                  const pcRes = await fetch(
+                    `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(val)}&profileName=${encodeURIComponent(name)}`,
+                    { signal: AbortSignal.timeout(2500) }
+                  ).catch(() => null);
+                  const pcData = await pcRes?.json().catch(() => null);
+                  const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
+                  if (syncedCookies.length > 0 && bridge?.groupPostSetCookies) {
+                    const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
+                    if (setRes?.connected) {
+                      const cUser = String(setRes.cUser || '');
+                      setFbStatus({ connected: true, cUser });
+                      setSyncStatus({ ok: true, msg: `Switched to ${name} (${syncedCookies.length} cookies)` });
+                      onUpdateBox({
+                        groupProfileSource: 'current',
+                        groupProfileKey: val,
+                        groupProfileName: name,
+                        groupSyncMessage: `Loaded ${name} session`,
+                        groupFbAccountName: name,
+                        groupFbConnected: true,
+                        ...(cUser ? { groupFbUserId: cUser } : {}),
+                        groupFbPostAsType: 'account',
+                        groupFbPageId: '',
+                        groupFbPageName: '',
+                        groupFbPageUrl: '',
+                        groupFbPages: [],
+                      });
+                      setTimeout(() => handleFetchManagedPages(true), 250);
+                      return;
+                    }
+                  }
+                } catch (_) {}
+                if (bridge?.groupPostLogout) {
+                  await bridge.groupPostLogout(box.id).catch(() => {});
+                }
+                setFbStatus({ connected: false, cUser: '' });
+                setSyncStatus(null);
+                onUpdateBox({
+                  groupProfileSource: 'current',
+                  groupProfileKey: val,
+                  groupProfileName: name,
+                  groupSyncMessage: '',
+                  groupFbConnected: false,
+                  groupFbUserId: '',
+                  groupFbAccountName: '',
+                  groupFbPostAsType: 'account',
+                  groupFbPageId: '',
+                  groupFbPageName: '',
+                  groupFbPageUrl: '',
+                  groupFbPages: [],
+                });
+              }}
+              onRefreshProfiles={loadProfiles}
+              onSyncCurrentProfile={handleSyncBrowserSession}
+              onOpenProfile={handleOpenAccountBrowser}
+              openButtonLabel="Open Browser"
+              syncButtonLabel="Sync Session"
+            />
+            {fbStatus.connected && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   onClick={handleLogoutIsolated}
                   title="Clear synced session for this node"
                   style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '8px',
-                    border: `1px solid ${borderCol}`,
-                    backgroundColor: 'transparent',
-                    color: textMuted,
+                    height: '28px',
+                    padding: '0 0.65rem',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    color: '#EF4444',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.4)';
-                    e.currentTarget.style.color = '#F87171';
-                    e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.08)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = borderCol;
-                    e.currentTarget.style.color = textMuted;
-                    e.currentTarget.style.backgroundColor = 'transparent';
+                    gap: '4px',
                   }}
                 >
-                  <FiLogOut size={13} />
+                  <FiLogOut size={11} />
+                  <span>Disconnect Node Session</span>
                 </button>
-              )}
-            </div>
-
-            {syncStatus && (
-              <div
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 600,
-                  color: syncStatus.ok ? '#10B981' : '#F87171',
-                  paddingTop: '2px',
-                }}
-              >
-                {syncStatus.msg}
               </div>
             )}
 

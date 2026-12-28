@@ -1,6 +1,11 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  buildWorkflowCanvasRoute,
+  decryptWorkflowGroupId,
+  decryptWorkflowId,
+} from '../../utils/routeCrypto';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
@@ -10216,7 +10221,13 @@ export const CreateWorkflowView: React.FC = () => {
   const { actualTheme } = useTheme();
   const isDark = actualTheme === 'dark';
   const navigate = useNavigate();
+  const { workflowToken, groupToken } = useParams<{ workflowToken?: string; groupToken?: string }>();
   const [searchParams] = useSearchParams();
+  const routeWorkflowId = useMemo(() => decryptWorkflowId(workflowToken), [workflowToken]);
+  const routeGroupId = useMemo(() => decryptWorkflowGroupId(groupToken), [groupToken]);
+  const hasInvalidWorkflowToken = Boolean(workflowToken && !routeWorkflowId);
+  const hasInvalidGroupToken = Boolean(groupToken && !routeGroupId);
+
   const initialMountDataRef = useRef<{
     formats: WorkflowFormat[];
     activeId: string;
@@ -10230,15 +10241,14 @@ export const CreateWorkflowView: React.FC = () => {
     const memList = getInMemoryWorkflowFormats();
     const list = memList || [];
     const activeId = getActiveWorkflowFormatId();
-    let urlId: string | null = null;
+    let urlId: string | null = decryptWorkflowId(workflowToken);
+    const urlGroupId: string | null = decryptWorkflowGroupId(groupToken);
     let canvasFlag = false;
-    let savedOpenFlag = false;
     let savedOpen: string[] = [];
     try {
       const sp = new URLSearchParams(window.location.search);
-      urlId = sp.get('id') || sp.get('format');
+      if (!urlId) urlId = sp.get('id') || sp.get('format');
       canvasFlag = sp.get('canvas') === 'true';
-      savedOpenFlag = localStorage.getItem('ea_workflow_canvas_open') === 'true';
       const raw = localStorage.getItem('ea_open_workflow_canvas_ids');
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -10251,9 +10261,10 @@ export const CreateWorkflowView: React.FC = () => {
       }
     } catch {}
 
-    const canvasOpenOnInit = Boolean(urlId || canvasFlag) || savedOpenFlag;
-    const visId = urlId || (list.find((f) => f.id === activeId) || list[0])?.id || activeId || null;
-    const targetInitId = urlId || activeId;
+    const groupMatch = urlGroupId ? list.find((f) => f.groupId === urlGroupId) : undefined;
+    const canvasOpenOnInit = Boolean(urlId || urlGroupId || canvasFlag);
+    const visId = urlId || groupMatch?.id || (list.find((f) => f.id === activeId) || list[0])?.id || activeId || null;
+    const targetInitId = urlId || groupMatch?.id || activeId;
     const matched = list.find((f) => f.id === targetInitId) || list[0];
     const idToMount = matched?.id || targetInitId;
     if (canvasOpenOnInit && idToMount && !savedOpen.includes(idToMount)) {
@@ -10670,55 +10681,112 @@ export const CreateWorkflowView: React.FC = () => {
     };
   }, [anySessionRunning]);
 
-  // Synchronize when URL searchParams OR loaded formats change (ensures deep links & reloads always mount the right canvas)
+  // Synchronize when encrypted route params, legacy query params, OR loaded formats change
   useEffect(() => {
-    const urlId = searchParams.get('id') || searchParams.get('format');
+    if (hasInvalidGroupToken || hasInvalidWorkflowToken) {
+      setIsCanvasOpen(false);
+      navigate('/create-workflow', { replace: true });
+      return;
+    }
+
+    const legacyUrlId = searchParams.get('id') || searchParams.get('format');
     const canvasFlag = searchParams.get('canvas') === 'true';
-    if (urlId) {
-      const found = formats.find((f) => f.id === urlId);
+
+    if (legacyUrlId) {
+      const found = formats.find((f) => f.id === legacyUrlId);
+      if (found) {
+        navigate(buildWorkflowCanvasRoute(found.id), { replace: true });
+      } else if (!isLoadingFormats && formats.length > 0) {
+        const fallback = formats.find((f) => f.id === activeFormatId) || formats[0];
+        navigate(fallback ? buildWorkflowCanvasRoute(fallback.id) : '/create-workflow', { replace: true });
+      }
+      return;
+    }
+
+    if (routeGroupId) {
+      const groupList = formats.filter((f) => f.groupId === routeGroupId);
+      if (!isLoadingFormats && formats.length > 0 && groupList.length === 0) {
+        setIsCanvasOpen(false);
+        navigate('/create-workflow', { replace: true });
+        return;
+      }
+      if (groupList.length > 0) {
+        setMountedSessionIds((prev) => {
+          const next = [...prev];
+          for (const f of groupList) {
+            if (!next.includes(f.id)) next.push(f.id);
+          }
+          return next;
+        });
+      }
+      const matchedInGroup =
+        (routeWorkflowId ? groupList.find((f) => f.id === routeWorkflowId) || formats.find((f) => f.id === routeWorkflowId) : null) ||
+        groupList[0];
+      if (matchedInGroup) {
+        setVisibleFormatId(matchedInGroup.id);
+        setActiveId(matchedInGroup.id);
+        setActiveWorkflowFormatId(matchedInGroup.id);
+        setMountedSessionIds((prev) => (prev.includes(matchedInGroup.id) ? prev : [...prev, matchedInGroup.id]));
+        if (!routeWorkflowId) {
+          navigate(buildWorkflowCanvasRoute(matchedInGroup.id, routeGroupId), { replace: true });
+        }
+      }
+      setIsCanvasOpen(true);
+      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
+      return;
+    }
+
+    if (routeWorkflowId) {
+      const found = formats.find((f) => f.id === routeWorkflowId);
       if (found) {
         setVisibleFormatId(found.id);
         setActiveId(found.id);
         setActiveWorkflowFormatId(found.id);
         setMountedSessionIds((prev) => (prev.includes(found.id) ? prev : [...prev, found.id]));
+        setIsCanvasOpen(true);
+        window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
       } else if (!isLoadingFormats && formats.length > 0) {
-        const fallback = formats.find((f) => f.id === activeFormatId) || formats[0];
-        if (fallback) {
-          setVisibleFormatId(fallback.id);
-          setActiveId(fallback.id);
-          setActiveWorkflowFormatId(fallback.id);
-          setMountedSessionIds((prev) => (prev.includes(fallback.id) ? prev : [...prev, fallback.id]));
-        }
+        setIsCanvasOpen(false);
+        navigate('/create-workflow', { replace: true });
+      } else {
+        setVisibleFormatId(routeWorkflowId);
+        setIsCanvasOpen(true);
       }
-      setIsCanvasOpen(true);
-      try {
-        localStorage.setItem('ea_workflow_canvas_open', 'true');
-      } catch {}
-      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
-    } else if (canvasFlag) {
+      return;
+    }
+
+    if (canvasFlag) {
       if (formats.length > 0) {
         const target =
           (visibleFormatId ? formats.find((f) => f.id === visibleFormatId) : undefined) ||
           formats.find((f) => f.id === activeFormatId) ||
           formats[0];
         if (target) {
-          if (visibleFormatId !== target.id) setVisibleFormatId(target.id);
-          setMountedSessionIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
+          navigate(buildWorkflowCanvasRoute(target.id), { replace: true });
+          return;
         }
       }
       setIsCanvasOpen(true);
-      try {
-        localStorage.setItem('ea_workflow_canvas_open', 'true');
-      } catch {}
       window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
-    } else {
-      setIsCanvasOpen(false);
-      try {
-        localStorage.removeItem('ea_workflow_canvas_open');
-      } catch {}
-      window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
+      return;
     }
-  }, [searchParams, formats, isLoadingFormats]);
+
+    setIsCanvasOpen(false);
+    try {
+      localStorage.removeItem('ea_workflow_canvas_open');
+    } catch {}
+    window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: false } }));
+  }, [
+    workflowToken,
+    groupToken,
+    routeWorkflowId,
+    routeGroupId,
+    hasInvalidWorkflowToken,
+    hasInvalidGroupToken,
+    searchParams,
+    formats,
+    isLoadingFormats,
+  ]);
 
   // Sync canvas mode with AppLayout & tell Electron which canvas owns the visible viewport
   useEffect(() => {
@@ -10742,7 +10810,7 @@ export const CreateWorkflowView: React.FC = () => {
     setMountedSessionIds((prev) => (prev.includes(formatId) ? prev : [...prev, formatId]));
   };
 
-  const handleOpenWorkflowGroup = (groupFormats: WorkflowFormat[]) => {
+  const handleOpenWorkflowGroup = (groupFormats: WorkflowFormat[], explicitGroupId?: string) => {
     const list = (Array.isArray(groupFormats) ? groupFormats : []).filter(Boolean);
     if (list.length === 0) return;
     setMountedSessionIds((prev) => {
@@ -10753,28 +10821,24 @@ export const CreateWorkflowView: React.FC = () => {
       return next;
     });
     const target = list[0];
+    const groupId = explicitGroupId || list.find((f) => f.groupId)?.groupId;
     setVisibleFormatId(target.id);
     setActiveId(target.id);
     setActiveWorkflowFormatId(target.id);
     setIsCanvasOpen(true);
-    navigate(`/create-workflow?id=${encodeURIComponent(target.id)}`, { replace: false });
-    try {
-      localStorage.setItem('ea_workflow_canvas_open', 'true');
-    } catch {}
+    navigate(buildWorkflowCanvasRoute(target.id, groupId), { replace: false });
     window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
   };
 
-  // Switch / Open Canvas (does NOT cancel other running canvases!)
+  // Switch / Open Canvas with encrypted route token (does NOT cancel other running canvases!)
   const handleOpenCanvas = (format: WorkflowFormat) => {
     ensureSessionMounted(format.id);
     setVisibleFormatId(format.id);
     setActiveId(format.id);
     setActiveWorkflowFormatId(format.id);
     setIsCanvasOpen(true);
-    navigate(`/create-workflow?id=${encodeURIComponent(format.id)}`, { replace: false });
-    try {
-      localStorage.setItem('ea_workflow_canvas_open', 'true');
-    } catch {}
+    const activeGroup = routeGroupId && format.groupId === routeGroupId ? routeGroupId : undefined;
+    navigate(buildWorkflowCanvasRoute(format.id, activeGroup), { replace: false });
     window.dispatchEvent(new CustomEvent('ea_set_canvas_mode', { detail: { active: true } }));
   };
 
@@ -12336,7 +12400,7 @@ export const CreateWorkflowView: React.FC = () => {
                       {groupFormats.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => handleOpenWorkflowGroup(groupFormats)}
+                          onClick={() => handleOpenWorkflowGroup(groupFormats, group.id)}
                           title={`Open all ${groupFormats.length} workflow(s) in ${group.name}`}
                           style={{
                             height: '26px',

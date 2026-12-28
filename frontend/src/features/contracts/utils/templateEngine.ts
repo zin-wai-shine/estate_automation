@@ -19,11 +19,25 @@ export const DEFAULT_TABLE_STYLE: ContractTableStyle = {
   striped: true,
   stripedBg: '#F8FAFC',
   cellPadding: 10,
+  cellPaddingY: 10,
+  cellPaddingX: 12,
   gridMode: 'all',
   fontSize: 13,
   hasHeaderRow: true,
   headerPosition: 'top',
 };
+
+/**
+ * Returns the effective vertical (top/bottom) and horizontal (left/right) padding in px,
+ * falling back cleanly to the legacy unified `cellPadding` value for older documents.
+ */
+export function getTableCellPadding(ts: ContractTableStyle): { y: number; x: number } {
+  const base = typeof ts.cellPadding === 'number' ? ts.cellPadding : 10;
+  return {
+    y: typeof ts.cellPaddingY === 'number' ? ts.cellPaddingY : base,
+    x: typeof ts.cellPaddingX === 'number' ? ts.cellPaddingX : Math.round(base * 1.25),
+  };
+}
 
 export function getEffectiveHeaderPosition(ts: ContractTableStyle): ContractTableHeaderPosition {
   if (ts.headerPosition) return ts.headerPosition;
@@ -274,7 +288,7 @@ export function hydrateEditorHtml(
 ): string {
   const fieldMap = getFieldMap(fields);
   const clean = serializeEditorHtml(html);
-  return clean.replace(/\{\{\s*([a-zA-Z0-9_\u0E00-\u0E7F]+)\s*\}\}/g, (_match, key: string) => {
+  const hydrated = clean.replace(/\{\{\s*([a-zA-Z0-9_\u0E00-\u0E7F]+)\s*\}\}/g, (_match, key: string) => {
     const field = fieldMap[key];
     const label = field ? field.label : key;
     const css = getFieldInlineCss(field);
@@ -289,6 +303,21 @@ export function hydrateEditorHtml(
     const val = field ? formatFieldDisplayValue(field) : `[${key}]`;
     return `<span class="contract-inline-token" contenteditable="false" data-token-key="${escapeHtml(key)}"><span class="contract-token-label"${labelStyleAttr}>${escapeHtml(val)}</span></span>`;
   });
+
+  if (typeof DOMParser !== 'undefined' && hydrated.includes('<div') && hydrated.includes('data-token-key')) {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(`<div>${hydrated}</div>`, 'text/html');
+      const root = doc.body.firstElementChild;
+      if (root) {
+        healSplitTokenParagraphs(root);
+        return root.innerHTML;
+      }
+    } catch {
+      // Fallback to hydrated string
+    }
+  }
+  return hydrated;
 }
 
 /**
@@ -745,4 +774,262 @@ export function collectAllDocSignPlaceText(doc: Pick<ContractDocument, 'style' |
     if (pTxt) parts.push(pTxt);
   }
   return parts.join(' ');
+}
+
+const ALIGN_BLOCK_TAGS = new Set([
+  'P',
+  'DIV',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'UL',
+  'OL',
+  'LI',
+  'BLOCKQUOTE',
+]);
+
+const ALIGN_LEAF_SELECTOR = 'p, div, h1, h2, h3, h4, h5, h6, li, blockquote';
+
+function isTokenSplitInlineNode(node: Node): boolean {
+  if (node.nodeType !== Node.ELEMENT_NODE) return false;
+  const el = node as Element;
+  return el.hasAttribute('data-token-key') || Boolean(el.querySelector('[data-token-key]'));
+}
+
+function isPureWhitespaceOrMarker(node: Node): boolean {
+  if (node.nodeType === Node.COMMENT_NODE) return false;
+  if (node.nodeType === Node.TEXT_NODE) return !(node.textContent || '').trim();
+  return false;
+}
+
+/**
+ * Heals paragraphs split into nested or sibling `<div style="text-align:...">` fragments
+ * around inline `[data-token-key]` pills by legacy `execCommand('justify*')` edits.
+ */
+export function healSplitTokenParagraphs(root: Element): void {
+  const nestedDivs = Array.from(
+    root.querySelectorAll('p > div, h1 > div, h2 > div, h3 > div, h4 > div, h5 > div, h6 > div, li > div, blockquote > div')
+  );
+  nestedDivs.forEach((d) => {
+    const parent = d.parentElement;
+    const divAlign = (d as HTMLElement).style?.textAlign;
+    if (parent && divAlign && !parent.style.textAlign) {
+      parent.style.textAlign = divAlign;
+    }
+    d.before(...Array.from(d.childNodes));
+    d.remove();
+  });
+
+  const isAlignDiv = (n: Node | null): n is HTMLDivElement =>
+    Boolean(
+      n &&
+        n.nodeType === Node.ELEMENT_NODE &&
+        (n as Element).tagName === 'DIV' &&
+        (n as HTMLElement).style.textAlign &&
+        !Array.from((n as Element).children).some((c) => ALIGN_BLOCK_TAGS.has(c.tagName))
+    );
+
+  let healed = true;
+  while (healed) {
+    healed = false;
+    const children = Array.from(root.childNodes);
+    for (let i = 0; i < children.length; i++) {
+      const cur = children[i];
+      if (!ALIGN_BLOCK_TAGS.has((cur as Element).tagName || '') && isTokenSplitInlineNode(cur)) {
+        let runStart = i;
+        while (
+          runStart > 0 &&
+          (children[runStart - 1].nodeType !== Node.ELEMENT_NODE ||
+            !ALIGN_BLOCK_TAGS.has((children[runStart - 1] as Element).tagName))
+        ) {
+          runStart--;
+        }
+        let runEnd = i;
+        while (
+          runEnd < children.length - 1 &&
+          (children[runEnd + 1].nodeType !== Node.ELEMENT_NODE ||
+            !ALIGN_BLOCK_TAGS.has((children[runEnd + 1] as Element).tagName))
+        ) {
+          runEnd++;
+        }
+        const prevEl = runStart > 0 ? children[runStart - 1] : null;
+        const nextEl = runEnd < children.length - 1 ? children[runEnd + 1] : null;
+        const mergePrev = isAlignDiv(prevEl);
+        const mergeNext = isAlignDiv(nextEl);
+        if (mergePrev || mergeNext) {
+          const p = document.createElement('p');
+          const preservedAlign =
+            (mergePrev && prevEl ? prevEl.style.textAlign : '') ||
+            (mergeNext && nextEl ? nextEl.style.textAlign : '');
+          if (preservedAlign) p.style.textAlign = preservedAlign;
+          const anchor = mergePrev ? (prevEl as Node) : children[runStart];
+          root.insertBefore(p, anchor);
+          if (mergePrev && prevEl) {
+            const beforePrev = p.previousSibling;
+            if (
+              beforePrev &&
+              beforePrev.nodeType === Node.ELEMENT_NODE &&
+              (beforePrev as Element).tagName === 'P' &&
+              !(beforePrev.textContent || '').trim() &&
+              !(beforePrev as Element).querySelector('[data-token-key], img, br')
+            ) {
+              beforePrev.remove();
+            }
+            p.append(...Array.from(prevEl.childNodes));
+            prevEl.remove();
+          }
+          for (let k = runStart; k <= runEnd; k++) {
+            p.appendChild(children[k]);
+          }
+          if (mergeNext && nextEl) {
+            p.append(...Array.from(nextEl.childNodes));
+            nextEl.remove();
+          }
+          healed = true;
+          break;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Applies paragraph/block text-alignment directly via inline CSS `text-align` instead of
+ * `document.execCommand('justify*')`, which in Chromium splits paragraphs into nested `<div>`
+ * fragments around `contenteditable="false"` field pills. Also heals prior `execCommand` splits.
+ */
+export function applyTextBlockAlignment(
+  editorEl: HTMLElement,
+  align: 'left' | 'center' | 'right' | 'justify',
+  fallbackRange: Range | null
+): Range | null {
+  const sel = window.getSelection();
+  let activeRange: Range | null = null;
+  if (sel && sel.rangeCount > 0) {
+    const r = sel.getRangeAt(0);
+    if (editorEl.contains(r.commonAncestorContainer)) {
+      activeRange = r;
+    }
+  }
+  if (!activeRange && fallbackRange && editorEl.contains(fallbackRange.commonAncestorContainer)) {
+    activeRange = fallbackRange;
+  }
+
+  let startMarker: Comment | null = null;
+  let endMarker: Comment | null = null;
+
+  try {
+    if (activeRange) {
+      const clampOutsideToken = (r: Range, toEnd: boolean) => {
+        const node = toEnd ? r.endContainer : r.startContainer;
+        const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+        const token = el?.closest('[data-token-key]');
+        if (token && editorEl.contains(token)) {
+          if (toEnd) r.setEndAfter(token);
+          else r.setStartBefore(token);
+        }
+      };
+
+      const endR = activeRange.cloneRange();
+      clampOutsideToken(endR, true);
+      endR.collapse(false);
+      endMarker = document.createComment('__ea_sel_end__');
+      endR.insertNode(endMarker);
+
+      const startR = activeRange.cloneRange();
+      clampOutsideToken(startR, false);
+      startR.collapse(true);
+      startMarker = document.createComment('__ea_sel_start__');
+      startR.insertNode(startMarker);
+    }
+
+    healSplitTokenParagraphs(editorEl);
+
+    // 3. Wrap any loose direct inline runs at editorEl root so alignment applies cleanly per block
+    const preferParagraphTag = Boolean(editorEl.querySelector('p'));
+    const rootChildren = Array.from(editorEl.childNodes);
+    let idx = 0;
+    while (idx < rootChildren.length) {
+      const ch = rootChildren[idx];
+      if (ch.nodeType === Node.ELEMENT_NODE && ALIGN_BLOCK_TAGS.has((ch as Element).tagName)) {
+        idx++;
+        continue;
+      }
+      let endIdx = idx;
+      let hasMeaningful = false;
+      while (
+        endIdx < rootChildren.length &&
+        (rootChildren[endIdx].nodeType !== Node.ELEMENT_NODE ||
+          !ALIGN_BLOCK_TAGS.has((rootChildren[endIdx] as Element).tagName))
+      ) {
+        if (!isPureWhitespaceOrMarker(rootChildren[endIdx])) {
+          hasMeaningful = true;
+        }
+        endIdx++;
+      }
+      if (hasMeaningful) {
+        const wrapper = document.createElement(preferParagraphTag ? 'p' : 'div');
+        editorEl.insertBefore(wrapper, rootChildren[idx]);
+        for (let k = idx; k < endIdx; k++) {
+          wrapper.appendChild(rootChildren[k]);
+        }
+      }
+      idx = endIdx;
+    }
+
+    // 4. Identify target leaf blocks intersecting the selection (or all blocks if no range)
+    const leafBlocks = Array.from(editorEl.querySelectorAll<HTMLElement>(ALIGN_LEAF_SELECTOR)).filter(
+      (b) => !Array.from(b.children).some((c) => ALIGN_BLOCK_TAGS.has(c.tagName))
+    );
+
+    let targets: HTMLElement[] = leafBlocks;
+    if (startMarker && endMarker && startMarker.parentNode && endMarker.parentNode) {
+      const markerRange = document.createRange();
+      markerRange.setStartAfter(startMarker);
+      markerRange.setEndBefore(endMarker);
+
+      targets = leafBlocks.filter((blk) => {
+        if (!markerRange.intersectsNode(blk)) return false;
+        if (blk.firstChild === endMarker && !blk.contains(startMarker)) return false;
+        if (blk.lastChild === startMarker && !blk.contains(endMarker)) return false;
+        return true;
+      });
+
+      if (targets.length === 0) {
+        const parentBlock =
+          startMarker.parentElement?.closest<HTMLElement>(ALIGN_LEAF_SELECTOR) || null;
+        if (parentBlock && editorEl.contains(parentBlock)) {
+          targets = [parentBlock];
+        }
+      }
+    }
+
+    targets.forEach((blk) => {
+      blk.style.textAlign = align;
+    });
+
+    // 5. Restore selection across any wrapped/healed nodes
+    if (startMarker && endMarker && startMarker.parentNode && endMarker.parentNode) {
+      const restored = document.createRange();
+      restored.setStartAfter(startMarker);
+      restored.setEndBefore(endMarker);
+      startMarker.remove();
+      endMarker.remove();
+      startMarker = null;
+      endMarker = null;
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(restored);
+      }
+      return restored.cloneRange();
+    }
+
+    return null;
+  } finally {
+    if (startMarker?.parentNode) startMarker.remove();
+    if (endMarker?.parentNode) endMarker.remove();
+  }
 }

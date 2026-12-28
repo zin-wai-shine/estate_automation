@@ -36,6 +36,8 @@ export interface ContractTableStyle {
   striped: boolean;
   stripedBg: string;
   cellPadding: number;
+  cellPaddingY?: number;
+  cellPaddingX?: number;
   gridMode: 'all' | 'horizontal' | 'outer';
   fontSize: number;
   hasHeaderRow: boolean;

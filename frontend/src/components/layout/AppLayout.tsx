@@ -11,6 +11,7 @@ import {
   FiChevronRight, 
   FiMenu, 
   FiX, 
+  FiArrowLeft,
   FiZap, 
   FiSidebar, 
   FiLayers,
@@ -52,7 +53,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const navigate = useNavigate();
 
   const rawTab = location.pathname.split('/')[1] || 'create-workflow';
-  let activeTab = rawTab === 'facebook-tokens' ? 'auth-manager' : rawTab === 'general-url' ? 'add-url' : rawTab;
+  let activeTab =
+    rawTab === 'facebook-tokens'
+      ? 'auth-manager'
+      : rawTab === 'general-url'
+        ? 'add-url'
+        : rawTab === 'workflows'
+          ? 'create-workflow'
+          : rawTab;
   if (rawTab === 'facebook-property-finder') {
     const sp = new URLSearchParams(location.search);
     const t = sp.get('tab');
@@ -64,11 +72,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
   const isWorkflowCanvasRoute = () => {
     if (typeof window === 'undefined') return false;
-    if (location.pathname === '/create-workflow') {
+    if (/^\/(create-workflow|workflows)\/[^/]+/.test(location.pathname)) {
+      return true;
+    }
+    if (location.pathname === '/create-workflow' || location.pathname === '/workflows') {
       try {
         const sp = new URLSearchParams(window.location.search);
         if (sp.get('id') || sp.get('format') || sp.get('canvas') === 'true') return true;
-        return localStorage.getItem('ea_workflow_canvas_open') === 'true';
       } catch {
         return false;
       }
@@ -185,6 +195,26 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const currentNav =
     allNavItems.find((item) => item.id === activeTab) ||
     (activeTab === 'ai-models' ? { id: 'ai-models', label: 'AI Models & History', icon: <FiCpu /> } : allNavItems[0]);
+
+  const settingsTabLabels: Record<string, string> = {
+    facebook: 'Facebook Session',
+    browser_sync: 'Browser Sync',
+    strategy: 'Import Strategy',
+    profile: 'Admin Account',
+    system: 'Appearance & Health',
+    ai_models: 'AI Models & History',
+  };
+  const settingsTabParam =
+    location.pathname === '/settings' ? new URLSearchParams(location.search).get('tab') : null;
+  const mobileSettingsSubTitle = isMobile
+    ? location.pathname === '/settings/browser-sync'
+      ? 'Browser Sync'
+      : location.pathname === '/ai-models'
+      ? 'AI Models & History'
+      : settingsTabParam && settingsTabLabels[settingsTabParam]
+      ? settingsTabLabels[settingsTabParam]
+      : null
+    : null;
 
   const isCurrentlyInCanvas = Boolean(isCanvasMode || isWorkflowCanvasRoute());
   const isContractStudio = activeTab === 'contracts';
@@ -405,34 +435,66 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             /* Mobile Top Bar with Drawer Menu + Non-crushing Action Portal */
             <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', overflow: 'hidden' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
-                <button
-                  type="button"
-                  className="ea-mobile-menu-btn"
-                  onClick={() => setIsMobileOpen(!isMobileOpen)}
-                  style={{
-                    backgroundColor: 'transparent',
-                    border: 'none',
-                    color: 'var(--text-primary)',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: '44px',
-                    height: '44px',
-                    minWidth: '44px',
-                    minHeight: '44px',
-                    marginLeft: '-8px',
-                    borderRadius: '9999px',
-                    flexShrink: 0,
-                    padding: 0,
-                  }}
-                  aria-label="Toggle Navigation Drawer"
-                >
-                  {isMobileOpen ? <FiX size={28} /> : <FiMenu size={28} />}
-                </button>
+                {mobileSettingsSubTitle ? (
+                  <button
+                    type="button"
+                    className="ea-mobile-settings-back-btn"
+                    onClick={() => navigate('/settings', { replace: true })}
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      minWidth: '40px',
+                      minHeight: '40px',
+                      flexShrink: 0,
+                      borderRadius: '9999px',
+                      backgroundColor: isDark ? 'rgba(30, 34, 42, 0.78)' : 'rgba(255, 255, 255, 0.88)',
+                      backdropFilter: 'blur(20px) saturate(180%)',
+                      WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid rgba(15, 23, 42, 0.1)',
+                      boxShadow: isDark
+                        ? '0 4px 16px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+                        : '0 4px 16px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8)',
+                      color: isDark ? '#F1F5F9' : '#0F172A',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 0,
+                    }}
+                    aria-label="Back to Settings"
+                  >
+                    <FiArrowLeft size={18} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="ea-mobile-menu-btn"
+                    onClick={() => setIsMobileOpen(!isMobileOpen)}
+                    style={{
+                      backgroundColor: 'transparent',
+                      border: 'none',
+                      color: 'var(--text-primary)',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: '44px',
+                      height: '44px',
+                      minWidth: '44px',
+                      minHeight: '44px',
+                      marginLeft: '-8px',
+                      borderRadius: '9999px',
+                      flexShrink: 0,
+                      padding: 0,
+                    }}
+                    aria-label="Toggle Navigation Drawer"
+                  >
+                    {isMobileOpen ? <FiX size={28} /> : <FiMenu size={28} />}
+                  </button>
+                )}
 
                 <h1 style={{ fontSize: '1.125rem', fontWeight: 700, letterSpacing: '-0.022em', color: 'var(--text-primary)', margin: 0, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
-                  {currentNav.label}
+                  {mobileSettingsSubTitle || currentNav.label}
                 </h1>
               </div>
 

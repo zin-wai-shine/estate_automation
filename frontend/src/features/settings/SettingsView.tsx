@@ -1,39 +1,28 @@
 import React, { useState, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { apiUrl } from '../../services/apiClient';
 import { useTheme } from '../../context/ThemeContext';
 import type { ThemeMode, AccentColor } from '../../context/ThemeContext';
-import { Button } from '../../components/ui/Button';
-import { Badge } from '../../components/ui/Badge';
-import { Modal } from '../../components/ui/Modal';
-import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox';
-import { CustomDropdown } from '../../components/ui/CustomDropdown';
-import type { DropdownOption } from '../../components/ui/CustomDropdown';
+import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { BrowserPreviewModal } from '../../components/ui/BrowserPreviewModal';
 import { AIModelsSettingsSection } from './AIModelsSettingsSection';
+import { BrowserSyncSettingsSection } from './BrowserSyncSettingsSection';
 import { CanvasShortcutsManager } from '../workflow/CanvasShortcutsManager';
 import { FaKeyboard } from 'react-icons/fa';
 import {
-  FiMoon,
-  FiSun,
-  FiMonitor,
   FiLogOut,
   FiRefreshCw,
-  FiRepeat,
-  FiZap,
-  FiFileText,
   FiGlobe,
-  FiEdit3,
   FiFacebook,
   FiCheck,
   FiAlertTriangle,
   FiLink,
   FiCpu,
-  FiServer,
   FiSliders,
   FiTrash2,
-  FiShield,
   FiUser,
+  FiChevronRight,
 } from 'react-icons/fi';
 
 interface SettingsViewProps {
@@ -41,7 +30,7 @@ interface SettingsViewProps {
   initialSection?: SettingsSection;
 }
 
-type SettingsSection = 'facebook' | 'strategy' | 'shortcuts' | 'profile' | 'system' | 'ai_models';
+type SettingsSection = 'facebook' | 'browser_sync' | 'strategy' | 'shortcuts' | 'profile' | 'system' | 'ai_models';
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   onNavigateToFacebookLogin = () => {},
@@ -49,6 +38,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const { user, logout } = useAuth();
   const { theme, setTheme, actualTheme, accentColor, setAccentColor } = useTheme();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 768 : false
   );
@@ -59,19 +50,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const validTabs: SettingsSection[] = ['facebook', 'browser_sync', 'strategy', 'shortcuts', 'profile', 'system', 'ai_models'];
   const [activeSection, setActiveSection] = useState<SettingsSection>(() => {
     if (initialSection) return initialSection;
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab') as SettingsSection;
-    if (tab && ['facebook', 'strategy', 'shortcuts', 'profile', 'system', 'ai_models'].includes(tab)) {
+    if (tab && validTabs.includes(tab)) {
       return tab;
     }
     return 'facebook';
   });
+  const [mobileShowMenu, setMobileShowMenu] = useState<boolean>(() => {
+    if (initialSection) return false;
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get('tab') as SettingsSection;
+    return !(tab && validTabs.includes(tab) && tab !== 'shortcuts');
+  });
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+      setMobileShowMenu(false);
+      return;
+    }
+    const params = new URLSearchParams(location.search);
+    const tab = params.get('tab') as SettingsSection;
+    if (tab && validTabs.includes(tab)) {
+      if (isMobile && tab === 'shortcuts') {
+        setActiveSection('facebook');
+        setMobileShowMenu(true);
+      } else {
+        setActiveSection(tab);
+        setMobileShowMenu(false);
+      }
+    } else {
+      setMobileShowMenu(true);
+    }
+  }, [location.pathname, location.search, initialSection, isMobile]);
   const [importStrategy, setImportStrategy] = useState('AUTO_WITH_MANUAL_FALLBACK');
   const [isBrowserModalOpen, setIsBrowserModalOpen] = useState(false);
   const [isFbConnected, setIsFbConnected] = useState<boolean>(false);
   const [fbSessionLabel, setFbSessionLabel] = useState<string>('');
+  const [isFbStatusLoading, setIsFbStatusLoading] = useState<boolean>(true);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [statusType, setStatusType] = useState<'success' | 'warning' | 'info'>('info');
   const [isLoading, setIsLoading] = useState(false);
@@ -79,20 +99,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Confirmation modal states
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const [disconnectConfirmChecked, setDisconnectConfirmChecked] = useState(false);
-  const [logoutConfirmChecked, setLogoutConfirmChecked] = useState(false);
-  useEffect(() => {
-    setDisconnectConfirmChecked(false);
-  }, [showDisconnectConfirm]);
-  useEffect(() => {
-    setLogoutConfirmChecked(false);
-  }, [showLogoutConfirm]);
 
   useEffect(() => {
+    let active = true;
     const checkFbStatus = async () => {
       try {
         const res = await fetch(apiUrl('/api/social/facebook/browser/status'));
         const data = await res.json();
+        if (!active) return;
         if (data.is_connected !== undefined) {
           setIsFbConnected(Boolean(data.is_connected));
         }
@@ -104,16 +118,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
       } catch (e) {
         // Fallback
+      } finally {
+        if (active) {
+          setIsFbStatusLoading(false);
+        }
       }
     };
     checkFbStatus();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const importStrategyOptions: DropdownOption[] = [
-    { value: 'AUTO_WITH_MANUAL_FALLBACK', label: 'Auto Import (Meta API → Browser Agent)', badge: 'Recommended', icon: <FiZap style={{ color: '#F59E0B' }} /> },
-    { value: 'OFFICIAL_API_FIRST', label: 'Official Meta Graph API Only', badge: 'Meta Pages', icon: <FiFileText style={{ color: 'var(--accent-primary)' }} /> },
-    { value: 'BROWSER_WHEN_AVAILABLE', label: 'Browser Agent Worker Session', badge: 'Playwright', icon: <FiGlobe style={{ color: '#10B981' }} /> },
-    { value: 'MANUAL_ONLY', label: 'Manual Fallback Entry', badge: 'Direct Upload', icon: <FiEdit3 style={{ color: '#A855F7' }} /> },
+  const importStrategies: { value: string; label: string; sub: string }[] = [
+    { value: 'AUTO_WITH_MANUAL_FALLBACK', label: 'Auto Import', sub: 'Meta API first, then Browser Worker fallback' },
+    { value: 'OFFICIAL_API_FIRST', label: 'Meta Graph API', sub: 'Official endpoints for connected Meta pages' },
+    { value: 'BROWSER_WHEN_AVAILABLE', label: 'Browser Worker', sub: 'Use synced Playwright browser session' },
+    { value: 'MANUAL_ONLY', label: 'Manual Entry', sub: 'Direct manual upload only' },
   ];
 
   const handleFacebookLogin = () => {
@@ -178,6 +199,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       icon: <FiFacebook />,
     },
     {
+      id: 'browser_sync',
+      label: 'Browser Sync',
+      icon: <FiGlobe />,
+    },
+    {
       id: 'strategy',
       label: 'Import Strategy',
       icon: <FiSliders />,
@@ -204,11 +230,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     },
   ];
 
+  const visibleSections = isMobile ? sections.filter((s) => s.id !== 'shortcuts') : sections;
   const isDark = actualTheme === 'dark';
-  const activeMeta = sections.find((s) => s.id === activeSection) || sections[0];
+  const activeMeta = visibleSections.find((s) => s.id === activeSection) || visibleSections[0];
+
+  const handleOpenMobileSection = (secId: SettingsSection) => {
+    setActiveSection(secId);
+    setMobileShowMenu(false);
+    setStatusMessage('');
+    navigate(`/settings?tab=${secId}`);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
+
+  const activeStrategyLabel =
+    importStrategies.find((s) => s.value === importStrategy)?.label || 'Auto Import';
+  const activeThemeLabel =
+    theme === 'dark' ? 'Slate' : theme === 'charcoal' ? 'Charcoal' : theme === 'light' ? 'Light' : 'Auto';
 
   return (
     <div
+      className={`ea-settings-shell${isMobile ? ' is-mobile' : ''}`}
       style={{
         display: 'flex',
         flexDirection: isMobile ? 'column' : 'row',
@@ -216,692 +259,670 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         height: isMobile ? 'auto' : 'calc(100vh - 96px)',
         minHeight: isMobile ? 'calc(100vh - 88px)' : '520px',
         margin: 0,
-        borderRadius: '0.875rem',
-        border: '1px solid var(--border-color)',
-        backgroundColor: 'var(--bg-main)',
+        borderRadius: isMobile ? 0 : '1rem',
+        border: isMobile ? 'none' : '1px solid var(--border-color)',
+        backgroundColor: isMobile ? 'transparent' : 'var(--bg-main)',
         overflow: isMobile ? 'visible' : 'hidden',
         boxSizing: 'border-box',
-        boxShadow: isDark ? '0 12px 32px rgba(0, 0, 0, 0.35)' : 'var(--shadow-sm)',
+        boxShadow: isMobile ? 'none' : (isDark ? '0 12px 32px rgba(0, 0, 0, 0.35)' : 'var(--shadow-sm)'),
       }}
     >
-      {/* Left Navigation Panel (Lighter Charcoal Surface) */}
-      <aside
-        style={{
-          width: isMobile ? '100%' : '256px',
-          flexShrink: 0,
-          height: isMobile ? 'auto' : '100%',
-          overflowY: isMobile ? 'visible' : 'auto',
-          backgroundColor: 'var(--bg-secondary)',
-          borderRight: isMobile ? 'none' : '1px solid var(--border-color)',
-          borderBottom: isMobile ? '1px solid var(--border-color)' : 'none',
-          padding: isMobile ? '0.875rem 0.75rem' : '1.375rem 0.875rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: isMobile ? '0.75rem' : '1.25rem',
-          boxSizing: 'border-box',
-        }}
-      >
-        <div style={{ padding: isMobile ? '0 0.125rem' : '0 0.5rem' }}>
-          <span
-            style={{
-              display: 'inline-block',
-              fontSize: '0.625rem',
-              fontWeight: 700,
-              padding: '0.18rem 0.5rem',
-              borderRadius: '0.3125rem',
-              backgroundColor: 'var(--accent-primary-alpha)',
-              color: 'var(--accent-primary)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.07em',
-              marginBottom: isMobile ? '0.35rem' : '0.5rem',
-            }}
-          >
-            System Configuration
-          </span>
-          <h2
-            style={{
-              fontSize: isMobile ? '0.95rem' : '1.0625rem',
-              fontWeight: 700,
-              color: 'var(--text-primary)',
-              margin: 0,
-              letterSpacing: '-0.01em',
-            }}
-          >
-            Settings & Preferences
-          </h2>
-          {!isMobile && (
-            <p
-              style={{
-                fontSize: '0.75rem',
-                color: 'var(--text-muted)',
-                margin: '0.25rem 0 0 0',
-                lineHeight: 1.4,
-              }}
-            >
-              Integrations, AI routing, and workspace controls.
-            </p>
-          )}
-        </div>
-
-        <nav
-          className="no-scrollbar"
+      {/* Desktop Left Navigation Panel (macOS System Settings Sidebar) */}
+      {!isMobile && (
+        <aside
+          className="ea-settings-aside"
           style={{
+            width: '244px',
+            flexShrink: 0,
+            height: '100%',
+            overflowY: 'auto',
+            backgroundColor: 'var(--bg-secondary)',
+            borderRight: '1px solid var(--border-color)',
+            padding: '1.25rem 0.875rem',
             display: 'flex',
-            flexDirection: isMobile ? 'row' : 'column',
-            gap: isMobile ? '0.375rem' : '0.25rem',
-            overflowX: isMobile ? 'auto' : undefined,
-            paddingBottom: isMobile ? '0.125rem' : undefined,
+            flexDirection: 'column',
+            gap: '1rem',
+            boxSizing: 'border-box',
           }}
         >
-          {sections.map((sec) => {
-            const isActive = activeSection === sec.id;
-            const activeBg = isDark ? 'var(--accent-primary)' : 'var(--accent-primary-alpha)';
-            const activeBorder = isDark ? '1px solid var(--accent-primary)' : '1px solid var(--accent-primary)';
-            const activeTextColor = isDark ? '#FFFFFF' : 'var(--accent-primary)';
+          <div style={{ padding: '0 0.5rem' }}>
+            <h2
+              style={{
+                fontSize: '1.0625rem',
+                fontWeight: 700,
+                color: 'var(--text-primary)',
+                margin: 0,
+                letterSpacing: '-0.02em',
+              }}
+            >
+              Settings
+            </h2>
+          </div>
 
-            return (
-              <button
-                key={sec.id}
-                type="button"
-                onClick={() => setActiveSection(sec.id)}
-                style={{
-                  width: isMobile ? 'auto' : '100%',
-                  flexShrink: isMobile ? 0 : undefined,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: isMobile ? '0.45rem' : '0.625rem',
-                  padding: isMobile ? '0.45rem 0.75rem' : '0.5rem 0.625rem',
-                  borderRadius: '0.625rem',
-                  border: isActive ? activeBorder : '1px solid transparent',
-                  backgroundColor: isActive ? activeBg : 'transparent',
-                  color: isActive ? activeTextColor : 'var(--text-secondary)',
-                  fontSize: '0.8125rem',
-                  fontWeight: isActive ? 600 : 500,
-                  cursor: 'pointer',
-                  transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
-                  textAlign: 'left',
-                  boxSizing: 'border-box',
-                  outline: 'none',
-                }}
-                onMouseEnter={(e) => {
-                  if (!isActive) {
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)';
-                    e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.07)';
-                    e.currentTarget.style.color = 'var(--text-primary)';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (!isActive) {
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.borderColor = 'transparent';
-                    e.currentTarget.style.color = 'var(--text-secondary)';
-                  }
-                }}
-              >
-                <span
+          <nav
+            className="no-scrollbar ea-settings-nav"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.25rem',
+            }}
+          >
+            {visibleSections.map((sec) => {
+              const isActive = activeSection === sec.id;
+              const activeBg = isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)';
+              const activeTextColor = isDark ? '#60A5FA' : '#007AFF';
+
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  data-settings-tab={sec.id}
+                  className={`ea-settings-nav-btn${isActive ? ' is-active' : ''}`}
+                  onClick={() => setActiveSection(sec.id)}
                   style={{
-                    width: '20px',
-                    height: '20px',
-                    fontSize: '1.05rem',
+                    width: '100%',
                     display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
+                    gap: '0.625rem',
+                    padding: '0.5rem 0.6875rem',
+                    borderRadius: '0.625rem',
+                    border: 'none',
+                    backgroundColor: isActive ? activeBg : 'transparent',
+                    color: isActive ? activeTextColor : 'var(--text-secondary)',
+                    fontSize: '0.8125rem',
+                    fontWeight: isActive ? 600 : 500,
+                    cursor: 'pointer',
+                    transition: 'background-color 0.15s ease, color 0.15s ease',
+                    textAlign: 'left',
+                    boxSizing: 'border-box',
+                    outline: 'none',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!isActive) {
+                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
+                      e.currentTarget.style.color = 'var(--text-primary)';
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isActive) {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = 'var(--text-secondary)';
+                    }
                   }}
                 >
-                  {sec.icon}
-                </span>
-                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {sec.label}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
+                  <span
+                    style={{
+                      width: '18px',
+                      height: '18px',
+                      fontSize: '0.95rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {sec.icon}
+                  </span>
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {sec.label}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+      )}
 
-      {/* Right Result / Content Panel (Deeper Charcoal Surface) */}
+      {/* Mobile View 1: Apple iOS Settings List Menu */}
+      {isMobile && mobileShowMenu ? (
+        <div className="ea-settings-content ea-mob-view-enter" style={{ padding: '0.65rem 0.85rem 2.5rem', width: '100%', boxSizing: 'border-box' }}>
+          <div className="ea-set-stack">
+            {/* Account Summary Row */}
+            <section className="ea-set-section">
+              <div className="ea-set-card">
+                <button
+                  type="button"
+                  className="ea-mob-menu-row"
+                  onClick={() => handleOpenMobileSection('profile')}
+                >
+                  <div className="ea-set-avatar" style={{ width: '44px', height: '44px', fontSize: '1.05rem' }}>
+                    {user?.name?.[0]?.toUpperCase() || 'P'}
+                  </div>
+                  <div className="ea-set-row-main">
+                    <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                      {user?.name || 'Platform Administrator'}
+                    </span>
+                    <span className="ea-set-row-sub">
+                      {user?.email || 'admin@estate.com'}
+                    </span>
+                  </div>
+                  <FiChevronRight className="ea-mob-chevron" />
+                </button>
+              </div>
+            </section>
+
+            {/* Connections Group */}
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">Connections</span>
+              </div>
+              <div className="ea-set-card">
+                <button
+                  type="button"
+                  className="ea-mob-menu-row"
+                  onClick={() => handleOpenMobileSection('facebook')}
+                >
+                  <span className="ea-mob-menu-icon is-blue">
+                    <FiFacebook />
+                  </span>
+                  <span className="ea-mob-menu-title">Facebook Session</span>
+                  <span className="ea-mob-menu-meta">
+                    {isFbStatusLoading ? (
+                      <span
+                        className="ea-skeleton"
+                        style={{ display: 'inline-block', width: '62px', height: '14px', borderRadius: '9999px', verticalAlign: 'middle' }}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      isFbConnected ? 'Connected' : 'Not Synced'
+                    )}
+                  </span>
+                  <FiChevronRight className="ea-mob-chevron" />
+                </button>
+
+                <button
+                  type="button"
+                  className="ea-mob-menu-row"
+                  onClick={() => handleOpenMobileSection('browser_sync')}
+                >
+                  <span className="ea-mob-menu-icon">
+                    <FiGlobe />
+                  </span>
+                  <span className="ea-mob-menu-title">Browser Sync</span>
+                  <FiChevronRight className="ea-mob-chevron" />
+                </button>
+              </div>
+            </section>
+
+            {/* Workflow & AI Group */}
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">Workflow &amp; AI</span>
+              </div>
+              <div className="ea-set-card">
+                <button
+                  type="button"
+                  className="ea-mob-menu-row"
+                  onClick={() => handleOpenMobileSection('strategy')}
+                >
+                  <span className="ea-mob-menu-icon">
+                    <FiSliders />
+                  </span>
+                  <span className="ea-mob-menu-title">Import Strategy</span>
+                  <span className="ea-mob-menu-meta">{activeStrategyLabel}</span>
+                  <FiChevronRight className="ea-mob-chevron" />
+                </button>
+
+                <button
+                  type="button"
+                  className="ea-mob-menu-row"
+                  onClick={() => handleOpenMobileSection('ai_models')}
+                >
+                  <span className="ea-mob-menu-icon">
+                    <FiCpu />
+                  </span>
+                  <span className="ea-mob-menu-title">AI Models &amp; History</span>
+                  <FiChevronRight className="ea-mob-chevron" />
+                </button>
+              </div>
+            </section>
+
+            {/* Preferences Group */}
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">Preferences</span>
+              </div>
+              <div className="ea-set-card">
+                <button
+                  type="button"
+                  className="ea-mob-menu-row"
+                  onClick={() => handleOpenMobileSection('system')}
+                >
+                  <span className="ea-mob-menu-icon">
+                    <FiCpu />
+                  </span>
+                  <span className="ea-mob-menu-title">Appearance &amp; Health</span>
+                  <span className="ea-mob-menu-meta">{activeThemeLabel}</span>
+                  <FiChevronRight className="ea-mob-chevron" />
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+      ) : (
+      /* Right Result / Content Panel (Desktop Detail Pane + Mobile Subpage with Back Button) */
       <div
+        className={`ea-settings-content${isMobile ? ' ea-mob-view-enter' : ''}`}
         style={{
           flex: 1,
           minWidth: 0,
           height: isMobile ? 'auto' : '100%',
           overflowY: isMobile ? 'visible' : (activeSection === 'shortcuts' ? 'hidden' : 'auto'),
-          backgroundColor: 'var(--bg-main)',
-          padding: isMobile ? '1rem' : '1.375rem 1.75rem',
+          backgroundColor: isMobile ? 'transparent' : 'var(--bg-main)',
+          padding: isMobile ? '0.65rem 0.75rem 2.25rem' : '1.375rem 1.75rem',
           display: 'flex',
           flexDirection: 'column',
-          gap: '1.125rem',
+          gap: '1rem',
           boxSizing: 'border-box',
         }}
       >
-        {/* Active Section Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingBottom: '0.875rem',
-            borderBottom: '1px solid var(--border-color)',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-            <span style={{ fontSize: '1.125rem', display: 'flex', alignItems: 'center' }}>{activeMeta.icon}</span>
-            <h3 style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-              {activeMeta.label}
-            </h3>
+
+        {/* Active Section Header (Desktop only) */}
+        {!isMobile && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingBottom: '0.75rem',
+              borderBottom: '1px solid var(--border-color)',
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+              <span style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', color: isDark ? '#60A5FA' : '#007AFF' }}>
+                {activeMeta.icon}
+              </span>
+              <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.015em' }}>
+                {activeMeta.label}
+              </h3>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Alert Notification Banner */}
         {statusMessage && (
-          <div
-            style={{
-              padding: '0.875rem 1.125rem',
-              borderRadius: '0.625rem',
-              backgroundColor:
-                statusType === 'success'
-                  ? 'var(--status-success-bg)'
-                  : statusType === 'warning'
-                  ? 'var(--status-warning-bg)'
-                  : 'var(--status-info-bg)',
-              color:
-                statusType === 'success'
-                  ? 'var(--status-success)'
-                  : statusType === 'warning'
-                  ? 'var(--status-warning)'
-                  : 'var(--status-info)',
-              fontSize: '0.8125rem',
-              fontWeight: 500,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.625rem',
-              border: '1px solid var(--border-color)',
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            {statusType === 'success' && <FiCheck style={{ fontSize: '1rem', flexShrink: 0 }} />}
-            {statusType === 'warning' && <FiAlertTriangle style={{ fontSize: '1rem', flexShrink: 0 }} />}
-            {statusType === 'info' && <FiLink style={{ fontSize: '1rem', flexShrink: 0 }} />}
-            <span>{statusMessage}</span>
+          <div className="ea-set-banner">
+            {statusType === 'success' && <FiCheck style={{ color: '#30D158', fontSize: '0.95rem', flexShrink: 0 }} />}
+            {statusType === 'warning' && <FiAlertTriangle style={{ color: '#FF9F0A', fontSize: '0.95rem', flexShrink: 0 }} />}
+            {statusType === 'info' && <FiLink style={{ color: '#0A84FF', fontSize: '0.95rem', flexShrink: 0 }} />}
+            <span style={{ color: 'var(--text-secondary)' }}>{statusMessage}</span>
           </div>
         )}
+
         {/* Section 1: Facebook Session */}
         {activeSection === 'facebook' && (
-          <div
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '0.875rem',
-              overflow: 'hidden',
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            {/* Card Header */}
-            <div
-              style={{
-                padding: '1.125rem 1.375rem',
-                borderBottom: '1px solid var(--border-color)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                backgroundColor: 'var(--bg-secondary)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <div
-                  style={{
-                    width: '38px',
-                    height: '38px',
-                    borderRadius: '0.5rem',
-                    backgroundColor: '#1877F2',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#FFFFFF',
-                    fontSize: '1.25rem',
-                    flexShrink: 0,
-                  }}
-                >
-                  <FiFacebook />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-                    Facebook Account & Session Status
-                  </h3>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                    Chrome Sync Browser & Persistent Facebook Session
-                  </span>
-                </div>
+          <div className="ea-set-stack">
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">Facebook Session</span>
               </div>
 
-              <Badge variant={isFbConnected ? 'success' : 'warning'} size="md">
-                {isFbConnected ? 'CONNECTED' : 'NOT SYNCED'}
-              </Badge>
-            </div>
+              {isFbStatusLoading ? (
+                <div aria-busy="true" aria-label="Loading Facebook session">
+                  <div className="ea-set-card">
+                    <div className="ea-set-row">
+                      <span
+                        className="ea-skeleton"
+                        style={{ width: '40px', height: '40px', borderRadius: '9999px', flexShrink: 0 }}
+                      />
 
-            {/* Card Content Body */}
-            <div style={{ padding: '1.375rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              {isFbConnected ? (
-                /* Connected View */
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                  <div
-                    style={{
-                      padding: '1rem 1.125rem',
-                      borderRadius: '0.625rem',
-                      backgroundColor: 'var(--bg-secondary)',
-                      border: '1px solid var(--border-color)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: '0.75rem',
-                    }}
-                  >
-                    <div>
-                      <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0 }}>
-                        {fbSessionLabel || 'Chrome Synced Facebook Session'}
-                      </h4>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.125rem', display: 'block' }}>
-                        Source: Chrome Sync Browser • Persistent Volume Active
-                      </span>
+                      <div className="ea-set-row-main" style={{ gap: '6px' }}>
+                        <div className="ea-set-row-title">
+                          <span className="ea-skeleton" style={{ width: '154px', height: '15px', borderRadius: '9999px' }} />
+                          <span className="ea-skeleton-muted" style={{ width: '68px', height: '18px', borderRadius: '9999px' }} />
+                        </div>
+                        <span className="ea-skeleton-muted" style={{ width: '132px', height: '12px', borderRadius: '9999px' }} />
+                      </div>
                     </div>
-                    <Badge variant="success" size="sm">Synced Session</Badge>
+
+                    <div className="ea-set-actions-grid ea-set-divider">
+                      <span className="ea-skeleton ea-set-skel-pill" />
+                      <span className="ea-skeleton-muted ea-set-skel-pill" />
+                      <span className="ea-skeleton-muted ea-set-skel-pill" />
+                    </div>
                   </div>
 
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      gap: '0.625rem',
-                    }}
-                  >
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      leftIcon={<FiRefreshCw />}
-                      onClick={handleFacebookLogin}
-                      disabled={isLoading}
-                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
-                    >
-                      Re-Sync Chrome Profile
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<FiRepeat />}
-                      onClick={handleSwitchAccount}
-                      disabled={isLoading}
-                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
-                    >
-                      Switch Profile
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<FiRefreshCw />}
-                      onClick={handleTestConnection}
-                      disabled={isLoading}
-                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
-                    >
-                      Test Connection
-                    </Button>
-                    <Button
-                      variant="danger-outline"
-                      size="sm"
-                      leftIcon={<FiTrash2 />}
-                      onClick={() => setShowDisconnectConfirm(true)}
-                      style={{ height: '36px', padding: '0 1rem', borderRadius: '0.5rem', fontSize: '0.8125rem' }}
-                    >
-                      Disconnect
-                    </Button>
+                  <div className="ea-set-card" style={{ marginTop: '0.75rem' }}>
+                    <div className="ea-set-skel-danger-row">
+                      <span className="ea-skeleton-muted" style={{ width: '136px', height: '13px', borderRadius: '9999px' }} />
+                    </div>
                   </div>
                 </div>
               ) : (
-                /* Not Synced View */
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                  <p style={{ fontSize: '0.84375rem', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
-                    Select a Google Chrome profile and sync your logged-in Facebook session safely through the Sync Browser companion instead of logging in directly.
-                  </p>
+                <>
+                  <div className="ea-set-card">
+                    <div className="ea-set-row">
+                      <div className="ea-set-avatar is-accent">
+                        <FiFacebook />
+                        {isFbConnected && (
+                          <span
+                            className="ea-set-dot"
+                            style={{ backgroundColor: isDark ? '#30D158' : '#34C759' }}
+                          />
+                        )}
+                      </div>
 
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.75rem',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      leftIcon={<FiRefreshCw />}
-                      onClick={handleFacebookLogin}
-                      disabled={isLoading}
-                      style={{ height: '38px', fontSize: '0.8125rem', padding: '0 1.25rem' }}
-                    >
-                      Sync Facebook from Chrome Profile
-                    </Button>
+                      <div className="ea-set-row-main">
+                        <div className="ea-set-row-title">
+                          <span>{isFbConnected ? (fbSessionLabel || 'Chrome Synced Account') : 'No Active Session'}</span>
+                          <span className={`ea-set-tag${isFbConnected ? ' is-ok' : ''}`}>
+                            {isFbConnected ? 'Connected' : 'Not Synced'}
+                          </span>
+                        </div>
+                        <span className="ea-set-row-sub">
+                          {isFbConnected ? 'Persistent Chrome Sync' : 'Sync a Chrome profile to connect Facebook'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="ea-set-actions-grid ea-set-divider">
+                      {isFbConnected ? (
+                        <>
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn is-primary"
+                            onClick={handleFacebookLogin}
+                            disabled={isLoading}
+                          >
+                            <FiRefreshCw size={12} />
+                            <span>Re-Sync</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn"
+                            onClick={handleSwitchAccount}
+                            disabled={isLoading}
+                          >
+                            <span>Switch Profile</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn"
+                            onClick={handleTestConnection}
+                            disabled={isLoading}
+                          >
+                            <span>Test</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn is-primary"
+                            onClick={handleFacebookLogin}
+                            disabled={isLoading}
+                          >
+                            <FiRefreshCw size={12} />
+                            <span>Sync Chrome Profile</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn"
+                            onClick={() => isMobile ? handleOpenMobileSection('browser_sync') : setActiveSection('browser_sync')}
+                          >
+                            <FiGlobe size={12} />
+                            <span>Browser Sync</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
+
+                  {isFbConnected && (
+                    <div className="ea-set-card" style={{ marginTop: '0.75rem' }}>
+                      <button
+                        type="button"
+                        className="ea-set-danger-row"
+                        onClick={() => setShowDisconnectConfirm(true)}
+                      >
+                        <FiTrash2 size={14} />
+                        <span>Disconnect Session</span>
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
-            </div>
+            </section>
           </div>
+        )}
+
+        {/* Section 1b: Central Browser Sync */}
+        {activeSection === 'browser_sync' && (
+          <BrowserSyncSettingsSection
+            onStatusBanner={(msg, type) => {
+              setStatusMessage(msg);
+              setStatusType(type);
+            }}
+          />
         )}
 
         {/* Section 2: Import Strategy */}
         {activeSection === 'strategy' && (
-          <div
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '0.875rem',
-              padding: '1.375rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1.125rem',
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '0.5rem', backgroundColor: 'var(--accent-primary-alpha)', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <FiSliders style={{ fontSize: '1.125rem' }} />
+          <div className="ea-set-stack">
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">Import Provider Strategy</span>
               </div>
-              <div>
-                <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-                  Import Provider Strategy
-                </h3>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                  Configure automatic extraction pipeline precedence
-                </span>
+
+              <div className="ea-set-card">
+                {importStrategies.map((opt) => {
+                  const isSelected = importStrategy === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className="ea-set-row is-clickable"
+                      onClick={() => setImportStrategy(opt.value)}
+                    >
+                      <div className="ea-set-row-main">
+                        <div className="ea-set-row-title">
+                          <span>{opt.label}</span>
+                        </div>
+                        <span className="ea-set-row-sub">{opt.sub}</span>
+                      </div>
+                      <span className="ea-set-check-slot">
+                        {isSelected ? <FiCheck /> : null}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
 
-            <CustomDropdown
-              label="Strategy Mode"
-              options={importStrategyOptions}
-              value={importStrategy}
-              onChange={setImportStrategy}
-            />
-
-            <div
-              style={{
-                padding: '0.875rem 1rem',
-                borderRadius: '0.5rem',
-                backgroundColor: 'var(--bg-secondary)',
-                border: '1px solid var(--border-color)',
-                fontSize: '0.78125rem',
-                color: 'var(--text-muted)',
-                lineHeight: 1.5,
-              }}
-            >
-              <strong style={{ color: 'var(--text-primary)' }}>Strategy Note:</strong> Auto Import dynamically attempts official Meta API endpoints first, then seamlessly falls back to Playwright headless session workers for private group posts.
-            </div>
+              <p className="ea-set-caption">
+                Auto Import tries Meta Graph API first, then falls back to the synced browser session.
+              </p>
+            </section>
           </div>
         )}
 
         {/* Section 3: Admin Account */}
         {activeSection === 'profile' && (
-          <div
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '0.875rem',
-              padding: '1.375rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1.25rem',
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              Administrator Profile & Credentials
-            </span>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '1rem', borderRadius: '0.625rem', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
-              <div
-                style={{
-                  width: '48px',
-                  height: '48px',
-                  borderRadius: '50%',
-                  background: 'linear-gradient(135deg, var(--accent-primary) 0%, #059669 100%)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#FFFFFF',
-                  fontSize: '1.25rem',
-                  fontWeight: 700,
-                  boxShadow: '0 2px 8px rgba(37, 99, 235, 0.25)',
-                  flexShrink: 0,
-                }}
-              >
-                {user?.name?.[0] || 'P'}
+          <div className="ea-set-stack">
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">Account</span>
               </div>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <h4 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-                    {user?.name || 'Platform Admin'}
-                  </h4>
-                  <Badge variant="info" size="sm">{user?.role || 'Admin'}</Badge>
+
+              <div className="ea-set-card">
+                <div className="ea-set-row">
+                  <div className="ea-set-avatar">
+                    {user?.name?.[0]?.toUpperCase() || 'P'}
+                  </div>
+                  <div className="ea-set-row-main">
+                    <div className="ea-set-row-title">
+                      <span>{user?.name || 'Platform Administrator'}</span>
+                      <span className="ea-set-tag">{user?.role || 'Admin'}</span>
+                    </div>
+                    <span className="ea-set-row-sub">{user?.email || 'admin@estate.com'}</span>
+                  </div>
                 </div>
-                <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', margin: '0.25rem 0 0 0' }}>
-                  {user?.email || 'admin@estate.com'}
-                </p>
               </div>
-            </div>
+            </section>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-              <Button
-                variant="danger-outline"
-                size="sm"
-                leftIcon={<FiLogOut />}
-                onClick={() => setShowLogoutConfirm(true)}
-                style={{ height: '36px', borderRadius: '0.5rem', fontSize: '0.8125rem', padding: '0 1rem' }}
-              >
-                Log Out Session
-              </Button>
-            </div>
+            <section className="ea-set-section">
+              <div className="ea-set-card">
+                <button
+                  type="button"
+                  className="ea-set-danger-row"
+                  onClick={() => setShowLogoutConfirm(true)}
+                >
+                  <FiLogOut size={14} />
+                  <span>Log Out Session</span>
+                </button>
+              </div>
+            </section>
           </div>
         )}
 
         {/* Section 4: Appearance & System Diagnostics */}
         {activeSection === 'system' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            {/* Appearance Mode Card */}
-            <div
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '0.875rem',
-                padding: '1.375rem',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '1.125rem',
-                boxShadow: 'var(--shadow-sm)',
-              }}
-            >
-              <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                Appearance Theme Mode
-              </span>
+          <div className="ea-set-stack">
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">Appearance</span>
+              </div>
 
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '1.25rem'
-                }}
-              >
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
-                    padding: '0.25rem',
-                    borderRadius: '0.625rem',
-                    backgroundColor: 'var(--bg-secondary)',
-                    border: '1px solid var(--border-color)',
-                    gap: '0.25rem',
-                    maxWidth: '580px',
-                  }}
-                >
-                {(
-                  [
-                    { id: 'dark', label: 'Dark Slate', left: '#161B22', right: '#0D1117', border: '#30363D' },
-                    { id: 'charcoal', label: 'Dark Charcoal', left: '#202124', right: '#17181B', border: '#2C2E33' },
-                    { id: 'light', label: 'Light', left: '#F8FAFC', right: '#FFFFFF', border: '#CBD5E1' },
-                    { id: 'system', label: 'System', left: '#161B22', right: '#FFFFFF', border: '#475569' },
-                  ] as { id: ThemeMode; label: string; left: string; right: string; border: string }[]
-                ).map((item) => {
-                  const isSelected = theme === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setTheme(item.id)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '0.5rem',
-                        padding: '0 0.75rem',
-                        height: '36px',
-                        borderRadius: '0.5rem',
-                        border: isSelected ? '1px solid var(--accent-primary)' : '1px solid transparent',
-                        backgroundColor: isSelected ? 'var(--accent-primary)' : 'transparent',
-                        color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
-                        fontSize: '0.8125rem',
-                        fontWeight: isSelected ? 600 : 500,
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: '14px',
-                          height: '14px',
-                          borderRadius: '4px',
-                          border: `1px solid ${isSelected ? 'rgba(255,255,255,0.45)' : item.border}`,
-                          background: `linear-gradient(90deg, ${item.left} 50%, ${item.right} 50%)`,
-                          flexShrink: 0,
-                        }}
-                      />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
+              <div className="ea-set-card">
+                {/* Visual Apple Theme Preview Cards */}
+                <div className="ea-app-theme-block">
+                  <div className="ea-app-theme-head">
+                    <span className="ea-set-row-title">Theme</span>
+                    <span className="ea-app-theme-active-name">
+                      {theme === 'dark' ? 'Slate' : theme === 'charcoal' ? 'Charcoal' : theme === 'light' ? 'Light' : 'Auto'}
+                    </span>
+                  </div>
+
+                  <div className="ea-app-theme-grid">
+                    {(
+                      [
+                        { id: 'dark', label: 'Slate', kind: 'slate' },
+                        { id: 'charcoal', label: 'Charcoal', kind: 'charcoal' },
+                        { id: 'light', label: 'Light', kind: 'light' },
+                        { id: 'system', label: 'Auto', kind: 'auto' },
+                      ] as { id: ThemeMode; label: string; kind: string }[]
+                    ).map((item) => {
+                      const isSelected = theme === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setTheme(item.id)}
+                          aria-pressed={isSelected}
+                          className={`ea-app-theme-item${isSelected ? ' is-active' : ''}`}
+                        >
+                          <span className={`ea-app-preview is-${item.kind}`} aria-hidden="true">
+                            {item.kind === 'auto' ? (
+                              <>
+                                <span className="ea-app-preview-half is-left">
+                                  <span className="ea-app-preview-bar" />
+                                  <span className="ea-app-preview-card" />
+                                </span>
+                                <span className="ea-app-preview-half is-right">
+                                  <span className="ea-app-preview-bar" />
+                                  <span className="ea-app-preview-card" />
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="ea-app-preview-sidebar">
+                                  <span className="ea-app-preview-dots">
+                                    <i />
+                                    <i />
+                                    <i />
+                                  </span>
+                                  <span className="ea-app-preview-line" />
+                                  <span className="ea-app-preview-line is-short" />
+                                </span>
+                                <span className="ea-app-preview-main">
+                                  <span className="ea-app-preview-card" />
+                                  <span className="ea-app-preview-card is-sm" />
+                                </span>
+                              </>
+                            )}
+                          </span>
+                          <span className="ea-app-theme-caption">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                {/* Accent Color Picker */}
-                <div style={{ marginTop: '0.5rem' }}>
-                  <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: '0.75rem' }}>
-                    Accent Color
-                  </span>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, 1fr)',
-                      padding: '0.25rem',
-                      borderRadius: '0.625rem',
-                      backgroundColor: 'var(--bg-secondary)',
-                      border: '1px solid var(--border-color)',
-                      gap: '0.25rem',
-                      maxWidth: '420px',
-                    }}
-                  >
+                {/* Native macOS-style Circular Accent Swatches */}
+                <div className="ea-set-row ea-set-divider">
+                  <span className="ea-set-row-title">Accent</span>
+                  <div className="ea-app-swatches">
                     {(['blue', 'orange'] as AccentColor[]).map((colorMode) => {
                       const isSelected = accentColor === colorMode;
-                      const displayColor = colorMode === 'blue' ? '#3B82F6' : '#fd5404';
+                      const dotColor = colorMode === 'blue' ? '#0A84FF' : '#FF6B2C';
+                      const label = colorMode === 'blue' ? 'Blue' : 'Orange';
                       return (
                         <button
                           key={colorMode}
                           type="button"
                           onClick={() => setAccentColor(colorMode)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '0.5rem',
-                            padding: '0 0.75rem',
-                            height: '36px',
-                            borderRadius: '0.5rem',
-                            border: isSelected ? '1px solid var(--accent-primary)' : '1px solid transparent',
-                            backgroundColor: isSelected ? 'var(--accent-primary)' : 'transparent',
-                            color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
-                            fontSize: '0.8125rem',
-                            fontWeight: isSelected ? 600 : 500,
-                            cursor: 'pointer',
-                            textTransform: 'capitalize',
-                            transition: 'all 0.15s ease',
-                          }}
+                          aria-pressed={isSelected}
+                          className={`ea-app-swatch-btn${isSelected ? ' is-active' : ''}`}
                         >
                           <span
+                            className="ea-app-swatch-dot"
                             style={{
-                              width: '12px',
-                              height: '12px',
-                              borderRadius: '50%',
-                              backgroundColor: isSelected ? '#FFFFFF' : displayColor,
-                              border: isSelected ? '2px solid rgba(255,255,255,0.5)' : 'none',
+                              backgroundColor: dotColor,
+                              boxShadow: isSelected
+                                ? `0 0 0 2px ${isDark ? '#1C1C1E' : '#FFFFFF'}, 0 0 0 3.5px ${dotColor}`
+                                : 'none',
                             }}
-                          />
-                          <span>{colorMode}</span>
+                          >
+                            {isSelected && <span className="ea-app-swatch-core" />}
+                          </span>
+                          <span className="ea-app-swatch-label">{label}</span>
                         </button>
                       );
                     })}
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* Diagnostics Card */}
-            <div
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '0.875rem',
-                padding: '1.375rem',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '1rem',
-                boxShadow: 'var(--shadow-sm)',
-              }}
-            >
-              <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                Browser Worker Diagnostics & Infrastructure
-              </span>
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <span className="ea-set-label">System</span>
+              </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', fontSize: '0.78125rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.625rem 0.875rem', borderRadius: '0.375rem', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)' }}>
-                    <FiServer style={{ color: 'var(--accent-primary)' }} /> Backend API Service (Go)
+              <div className="ea-set-card">
+                <div className="ea-set-row">
+                  <span className="ea-set-row-title" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                    Backend API
                   </span>
-                  <span style={{ color: 'var(--status-success)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--status-success)' }} />
-                    Port 8085
+                  <span className="ea-set-value">
+                    <span className="ea-set-status-dot" />
+                    Go · 8085
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.625rem 0.875rem', borderRadius: '0.375rem', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)' }}>
-                    <FiCpu style={{ color: '#F59E0B' }} /> Playwright Chromium Engine
+                <div className="ea-set-row">
+                  <span className="ea-set-row-title" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                    Browser Engine
                   </span>
-                  <span style={{ color: 'var(--status-success)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--status-success)' }} />
-                    Active Worker
+                  <span className="ea-set-value">
+                    <span className="ea-set-status-dot" />
+                    Chromium · Active
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.625rem 0.875rem', borderRadius: '0.375rem', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)' }}>
-                    <FiShield style={{ color: 'var(--accent-primary)' }} /> Profile Directory Path
+                <div className="ea-set-row">
+                  <span className="ea-set-row-title" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                    Profiles Path
                   </span>
-                  <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontFamily: 'monospace', fontSize: '0.71875rem' }}>
+                  <span
+                    className="ea-set-value"
+                    style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.78125rem', color: 'var(--text-muted)' }}
+                  >
                     /browser-profiles
                   </span>
                 </div>
               </div>
-            </div>
+            </section>
           </div>
         )}
 
@@ -912,130 +933,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* Section 6: Canvas Shortcuts */}
-        {activeSection === 'shortcuts' && (
-          <div style={{ width: '100%', flex: 1, minHeight: isMobile ? '460px' : 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Section 6: Canvas Shortcuts (Desktop only) */}
+        {activeSection === 'shortcuts' && !isMobile && (
+          <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <CanvasShortcutsManager isDark={isDark} />
           </div>
         )}
       </div>
+      )}
 
-      {/* Disconnect Facebook Confirmation Modal */}
-      <Modal
+      {/* Disconnect Facebook Confirmation Popup */}
+      <ConfirmActionModal
         isOpen={showDisconnectConfirm}
         onClose={() => setShowDisconnectConfirm(false)}
-        title="Disconnect Facebook Session?"
-        maxWidth="420px"
-        closeOnOverlayClick={true}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.875rem', padding: '0.875rem', borderRadius: '0.5rem', backgroundColor: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
-            <FiAlertTriangle style={{ color: '#EF4444', fontSize: '1.375rem', flexShrink: 0, marginTop: '0.125rem' }} />
-            <p style={{ fontSize: '0.8125rem', color: 'var(--text-primary)', margin: 0, lineHeight: 1.5 }}>
-              Are you sure you want to disconnect your persistent Facebook browser session? Automatic post extractions and page sync will be paused until re-authenticated.
-            </p>
-          </div>
+        onConfirm={handleConfirmDisconnect}
+        title="Disconnect Facebook?"
+        message="Automatic post extractions and page sync will pause until you re-sync a Chrome profile."
+        confirmLabel="Disconnect"
+        checkboxLabel="Disconnect this Facebook session"
+        icon={<FiTrash2 size={18} />}
+      />
 
-          <ConfirmSafetyCheckbox
-            checked={disconnectConfirmChecked}
-            onChange={setDisconnectConfirmChecked}
-            label="I understand this will disconnect the Facebook session"
-          />
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem' }}>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setDisconnectConfirmChecked(false);
-                setShowDisconnectConfirm(false);
-              }}
-              style={{ height: '36px', padding: '0 1rem' }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              leftIcon={<FiTrash2 />}
-              disabled={!disconnectConfirmChecked}
-              onClick={() => {
-                if (!disconnectConfirmChecked) return;
-                setDisconnectConfirmChecked(false);
-                handleConfirmDisconnect();
-              }}
-              style={{
-                height: '36px',
-                padding: '0 1rem',
-                opacity: disconnectConfirmChecked ? 1 : 0.45,
-                cursor: disconnectConfirmChecked ? 'pointer' : 'not-allowed',
-              }}
-            >
-              Disconnect
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Logout Session Confirmation Modal */}
-      <Modal
+      {/* Logout Session Confirmation Popup */}
+      <ConfirmActionModal
         isOpen={showLogoutConfirm}
-        onClose={() => {
-          setLogoutConfirmChecked(false);
-          setShowLogoutConfirm(false);
-        }}
-        title="Confirm Log Out?"
-        maxWidth="420px"
-        closeOnOverlayClick={true}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.875rem', padding: '0.875rem', borderRadius: '0.5rem', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
-            <FiLogOut style={{ color: 'var(--accent-primary)', fontSize: '1.375rem', flexShrink: 0, marginTop: '0.125rem' }} />
-            <p style={{ fontSize: '0.8125rem', color: 'var(--text-primary)', margin: 0, lineHeight: 1.5 }}>
-              Are you sure you want to log out of your administrator account session?
-            </p>
-          </div>
-
-          <ConfirmSafetyCheckbox
-            checked={logoutConfirmChecked}
-            onChange={setLogoutConfirmChecked}
-            label="I confirm I want to log out of this session"
-          />
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem' }}>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setLogoutConfirmChecked(false);
-                setShowLogoutConfirm(false);
-              }}
-              style={{ height: '36px', padding: '0 1rem' }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              leftIcon={<FiLogOut />}
-              disabled={!logoutConfirmChecked}
-              onClick={() => {
-                if (!logoutConfirmChecked) return;
-                setLogoutConfirmChecked(false);
-                handleConfirmLogout();
-              }}
-              style={{
-                height: '36px',
-                padding: '0 1rem',
-                opacity: logoutConfirmChecked ? 1 : 0.45,
-                cursor: logoutConfirmChecked ? 'pointer' : 'not-allowed',
-              }}
-            >
-              Log Out
-            </Button>
-          </div>
-        </div>
-      </Modal>
+        onClose={() => setShowLogoutConfirm(false)}
+        onConfirm={handleConfirmLogout}
+        title="Log Out?"
+        message="You will be signed out of your administrator account on this device."
+        confirmLabel="Log Out"
+        checkboxLabel="Sign out of this session"
+        icon={<FiLogOut size={18} />}
+      />
 
       {/* Persistent Facebook Live Browser Preview Modal */}
       <BrowserPreviewModal

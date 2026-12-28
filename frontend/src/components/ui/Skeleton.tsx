@@ -936,61 +936,233 @@ export const AuthManagerSkeleton: React.FC = () => (
 );
 
 /**
- * Matches Settings & AI Models sidebar + card stack layout.
+ * Matches Settings & AI Models sidebar + card stack layout on desktop,
+ * and Apple iOS Settings Master List (or subpage inset card) on mobile.
  */
-export const SettingsSkeleton: React.FC = () => (
-  <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-    <div
-      style={{
-        width: '240px',
-        flexShrink: 0,
-        backgroundColor: 'var(--bg-surface)',
-        border: '1px solid var(--border-color)',
-        borderRadius: '0.875rem',
-        padding: '0.75rem',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '0.5rem',
-      }}
-    >
-      {Array.from({ length: 6 }).map((_, i) => (
-        <Skeleton key={i} width="100%" height="36px" borderRadius="8px" muted={i !== 0} />
-      ))}
-    </div>
-    <div style={{ flex: 1, minWidth: '300px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+export const SettingsSkeleton: React.FC<{ pathname?: string; search?: string }> = ({
+  pathname = '/settings',
+  search = '',
+}) => {
+  const p = pathname.toLowerCase();
+  const params = new URLSearchParams(search);
+  const tab = params.get('tab');
+  const isSubpage =
+    p.startsWith('/settings/browser-sync') ||
+    p.startsWith('/ai-models') ||
+    Boolean(tab && tab !== 'shortcuts');
+
+  return (
+    <>
       <div
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.875rem',
-          padding: '1.25rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '1rem',
-        }}
+        className="ea-settings-skel-desktop"
+        style={{ display: 'flex', gap: '1.25rem', alignItems: 'flex-start', flexWrap: 'wrap' }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <Skeleton width="38px" height="38px" borderRadius="8px" />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <Skeleton width="180px" height="15px" />
-              <Skeleton width="260px" height="11px" muted />
-            </div>
-          </div>
-          <Skeleton width="240px" height="36px" borderRadius="8px" muted />
+        <div
+          style={{
+            width: '240px',
+            flexShrink: 0,
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-color)',
+            borderRadius: '0.875rem',
+            padding: '0.75rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.5rem',
+          }}
+        >
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} width="100%" height="36px" borderRadius="8px" muted={i !== 0} />
+          ))}
         </div>
-        {Array.from({ length: 3 }).map((_, r) => (
-          <div key={r} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '0.75rem', borderTop: '1px solid var(--border-color)' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <Skeleton width="160px" height="14px" />
-              <Skeleton width="280px" height="11px" muted />
+        <div style={{ flex: 1, minWidth: '300px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border-color)',
+              borderRadius: '0.875rem',
+              padding: '1.25rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <Skeleton width="38px" height="38px" borderRadius="8px" />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <Skeleton width="180px" height="15px" />
+                  <Skeleton width="260px" height="11px" muted />
+                </div>
+              </div>
+              <Skeleton width="240px" height="36px" borderRadius="8px" muted />
             </div>
-            <Skeleton width="260px" height="36px" borderRadius="8px" muted />
+            {Array.from({ length: 3 }).map((_, r) => (
+              <div
+                key={r}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingTop: '0.75rem',
+                  borderTop: '1px solid var(--border-color)',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <Skeleton width="160px" height="14px" />
+                  <Skeleton width="280px" height="11px" muted />
+                </div>
+                <Skeleton width="260px" height="36px" borderRadius="8px" muted />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile Apple Settings Master List Skeleton (or Inset Subpage Skeleton) */}
+      <div
+        className="ea-settings-skel-mobile"
+        style={{ padding: '0.65rem 0.25rem 2.25rem', width: '100%', boxSizing: 'border-box' }}
+      >
+        {isSubpage ? (
+          <div className="ea-set-stack">
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <Skeleton width="112px" height="12px" borderRadius="9999px" muted style={{ marginLeft: '0.35rem' }} />
+              </div>
+              <div className="ea-set-card">
+                <div className="ea-set-row">
+                  <Skeleton width="40px" height="40px" borderRadius="9999px" />
+                  <div className="ea-set-row-main" style={{ gap: '6px' }}>
+                    <Skeleton width="148px" height="15px" borderRadius="9999px" />
+                    <Skeleton width="124px" height="12px" borderRadius="9999px" muted />
+                  </div>
+                </div>
+                <div className="ea-set-actions-grid ea-set-divider">
+                  <span className="ea-skeleton ea-set-skel-pill" />
+                  <span className="ea-skeleton-muted ea-set-skel-pill" />
+                  <span className="ea-skeleton-muted ea-set-skel-pill" />
+                </div>
+              </div>
+            </section>
+          </div>
+        ) : (
+          <div className="ea-set-stack">
+            {/* Account Summary Row Skeleton */}
+            <section className="ea-set-section">
+              <div className="ea-set-card">
+                <div className="ea-mob-menu-row" style={{ cursor: 'default' }}>
+                  <Skeleton width="44px" height="44px" borderRadius="9999px" />
+                  <div className="ea-set-row-main" style={{ gap: '6px' }}>
+                    <Skeleton width="154px" height="15px" borderRadius="9999px" />
+                    <Skeleton width="118px" height="11px" borderRadius="9999px" muted />
+                  </div>
+                  <Skeleton width="8px" height="14px" borderRadius="9999px" muted />
+                </div>
+              </div>
+            </section>
+
+            {/* Connections Group Skeleton (2 rows) */}
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <Skeleton width="82px" height="12px" borderRadius="9999px" muted style={{ marginLeft: '0.35rem' }} />
+              </div>
+              <div className="ea-set-card">
+                {[
+                  { titleW: '128px', metaW: '66px' },
+                  { titleW: '104px', metaW: null },
+                ].map((row, idx) => (
+                  <div key={idx} className="ea-mob-menu-row" style={{ cursor: 'default' }}>
+                    <Skeleton width="30px" height="30px" borderRadius="8px" />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <Skeleton width={row.titleW} height="14px" borderRadius="9999px" />
+                    </div>
+                    {row.metaW && <Skeleton width={row.metaW} height="12px" borderRadius="9999px" muted />}
+                    <Skeleton width="8px" height="14px" borderRadius="9999px" muted />
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Workflow & AI Group Skeleton (2 rows) */}
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <Skeleton width="90px" height="12px" borderRadius="9999px" muted style={{ marginLeft: '0.35rem' }} />
+              </div>
+              <div className="ea-set-card">
+                {[
+                  { titleW: '112px', metaW: '72px' },
+                  { titleW: '142px', metaW: null },
+                ].map((row, idx) => (
+                  <div key={idx} className="ea-mob-menu-row" style={{ cursor: 'default' }}>
+                    <Skeleton width="30px" height="30px" borderRadius="8px" />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <Skeleton width={row.titleW} height="14px" borderRadius="9999px" />
+                    </div>
+                    {row.metaW && <Skeleton width={row.metaW} height="12px" borderRadius="9999px" muted />}
+                    <Skeleton width="8px" height="14px" borderRadius="9999px" muted />
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Preferences Group Skeleton (1 row) */}
+            <section className="ea-set-section">
+              <div className="ea-set-section-head">
+                <Skeleton width="76px" height="12px" borderRadius="9999px" muted style={{ marginLeft: '0.35rem' }} />
+              </div>
+              <div className="ea-set-card">
+                <div className="ea-mob-menu-row" style={{ cursor: 'default' }}>
+                  <Skeleton width="30px" height="30px" borderRadius="8px" />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Skeleton width="144px" height="14px" borderRadius="9999px" />
+                  </div>
+                  <Skeleton width="58px" height="12px" borderRadius="9999px" muted />
+                  <Skeleton width="8px" height="14px" borderRadius="9999px" muted />
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+      </div>
+    </>
+  );
+};
+
+/**
+ * Matches Properties List DataTable on desktop and Apple mobile card list on mobile.
+ */
+export const PropertiesListRouteSkeleton: React.FC = () => (
+  <>
+    <div className="ea-prop-skel-desktop">
+      <TableWorkspaceSkeleton />
+    </div>
+    <div className="ea-prop-skel-mobile ea-prop-mob-root">
+      <Skeleton width="100%" height="40px" borderRadius="9999px" muted />
+      <div className="ea-prop-mob-search-row">
+        <Skeleton style={{ flex: '1 1 0' }} width="100%" height="40px" borderRadius="9999px" />
+        <Skeleton width="40px" height="40px" borderRadius="9999px" muted />
+        <Skeleton width="68px" height="40px" borderRadius="9999px" muted />
+      </div>
+      <Skeleton width="100%" height="36px" borderRadius="12px" muted />
+      <div className="ea-prop-mob-list">
+        {[0, 1, 2, 3].map((idx) => (
+          <div key={idx} className="ea-prop-mob-card">
+            <div className="ea-prop-mob-card-main">
+              <Skeleton width="68px" height="68px" borderRadius="12px" />
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                <Skeleton width="78%" height="15px" borderRadius="9999px" />
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <Skeleton width="92px" height="14px" borderRadius="9999px" />
+                  <Skeleton width="58px" height="18px" borderRadius="9999px" muted />
+                </div>
+                <Skeleton width="64%" height="12px" borderRadius="9999px" muted />
+              </div>
+            </div>
           </div>
         ))}
       </div>
     </div>
-  </div>
+  </>
 );
 
 /**
@@ -1192,7 +1364,11 @@ export const RouteSkeleton: React.FC<{
   }
 
   if (p.startsWith('/settings') || p.startsWith('/ai-models')) {
-    return <SettingsSkeleton />;
+    return <SettingsSkeleton pathname={pathname} search={search} />;
+  }
+
+  if (p.startsWith('/portal-properties')) {
+    return <PropertiesListRouteSkeleton />;
   }
 
   if (p.startsWith('/contracts')) {

@@ -133,6 +133,14 @@ services:
     networks:
       - bolthaven_net
 
+  public-web:
+    build:
+      context: ./public-web
+      dockerfile: Dockerfile.vps
+    restart: unless-stopped
+    networks:
+      - bolthaven_net
+
   proxy:
     image: nginx:alpine
     restart: unless-stopped
@@ -154,6 +162,8 @@ services:
       api:
         condition: service_healthy
       frontend:
+        condition: service_started
+      public-web:
         condition: service_started
     networks:
       - bolthaven_net

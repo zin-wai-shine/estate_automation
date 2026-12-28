@@ -3,15 +3,19 @@ import ReactSelect, {
   components,
   type DropdownIndicatorProps,
   type MenuProps,
+  type OptionProps,
   type SingleValueProps,
   type GroupBase,
   type StylesConfig,
 } from 'react-select';
-import { FiChevronDown } from 'react-icons/fi';
+import { FiCheck, FiChevronDown } from 'react-icons/fi';
 
 export interface SelectOption {
   value: string;
   label: string;
+  subLabel?: string;
+  badge?: string;
+  badgeTone?: 'green' | 'blue' | 'gray';
 }
 
 export interface SelectGroup {
@@ -69,6 +73,86 @@ const CustomSingleValue: React.FC<SingleValueProps<SelectOption, false, GroupBas
   );
 };
 
+const CustomRichOption: React.FC<OptionProps<SelectOption, false, GroupBase<SelectOption>>> = (props) => {
+  const { data, isSelected } = props;
+  const hasRichLayout = Boolean(data.subLabel || data.badge);
+  const badgeColors =
+    data.badgeTone === 'green'
+      ? { bg: 'rgba(48, 209, 88, 0.16)', fg: '#30D158' }
+      : data.badgeTone === 'blue'
+        ? { bg: 'rgba(10, 132, 255, 0.18)', fg: '#0A84FF' }
+        : { bg: 'rgba(142, 142, 147, 0.2)', fg: '#AEAEB2' };
+
+  return (
+    <components.Option {...props}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '10px',
+          width: '100%',
+          minWidth: 0,
+        }}
+      >
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: hasRichLayout ? '2px' : 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                fontWeight: isSelected ? 600 : 500,
+              }}
+            >
+              {data.label}
+            </span>
+            {data.badge && (
+              <span
+                style={{
+                  flexShrink: 0,
+                  fontSize: '0.625rem',
+                  fontWeight: 600,
+                  padding: '2px 7px',
+                  borderRadius: '9999px',
+                  backgroundColor: badgeColors.bg,
+                  color: badgeColors.fg,
+                  lineHeight: 1.2,
+                }}
+              >
+                {data.badge}
+              </span>
+            )}
+          </div>
+          {data.subLabel && (
+            <span
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 400,
+                opacity: 0.65,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {data.subLabel}
+            </span>
+          )}
+        </div>
+        {isSelected && (
+          <FiCheck
+            size={15}
+            style={{
+              flexShrink: 0,
+              color: '#0A84FF',
+            }}
+          />
+        )}
+      </div>
+    </components.Option>
+  );
+};
+
 export const Select: React.FC<SelectProps> = ({
   options,
   value,
@@ -113,6 +197,8 @@ export const Select: React.FC<SelectProps> = ({
     return null;
   }, [options, value]);
 
+  const isMobileViewport =
+    typeof window !== 'undefined' && window.innerWidth <= 768;
   const isLightMode =
     typeof document !== 'undefined' &&
     document.documentElement.getAttribute('data-theme') === 'light';
@@ -218,17 +304,17 @@ export const Select: React.FC<SelectProps> = ({
     }),
     menu: (provided) => ({
       ...provided,
-      width: 'max-content',
+      width: isMobileViewport ? '100%' : 'max-content',
       minWidth: '100%',
-      maxWidth: '280px',
-      backgroundColor: isLightMode ? '#FFFFFF' : '#25282B',
-      border: isLightMode ? '1px solid #E2E8F0' : '1px solid rgba(255, 255, 255, 0.1)',
-      borderRadius: '8px',
-      boxShadow: isLightMode ? '0 8px 24px rgba(0, 0, 0, 0.12)' : '0 10px 28px rgba(0, 0, 0, 0.55)',
+      maxWidth: isMobileViewport ? 'calc(100vw - 32px)' : '290px',
+      backgroundColor: isLightMode ? '#FFFFFF' : '#2C2C2E',
+      border: isLightMode ? '1px solid #E2E8F0' : '0.5px solid rgba(255, 255, 255, 0.14)',
+      borderRadius: isMobileViewport ? '16px' : '10px',
+      boxShadow: isLightMode ? '0 10px 28px rgba(0, 0, 0, 0.12)' : '0 16px 40px rgba(0, 0, 0, 0.56)',
       overflow: 'hidden',
       zIndex: 99999,
-      marginTop: '4px',
-      marginBottom: '4px',
+      marginTop: '6px',
+      marginBottom: '6px',
     }),
     menuPortal: (provided) => ({
       ...provided,
@@ -236,29 +322,28 @@ export const Select: React.FC<SelectProps> = ({
     }),
     menuList: (provided) => ({
       ...provided,
-      padding: '0.25rem',
+      padding: isMobileViewport ? '6px' : '4px',
       maxHeight: '300px',
     }),
     option: (provided, state) => ({
       ...provided,
       backgroundColor: state.isSelected
-        ? (isLightMode ? '#2563EB' : '#326EE6')
+        ? (isLightMode ? 'rgba(0, 122, 255, 0.12)' : 'rgba(10, 132, 255, 0.2)')
         : state.isFocused
-        ? (isLightMode ? '#F1F5F9' : '#2A2D32')
+        ? (isLightMode ? '#F1F5F9' : 'rgba(255, 255, 255, 0.08)')
         : 'transparent',
-      color: state.isSelected ? '#ffffff' : (isLightMode ? '#0F172A' : '#ECEEF0'),
+      color: state.isSelected
+        ? (isLightMode ? '#007AFF' : '#FFFFFF')
+        : (isLightMode ? '#0F172A' : '#ECEEF0'),
       fontSize: '0.8125rem',
-      fontWeight: 400,
-      padding: '0.5rem 0.75rem',
-      borderRadius: '6px',
+      fontWeight: state.isSelected ? 600 : 400,
+      padding: isMobileViewport ? '9px 12px' : '0.5rem 0.75rem',
+      borderRadius: isMobileViewport ? '10px' : '6px',
       cursor: 'pointer',
-      margin: '0.125rem 0',
+      margin: '2px 0',
       transition: 'background-color 0.15s ease',
-      whiteSpace: 'nowrap',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
       '&:active': {
-        backgroundColor: isLightMode ? '#2563EB' : '#326EE6',
+        backgroundColor: isLightMode ? 'rgba(0, 122, 255, 0.18)' : 'rgba(10, 132, 255, 0.26)',
       },
     }),
     groupHeading: (provided) => ({
@@ -310,6 +395,7 @@ export const Select: React.FC<SelectProps> = ({
       components={{
         DropdownIndicator: CustomDropdownIndicator,
         SingleValue: CustomSingleValue,
+        Option: CustomRichOption,
         ...(preserveSelection ? { Menu: PreserveMenu } : {}),
       }}
       placeholder={placeholder}

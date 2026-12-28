@@ -6,6 +6,7 @@ import {
   resolveTextTokensToRuns,
   isTableCellHeader,
   getNormalizedColumnWidths,
+  getTableCellPadding,
   getEffectiveSignPlaceForPage,
   shouldShowFooterOnPage,
 } from './templateEngine';
@@ -294,7 +295,9 @@ function tableBlockToDocxXml(
   const outerLine = `w:val="single" w:sz="${borderSz}" w:space="0" w:color="${borderColor}"`;
 
   const tblGrid = `<w:tblGrid>${colTwips.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
-  const padTwips = Math.max(60, Math.round((ts.cellPadding || 10) * 12));
+  const cellPad = getTableCellPadding(ts);
+  const padYTwips = Math.max(0, Math.round(cellPad.y * 15));
+  const padXTwips = Math.max(0, Math.round(cellPad.x * 15));
 
   let captionXml = '';
   if (block.caption && block.caption.trim()) {
@@ -380,10 +383,10 @@ function tableBlockToDocxXml(
               ${vMergeStart}
               <w:shd w:val="clear" w:color="auto" w:fill="${fillHex}"/>
               <w:tcMar>
-                <w:top w:w="${padTwips}" w:type="dxa"/>
-                <w:bottom w:w="${padTwips}" w:type="dxa"/>
-                <w:left w:w="${Math.round(padTwips * 1.25)}" w:type="dxa"/>
-                <w:right w:w="${Math.round(padTwips * 1.25)}" w:type="dxa"/>
+                <w:top w:w="${padYTwips}" w:type="dxa"/>
+                <w:bottom w:w="${padYTwips}" w:type="dxa"/>
+                <w:left w:w="${padXTwips}" w:type="dxa"/>
+                <w:right w:w="${padXTwips}" w:type="dxa"/>
               </w:tcMar>
             </w:tcPr>
             ${pXml}

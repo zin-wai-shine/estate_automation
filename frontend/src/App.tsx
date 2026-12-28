@@ -238,7 +238,13 @@ const MainApp: React.FC = () => {
     <AppLayout>
       <ErrorBoundary fallbackTitle="Page Error">
         <Suspense
-          key={location.pathname.startsWith('/contracts') ? '/contracts' : location.pathname}
+          key={
+            location.pathname.startsWith('/contracts')
+              ? '/contracts'
+              : location.pathname.startsWith('/create-workflow') || location.pathname.startsWith('/workflows')
+                ? '/create-workflow'
+                : location.pathname
+          }
           fallback={<RouteSkeleton pathname={location.pathname} search={location.search} />}
         >
           <Routes>
@@ -261,6 +267,13 @@ const MainApp: React.FC = () => {
             <Route path="/auth-manager" element={<AuthManagerView />} />
             <Route path="/facebook-tokens" element={<AuthManagerView />} />
             <Route path="/create-workflow" element={<CreateWorkflowView />} />
+            <Route path="/create-workflow/group/:groupToken" element={<CreateWorkflowView />} />
+            <Route path="/create-workflow/group/:groupToken/:workflowToken" element={<CreateWorkflowView />} />
+            <Route path="/create-workflow/:workflowToken" element={<CreateWorkflowView />} />
+            <Route path="/workflows" element={<CreateWorkflowView />} />
+            <Route path="/workflows/group/:groupToken" element={<CreateWorkflowView />} />
+            <Route path="/workflows/group/:groupToken/:workflowToken" element={<CreateWorkflowView />} />
+            <Route path="/workflows/:workflowToken" element={<CreateWorkflowView />} />
             <Route path="/portal-properties" element={<PropertiesListView />} />
             <Route path="/contracts" element={<ContractsView />} />
             <Route path="/contracts/:contractId" element={<ContractsView />} />
@@ -271,6 +284,7 @@ const MainApp: React.FC = () => {
             <Route path="/prompts" element={<PromptTemplatesView />} />
             <Route path="/testing" element={<TestingView />} />
             <Route path="/settings" element={<SettingsView onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
+            <Route path="/settings/browser-sync" element={<SettingsView initialSection="browser_sync" onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />
             <Route path="/settings/facebook-login" element={<FacebookLoginView onBack={() => navigate('/settings')} onSuccess={() => navigate('/dashboard')} />} />
             <Route path="*" element={<Navigate to="/create-workflow" replace />} />
           </Routes>

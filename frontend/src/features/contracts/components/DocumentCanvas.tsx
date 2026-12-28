@@ -32,6 +32,7 @@ import {
   getFieldInlineCss,
   getFieldInlineStyle,
   getNormalizedColumnWidths,
+  getTableCellPadding,
   hydrateEditorHtml,
   isTableCellHeader,
   parseTextWithTokens,
@@ -93,6 +94,97 @@ function placeCaretAtEnd(el: HTMLElement) {
   } catch {
     // Ignore selection errors on detached nodes
   }
+}
+
+/** Places a collapsed caret directly before or after an inline `[data-token-key]` pill. */
+function placeCaretAtTokenBoundary(
+  editorEl: HTMLElement,
+  tokenEl: HTMLElement,
+  edge: 'before' | 'after'
+): Range | null {
+  try {
+    if (document.activeElement !== editorEl) {
+      editorEl.focus({ preventScroll: true });
+    }
+    const range = document.createRange();
+    if (edge === 'before') {
+      const prev = tokenEl.previousSibling;
+      if (prev && prev.nodeType === Node.TEXT_NODE) {
+        range.setStart(prev, (prev.textContent || '').length);
+      } else {
+        range.setStartBefore(tokenEl);
+      }
+    } else {
+      const next = tokenEl.nextSibling;
+      if (next && next.nodeType === Node.TEXT_NODE) {
+        range.setStart(next, 0);
+      } else {
+        range.setStartAfter(tokenEl);
+      }
+    }
+    range.collapse(true);
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    return range;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves whether a collapsed click hit a token's body (`inside`) or clicked directly
+ * in front of / right after a `[data-token-key]` pill (including the left margin of a wrapped line).
+ */
+function resolveTokenEdgeClick(
+  editorEl: HTMLElement,
+  e: React.MouseEvent
+): { tokenEl: HTMLElement; edge: 'before' | 'after' | 'inside' } | null {
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed) return null;
+
+  const target = e.target as HTMLElement;
+  const directToken = target.closest('[data-token-key]') as HTMLElement | null;
+  if (directToken && editorEl.contains(directToken)) {
+    const rects = directToken.getClientRects();
+    const firstRect = rects[0];
+    const lastRect = rects[rects.length - 1];
+    if (
+      firstRect &&
+      e.clientX <= firstRect.left + 6 &&
+      e.clientY >= firstRect.top - 4 &&
+      e.clientY <= firstRect.bottom + 4
+    ) {
+      return { tokenEl: directToken, edge: 'before' };
+    }
+    if (
+      lastRect &&
+      e.clientX >= lastRect.right - 5 &&
+      e.clientY >= lastRect.top - 4 &&
+      e.clientY <= lastRect.bottom + 4
+    ) {
+      return { tokenEl: directToken, edge: 'after' };
+    }
+    return { tokenEl: directToken, edge: 'inside' };
+  }
+
+  const tokens = Array.from(editorEl.querySelectorAll<HTMLElement>('[data-token-key]'));
+  for (const tok of tokens) {
+    const firstRect = tok.getClientRects()[0];
+    if (!firstRect) continue;
+    if (e.clientY >= firstRect.top - 3 && e.clientY <= firstRect.bottom + 3) {
+      if (e.clientX <= firstRect.left + 6 && firstRect.left - e.clientX <= 36) {
+        const blk = tok.closest('p, div, h1, h2, h3, li, td') || editorEl;
+        const blkRect = blk.getBoundingClientRect();
+        if (firstRect.left - blkRect.left <= 24) {
+          return { tokenEl: tok, edge: 'before' };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 interface TextBlockEditorProps {
@@ -186,14 +278,21 @@ const TextBlockEditor: React.FC<TextBlockEditorProps> = ({
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     onFocusBlock();
-    const target = e.target as HTMLElement;
-    const tokenEl = target.closest('[data-token-key]') as HTMLElement | null;
-    if (tokenEl) {
-      window.getSelection()?.removeAllRanges();
-      onSelectionCapture({ blockId: block.id, blockType: 'text', selectedText: '' }, null, '');
-      const key = tokenEl.getAttribute('data-token-key');
-      if (key) onClickToken(key);
-      return;
+    const editorEl = editorRef.current;
+    if (editorEl) {
+      const hit = resolveTokenEdgeClick(editorEl, e);
+      if (hit) {
+        if (hit.edge === 'inside') {
+          window.getSelection()?.removeAllRanges();
+          onSelectionCapture({ blockId: block.id, blockType: 'text', selectedText: '' }, null, '');
+          const key = hit.tokenEl.getAttribute('data-token-key');
+          if (key) onClickToken(key);
+          return;
+        }
+        placeCaretAtTokenBoundary(editorEl, hit.tokenEl, hit.edge);
+        captureCaret();
+        return;
+      }
     }
     captureCaret();
   };
@@ -395,17 +494,23 @@ const EditableCellContent: React.FC<EditableCellContentProps> = ({
       onMouseUp={captureCaret}
       onKeyUp={captureCaret}
       onClick={(e) => {
-        const target = e.target as HTMLElement;
-        const tokenEl = target.closest('[data-token-key]') as HTMLElement | null;
-        if (tokenEl) {
-          window.getSelection()?.removeAllRanges();
-          onSelectionCapture(
-            { blockId, blockType: 'table', selectedText: '', cellCoord: { row: rowIdx, col: colIdx } },
-            null,
-            ''
-          );
-          const key = tokenEl.getAttribute('data-token-key');
-          if (key) onClickToken(key);
+        const editorEl = ref.current;
+        if (!editorEl) return;
+        const hit = resolveTokenEdgeClick(editorEl, e);
+        if (hit) {
+          if (hit.edge === 'inside') {
+            window.getSelection()?.removeAllRanges();
+            onSelectionCapture(
+              { blockId, blockType: 'table', selectedText: '', cellCoord: { row: rowIdx, col: colIdx } },
+              null,
+              ''
+            );
+            const key = hit.tokenEl.getAttribute('data-token-key');
+            if (key) onClickToken(key);
+            return;
+          }
+          placeCaretAtTokenBoundary(editorEl, hit.tokenEl, hit.edge);
+          captureCaret();
         }
       }}
       onInput={() => {
@@ -604,6 +709,7 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
                         : 'none';
 
                     const displayVal = resolveTextTokens(cell.text, doc.fields);
+                    const cellPad = getTableCellPadding(ts);
 
                     return (
                       <td
@@ -612,7 +718,7 @@ const TableBlockView: React.FC<TableBlockViewProps> = ({
                         rowSpan={cell.rowSpan || 1}
                         className={`contract-paper-td ${isSingleActive ? 'is-cell-active' : ''} ${inRange ? 'is-cell-in-range' : ''}`}
                         style={{
-                          padding: `${ts.cellPadding}px ${Math.round(ts.cellPadding * 1.25)}px`,
+                          padding: `${cellPad.y}px ${cellPad.x}px`,
                           backgroundColor: bg,
                           color,
                           textAlign: cell.align || 'left',
@@ -1072,6 +1178,23 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                   <div
                     className="contract-paper-sheet"
                     data-page-id={page.id}
+                    onClick={(e) => {
+                      const targetEl = e.target as HTMLElement;
+                      if (targetEl.closest('[id^="contract-block-"]')) return;
+                      const editors = Array.from(
+                        e.currentTarget.querySelectorAll<HTMLElement>('[data-block-editor-id]')
+                      );
+                      for (const ed of editors) {
+                        const hit = resolveTokenEdgeClick(ed, e);
+                        if (hit && hit.edge !== 'inside') {
+                          e.stopPropagation();
+                          const blkId = ed.getAttribute('data-block-editor-id');
+                          if (blkId) onFocusBlock(page.id, blkId);
+                          placeCaretAtTokenBoundary(ed, hit.tokenEl, hit.edge);
+                          return;
+                        }
+                      }
+                    }}
                     onContextMenu={(e) => {
                       e.stopPropagation();
                       const targetEl = e.target as HTMLElement;
@@ -1344,6 +1467,28 @@ export const DocumentCanvas: React.FC<DocumentCanvasProps> = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           onFocusBlock(page.id, block.id);
+                          if (block.type === 'text' && e.target === e.currentTarget) {
+                            const editorEl = e.currentTarget.querySelector<HTMLElement>('[data-block-editor-id]');
+                            if (editorEl) {
+                              const hit = resolveTokenEdgeClick(editorEl, e);
+                              if (hit && hit.edge !== 'inside') {
+                                placeCaretAtTokenBoundary(editorEl, hit.tokenEl, hit.edge);
+                              } else {
+                                if (document.activeElement !== editorEl) {
+                                  editorEl.focus({ preventScroll: true });
+                                }
+                                const edRect = editorEl.getBoundingClientRect();
+                                const cx = Math.min(edRect.right - 2, Math.max(edRect.left + 2, e.clientX));
+                                const cy = Math.min(edRect.bottom - 2, Math.max(edRect.top + 2, e.clientY));
+                                const docCaret = document.caretRangeFromPoint?.(cx, cy);
+                                if (docCaret && editorEl.contains(docCaret.startContainer)) {
+                                  const s = window.getSelection();
+                                  s?.removeAllRanges();
+                                  s?.addRange(docCaret);
+                                }
+                              }
+                            }
+                          }
                         }}
                       >
                         {/* Grouped frosted action bar + Assign Setup Field Picker */}

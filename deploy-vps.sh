@@ -52,7 +52,7 @@ rsync -az \
   "$PROJECT_DIR/" "$VPS_HOST:$VPS_DIR/"
 
 if [ ${#SERVICES[@]} -eq 0 ]; then
-  SERVICES=(api frontend browser-worker proxy)
+  SERVICES=(api frontend browser-worker public-web proxy)
 fi
 
 echo "[deploy-vps] Rebuilding and restarting on VPS: ${SERVICES[*]} ..."

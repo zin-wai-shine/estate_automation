@@ -43,6 +43,7 @@ import type {
 } from './types';
 import { BUILTIN_CONTRACT_TEMPLATES, cloneTemplateToDocument, rekeyContractPagesAndBlocks } from './defaultTemplates';
 import {
+  applyTextBlockAlignment,
   collectAllDocSignPlaceText,
   collectReferencedKeys,
   createCell,
@@ -900,6 +901,12 @@ export const ContractsView: React.FC = () => {
             setInlineFontFamily(matchedFont ? matchedFont.value : 'inherit');
           } else {
             setInlineFontFamily('inherit');
+          }
+          const rawAlign = cs.textAlign;
+          if (rawAlign === 'center' || rawAlign === 'right' || rawAlign === 'justify') {
+            setAlignMode(rawAlign);
+          } else {
+            setAlignMode('left');
           }
         }
       }
@@ -1812,6 +1819,73 @@ export const ContractsView: React.FC = () => {
           sel.removeAllRanges();
           sel.addRange(savedRangeRef.current);
         }
+      }
+    }
+
+    const alignCmdMap: Record<string, ContractTableCell['align']> = {
+      justifyLeft: 'left',
+      justifyCenter: 'center',
+      justifyRight: 'right',
+      justifyFull: 'justify',
+    };
+    const nextAlign = alignCmdMap[cmd];
+
+    if (nextAlign && editorEl) {
+      if (isTableCell && cellCoord && cursorTarget) {
+        // Table cell alignment is stored per-cell; avoid execCommand splitting inline token pills into <div>s.
+        Array.from(editorEl.querySelectorAll('div')).forEach((d) => {
+          d.before(...Array.from(d.childNodes));
+          d.remove();
+        });
+        const nextText = serializeCellHtml(editorEl.innerHTML).replace(/\n$/, '');
+        updateActiveDoc((prev) => ({
+          ...prev,
+          pages: prev.pages.map((p) =>
+            p.id !== activePage.id
+              ? p
+              : {
+                  ...p,
+                  blocks: p.blocks.map((b) => {
+                    if (b.id !== cursorTarget.blockId || b.type !== 'table') return b;
+                    return {
+                      ...b,
+                      rows: b.rows.map((row, rIdx) =>
+                        row.map((cell, cIdx) =>
+                          rIdx === cellCoord.row && cIdx === cellCoord.col
+                            ? { ...cell, text: nextText, align: nextAlign }
+                            : cell
+                        )
+                      ),
+                    };
+                  }),
+                }
+          ),
+        }));
+        return;
+      }
+
+      if (targetBlockId) {
+        const nextRange = applyTextBlockAlignment(editorEl, nextAlign, savedRangeRef.current);
+        if (nextRange) {
+          savedRangeRef.current = nextRange;
+        }
+        const nextHtml = serializeEditorHtml(editorEl.innerHTML);
+        updateActiveDoc((prev) => ({
+          ...prev,
+          pages: prev.pages.map((p) =>
+            p.id !== activePage.id
+              ? p
+              : {
+                  ...p,
+                  blocks: p.blocks.map((b) =>
+                    b.id === targetBlockId && b.type === 'text'
+                      ? { ...b, contentHtml: nextHtml }
+                      : b
+                  ),
+                }
+          ),
+        }));
+        return;
       }
     }
 

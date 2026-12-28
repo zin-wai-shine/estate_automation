@@ -17,6 +17,10 @@ import {
   FiMaximize2,
   FiDollarSign,
   FiDatabase,
+  FiSliders,
+  FiSearch,
+  FiChevronLeft,
+  FiChevronRight,
 } from 'react-icons/fi';
 import { HiSparkles } from 'react-icons/hi2';
 import { useTheme } from '../../context/ThemeContext';
@@ -24,6 +28,7 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Select } from '../../components/ui/Select';
 import { DataTable } from '../../components/ui/DataTable';
+import { Modal } from '../../components/ui/Modal';
 import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import {
   getActiveTextAIModelGroups,
@@ -49,7 +54,20 @@ import {
   type PortalRawProperty,
 } from './portalPropertyService';
 
-const PUBLIC_WEB_URL = 'http://localhost:5175';
+function getPublicWebUrl(): string {
+  if (typeof window !== 'undefined') {
+    const { hostname, port, protocol, origin } = window.location;
+    const isLocalViteOrElectron =
+      protocol === 'file:' ||
+      Boolean((window as any).electronInsiteBridge?.isElectron) ||
+      ((hostname === 'localhost' || hostname === '127.0.0.1') && (port === '5173' || port === '5174'));
+    if (isLocalViteOrElectron) {
+      return 'http://localhost:5175';
+    }
+    return `${origin}/site/`;
+  }
+  return 'http://localhost:5175';
+}
 
 const EMPTY_FORM: Partial<PortalProperty> = {
   title: '',
@@ -144,9 +162,115 @@ const INQUIRY_STATUS_OPTIONS = [
   { value: 'closed', label: 'Closed' },
 ];
 
+const PropertyThumbnail: React.FC<{
+  src?: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  borderRadius?: string;
+  photoCount?: number;
+}> = ({ src, alt, width = 54, height = 42, borderRadius = '0.45rem', photoCount }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        width: `${width}px`,
+        height: `${height}px`,
+        borderRadius,
+        backgroundColor: 'var(--bg-secondary)',
+        border: '0.5px solid var(--border-color)',
+        overflow: 'hidden',
+        flexShrink: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {src && !imgFailed ? (
+        <img
+          src={src}
+          alt={alt}
+          onError={() => setImgFailed(true)}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
+      ) : (
+        <FiHome size={width > 60 ? 20 : 16} style={{ color: 'var(--text-muted)', opacity: 0.75 }} />
+      )}
+      {typeof photoCount === 'number' && photoCount > 0 && (
+        <span
+          style={{
+            position: 'absolute',
+            right: '4px',
+            bottom: '4px',
+            padding: '1px 6px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(0, 0, 0, 0.65)',
+            backdropFilter: 'blur(6px)',
+            color: '#FFFFFF',
+            fontSize: '0.625rem',
+            fontWeight: 600,
+            lineHeight: 1.35,
+          }}
+        >
+          {photoCount}
+        </span>
+      )}
+    </div>
+  );
+};
+
+const DetailPhotoStrip: React.FC<{ images?: string[]; title: string }> = ({ images = [], title }) => {
+  const [loadedIdx, setLoadedIdx] = useState<Record<number, boolean>>({});
+  const urls = useMemo(
+    () => images.map((im) => resolvePortalImageUrl(im)).filter(Boolean),
+    [images]
+  );
+
+  useEffect(() => {
+    setLoadedIdx({});
+  }, [images]);
+
+  if (urls.length === 0) return null;
+  const hasAnyLoaded = urls.some((_, i) => Boolean(loadedIdx[i]));
+
+  return (
+    <div
+      className="ea-prop-detail-photos"
+      style={hasAnyLoaded ? undefined : { height: 0, overflow: 'hidden', padding: 0, margin: 0 }}
+    >
+      {urls.map((src, idx) => (
+        <img
+          key={`${src}-${idx}`}
+          src={src}
+          alt={`${title} photo ${idx + 1}`}
+          onLoad={() => setLoadedIdx((prev) => ({ ...prev, [idx]: true }))}
+          onError={() => setLoadedIdx((prev) => ({ ...prev, [idx]: false }))}
+          className="ea-prop-detail-photo-tile"
+          style={{ display: loadedIdx[idx] ? 'block' : 'none' }}
+        />
+      ))}
+    </div>
+  );
+};
+
 export const PropertiesListView: React.FC = () => {
   const { actualTheme } = useTheme();
   const isDark = actualTheme === 'dark';
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const [activeTab, setActiveTab] = useState<'properties' | 'raw' | 'inquiries'>('properties');
   const [properties, setProperties] = useState<PortalProperty[]>([]);
@@ -212,6 +336,17 @@ export const PropertiesListView: React.FC = () => {
   const [deleteRawTarget, setDeleteRawTarget] = useState<PortalRawProperty | null>(null);
   const [bulkDeleteRawIds, setBulkDeleteRawIds] = useState<number[] | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Mobile Apple UI states (Search, Filter Bottom Sheet, Action Bottom Sheet, Selection, Pagination)
+  const [mobileSearch, setMobileSearch] = useState('');
+  const [mobilePage, setMobilePage] = useState(0);
+  const [mobilePageSize, setMobilePageSize] = useState(10);
+  const [mobileSelectMode, setMobileSelectMode] = useState(false);
+  const [mobileSelectedIds, setMobileSelectedIds] = useState<number[]>([]);
+  const [mobileSelectedRawIds, setMobileSelectedRawIds] = useState<number[]>([]);
+  const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
+  const [mobileActionProp, setMobileActionProp] = useState<PortalProperty | null>(null);
+  const [mobileActionRaw, setMobileActionRaw] = useState<PortalRawProperty | null>(null);
 
   const loadData = useCallback(async (opts?: { silent?: boolean }) => {
     const isInitial = !hasLoadedRef.current && !opts?.silent;
@@ -376,13 +511,16 @@ export const PropertiesListView: React.FC = () => {
     }
   }, [loadData]);
 
-  const handleBulkStatusUpdate = async (nextStatus: PortalProperty['status']) => {
-    if (selectedRows.length === 0) return;
+  const handleBulkStatusUpdate = async (nextStatus: PortalProperty['status'], idsOverride?: number[]) => {
+    const targetIds = idsOverride && idsOverride.length > 0 ? idsOverride : selectedRows.map((r) => r.id);
+    if (targetIds.length === 0) return;
     try {
-      await Promise.all(selectedRows.map((p) => updatePortalProperty(p.id, { status: nextStatus })));
+      await Promise.all(targetIds.map((id) => updatePortalProperty(id, { status: nextStatus })));
       setResetSelectionKey((k) => k + 1);
       setSelectedRows([]);
-      setBanner(`Updated ${selectedRows.length} properties to ${nextStatus}.`);
+      setMobileSelectedIds([]);
+      setMobileSelectMode(false);
+      setBanner(`Updated ${targetIds.length} properties to ${nextStatus}.`);
       await loadData({ silent: true });
     } catch (err: any) {
       setBanner(err?.message || 'Bulk update failed');
@@ -396,6 +534,8 @@ export const PropertiesListView: React.FC = () => {
         await Promise.all(bulkDeleteIds.map((id) => deletePortalProperty(id)));
         setBulkDeleteIds(null);
         setSelectedRows([]);
+        setMobileSelectedIds([]);
+        setMobileSelectMode(false);
         setResetSelectionKey((k) => k + 1);
         setBanner(`Deleted ${bulkDeleteIds.length} properties.`);
       } else if (deleteTarget) {
@@ -406,6 +546,8 @@ export const PropertiesListView: React.FC = () => {
         await Promise.all(bulkDeleteRawIds.map((id) => deletePortalRawProperty(id)));
         setBulkDeleteRawIds(null);
         setSelectedRawRows([]);
+        setMobileSelectedRawIds([]);
+        setMobileSelectMode(false);
         setResetRawSelectionKey((k) => k + 1);
         setBanner(`Deleted ${bulkDeleteRawIds.length} raw data rows.`);
       } else if (deleteRawTarget) {
@@ -472,30 +614,7 @@ export const PropertiesListView: React.FC = () => {
           const displayTitle = normalizeText(prop.condo_name || prop.title) || 'Untitled Property';
           return (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div
-                style={{
-                  width: '54px',
-                  height: '42px',
-                  borderRadius: '0.45rem',
-                  backgroundColor: subBg,
-                  border: `1px solid ${borderCol}`,
-                  overflow: 'hidden',
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {thumb ? (
-                  <img
-                    src={thumb}
-                    alt={prop.title}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                  />
-                ) : (
-                  <FiHome size={16} style={{ color: 'var(--text-muted)' }} />
-                )}
-              </div>
+              <PropertyThumbnail src={thumb} alt={prop.title} width={54} height={42} borderRadius="0.45rem" />
               <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <div
                   style={{
@@ -635,7 +754,7 @@ export const PropertiesListView: React.FC = () => {
                 <button
                   type="button"
                   title="Preview on Public Site"
-                  onClick={() => window.open(`${PUBLIC_WEB_URL}?property=${encodeURIComponent(prop.slug)}`, '_blank')}
+                  onClick={() => window.open(`${getPublicWebUrl()}?property=${encodeURIComponent(prop.slug)}`, '_blank')}
                   style={{
                     width: '30px',
                     height: '30px',
@@ -1030,6 +1149,60 @@ export const PropertiesListView: React.FC = () => {
     [loadData]
   );
 
+  const mobileQuery = mobileSearch.trim().toLowerCase();
+  const mobileFilteredProperties = useMemo(() => {
+    if (!mobileQuery) return filteredProperties;
+    return filteredProperties.filter((p) =>
+      `${p.title || ''} ${p.condo_name || ''} ${p.bts_mrt || ''} ${p.district || ''} ${p.listing_code || ''}`
+        .toLowerCase()
+        .includes(mobileQuery)
+    );
+  }, [filteredProperties, mobileQuery]);
+
+  const mobileFilteredRaw = useMemo(() => {
+    if (!mobileQuery) return filteredRawProperties;
+    return filteredRawProperties.filter((r) =>
+      `${r.code || ''} ${r.project || ''} ${r.bts_mrt || ''} ${r.contact_info || ''} ${r.from_source || ''} ${r.original_link || ''}`
+        .toLowerCase()
+        .includes(mobileQuery)
+    );
+  }, [filteredRawProperties, mobileQuery]);
+
+  const mobileFilteredInquiries = useMemo(() => {
+    if (!mobileQuery) return inquiries;
+    return inquiries.filter((q) =>
+      `${q.name || ''} ${q.contact || ''} ${q.property_title || ''} ${q.message || ''}`
+        .toLowerCase()
+        .includes(mobileQuery)
+    );
+  }, [inquiries, mobileQuery]);
+
+  useEffect(() => {
+    setMobilePage(0);
+    setMobileSelectMode(false);
+    setMobileSelectedIds([]);
+    setMobileSelectedRawIds([]);
+  }, [activeTab]);
+
+  useEffect(() => {
+    setMobilePage(0);
+  }, [mobileQuery, statusFilter, typeFilter, ownerFilter, petFilter, mobilePageSize]);
+
+  const mobileActiveFilterCount =
+    activeTab === 'properties'
+      ? (statusFilter !== 'all' ? 1 : 0) + (typeFilter !== 'all' ? 1 : 0)
+      : activeTab === 'raw'
+        ? (ownerFilter !== 'all' ? 1 : 0) + (petFilter !== 'all' ? 1 : 0)
+        : 0;
+
+  const toggleMobileSelectId = (id: number) => {
+    if (activeTab === 'properties') {
+      setMobileSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    } else if (activeTab === 'raw') {
+      setMobileSelectedRawIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    }
+  };
+
   const renderSegmentedTabs = (inHeader = false) => (
     <div
       style={{
@@ -1078,29 +1251,50 @@ export const PropertiesListView: React.FC = () => {
     </div>
   );
 
-  const renderHeaderActions = () => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-      <Button
-        variant="outline"
-        size="sm"
-        leftIcon={<FiExternalLink size={13} />}
-        onClick={() => window.open(PUBLIC_WEB_URL, '_blank')}
-        title="Open Public Site"
-        style={{ height: '30px', padding: '0 0.75rem' }}
-      >
-        Public Site
-      </Button>
-      <Button
-        variant="primary"
-        size="sm"
-        leftIcon={<FiPlus size={13} />}
-        onClick={() => (activeTab === 'raw' ? openEditRawModal() : openEditModal())}
-        style={{ height: '30px', padding: '0 0.75rem' }}
-      >
-        {activeTab === 'raw' ? 'Add Raw Row' : 'Add Property'}
-      </Button>
-    </div>
-  );
+  const renderHeaderActions = () =>
+    isMobile ? (
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        <button
+          type="button"
+          className="ea-prop-mob-header-icon"
+          onClick={() => window.open(getPublicWebUrl(), '_blank')}
+          title="Open Public Site"
+          aria-label="Open Public Site"
+        >
+          <FiExternalLink size={16} />
+        </button>
+        <button
+          type="button"
+          className="ea-prop-mob-header-add"
+          onClick={() => (activeTab === 'raw' ? openEditRawModal() : openEditModal())}
+        >
+          <FiPlus size={16} />
+          <span>Add</span>
+        </button>
+      </div>
+    ) : (
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+        <Button
+          variant="outline"
+          size="sm"
+          leftIcon={<FiExternalLink size={13} />}
+          onClick={() => window.open(getPublicWebUrl(), '_blank')}
+          title="Open Public Site"
+          style={{ height: '30px', padding: '0 0.75rem' }}
+        >
+          Public Site
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          leftIcon={<FiPlus size={13} />}
+          onClick={() => (activeTab === 'raw' ? openEditRawModal() : openEditModal())}
+          style={{ height: '30px', padding: '0 0.75rem' }}
+        >
+          {activeTab === 'raw' ? 'Add Raw Row' : 'Add Property'}
+        </Button>
+      </div>
+    );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', width: '100%' }}>
@@ -1138,260 +1332,1079 @@ export const PropertiesListView: React.FC = () => {
         </div>
       )}
 
-      {/* DataTable View (Inventory, Raw Data, or Inquiries) */}
-      {(() => {
-        const mobileTabs = !headerCenterEl ? renderSegmentedTabs(false) : null;
+      {/* Mobile Apple Cards Layout vs Desktop DataTable */}
+      {isMobile ? (
+        (() => {
+          const totalItems =
+            activeTab === 'properties'
+              ? mobileFilteredProperties.length
+              : activeTab === 'raw'
+                ? mobileFilteredRaw.length
+                : mobileFilteredInquiries.length;
+          const totalPages = Math.max(1, Math.ceil(totalItems / mobilePageSize));
+          const safePage = Math.min(mobilePage, totalPages - 1);
+          const start = totalItems === 0 ? 0 : safePage * mobilePageSize;
+          const end = Math.min(totalItems, start + mobilePageSize);
+          const pageProps = mobileFilteredProperties.slice(start, end);
+          const pageRaw = mobileFilteredRaw.slice(start, end);
+          const pageInquiries = mobileFilteredInquiries.slice(start, end);
+          const activeSelIds = activeTab === 'properties' ? mobileSelectedIds : mobileSelectedRawIds;
 
-        if (activeTab === 'properties') {
+          const statusDotColor = (st: PortalProperty['status']) =>
+            st === 'published'
+              ? isDark ? '#30D158' : '#34C759'
+              : st === 'rented'
+                ? '#0A84FF'
+                : st === 'sold'
+                  ? '#FF9F0A'
+                  : isDark ? 'rgba(235,235,245,0.4)' : 'rgba(60,60,67,0.36)';
+
+          const statusLabel = (st: PortalProperty['status']) =>
+            st === 'published' ? 'Published' : st === 'rented' ? 'Rented' : st === 'sold' ? 'Sold' : 'Draft';
+
           return (
-            <DataTable
-              data={filteredProperties}
-              columns={propertyColumns}
-              getRowId={(r) => String(r.id)}
-              isLoading={isLoading}
-              isRefreshing={isRefreshing}
-              loadingText="Loading saved properties..."
-              minTableWidth="1040px"
-              searchPlaceholder="Search title, condo, BTS, district, code..."
-              enableRowSelection
-              resetSelectionKey={resetSelectionKey}
-              onSelectedRowsChange={setSelectedRows}
-              toolbarLeft={
-                (mobileTabs || selectedRows.length > 0) ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    {mobileTabs}
-                    {selectedRows.length > 0 && (
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          leftIcon={<FiCheck />}
-                          onClick={() => handleBulkStatusUpdate('published')}
+            <div className="ea-prop-mob-root">
+              {/* Apple Capsule Segmented Control */}
+              <div className="ea-prop-mob-seg" role="tablist" aria-label="Property views">
+                {[
+                  { id: 'properties' as const, label: `Inventory (${stats.total})` },
+                  { id: 'raw' as const, label: `Raw (${stats.raw_total ?? rawProperties.length})` },
+                  { id: 'inquiries' as const, label: `Inquiries (${inquiries.length})` },
+                ].map((tab) => {
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`ea-prop-mob-seg-btn${active ? ' is-active' : ''}`}
+                      onClick={() => setActiveTab(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Search Pill + Single Filter Button (No Redundant Select or Duplicate Strip) */}
+              <div className="ea-prop-mob-search-row">
+                <div className="ea-prop-mob-search-box">
+                  <FiSearch size={15} className="ea-prop-mob-search-ico" />
+                  <input
+                    type="text"
+                    value={mobileSearch}
+                    onChange={(e) => setMobileSearch(e.target.value)}
+                    placeholder={
+                      activeTab === 'raw'
+                        ? 'Search code, project, BTS...'
+                        : activeTab === 'inquiries'
+                          ? 'Search customer, property...'
+                          : 'Search condo, BTS, code...'
+                    }
+                    className="ea-prop-mob-search-input"
+                  />
+                  {mobileSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileSearch('')}
+                      aria-label="Clear search"
+                      className="ea-prop-mob-clear-btn"
+                    >
+                      <FiX size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {activeTab !== 'inquiries' && (
+                  <button
+                    type="button"
+                    className={`ea-prop-mob-circle-btn${mobileActiveFilterCount > 0 || mobileSelectMode ? ' is-active' : ''}`}
+                    onClick={() => setIsMobileFilterOpen(true)}
+                    aria-label="Filters & Options"
+                  >
+                    <FiSliders size={16} />
+                    {mobileActiveFilterCount > 0 && (
+                      <span className="ea-prop-mob-filter-badge">{mobileActiveFilterCount}</span>
+                    )}
+                  </button>
+                )}
+
+                {mobileSelectMode && (
+                  <button
+                    type="button"
+                    className="ea-prop-mob-pill-btn is-active"
+                    onClick={() => {
+                      setMobileSelectMode(false);
+                      setMobileSelectedIds([]);
+                      setMobileSelectedRawIds([]);
+                    }}
+                  >
+                    Done
+                  </button>
+                )}
+              </div>
+
+              {/* Mobile Cards List / Skeleton */}
+              {isLoading && totalItems === 0 ? (
+                <div className="ea-prop-mob-list" aria-busy="true" aria-label="Loading properties">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div key={idx} className="ea-prop-mob-card">
+                      <div className="ea-prop-mob-card-main">
+                        <span className="ea-skeleton" style={{ width: '68px', height: '68px', borderRadius: '12px', flexShrink: 0 }} />
+                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                          <span className="ea-skeleton" style={{ width: '78%', height: '15px', borderRadius: '9999px' }} />
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <span className="ea-skeleton" style={{ width: '92px', height: '14px', borderRadius: '9999px' }} />
+                            <span className="ea-skeleton-muted" style={{ width: '58px', height: '14px', borderRadius: '9999px' }} />
+                          </div>
+                          <span className="ea-skeleton-muted" style={{ width: '64%', height: '12px', borderRadius: '9999px' }} />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : totalItems === 0 ? (
+                <div className="ea-prop-mob-empty">
+                  {activeTab === 'properties' ? (
+                    <>
+                      <LuBuilding2 size={24} style={{ color: 'var(--text-muted)' }} />
+                      <div className="ea-prop-mob-empty-title">No matching properties</div>
+                      <div className="ea-prop-mob-empty-sub">
+                        Tap <strong>+ Add</strong> above or adjust your search and filters.
+                      </div>
+                    </>
+                  ) : activeTab === 'raw' ? (
+                    <>
+                      <FiDatabase size={24} style={{ color: 'var(--text-muted)' }} />
+                      <div className="ea-prop-mob-empty-title">No matching raw rows</div>
+                      <div className="ea-prop-mob-empty-sub">
+                        Tap <strong>+ Add</strong> above or save extracted rows from workflows.
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <FiMessageSquare size={24} style={{ color: 'var(--text-muted)' }} />
+                      <div className="ea-prop-mob-empty-title">No customer inquiries yet</div>
+                      <div className="ea-prop-mob-empty-sub">
+                        Public site inquiries will appear here automatically.
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="ea-prop-mob-list">
+                  {activeTab === 'properties' &&
+                    pageProps.map((prop) => {
+                      const thumb = resolvePortalImageUrl(prop.thumbnail_url || prop.images?.[0]);
+                      const displayTitle = normalizeText(prop.condo_name || prop.title) || 'Untitled Property';
+                      const isSel = mobileSelectedIds.includes(prop.id);
+                      const specsLine = [
+                        prop.bedrooms === 0 ? 'Studio' : `${prop.bedrooms} Bed`,
+                        `${prop.bathrooms || 1} Bath`,
+                        prop.size_sqm > 0 ? `${prop.size_sqm} sqm` : '',
+                        prop.floor ? `Fl.${prop.floor}` : '',
+                        normalizeText(prop.bts_mrt) || normalizeText(prop.district),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+
+                      return (
+                        <div
+                          key={prop.id}
+                          className={`ea-prop-mob-card${isSel ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            if (mobileSelectMode) {
+                              toggleMobileSelectId(prop.id);
+                            } else {
+                              setMobileActionProp(prop);
+                            }
+                          }}
                         >
-                          Publish ({selectedRows.length})
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleBulkStatusUpdate('draft')}
+                          <div className="ea-prop-mob-card-main">
+                            {mobileSelectMode && (
+                              <span className={`ea-prop-mob-check${isSel ? ' is-checked' : ''}`} aria-hidden="true">
+                                {isSel && <FiCheck size={12} />}
+                              </span>
+                            )}
+                            <PropertyThumbnail
+                              src={thumb}
+                              alt={displayTitle}
+                              width={68}
+                              height={68}
+                              borderRadius="12px"
+                            />
+                            <div className="ea-prop-mob-card-body">
+                              <div className="ea-prop-mob-card-title">{displayTitle}</div>
+
+                              <div className="ea-prop-mob-price-row">
+                                <span className="ea-prop-mob-price">
+                                  {prop.price > 0
+                                    ? `THB ${Number(prop.price).toLocaleString()}${prop.listing_type === 'rent' ? ' / mo' : ''}`
+                                    : 'On request'}
+                                </span>
+                                <span className="ea-prop-mob-type-text">
+                                  · {prop.listing_type === 'sale' ? 'For Sale' : 'For Rent'}
+                                </span>
+                              </div>
+
+                              <div className="ea-prop-mob-meta-line">{specsLine}</div>
+
+                              <div className="ea-prop-mob-submeta">
+                                <span className="ea-prop-mob-status-inline">
+                                  <span className="ea-prop-mob-status-dot" style={{ backgroundColor: statusDotColor(prop.status) }} />
+                                  <span>{statusLabel(prop.status)}</span>
+                                </span>
+                                {prop.images && prop.images.length > 0 && (
+                                  <span>· {prop.images.length} photos</span>
+                                )}
+                                {prop.listing_code && <span>· {prop.listing_code}</span>}
+                              </div>
+                            </div>
+
+                            {!mobileSelectMode && (
+                              <FiChevronRight className="ea-mob-chevron" style={{ marginLeft: '2px' }} />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                  {activeTab === 'raw' &&
+                    pageRaw.map((row) => {
+                      const isSel = mobileSelectedRawIds.includes(row.id);
+                      const ownerLabel = normalizeText(row.owner_agent) || 'Agent';
+                      const petLabel = normalizeText(row.pet_allowed) || 'No';
+                      const rawSpecs = [
+                        normalizeText(row.room_type),
+                        normalizeText(row.size) ? `${normalizeText(row.size)} sqm` : '',
+                        normalizeText(row.floor) ? `Fl.${normalizeText(row.floor)}` : '',
+                        normalizeText(row.bts_mrt),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+
+                      return (
+                        <div
+                          key={row.id}
+                          className={`ea-prop-mob-card${isSel ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            if (mobileSelectMode) {
+                              toggleMobileSelectId(row.id);
+                            } else {
+                              setMobileActionRaw(row);
+                            }
+                          }}
+                        >
+                          <div className="ea-prop-mob-card-main">
+                            {mobileSelectMode && (
+                              <span className={`ea-prop-mob-check${isSel ? ' is-checked' : ''}`} aria-hidden="true">
+                                {isSel && <FiCheck size={12} />}
+                              </span>
+                            )}
+                            <div className="ea-prop-mob-card-body">
+                              <div className="ea-prop-mob-card-title">
+                                {normalizeText(row.project) || normalizeText(row.code) || `Row #${row.id}`}
+                              </div>
+
+                              <div className="ea-prop-mob-price-row">
+                                <span className="ea-prop-mob-price">
+                                  {normalizeText(row.price) || 'No price'}
+                                </span>
+                                {row.code && <span className="ea-prop-mob-type-text">· {row.code}</span>}
+                              </div>
+
+                              {rawSpecs && <div className="ea-prop-mob-meta-line">{rawSpecs}</div>}
+
+                              <div className="ea-prop-mob-submeta">
+                                <span>{ownerLabel}</span>
+                                <span>· Pet: {petLabel}</span>
+                                {normalizeText(row.contact_info) && (
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    · {normalizeText(row.contact_info)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {!mobileSelectMode && (
+                              <FiChevronRight className="ea-mob-chevron" style={{ marginLeft: '2px' }} />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                  {activeTab === 'inquiries' &&
+                    pageInquiries.map((inq) => (
+                      <div key={inq.id} className="ea-prop-mob-card" style={{ cursor: 'default' }}>
+                        <div className="ea-prop-mob-card-main">
+                          <div className="ea-prop-mob-card-body">
+                            <div className="ea-prop-mob-card-head">
+                              <span className="ea-prop-mob-card-title">{inq.name}</span>
+                              <span className="ea-prop-mob-code">{new Date(inq.created_at).toLocaleDateString()}</span>
+                            </div>
+                            <div className="ea-prop-mob-price" style={{ fontSize: '0.875rem' }}>
+                              {inq.contact}
+                            </div>
+                            <div className="ea-prop-mob-meta-line">
+                              {inq.property_title || 'General Inquiry'}
+                            </div>
+                            {inq.message && (
+                              <p style={{ margin: '4px 0 0', fontSize: '0.84375rem', color: 'var(--text-primary)', lineHeight: 1.45 }}>
+                                {inq.message}
+                              </p>
+                            )}
+                            <div className="ea-prop-mob-card-foot" style={{ marginTop: '8px', padding: '0.65rem 0 0' }}>
+                              <span className="ea-prop-mob-meta-line">Status</span>
+                              <div style={{ width: '132px' }}>
+                                <Select
+                                  width="132px"
+                                  height="36px"
+                                  isSearchable={false}
+                                  options={INQUIRY_STATUS_OPTIONS}
+                                  value={inq.status}
+                                  onChange={async (val) => {
+                                    setInquiries((prev) =>
+                                      prev.map((q) => (q.id === inq.id ? { ...q, status: val as PortalInquiry['status'] } : q))
+                                    );
+                                    await updatePortalInquiryStatus(inq.id, val as PortalInquiry['status']);
+                                    loadData({ silent: true });
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              {/* Pinned Sticky Apple Pagination Footer with Bottom Blur & Subtle Scrim */}
+              {totalPages > 1 && !(mobileSelectMode && activeSelIds.length > 0) && (
+                <div className="ea-prop-mob-pager-dock">
+                  <div className="ea-prop-mob-pager">
+                    <span className="ea-prop-mob-pager-info">
+                      <strong>{start + 1}–{end}</strong> of <strong>{totalItems}</strong>
+                    </span>
+                    <div className="ea-prop-mob-pager-controls">
+                      <button
+                        type="button"
+                        className="ea-prop-mob-pager-btn"
+                        disabled={safePage === 0}
+                        onClick={() => {
+                          setMobilePage((p) => Math.max(0, p - 1));
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        aria-label="Previous page"
+                      >
+                        <FiChevronLeft size={16} />
+                      </button>
+                      <span className="ea-prop-mob-pager-page">
+                        {safePage + 1} / {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="ea-prop-mob-pager-btn"
+                        disabled={safePage >= totalPages - 1}
+                        onClick={() => {
+                          setMobilePage((p) => Math.min(totalPages - 1, p + 1));
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        aria-label="Next page"
+                      >
+                        <FiChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Floating Bulk Selection Dock */}
+              {mobileSelectMode && activeSelIds.length > 0 && (
+                <div className="ea-prop-mob-bulk-bar">
+                  <span className="ea-prop-mob-bulk-count">{activeSelIds.length} selected</span>
+                  <div className="ea-prop-mob-bulk-actions">
+                    {activeTab === 'properties' && (
+                      <>
+                        <button
+                          type="button"
+                          className="ea-set-pill-btn is-primary"
+                          onClick={() => handleBulkStatusUpdate('published', mobileSelectedIds)}
+                        >
+                          Publish
+                        </button>
+                        <button
+                          type="button"
+                          className="ea-set-pill-btn"
+                          onClick={() => handleBulkStatusUpdate('draft', mobileSelectedIds)}
                         >
                           Draft
-                        </Button>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="ea-set-pill-btn is-danger"
+                      onClick={() =>
+                        activeTab === 'properties'
+                          ? setBulkDeleteIds(mobileSelectedIds)
+                          : setBulkDeleteRawIds(mobileSelectedRawIds)
+                      }
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()
+      ) : (
+        /* Desktop DataTable View (Unchanged) */
+        (() => {
+          const mobileTabs = !headerCenterEl ? renderSegmentedTabs(false) : null;
+
+          if (activeTab === 'properties') {
+            return (
+              <DataTable
+                data={filteredProperties}
+                columns={propertyColumns}
+                getRowId={(r) => String(r.id)}
+                isLoading={isLoading}
+                isRefreshing={isRefreshing}
+                loadingText="Loading saved properties..."
+                minTableWidth="1040px"
+                searchPlaceholder="Search title, condo, BTS, district, code..."
+                enableRowSelection
+                resetSelectionKey={resetSelectionKey}
+                onSelectedRowsChange={setSelectedRows}
+                toolbarLeft={
+                  (mobileTabs || selectedRows.length > 0) ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      {mobileTabs}
+                      {selectedRows.length > 0 && (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            leftIcon={<FiCheck />}
+                            onClick={() => handleBulkStatusUpdate('published')}
+                          >
+                            Publish ({selectedRows.length})
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleBulkStatusUpdate('draft')}
+                          >
+                            Draft
+                          </Button>
+                          <Button
+                            variant="danger-outline"
+                            size="sm"
+                            leftIcon={<FiTrash2 />}
+                            onClick={() => setBulkDeleteIds(selectedRows.map((r) => r.id))}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : undefined
+                }
+                toolbarRight={
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <div
+                      title={
+                        aiModelSavedMsg ||
+                        `Public Site AI Chat Model (${isSavingAiModel ? 'Syncing...' : publicSearchProvider || 'Active'})`
+                      }
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.4rem',
+                      }}
+                    >
+                      <HiSparkles size={13} color={isSavingAiModel ? '#3B82F6' : '#A855F7'} style={{ flexShrink: 0 }} />
+                      <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                        AI Search
+                      </span>
+                      <Select
+                        width="195px"
+                        height="34px"
+                        options={modelGroups.map((g) => ({
+                          label: g.label,
+                          options: g.options.map((o) => ({ value: o.value, label: o.label })),
+                        }))}
+                        value={publicSearchModel}
+                        onChange={handleSelectPublicAiModel}
+                      />
+                    </div>
+                    <Select
+                      width="126px"
+                      height="34px"
+                      isSearchable={false}
+                      options={STATUS_FILTER_OPTIONS}
+                      value={statusFilter}
+                      onChange={setStatusFilter}
+                    />
+                    <Select
+                      width="126px"
+                      height="34px"
+                      isSearchable={false}
+                      options={TYPE_FILTER_OPTIONS}
+                      value={typeFilter}
+                      onChange={setTypeFilter}
+                    />
+                  </div>
+                }
+                emptyContent={
+                  <div style={{ padding: '2.5rem 1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
+                    <LuBuilding2 size={24} style={{ color: 'var(--text-muted)' }} />
+                    <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      No saved properties yet
+                    </div>
+                    <div style={{ fontSize: '0.78125rem', color: 'var(--text-muted)', maxWidth: '420px' }}>
+                      Add a <strong>Properties List</strong> receiver box to any workflow canvas to extract text with AI and store images here, or click <strong>Add Property</strong>.
+                    </div>
+                  </div>
+                }
+              />
+            );
+          }
+
+          if (activeTab === 'raw') {
+            return (
+              <DataTable
+                data={filteredRawProperties}
+                columns={rawColumns}
+                getRowId={(r) => String(r.id)}
+                isLoading={isLoading}
+                isRefreshing={isRefreshing}
+                skeletonRowAvatar={false}
+                loadingText="Loading raw data rows..."
+                minTableWidth="1260px"
+                searchPlaceholder="Search code, project, BTS/MRT, contact, from, link..."
+                enableRowSelection
+                resetSelectionKey={resetRawSelectionKey}
+                onSelectedRowsChange={setSelectedRawRows}
+                toolbarLeft={
+                  (mobileTabs || selectedRawRows.length > 0) ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      {mobileTabs}
+                      {selectedRawRows.length > 0 && (
                         <Button
                           variant="danger-outline"
                           size="sm"
                           leftIcon={<FiTrash2 />}
-                          onClick={() => setBulkDeleteIds(selectedRows.map((r) => r.id))}
+                          onClick={() => setBulkDeleteRawIds(selectedRawRows.map((r) => r.id))}
                         >
-                          Delete
+                          Delete ({selectedRawRows.length})
                         </Button>
-                      </div>
-                    )}
-                  </div>
-                ) : undefined
-              }
-              toolbarRight={
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <div
-                    title={
-                      aiModelSavedMsg ||
-                      `Public Site AI Chat Model (${isSavingAiModel ? 'Syncing...' : publicSearchProvider || 'Active'})`
-                    }
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.4rem',
-                    }}
-                  >
-                    <HiSparkles size={13} color={isSavingAiModel ? '#3B82F6' : '#A855F7'} style={{ flexShrink: 0 }} />
-                    <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                      AI Search
-                    </span>
+                      )}
+                    </div>
+                  ) : undefined
+                }
+                toolbarRight={
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <Select
-                      width="195px"
+                      width="145px"
                       height="34px"
-                      options={modelGroups.map((g) => ({
-                        label: g.label,
-                        options: g.options.map((o) => ({ value: o.value, label: o.label })),
-                      }))}
-                      value={publicSearchModel}
-                      onChange={handleSelectPublicAiModel}
+                      isSearchable={false}
+                      options={OWNER_FILTER_OPTIONS}
+                      value={ownerFilter}
+                      onChange={setOwnerFilter}
+                    />
+                    <Select
+                      width="150px"
+                      height="34px"
+                      isSearchable={false}
+                      options={PET_FILTER_OPTIONS}
+                      value={petFilter}
+                      onChange={setPetFilter}
                     />
                   </div>
-                  <Select
-                    width="126px"
-                    height="34px"
-                    isSearchable={false}
-                    options={STATUS_FILTER_OPTIONS}
-                    value={statusFilter}
-                    onChange={setStatusFilter}
-                  />
-                  <Select
-                    width="126px"
-                    height="34px"
-                    isSearchable={false}
-                    options={TYPE_FILTER_OPTIONS}
-                    value={typeFilter}
-                    onChange={setTypeFilter}
-                  />
-                </div>
-              }
-              emptyContent={
-                <div style={{ padding: '2.5rem 1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
-                  <LuBuilding2 size={24} style={{ color: 'var(--text-muted)' }} />
-                  <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    No saved properties yet
+                }
+                emptyContent={
+                  <div style={{ padding: '2.5rem 1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
+                    <FiDatabase size={24} style={{ color: 'var(--text-muted)' }} />
+                    <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      No raw data rows yet
+                    </div>
+                    <div style={{ fontSize: '0.78125rem', color: 'var(--text-muted)', maxWidth: '440px' }}>
+                      In your workflow's <strong>Properties List</strong> box, set <strong>Save Destination</strong> to <strong>Raw Data Table (12 Columns)</strong> or <strong>Both Lists</strong>, or click <strong>Add Raw Row</strong>.
+                    </div>
                   </div>
-                  <div style={{ fontSize: '0.78125rem', color: 'var(--text-muted)', maxWidth: '420px' }}>
-                    Add a <strong>Properties List</strong> receiver box to any workflow canvas to extract text with AI and store images here, or click <strong>Add Property</strong>.
-                  </div>
-                </div>
-              }
-            />
-          );
-        }
+                }
+              />
+            );
+          }
 
-        if (activeTab === 'raw') {
           return (
             <DataTable
-              data={filteredRawProperties}
-              columns={rawColumns}
+              data={inquiries}
+              columns={inquiryColumns}
               getRowId={(r) => String(r.id)}
               isLoading={isLoading}
               isRefreshing={isRefreshing}
               skeletonRowAvatar={false}
-              loadingText="Loading raw data rows..."
-              minTableWidth="1260px"
-              searchPlaceholder="Search code, project, BTS/MRT, contact, from, link..."
-              enableRowSelection
-              resetSelectionKey={resetRawSelectionKey}
-              onSelectedRowsChange={setSelectedRawRows}
+              loadingText="Loading customer inquiries..."
+              searchPlaceholder="Search customer, contact, property..."
               toolbarLeft={
-                (mobileTabs || selectedRawRows.length > 0) ? (
+                mobileTabs ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                     {mobileTabs}
-                    {selectedRawRows.length > 0 && (
-                      <Button
-                        variant="danger-outline"
-                        size="sm"
-                        leftIcon={<FiTrash2 />}
-                        onClick={() => setBulkDeleteRawIds(selectedRawRows.map((r) => r.id))}
-                      >
-                        Delete ({selectedRawRows.length})
-                      </Button>
-                    )}
                   </div>
                 ) : undefined
               }
-              toolbarRight={
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <Select
-                    width="145px"
-                    height="34px"
-                    isSearchable={false}
-                    options={OWNER_FILTER_OPTIONS}
-                    value={ownerFilter}
-                    onChange={setOwnerFilter}
-                  />
-                  <Select
-                    width="150px"
-                    height="34px"
-                    isSearchable={false}
-                    options={PET_FILTER_OPTIONS}
-                    value={petFilter}
-                    onChange={setPetFilter}
-                  />
-                </div>
-              }
               emptyContent={
-                <div style={{ padding: '2.5rem 1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
-                  <FiDatabase size={24} style={{ color: 'var(--text-muted)' }} />
-                  <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    No raw data rows yet
-                  </div>
-                  <div style={{ fontSize: '0.78125rem', color: 'var(--text-muted)', maxWidth: '440px' }}>
-                    In your workflow's <strong>Properties List</strong> box, set <strong>Save Destination</strong> to <strong>Raw Data Table (12 Columns)</strong> or <strong>Both Lists</strong>, or click <strong>Add Raw Row</strong>.
-                  </div>
+                <div style={{ padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8125rem' }}>
+                  No customer inquiries yet from the public site.
                 </div>
               }
             />
           );
+        })()
+      )}
+
+      {/* Mobile Bottom Sheet 1: Filters & AI Search Popup */}
+      <Modal
+        isOpen={isMobileFilterOpen}
+        onClose={() => setIsMobileFilterOpen(false)}
+        title="Filters & AI Search"
+        maxWidth="460px"
+        bodyPadding="0.9rem 1rem 1rem"
+        footer={
+          <div className="ea-prop-sheet-footer">
+            <button
+              type="button"
+              className="ea-prop-sheet-btn is-secondary"
+              onClick={() => {
+                setStatusFilter('all');
+                setTypeFilter('all');
+                setOwnerFilter('all');
+                setPetFilter('all');
+                setMobilePageSize(10);
+              }}
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              className="ea-prop-sheet-btn is-primary"
+              onClick={() => setIsMobileFilterOpen(false)}
+            >
+              Done
+            </button>
+          </div>
         }
-
-        return (
-          <DataTable
-            data={inquiries}
-            columns={inquiryColumns}
-            getRowId={(r) => String(r.id)}
-            isLoading={isLoading}
-            isRefreshing={isRefreshing}
-            skeletonRowAvatar={false}
-            loadingText="Loading customer inquiries..."
-            searchPlaceholder="Search customer, contact, property..."
-            toolbarLeft={
-              mobileTabs ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  {mobileTabs}
+      >
+        <div className="ea-set-stack" style={{ gap: '1rem' }}>
+          {activeTab === 'properties' && (
+            <>
+              <div className="ea-set-section">
+                <div className="ea-set-label">Public Site AI Chat Model</div>
+                <div className="ea-set-card" style={{ padding: '0.8rem 0.9rem' }}>
+                  <Select
+                    width="100%"
+                    height="42px"
+                    options={modelGroups.map((g) => ({
+                      label: g.label,
+                      options: g.options.map((o) => ({ value: o.value, label: o.label })),
+                    }))}
+                    value={publicSearchModel}
+                    onChange={handleSelectPublicAiModel}
+                  />
                 </div>
-              ) : undefined
-            }
-            emptyContent={
-              <div style={{ padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8125rem' }}>
-                No customer inquiries yet from the public site.
               </div>
-            }
-          />
-        );
-      })()}
 
-      {/* Create / Edit Property Modal (Package Select dropdowns throughout) */}
-      {editingProperty && (
-        <div
-          onClick={() => !isSavingForm && setEditingProperty(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.55)',
-            backdropFilter: 'blur(6px)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-          }}
-        >
-          <form
-            onSubmit={handleSaveModal}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: '680px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              backgroundColor: cardBg,
-              border: `1px solid ${borderCol}`,
-              borderRadius: '1rem',
-              padding: '1.25rem 1.5rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.875rem',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.4)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                {editingProperty.id ? 'Edit Property' : 'Add Property to Inventory'}
-              </h3>
+              <div className="ea-set-section">
+                <div className="ea-set-label">Status</div>
+                <div className="ea-prop-mob-chip-grid">
+                  {STATUS_FILTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`ea-prop-mob-choice-pill${statusFilter === opt.value ? ' is-active' : ''}`}
+                      onClick={() => setStatusFilter(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="ea-set-section">
+                <div className="ea-set-label">Listing Type</div>
+                <div className="ea-prop-mob-chip-grid">
+                  {TYPE_FILTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`ea-prop-mob-choice-pill${typeFilter === opt.value ? ' is-active' : ''}`}
+                      onClick={() => setTypeFilter(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'raw' && (
+            <>
+              <div className="ea-set-section">
+                <div className="ea-set-label">Owner / Agent</div>
+                <div className="ea-prop-mob-chip-grid">
+                  {OWNER_FILTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`ea-prop-mob-choice-pill${ownerFilter === opt.value ? ' is-active' : ''}`}
+                      onClick={() => setOwnerFilter(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="ea-set-section">
+                <div className="ea-set-label">Pet Policy</div>
+                <div className="ea-prop-mob-chip-grid">
+                  {PET_FILTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`ea-prop-mob-choice-pill${petFilter === opt.value ? ' is-active' : ''}`}
+                      onClick={() => setPetFilter(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="ea-set-section">
+            <div className="ea-set-label">Items per Page</div>
+            <div className="ea-prop-mob-chip-grid">
+              {[10, 25, 50, 100].map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  className={`ea-prop-mob-choice-pill${mobilePageSize === sz ? ' is-active' : ''}`}
+                  onClick={() => setMobilePageSize(sz)}
+                >
+                  {sz} rows
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {activeTab !== 'inquiries' && (
+            <div className="ea-set-card">
               <button
                 type="button"
-                onClick={() => setEditingProperty(null)}
-                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+                className="ea-set-row is-clickable"
+                onClick={() => {
+                  setMobileSelectMode((v) => !v);
+                  setMobileSelectedIds([]);
+                  setMobileSelectedRawIds([]);
+                  setIsMobileFilterOpen(false);
+                }}
               >
-                <FiX size={18} />
+                <span className="ea-set-row-title">
+                  <FiCheck size={15} />
+                  <span>{mobileSelectMode ? 'Exit Selection Mode' : 'Select Multiple Items'}</span>
+                </span>
+                <FiChevronRight className="ea-mob-chevron" />
               </button>
             </div>
+          )}
+        </div>
+      </Modal>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+      {/* Mobile Bottom Sheet 2: Clear Apple Property Details & Pinned Footer Actions */}
+      <Modal
+        isOpen={Boolean(mobileActionProp)}
+        onClose={() => setMobileActionProp(null)}
+        title={
+          mobileActionProp
+            ? normalizeText(mobileActionProp.condo_name || mobileActionProp.title) || 'Property Details'
+            : 'Property Details'
+        }
+        maxWidth="480px"
+        bodyPadding="0.9rem 1rem 1rem"
+        footer={
+          mobileActionProp ? (
+            <div className="ea-prop-detail-actions">
+              <button
+                type="button"
+                className="ea-prop-detail-del-text"
+                onClick={() => {
+                  const target = mobileActionProp;
+                  setMobileActionProp(null);
+                  setDeleteTarget(target);
+                }}
+              >
+                Delete
+              </button>
+
+              <button
+                type="button"
+                className="ea-prop-sheet-btn is-primary ea-prop-detail-edit-btn"
+                onClick={() => {
+                  const target = mobileActionProp;
+                  setMobileActionProp(null);
+                  openEditModal(target);
+                }}
+              >
+                Edit
+              </button>
+            </div>
+          ) : undefined
+        }
+      >
+        {mobileActionProp && (
+          <div className="ea-set-stack" style={{ gap: '0.9rem' }}>
+            {/* Top Summary & Photos */}
+            <div className="ea-set-card" style={{ padding: '0.95rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              <div style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.35, letterSpacing: '-0.015em' }}>
+                {normalizeText(mobileActionProp.title) || normalizeText(mobileActionProp.condo_name) || 'Untitled Property'}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '1.125rem', fontWeight: 700, color: accentPriceColor, fontVariantNumeric: 'tabular-nums' }}>
+                  {mobileActionProp.price > 0
+                    ? `THB ${Number(mobileActionProp.price).toLocaleString()}${mobileActionProp.listing_type === 'rent' ? ' / mo' : ''}`
+                    : 'Price on request'}
+                </span>
+                <span className="ea-prop-mob-type-text" style={{ fontSize: '0.8125rem', fontWeight: 600, textTransform: 'capitalize' }}>
+                  {mobileActionProp.listing_type === 'sale' ? 'For Sale' : 'For Rent'} · {mobileActionProp.property_type || 'Condo'}
+                </span>
+              </div>
+
+              <DetailPhotoStrip
+                images={mobileActionProp.images}
+                title={normalizeText(mobileActionProp.condo_name || mobileActionProp.title) || 'Property'}
+              />
+            </div>
+
+            {/* Clear Key-Value Property Specifications */}
+            <div className="ea-set-section">
+              <div className="ea-set-label">Property Details</div>
+              <div className="ea-set-card">
+                {[
+                  {
+                    label: 'Layout',
+                    value: [
+                      mobileActionProp.bedrooms === 0 ? 'Studio' : `${mobileActionProp.bedrooms} Bed`,
+                      `${mobileActionProp.bathrooms || 1} Bath`,
+                      mobileActionProp.size_sqm > 0 ? `${mobileActionProp.size_sqm} sqm` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  },
+                  mobileActionProp.floor ? { label: 'Floor', value: `Floor ${mobileActionProp.floor}` } : null,
+                  mobileActionProp.bts_mrt ? { label: 'BTS / MRT', value: mobileActionProp.bts_mrt } : null,
+                  mobileActionProp.district ? { label: 'District', value: mobileActionProp.district } : null,
+                  mobileActionProp.furnished ? { label: 'Furnished', value: mobileActionProp.furnished } : null,
+                  { label: 'Pets', value: mobileActionProp.pet_friendly ? 'Pet Friendly' : 'Not Allowed' },
+                  mobileActionProp.listing_code ? { label: 'Code', value: mobileActionProp.listing_code } : null,
+                  mobileActionProp.contact_line || mobileActionProp.contact_phone
+                    ? {
+                        label: 'Contact',
+                        value: [
+                          mobileActionProp.contact_line ? `LINE: ${mobileActionProp.contact_line}` : '',
+                          mobileActionProp.contact_phone,
+                        ]
+                          .filter(Boolean)
+                          .join(' · '),
+                      }
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .map((item) => (
+                    <div key={item!.label} className="ea-prop-detail-kv">
+                      <span className="ea-prop-detail-k">{item!.label}</span>
+                      <span className="ea-prop-detail-v">{item!.value}</span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+
+            {/* Highlights & Description (Clean high-contrast reading) */}
+            {(Boolean(normalizeText(mobileActionProp.description)) ||
+              (Array.isArray(mobileActionProp.highlights) && mobileActionProp.highlights.length > 0)) && (
+              <div className="ea-set-section">
+                <div className="ea-set-label">Overview</div>
+                <div className="ea-set-card" style={{ padding: '0.9rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  {Array.isArray(mobileActionProp.highlights) && mobileActionProp.highlights.length > 0 && (
+                    <div className="ea-prop-detail-tags">
+                      {mobileActionProp.highlights.map((hl, i) => (
+                        <span key={`${hl}-${i}`} className="ea-prop-detail-tag">
+                          {hl}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {normalizeText(mobileActionProp.description) && (
+                    <p className="ea-prop-detail-desc">
+                      {mobileActionProp.description}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Clean Apple Segmented Status Switcher */}
+            <div className="ea-set-section">
+              <div className="ea-set-label">Status</div>
+              <div className="ea-prop-mob-seg is-four" role="radiogroup" aria-label="Listing Status">
+                {STATUS_FILTER_OPTIONS.filter((o) => o.value !== 'all').map((opt) => {
+                  const active = mobileActionProp.status === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`ea-prop-mob-seg-btn${active ? ' is-active' : ''}`}
+                      onClick={() => {
+                        const next = opt.value as PortalProperty['status'];
+                        setMobileActionProp({ ...mobileActionProp, status: next });
+                        void handleQuickStatusChange(mobileActionProp, next);
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Mobile Bottom Sheet 3: Raw Data Row Full Details + Pinned Footer Actions */}
+      <Modal
+        isOpen={Boolean(mobileActionRaw)}
+        onClose={() => setMobileActionRaw(null)}
+        title={
+          mobileActionRaw
+            ? normalizeText(mobileActionRaw.project) || normalizeText(mobileActionRaw.code) || `Row #${mobileActionRaw.id}`
+            : 'Raw Row Details'
+        }
+        maxWidth="480px"
+        bodyPadding="0.9rem 1rem 1rem"
+        footer={
+          mobileActionRaw ? (
+            <div className="ea-prop-detail-actions">
+              <button
+                type="button"
+                className="ea-prop-detail-del-text"
+                onClick={() => {
+                  const target = mobileActionRaw;
+                  setMobileActionRaw(null);
+                  setDeleteRawTarget(target);
+                }}
+              >
+                Delete
+              </button>
+
+              <button
+                type="button"
+                className="ea-prop-sheet-btn is-primary ea-prop-detail-edit-btn"
+                onClick={() => {
+                  const target = mobileActionRaw;
+                  setMobileActionRaw(null);
+                  openEditRawModal(target);
+                }}
+              >
+                Edit
+              </button>
+            </div>
+          ) : undefined
+        }
+      >
+        {mobileActionRaw && (
+          <div className="ea-set-stack" style={{ gap: '0.9rem' }}>
+            <div className="ea-set-card">
+              {[
+                mobileActionRaw.code ? { label: 'Code', value: mobileActionRaw.code } : null,
+                mobileActionRaw.price ? { label: 'Price', value: mobileActionRaw.price } : null,
+                mobileActionRaw.room_type ? { label: 'Room Type', value: mobileActionRaw.room_type } : null,
+                mobileActionRaw.size ? { label: 'Size', value: `${mobileActionRaw.size} sqm` } : null,
+                mobileActionRaw.floor ? { label: 'Floor', value: mobileActionRaw.floor } : null,
+                mobileActionRaw.bts_mrt ? { label: 'BTS / MRT', value: mobileActionRaw.bts_mrt } : null,
+                { label: 'Owner / Agent', value: normalizeText(mobileActionRaw.owner_agent) || 'Agent' },
+                { label: 'Pet Allowed', value: normalizeText(mobileActionRaw.pet_allowed) || 'No' },
+                mobileActionRaw.from_source ? { label: 'Source', value: mobileActionRaw.from_source } : null,
+                mobileActionRaw.contact_info ? { label: 'Contact', value: mobileActionRaw.contact_info } : null,
+              ]
+                .filter(Boolean)
+                .map((item) => (
+                  <div key={item!.label} className="ea-prop-detail-kv">
+                    <span className="ea-prop-detail-k">{item!.label}</span>
+                    <span className="ea-prop-detail-v">{item!.value}</span>
+                  </div>
+                ))}
+
+              {normalizeText(mobileActionRaw.original_link) && (
+                <div className="ea-prop-detail-kv">
+                  <span className="ea-prop-detail-k">Original Link</span>
+                  <a
+                    href={/^https?:\/\//i.test(normalizeText(mobileActionRaw.original_link)) ? normalizeText(mobileActionRaw.original_link) : `https://${normalizeText(mobileActionRaw.original_link)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ea-prop-detail-v"
+                    style={{ color: accentPriceColor, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                  >
+                    <span>Open Link</span>
+                    <FiExternalLink size={13} />
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Create / Edit Property Modal (Bottom Sheet + Pinned Footer on Mobile) */}
+      <Modal
+        isOpen={Boolean(editingProperty)}
+        onClose={() => !isSavingForm && setEditingProperty(null)}
+        title={editingProperty?.id ? 'Edit Property' : 'Add Property to Inventory'}
+        maxWidth="680px"
+        bodyPadding={isMobile ? '0.9rem 1rem 1rem' : '1.25rem 1.5rem'}
+        footer={
+          editingProperty ? (
+            <div className="ea-prop-sheet-footer">
+              <button
+                type="button"
+                className="ea-prop-sheet-btn is-secondary"
+                onClick={() => setEditingProperty(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="ea-edit-property-form"
+                className="ea-prop-sheet-btn is-primary"
+                disabled={isSavingForm}
+              >
+                {isSavingForm ? 'Saving...' : 'Save Property'}
+              </button>
+            </div>
+          ) : undefined
+        }
+      >
+        {editingProperty && (
+          <form id="ea-edit-property-form" onSubmit={handleSaveModal} className="ea-prop-form-body">
+            <div className="ea-prop-form-grid">
               <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 Listing Title
                 <input
@@ -1613,66 +2626,42 @@ export const PropertiesListView: React.FC = () => {
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', paddingTop: '0.5rem' }}>
-              <Button variant="outline" size="sm" type="button" onClick={() => setEditingProperty(null)}>
-                Cancel
-              </Button>
-              <Button variant="primary" size="sm" type="submit" disabled={isSavingForm}>
-                {isSavingForm ? 'Saving...' : 'Save Property'}
-              </Button>
-            </div>
           </form>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {/* Create / Edit Raw Data Row Modal (12 Columns) */}
-      {editingRaw && (
-        <div
-          onClick={() => !isSavingRaw && setEditingRaw(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.55)',
-            backdropFilter: 'blur(6px)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-          }}
-        >
-          <form
-            onSubmit={handleSaveRawModal}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: '680px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              backgroundColor: cardBg,
-              border: `1px solid ${borderCol}`,
-              borderRadius: '1rem',
-              padding: '1.25rem 1.5rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.875rem',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.4)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                {editingRaw.id ? 'Edit Raw Data Row' : 'Add Raw Data Row'}
-              </h3>
+      {/* Create / Edit Raw Data Row Modal (Bottom Sheet + Pinned Footer on Mobile) */}
+      <Modal
+        isOpen={Boolean(editingRaw)}
+        onClose={() => !isSavingRaw && setEditingRaw(null)}
+        title={editingRaw?.id ? 'Edit Raw Data Row' : 'Add Raw Data Row'}
+        maxWidth="680px"
+        bodyPadding={isMobile ? '0.9rem 1rem 1rem' : '1.25rem 1.5rem'}
+        footer={
+          editingRaw ? (
+            <div className="ea-prop-sheet-footer">
               <button
                 type="button"
+                className="ea-prop-sheet-btn is-secondary"
                 onClick={() => setEditingRaw(null)}
-                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
               >
-                <FiX size={18} />
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="ea-edit-raw-form"
+                className="ea-prop-sheet-btn is-primary"
+                disabled={isSavingRaw}
+              >
+                {isSavingRaw ? 'Saving...' : 'Save Row'}
               </button>
             </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem' }}>
+          ) : undefined
+        }
+      >
+        {editingRaw && (
+          <form id="ea-edit-raw-form" onSubmit={handleSaveRawModal} className="ea-prop-form-body">
+            <div className="ea-prop-form-grid">
               {[
                 { key: 'code', label: 'Code', placeholder: 'BOLT-1042' },
                 { key: 'project', label: 'Project', placeholder: 'The Trust Erawan' },
@@ -1745,17 +2734,9 @@ export const PropertiesListView: React.FC = () => {
               />
             </label>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', paddingTop: '0.5rem' }}>
-              <Button variant="outline" size="sm" type="button" onClick={() => setEditingRaw(null)}>
-                Cancel
-              </Button>
-              <Button variant="primary" size="sm" type="submit" disabled={isSavingRaw}>
-                {isSavingRaw ? 'Saving...' : 'Save Row'}
-              </Button>
-            </div>
           </form>
-        </div>
-      )}
+        )}
+      </Modal>
 
       <ConfirmActionModal
         isOpen={Boolean(deleteTarget) || Boolean(bulkDeleteIds && bulkDeleteIds.length > 0) || Boolean(deleteRawTarget) || Boolean(bulkDeleteRawIds && bulkDeleteRawIds.length > 0)}

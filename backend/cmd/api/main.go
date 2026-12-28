@@ -282,6 +282,8 @@ func main() {
 
 	// External Browser Processing & Smart Image Queue Routes
 	browserRoutes := app.Group("/api/browser")
+	browserRoutes.Get("/sync-config", handlers.GetBrowserSyncConfig)
+	browserRoutes.Put("/sync-config", handlers.UpdateBrowserSyncConfig)
 	browserRoutes.Get("/profiles", handlers.ListBrowserProfiles)
 	browserRoutes.Post("/profiles/register", handlers.RegisterBrowserProfile)
 	browserRoutes.Post("/profiles/sync", handlers.SyncBrowserProfiles)

@@ -21,9 +21,15 @@ import type { FbManagedPage, GroupPostSourceOption, OtherConnectedFbAccount } fr
 import { EditableDescriptionBox, resolveEndDescriptionOverride } from './EditableDescriptionBox';
 import {
   fetchBrowserProfiles,
-  formatBrowserProfileOptionLabel,
   type BrowserProfile,
 } from '../browser-processing/browserAutomationService';
+import { SyncedBrowserProfileControl } from '../browser-processing/SyncedBrowserProfileControl';
+import {
+  BROWSER_SYNC_CONFIG_EVENT,
+  fetchGlobalBrowserSyncConfig,
+  resolveEffectiveNodeProfile,
+  type GlobalBrowserSyncConfig,
+} from '../../services/browserSyncService';
 import {
   getActiveTextAIModelGroups,
   getActiveDefaultCopywriterModel,
@@ -505,18 +511,20 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
   );
   const { selectedDescSourceIds, selectedImgSourceIds } = resolveMarketplacePayload(box, joinedSources, fallbackCondo);
 
+  const [globalSyncConfig, setGlobalSyncConfig] = useState<GlobalBrowserSyncConfig>({
+    defaultProfileKey: '',
+    defaultProfileName: '',
+    activeFbProfileKey: '',
+    syncedProfiles: [],
+  });
+
   const loadProfiles = async () => {
     setIsRefreshingProfiles(true);
     try {
-      const list = await fetchBrowserProfiles();
+      const { config: syncCfg, profiles: list } = await fetchGlobalBrowserSyncConfig();
+      setGlobalSyncConfig(syncCfg);
       if (Array.isArray(list) && list.length > 0) {
         setProfilesList(list);
-        if (!box.marketplaceProfileKey) {
-          onUpdateBox({
-            marketplaceProfileKey: list[0].profile_key,
-            marketplaceProfileName: list[0].display_name || list[0].profile_key,
-          });
-        }
       }
     } catch (_) {
     } finally {
@@ -526,13 +534,28 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
 
   useEffect(() => {
     loadProfiles();
+    const onSyncChanged = (e: Event) => {
+      const detail = (e as CustomEvent<GlobalBrowserSyncConfig>).detail;
+      if (detail) setGlobalSyncConfig(detail);
+    };
+    window.addEventListener(BROWSER_SYNC_CONFIG_EVENT, onSyncChanged);
+    return () => window.removeEventListener(BROWSER_SYNC_CONFIG_EVENT, onSyncChanged);
   }, [box.id]);
 
-  const activeProfileKey = String(box.marketplaceProfileKey || profilesList[0]?.profile_key || 'Profile 14');
-  const matchedProfile = profilesList.find((p) => p.profile_key === activeProfileKey);
-  const activeProfileName = String(
-    box.marketplaceProfileName || matchedProfile?.display_name || activeProfileKey
-  );
+  const resolvedProfile = resolveEffectiveNodeProfile({
+    sourceMode: box.marketplaceProfileSource,
+    existingProfileKey: box.marketplaceExistingProfileKey,
+    existingProfileName: box.marketplaceExistingProfileName,
+    currentProfileKey: box.marketplaceProfileKey,
+    currentProfileName: box.marketplaceProfileName,
+    defaultProfileKey: globalSyncConfig.defaultProfileKey,
+    defaultProfileName: globalSyncConfig.defaultProfileName,
+    profilesList,
+    syncedProfiles: globalSyncConfig.syncedProfiles,
+    fallbackProfileKey: 'Profile 14',
+  });
+  const activeProfileKey = resolvedProfile.profileKey;
+  const activeProfileName = resolvedProfile.profileName;
 
   const handleFetchManagedPages = async (silent = false) => {
     if (isLoadingPages) return;
@@ -893,129 +916,49 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
         </div>
         </div>
 
-      {/* Browser Profile (Session Sync) — uses synced Chrome profile session safely */}
+      {/* Browser Profile (Settings Existing Synced vs Current Process) */}
       <div className="ea-mps-card ea-mps-profile-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
-            <span className="ea-desktop-only">Browser Profile (Session Sync)</span>
-            <span className="ea-mobile-only">Browser Profile</span>
-          </label>
-          <button
-            type="button"
-            disabled={isRefreshingProfiles}
-            onClick={loadProfiles}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: isDark ? '#93C5FD' : '#2563EB',
-              fontSize: '0.6875rem',
-              fontWeight: 600,
-              cursor: isRefreshingProfiles ? 'wait' : 'pointer',
-              padding: 0,
-            }}
-          >
-            {isRefreshingProfiles ? 'Refreshing...' : 'Refresh'}
-          </button>
-        </div>
-
-        <div style={{ width: '100%', minWidth: 0 }}>
-          <Select
-            width="100%"
-            options={
-              profilesList.length > 0
-                ? profilesList.map((p) => ({
-                    value: p.profile_key,
-                    label: formatBrowserProfileOptionLabel(p),
-                  }))
-                : [
-                    {
-                      value: activeProfileKey,
-                      label: activeProfileName !== activeProfileKey
-                        ? `${activeProfileName} (${activeProfileKey})`
-                        : `Chrome Profile (${activeProfileKey})`,
-                    },
-                  ]
-            }
-            value={activeProfileKey}
-            onChange={(val) => {
-              const matched = profilesList.find((p) => p.profile_key === val);
-              const nextName = matched?.display_name || val;
-              onUpdateBox({
-                marketplaceProfileKey: val,
-                marketplaceProfileName: nextName,
-              });
-              checkSyncedFbAuth(val, nextName);
-            }}
-            height="38px"
-          />
-        </div>
-
-        <div className="ea-desktop-only" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={handleSyncBrowserSession}
-            style={{
-              flex: 1,
-              height: '36px',
-              padding: '0 0.75rem',
-              borderRadius: '8px',
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-              backgroundColor: isDark ? '#25282D' : '#FFFFFF',
-              color: isDark ? '#E2E8F0' : '#0F172A',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              cursor: isSyncing ? 'wait' : 'pointer',
-              whiteSpace: 'nowrap',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiRefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
-            <span>{isSyncing ? 'Syncing...' : 'Sync Session'}</span>
-          </button>
-
-          <button
-            type="button"
-            title="Open selected profile in Internal Browser"
-            onClick={() => onRunMarketplace?.(false)}
-            style={{
-              flex: 1,
-              height: '36px',
-              padding: '0 0.75rem',
-              borderRadius: '8px',
-              border: isDark ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid #93C5FD',
-              backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#EFF6FF',
-              color: isDark ? '#7DD3FC' : '#1D4ED8',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiExternalLink size={12} />
-            <span>Open Browser</span>
-          </button>
-        </div>
-
-        {syncStatus && (
-          <div
-            style={{
-              fontSize: '0.72rem',
-              fontWeight: 600,
-              color: syncStatus.ok ? '#10B981' : '#F87171',
-              paddingTop: '2px',
-            }}
-          >
-            {syncStatus.msg}
-          </div>
-        )}
+        <SyncedBrowserProfileControl
+          title="Browser Profile"
+          sourceMode={box.marketplaceProfileSource}
+          existingProfileKey={box.marketplaceExistingProfileKey}
+          existingProfileName={box.marketplaceExistingProfileName}
+          currentProfileKey={box.marketplaceProfileKey}
+          currentProfileName={box.marketplaceProfileName}
+          defaultProfileKey={globalSyncConfig.defaultProfileKey}
+          defaultProfileName={globalSyncConfig.defaultProfileName}
+          profilesList={profilesList}
+          syncedProfiles={globalSyncConfig.syncedProfiles}
+          isDark={isDark}
+          isSyncing={isSyncing}
+          isRefreshing={isRefreshingProfiles}
+          syncFeedback={syncStatus}
+          onChangeSourceMode={(mode) => {
+            onUpdateBox({ marketplaceProfileSource: mode });
+          }}
+          onSelectExistingProfile={(val, name) => {
+            onUpdateBox({
+              marketplaceProfileSource: 'existing',
+              marketplaceExistingProfileKey: val,
+              marketplaceExistingProfileName: name,
+            });
+            const effectiveKey = val === '__default__' ? (globalSyncConfig.defaultProfileKey || activeProfileKey) : val;
+            checkSyncedFbAuth(effectiveKey, name || effectiveKey);
+          }}
+          onSelectCurrentProfile={(val, name) => {
+            onUpdateBox({
+              marketplaceProfileSource: 'current',
+              marketplaceProfileKey: val,
+              marketplaceProfileName: name,
+            });
+            checkSyncedFbAuth(val, name);
+          }}
+          onRefreshProfiles={loadProfiles}
+          onSyncCurrentProfile={handleSyncBrowserSession}
+          onOpenProfile={() => onRunMarketplace?.(false)}
+          openButtonLabel="Open Browser"
+          syncButtonLabel="Sync Session"
+        />
       </div>
 
       {/* Marketplace / Buy & Sell Group URL */}

@@ -823,3 +823,74 @@ func FailJobFromTab(c *fiber.Ctx) error {
 		"message": "Job marked failed from tab automation",
 	})
 }
+
+const (
+	settingDefaultBrowserProfileKey  = "DEFAULT_BROWSER_PROFILE_KEY"
+	settingDefaultBrowserProfileName = "DEFAULT_BROWSER_PROFILE_NAME"
+)
+
+// GetBrowserSyncConfig handles GET /api/browser/sync-config
+// Returns the global default browser profile preference and synced session summaries.
+func GetBrowserSyncConfig(c *fiber.Ctx) error {
+	defaultKey := strings.TrimSpace(services.GetSystemSetting(settingDefaultBrowserProfileKey))
+	defaultName := strings.TrimSpace(services.GetSystemSetting(settingDefaultBrowserProfileName))
+
+	syncedFBSessionsMu.Lock()
+	store := loadSyncedFBSessionsLocked()
+	syncedSummary := summarizeSyncedFBSessions(store)
+	activeFBKey := strings.TrimSpace(store.ActiveProfileKey)
+	syncedFBSessionsMu.Unlock()
+
+	if defaultKey == "" && activeFBKey != "" {
+		defaultKey = activeFBKey
+	}
+
+	return c.JSON(fiber.Map{
+		"status":                "success",
+		"default_profile_key":   defaultKey,
+		"default_profile_name":  defaultName,
+		"active_fb_profile_key": activeFBKey,
+		"synced_profiles":       syncedSummary,
+	})
+}
+
+// UpdateBrowserSyncConfig handles PUT /api/browser/sync-config
+// Persists the global default synced browser profile selected in Settings.
+func UpdateBrowserSyncConfig(c *fiber.Ctx) error {
+	var body struct {
+		DefaultProfileKey  string `json:"default_profile_key"`
+		DefaultProfileName string `json:"default_profile_name"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"status":  "error",
+			"message": "Invalid request body",
+		})
+	}
+
+	profileKey := strings.TrimSpace(body.DefaultProfileKey)
+	profileName := strings.TrimSpace(body.DefaultProfileName)
+	if profileKey == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"status":  "error",
+			"message": "default_profile_key is required",
+		})
+	}
+	if profileName == "" {
+		profileName = profileKey
+	}
+
+	if err := services.SetSystemSetting(settingDefaultBrowserProfileKey, profileKey); err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
+			"status":  "error",
+			"message": fmt.Sprintf("Failed to save default_profile_key: %v", err),
+		})
+	}
+	_ = services.SetSystemSetting(settingDefaultBrowserProfileName, profileName)
+
+	return c.JSON(fiber.Map{
+		"status":               "success",
+		"default_profile_key":  profileKey,
+		"default_profile_name": profileName,
+	})
+}

@@ -8,6 +8,7 @@ import {
   formatPageNumberLabel,
   isTableCellHeader,
   getNormalizedColumnWidths,
+  getTableCellPadding,
   getEffectiveSignPlaceForPage,
   getSignPlaceReserveHeight,
   shouldShowFooterOnPage,
@@ -21,7 +22,7 @@ function buildTableHtmlForPdf(block: ContractTableBlock, doc: ContractDocument):
   const bw = ts.borderWidth || 1;
   const bc = ts.borderColor || '#CBD5E1';
   const br = ts.borderRadius || 0;
-  const pad = ts.cellPadding || 10;
+  const cellPad = getTableCellPadding(ts);
 
   const captionHtml = block.caption?.trim()
     ? `<div style="font-weight:600;font-size:${(ts.fontSize || 13) + 1}px;margin-bottom:6px;color:${escapeHtml(doc.style.headingColor)};">${escapeHtml(block.caption)}</div>`
@@ -65,7 +66,7 @@ function buildTableHtmlForPdf(block: ContractTableBlock, doc: ContractDocument):
             colspan="${cell.colSpan || 1}"
             rowspan="${cell.rowSpan || 1}"
             style="
-              padding:${pad}px ${Math.round(pad * 1.25)}px;
+              padding:${cellPad.y}px ${cellPad.x}px;
               background:${bg};
               color:${color};
               text-align:${cell.align || 'left'};

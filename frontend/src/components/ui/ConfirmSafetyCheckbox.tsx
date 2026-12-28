@@ -13,8 +13,8 @@ interface ConfirmSafetyCheckboxProps {
 export const ConfirmSafetyCheckbox: React.FC<ConfirmSafetyCheckboxProps> = ({
   checked,
   onChange,
-  label = 'Yes, I understand and want to confirm this action',
-  accentColor = '#DC2626',
+  label = 'Yes, I understand and want to confirm',
+  accentColor = '#FF453A',
 }) => {
   const { actualTheme } = useTheme();
   const isDark = actualTheme === 'dark';
@@ -23,12 +23,16 @@ export const ConfirmSafetyCheckbox: React.FC<ConfirmSafetyCheckboxProps> = ({
     <label
       className="ea-safety-checkbox"
       style={{
-        display: 'inline-flex',
+        display: 'flex',
         alignItems: 'center',
-        gap: '0.625rem',
-        padding: '0.25rem 0',
+        gap: '0.65rem',
+        padding: '0.65rem 0.85rem',
+        borderRadius: '12px',
+        backgroundColor: isDark ? 'rgba(118, 118, 128, 0.16)' : 'rgba(118, 118, 128, 0.08)',
         cursor: 'pointer',
         userSelect: 'none',
+        width: '100%',
+        boxSizing: 'border-box',
       }}
     >
       <input
@@ -40,32 +44,32 @@ export const ConfirmSafetyCheckbox: React.FC<ConfirmSafetyCheckboxProps> = ({
       <span
         className="ea-safety-checkbox-box"
         style={{
-          width: '16px',
-          height: '16px',
-          borderRadius: '4px',
+          width: '20px',
+          height: '20px',
+          borderRadius: '9999px',
           flexShrink: 0,
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
           backgroundColor: checked ? accentColor : 'transparent',
           border: checked
-            ? `1px solid ${accentColor}`
-            : (isDark ? '1.5px solid rgba(255, 255, 255, 0.32)' : '1.5px solid #94A3B8'),
+            ? `1.5px solid ${accentColor}`
+            : (isDark ? '1.5px solid rgba(255, 255, 255, 0.28)' : '1.5px solid rgba(60, 60, 67, 0.28)'),
           color: '#FFFFFF',
           transition: 'background-color 0.15s ease, border-color 0.15s ease',
         }}
       >
-        {checked && <FiCheck size={11} strokeWidth={3} />}
+        {checked && <FiCheck size={12} strokeWidth={3} />}
       </span>
       <span
         className="ea-safety-checkbox-label"
         style={{
-          fontSize: '0.775rem',
+          fontSize: '0.8125rem',
           fontWeight: 500,
           color: checked
-            ? (isDark ? '#F8FAFC' : '#0F172A')
-            : (isDark ? '#CBD5E1' : '#334155'),
-          lineHeight: 1.4,
+            ? 'var(--text-primary)'
+            : 'var(--text-secondary)',
+          lineHeight: 1.38,
         }}
       >
         {label}
@@ -88,18 +92,18 @@ interface ConfirmActionModalProps {
 }
 
 /**
- * Shared confirmation modal that gates destructive actions behind ConfirmSafetyCheckbox.
+ * Apple HIG confirmation sheet / alert dialog that gates destructive actions behind ConfirmSafetyCheckbox.
  */
 export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   isOpen,
   onClose,
   onConfirm,
   title,
-  subtitle = 'This action cannot be undone',
+  subtitle,
   message,
-  confirmLabel = 'Confirm Delete',
+  confirmLabel = 'Confirm',
   checkboxLabel,
-  accentColor = '#DC2626',
+  accentColor = '#FF453A',
   icon,
 }) => {
   const { actualTheme } = useTheme();
@@ -123,42 +127,42 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       onConfirm={checked ? handleConfirm : undefined}
-      maxWidth="440px"
-      accentColor={accentColor}
-      title={(
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+      maxWidth="360px"
+      hideHeader={true}
+      bodyPadding="0"
+    >
+      <div className="ea-apple-confirm-box" style={{ padding: '1.35rem 1.25rem 1.15rem', display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
+        {/* Centered Apple Alert Header */}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '0.55rem' }}>
           <div
             style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(220, 38, 38, 0.12)',
-              border: '1px solid rgba(220, 38, 38, 0.25)',
+              width: '44px',
+              height: '44px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(255, 69, 58, 0.14)',
+              color: '#FF453A',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#F87171',
+              fontSize: '1.15rem',
               flexShrink: 0,
             }}
           >
-            {icon || <FiTrash2 size={15} />}
+            {icon || <FiTrash2 size={18} />}
           </div>
           <div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 700, color: isDark ? '#F8FAFC' : '#0F172A' }}>
+            <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.02em' }}>
               {title}
-            </div>
+            </h3>
             {subtitle && (
-              <div style={{ fontSize: '0.75rem', fontWeight: 400, color: isDark ? '#94A3B8' : '#64748B' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                 {subtitle}
               </div>
             )}
           </div>
-        </div>
-      )}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div style={{ fontSize: '0.85rem', color: isDark ? '#CBD5E1' : '#334155', lineHeight: 1.55 }}>
-          {message}
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.45, marginTop: '2px' }}>
+            {message}
+          </div>
         </div>
 
         <ConfirmSafetyCheckbox
@@ -168,19 +172,21 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
           accentColor={accentColor}
         />
 
-        <div className="ea-confirm-modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem', marginTop: '0.25rem' }}>
+        {/* Equal-width Apple Capsule Actions */}
+        <div className="ea-confirm-modal-actions" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.625rem', marginTop: '0.15rem' }}>
           <button
             type="button"
             onClick={onClose}
             style={{
-              padding: '0.5rem 1rem',
-              borderRadius: '8px',
-              fontSize: '0.8rem',
+              height: '40px',
+              padding: '0 1rem',
+              borderRadius: '9999px',
+              fontSize: '0.84375rem',
               fontWeight: 600,
               cursor: 'pointer',
-              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-              color: isDark ? '#CBD5E1' : '#475569',
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+              backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : '#E5E5EA',
+              color: 'var(--text-primary)',
+              border: 'none',
             }}
           >
             Cancel
@@ -190,22 +196,23 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
             disabled={!checked}
             onClick={handleConfirm}
             style={{
-              padding: '0.5rem 1.125rem',
-              borderRadius: '8px',
-              fontSize: '0.8rem',
+              height: '40px',
+              padding: '0 1rem',
+              borderRadius: '9999px',
+              fontSize: '0.84375rem',
               fontWeight: 600,
               cursor: checked ? 'pointer' : 'not-allowed',
               backgroundColor: accentColor,
               color: '#FFFFFF',
               border: 'none',
-              opacity: checked ? 1 : 0.45,
+              opacity: checked ? 1 : 0.42,
               transition: 'opacity 0.15s ease',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.375rem',
+              justifyContent: 'center',
+              gap: '0.35rem',
             }}
           >
-            {icon || <FiTrash2 size={14} />}
             <span>{confirmLabel}</span>
           </button>
         </div>

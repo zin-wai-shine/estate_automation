@@ -82,6 +82,7 @@ import {
   type EnhancedDownloadedImage,
   type AutomationStatusResponse,
 } from './browserAutomationService';
+import { fetchGlobalBrowserSyncConfig } from '../../services/browserSyncService';
 import {
   STANDARD_BROWSER_PROMPTS,
   resolvePromptForBrowserNode,
@@ -5158,6 +5159,86 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 </Button>
               )}
             </div>
+
+            {isProfileNode && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '6px',
+                  paddingTop: '4px',
+                  borderTop: '1px solid var(--border-color)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const { config: syncCfg, profiles: list } = await fetchGlobalBrowserSyncConfig();
+                    if (list.length > 0) setProfiles(list);
+                    const defKey = syncCfg.defaultProfileKey;
+                    const match = (list.length > 0 ? list : profiles).find((p) => p.profile_key === defKey);
+                    if (match) {
+                      handleAssignSingleProfile(match);
+                      setSyncMessage(`Using Settings Default: ${match.display_name || match.profile_key}`);
+                      setTimeout(() => setSyncMessage(null), 3000);
+                    } else if (defKey) {
+                      updateMultiConfig({
+                        title: syncCfg.defaultProfileName || defKey,
+                        subtitle: defKey,
+                        browserProfileName: syncCfg.defaultProfileName || defKey,
+                        browserProfileKey: defKey,
+                      });
+                    } else {
+                      setSyncMessage('No default profile set in Settings yet.');
+                      setTimeout(() => setSyncMessage(null), 3000);
+                    }
+                  }}
+                  style={{
+                    flex: 1,
+                    height: '28px',
+                    padding: '0 8px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-color)',
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  <FiStar size={11} />
+                  <span>Use Existing Synced Default</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/settings?tab=browser_sync'; }}
+                  title="Manage Browser Sync Profiles in Settings"
+                  style={{
+                    height: '28px',
+                    padding: '0 8px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-color)',
+                    backgroundColor: 'transparent',
+                    color: isDark ? '#93C5FD' : '#2563EB',
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <FiSettings size={11} />
+                  <span>Settings</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Connected Tab Groups on Canvas */}

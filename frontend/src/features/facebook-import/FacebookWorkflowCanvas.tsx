@@ -148,7 +148,14 @@ import { FBHeroSettingsSidebox, extractCleanCondoNameFromAiText } from '../brows
 import { ChromeTabGroupConnectDrawer, type WorkflowImageSource } from '../browser-processing/ChromeTabGroupConnectDrawer';
 import { GoogleSheetSettingsSidebox } from './GoogleSheetSettingsSidebox';
 import { PhotoCropSettingsSidebox } from './PhotoCropSettingsSidebox';
-import { focusBrowserTabGroup, fetchBrowserProfiles, formatBrowserProfileOptionLabel, fetchTabGroups, fetchEnhancedDownloadedImages, stopAutomation } from '../browser-processing/browserAutomationService';
+import { focusBrowserTabGroup, fetchBrowserProfiles, fetchTabGroups, fetchEnhancedDownloadedImages, stopAutomation } from '../browser-processing/browserAutomationService';
+import { SyncedBrowserProfileControl } from '../browser-processing/SyncedBrowserProfileControl';
+import {
+    BROWSER_SYNC_CONFIG_EVENT,
+    fetchGlobalBrowserSyncConfig,
+    resolveEffectiveNodeProfile,
+    type GlobalBrowserSyncConfig,
+} from '../../services/browserSyncService';
 import type { BrowserProfile, BrowserGroupItem } from '../browser-processing/types';
 import { WatermarkNodeModal } from './WatermarkNodeModal';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
@@ -6264,6 +6271,12 @@ export const FacebookWorkflowCanvas = forwardRef<
     } | null>(null);
 
     const [browserProfilesList, setBrowserProfilesList] = useState<BrowserProfile[]>([]);
+    const [globalSyncConfig, setGlobalSyncConfig] = useState<GlobalBrowserSyncConfig>({
+        defaultProfileKey: '',
+        defaultProfileName: '',
+        activeFbProfileKey: '',
+        syncedProfiles: [],
+    });
     const [browserTabGroupsList, setBrowserTabGroupsList] = useState<BrowserGroupItem[]>([]);
     const [extInternalBusyId, setExtInternalBusyId] = useState<string | null>(null);
     const [extInternalSyncStatus, setExtInternalSyncStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
@@ -6271,11 +6284,18 @@ export const FacebookWorkflowCanvas = forwardRef<
     const recordPublishedPostUrlRef = useRef<((nodeId: string, rawUrl: string, label?: string) => void) | null>(null);
 
     useEffect(() => {
-        fetchBrowserProfiles().then((res) => {
-            if (res && res.length > 0) {
-                setBrowserProfilesList(res);
+        fetchGlobalBrowserSyncConfig().then(({ config: syncCfg, profiles }) => {
+            setGlobalSyncConfig(syncCfg);
+            if (profiles && profiles.length > 0) {
+                setBrowserProfilesList(profiles);
             }
         });
+        const onSyncChanged = (e: Event) => {
+            const detail = (e as CustomEvent<GlobalBrowserSyncConfig>).detail;
+            if (detail) setGlobalSyncConfig(detail);
+        };
+        window.addEventListener(BROWSER_SYNC_CONFIG_EVENT, onSyncChanged);
+        return () => window.removeEventListener(BROWSER_SYNC_CONFIG_EVENT, onSyncChanged);
     }, []);
 
     const [isAddFromTriggerOpen, setIsAddFromTriggerOpen] = useState(false);
@@ -8872,12 +8892,23 @@ export const FacebookWorkflowCanvas = forwardRef<
                         ? `FB · ${targetBox.groupFbUserId}`
                         : undefined;
 
+        const effectiveGroupProf = resolveEffectiveNodeProfile({
+            sourceMode: targetBox.groupProfileSource,
+            existingProfileKey: targetBox.groupExistingProfileKey,
+            existingProfileName: targetBox.groupExistingProfileName,
+            currentProfileKey: targetBox.groupProfileKey,
+            currentProfileName: targetBox.groupProfileName,
+            defaultProfileKey: globalSyncConfig.defaultProfileKey,
+            defaultProfileName: globalSyncConfig.defaultProfileName,
+            profilesList: browserProfilesList,
+            syncedProfiles: globalSyncConfig.syncedProfiles,
+        });
         const job: GroupBoxRunJob = {
             boxId: targetBox.id,
             title: targetBox.title || 'Group Post',
             accountLabel,
-            profileKey: String(targetBox.groupProfileKey || ''),
-            profileName: String(targetBox.groupProfileName || ''),
+            profileKey: effectiveGroupProf.profileKey,
+            profileName: effectiveGroupProf.profileName,
             postAsType,
             pageId,
             pageName,
@@ -9395,15 +9426,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                         ? 'https://www.facebook.com/'
                         : 'https://business.facebook.com/latest/composer';
             const targetUrl = String((targetBox as any).extensionInternalUrl || '').trim() || defaultUrl;
-            const profKey =
-                (targetBox as any).extensionInternalProfileKey ||
-                browserProfilesList[0]?.profile_key ||
-                'Profile 14';
-            const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
-            const profName =
-                (targetBox as any).extensionInternalProfileName ||
-                matchedProf?.display_name ||
-                profKey;
+            const resolvedExtProf = resolveEffectiveNodeProfile({
+                sourceMode: (targetBox as any).extensionInternalProfileSource,
+                existingProfileKey: (targetBox as any).extensionInternalExistingProfileKey,
+                existingProfileName: (targetBox as any).extensionInternalExistingProfileName,
+                currentProfileKey: (targetBox as any).extensionInternalProfileKey,
+                currentProfileName: (targetBox as any).extensionInternalProfileName,
+                defaultProfileKey: globalSyncConfig.defaultProfileKey,
+                defaultProfileName: globalSyncConfig.defaultProfileName,
+                profilesList: browserProfilesList,
+                syncedProfiles: globalSyncConfig.syncedProfiles,
+            });
+            const profKey = resolvedExtProf.profileKey;
+            const profName = resolvedExtProf.profileName;
             const batchLimit = Math.max(1, Number((targetBox as any).extensionBatchSize) || 5);
             const socialPayload = {
                 boxId: (targetBox as any).extensionBoxId || targetBox.id,
@@ -9562,13 +9597,20 @@ export const FacebookWorkflowCanvas = forwardRef<
         const targetUrl =
             String(effectiveBox.marketplaceUrl || 'https://www.facebook.com/marketplace').trim() ||
             'https://www.facebook.com/marketplace';
-        const syncedProfileKey = String(effectiveBox.marketplaceProfileKey || '').trim();
-        const matchedProf = syncedProfileKey
-            ? browserProfilesList.find((p) => p.profile_key === syncedProfileKey)
-            : null;
+        const resolvedMpProf = resolveEffectiveNodeProfile({
+            sourceMode: effectiveBox.marketplaceProfileSource,
+            existingProfileKey: effectiveBox.marketplaceExistingProfileKey,
+            existingProfileName: effectiveBox.marketplaceExistingProfileName,
+            currentProfileKey: effectiveBox.marketplaceProfileKey,
+            currentProfileName: effectiveBox.marketplaceProfileName,
+            defaultProfileKey: globalSyncConfig.defaultProfileKey,
+            defaultProfileName: globalSyncConfig.defaultProfileName,
+            profilesList: browserProfilesList,
+            syncedProfiles: globalSyncConfig.syncedProfiles,
+        });
+        const syncedProfileKey = resolvedMpProf.profileKey;
         const syncedProfileName =
-            String(effectiveBox.marketplaceProfileName || '').trim() ||
-            matchedProf?.display_name ||
+            resolvedMpProf.profileName ||
             effectiveBox.marketplaceFbAccountName ||
             syncedProfileKey ||
             'FB Account';
@@ -21552,16 +21594,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             ? 'https://www.facebook.com/'
                                                             : 'https://business.facebook.com/latest/composer';
                                                 const targetUrl = String((currentModalAIBox as any).extensionInternalUrl || '').trim() || defaultUrl;
-                                                const profKey =
-                                                    (currentModalAIBox as any).extensionInternalProfileKey ||
-                                                    browserProfilesList[0]?.profile_key ||
-                                                    'Profile 14';
-                                                const matchedProf = browserProfilesList.find((p) => p.profile_key === profKey);
-                                                const profName =
-                                                    (currentModalAIBox as any).extensionInternalProfileName ||
-                                                    matchedProf?.display_name ||
-                                                    profKey;
-                                                return { plat, targetUrl, profKey, profName };
+                                                const resolvedExtProf = resolveEffectiveNodeProfile({
+                                                    sourceMode: (currentModalAIBox as any).extensionInternalProfileSource,
+                                                    existingProfileKey: (currentModalAIBox as any).extensionInternalExistingProfileKey,
+                                                    existingProfileName: (currentModalAIBox as any).extensionInternalExistingProfileName,
+                                                    currentProfileKey: (currentModalAIBox as any).extensionInternalProfileKey,
+                                                    currentProfileName: (currentModalAIBox as any).extensionInternalProfileName,
+                                                    defaultProfileKey: globalSyncConfig.defaultProfileKey,
+                                                    defaultProfileName: globalSyncConfig.defaultProfileName,
+                                                    profilesList: browserProfilesList,
+                                                    syncedProfiles: globalSyncConfig.syncedProfiles,
+                                                });
+                                                return { plat, targetUrl, profKey: resolvedExtProf.profileKey, profName: resolvedExtProf.profileName };
                                             };
 
                                             const handleExtSettingsSync = async () => {
@@ -22252,137 +22296,72 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                         {(currentModalAIBox as any).extensionBrowserMode === 'internal' ? (
                                                             <>
-                                                                {/* Internal Browser Profile Picker + Sync + Open */}
-                                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: isDark ? '#9BA1A8' : 'var(--text-muted)' }}>
-                                                                            <span className="ea-desktop-only">Browser Profile (Session Sync)</span>
-                                                                            <span className="ea-mobile-only">Browser Profile</span>
-                                                                        </label>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                fetchBrowserProfiles().then((res) => {
-                                                                                    if (res && res.length > 0) setBrowserProfilesList(res);
-                                                                                });
-                                                                            }}
-                                                                            style={{
-                                                                                border: 'none',
-                                                                                background: 'transparent',
-                                                                                color: isDark ? '#93C5FD' : '#2563EB',
-                                                                                fontSize: '0.6875rem',
-                                                                                fontWeight: 600,
-                                                                                cursor: 'pointer',
-                                                                                padding: 0,
-                                                                            }}
-                                                                        >
-                                                                            Refresh
-                                                                        </button>
-                                                                    </div>
-
-                                                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                                                            <Select
-                                                                                options={
-                                                                                    browserProfilesList.length > 0
-                                                                                        ? browserProfilesList.map((p) => ({
-                                                                                            value: p.profile_key,
-                                                                                            label: formatBrowserProfileOptionLabel(p),
-                                                                                        }))
-                                                                                        : [
-                                                                                            {
-                                                                                                value: (currentModalAIBox as any).extensionInternalProfileKey || 'Profile 14',
-                                                                                                label: (currentModalAIBox as any).extensionInternalProfileName
-                                                                                                    ? `${(currentModalAIBox as any).extensionInternalProfileName} (${(currentModalAIBox as any).extensionInternalProfileKey || 'Profile 14'})`
-                                                                                                    : 'Default Chrome Profile (Profile 14)',
-                                                                                            },
-                                                                                        ]
-                                                                                }
-                                                                                value={(currentModalAIBox as any).extensionInternalProfileKey || browserProfilesList[0]?.profile_key || ''}
-                                                                                onChange={(val) => {
-                                                                                    const matched = browserProfilesList.find((p) => p.profile_key === val);
-                                                                                    updateConfig({
-                                                                                        ...config,
-                                                                                        aiBoxes: config.aiBoxes.map((b) =>
-                                                                                            b.id === currentModalAIBox.id
-                                                                                                ? ({
-                                                                                                    ...b,
-                                                                                                    extensionInternalProfileKey: val,
-                                                                                                    extensionInternalProfileName: matched?.display_name || val,
-                                                                                                    extensionInternalProfileId: matched?.id,
-                                                                                                } as any)
-                                                                                                : b
-                                                                                        ),
-                                                                                    });
-                                                                                }}
-                                                                                height="38px"
-                                                                            />
-                                                                        </div>
-                                                                        <button
-                                                                            type="button"
-                                                                            className="ea-desktop-only"
-                                                                            disabled={extInternalBusyId === `sync-${currentModalAIBox.id}`}
-                                                                            onClick={handleExtSettingsSync}
-                                                                            style={{
-                                                                                height: '38px',
-                                                                                padding: '0 0.75rem',
-                                                                                borderRadius: '8px',
-                                                                                border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-                                                                                backgroundColor: isDark ? '#25282D' : '#FFFFFF',
-                                                                                color: isDark ? '#E2E8F0' : '#0F172A',
-                                                                                fontSize: '0.75rem',
-                                                                                fontWeight: 600,
-                                                                                cursor: extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'wait' : 'pointer',
-                                                                                whiteSpace: 'nowrap',
-                                                                                display: 'inline-flex',
-                                                                                alignItems: 'center',
-                                                                                gap: '5px',
-                                                                                flexShrink: 0,
-                                                                            }}
-                                                                        >
-                                                                            <FiRefreshCw size={12} className={extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'animate-spin' : ''} />
-                                                                            <span>{extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'Syncing...' : 'Sync'}</span>
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            className="ea-desktop-only"
-                                                                            title="Open selected profile in Internal Browser"
-                                                                            onClick={handleExtSettingsOpen}
-                                                                            style={{
-                                                                                height: '38px',
-                                                                                padding: '0 0.75rem',
-                                                                                borderRadius: '8px',
-                                                                                border: isDark ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid #93C5FD',
-                                                                                backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#EFF6FF',
-                                                                                color: isDark ? '#7DD3FC' : '#1D4ED8',
-                                                                                fontSize: '0.75rem',
-                                                                                fontWeight: 600,
-                                                                                cursor: 'pointer',
-                                                                                whiteSpace: 'nowrap',
-                                                                                display: 'inline-flex',
-                                                                                alignItems: 'center',
-                                                                                gap: '5px',
-                                                                                flexShrink: 0,
-                                                                            }}
-                                                                        >
-                                                                            <FiExternalLink size={12} />
-                                                                            <span>Open</span>
-                                                                        </button>
-                                                                    </div>
-
-                                                                    {extInternalSyncStatus[currentModalAIBox.id] && (
-                                                                        <div
-                                                                            style={{
-                                                                                fontSize: '0.72rem',
-                                                                                fontWeight: 600,
-                                                                                color: extInternalSyncStatus[currentModalAIBox.id].ok ? '#10B981' : '#F87171',
-                                                                                paddingTop: '2px',
-                                                                            }}
-                                                                        >
-                                                                            {extInternalSyncStatus[currentModalAIBox.id].msg}
-                                                                        </div>
-                                                                    )}
-                                                                </div>
+                                                                {/* Internal Browser Profile: Existing Synced vs Current Process */}
+                                                                <SyncedBrowserProfileControl
+                                                                    title="Browser Profile"
+                                                                    sourceMode={(currentModalAIBox as any).extensionInternalProfileSource}
+                                                                    existingProfileKey={(currentModalAIBox as any).extensionInternalExistingProfileKey}
+                                                                    existingProfileName={(currentModalAIBox as any).extensionInternalExistingProfileName}
+                                                                    currentProfileKey={(currentModalAIBox as any).extensionInternalProfileKey}
+                                                                    currentProfileName={(currentModalAIBox as any).extensionInternalProfileName}
+                                                                    defaultProfileKey={globalSyncConfig.defaultProfileKey}
+                                                                    defaultProfileName={globalSyncConfig.defaultProfileName}
+                                                                    profilesList={browserProfilesList}
+                                                                    syncedProfiles={globalSyncConfig.syncedProfiles}
+                                                                    isDark={isDark}
+                                                                    isSyncing={extInternalBusyId === `sync-${currentModalAIBox.id}`}
+                                                                    syncFeedback={extInternalSyncStatus[currentModalAIBox.id] || null}
+                                                                    onChangeSourceMode={(mode) => {
+                                                                        updateConfig({
+                                                                            ...config,
+                                                                            aiBoxes: config.aiBoxes.map((b) =>
+                                                                                b.id === currentModalAIBox.id
+                                                                                    ? ({ ...b, extensionInternalProfileSource: mode } as any)
+                                                                                    : b
+                                                                            ),
+                                                                        });
+                                                                    }}
+                                                                    onSelectExistingProfile={(val, name) => {
+                                                                        updateConfig({
+                                                                            ...config,
+                                                                            aiBoxes: config.aiBoxes.map((b) =>
+                                                                                b.id === currentModalAIBox.id
+                                                                                    ? ({
+                                                                                        ...b,
+                                                                                        extensionInternalProfileSource: 'existing',
+                                                                                        extensionInternalExistingProfileKey: val,
+                                                                                        extensionInternalExistingProfileName: name,
+                                                                                    } as any)
+                                                                                    : b
+                                                                            ),
+                                                                        });
+                                                                    }}
+                                                                    onSelectCurrentProfile={(val, name) => {
+                                                                        const matched = browserProfilesList.find((p) => p.profile_key === val);
+                                                                        updateConfig({
+                                                                            ...config,
+                                                                            aiBoxes: config.aiBoxes.map((b) =>
+                                                                                b.id === currentModalAIBox.id
+                                                                                    ? ({
+                                                                                        ...b,
+                                                                                        extensionInternalProfileSource: 'current',
+                                                                                        extensionInternalProfileKey: val,
+                                                                                        extensionInternalProfileName: name || matched?.display_name || val,
+                                                                                        extensionInternalProfileId: matched?.id,
+                                                                                    } as any)
+                                                                                    : b
+                                                                            ),
+                                                                        });
+                                                                    }}
+                                                                    onRefreshProfiles={() => {
+                                                                        fetchGlobalBrowserSyncConfig().then(({ config: syncCfg, profiles }) => {
+                                                                            setGlobalSyncConfig(syncCfg);
+                                                                            if (profiles.length > 0) setBrowserProfilesList(profiles);
+                                                                        });
+                                                                    }}
+                                                                    onSyncCurrentProfile={handleExtSettingsSync}
+                                                                    onOpenProfile={() => handleExtSettingsOpen()}
+                                                                />
 
                                                                 {/* Target URL */}
                                                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
@@ -22565,15 +22544,26 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 </div>
                                                 {isInternalExtMode && (
                                                     <div className="ea-mobile-only ea-ext-settings-footer">
-                                                        <button
-                                                            type="button"
-                                                            className="ea-ext-footer-secondary"
-                                                            disabled={extInternalBusyId === `sync-${currentModalAIBox.id}`}
-                                                            onClick={handleExtSettingsSync}
-                                                        >
-                                                            <FiRefreshCw size={15} className={extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'animate-spin' : ''} />
-                                                            <span>{extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'Syncing...' : 'Sync Session'}</span>
-                                                        </button>
+                                                        {(currentModalAIBox as any).extensionInternalProfileSource === 'current' ? (
+                                                            <button
+                                                                type="button"
+                                                                className="ea-ext-footer-secondary"
+                                                                disabled={extInternalBusyId === `sync-${currentModalAIBox.id}`}
+                                                                onClick={handleExtSettingsSync}
+                                                            >
+                                                                <FiRefreshCw size={15} className={extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'animate-spin' : ''} />
+                                                                <span>{extInternalBusyId === `sync-${currentModalAIBox.id}` ? 'Syncing...' : 'Sync Session'}</span>
+                                                            </button>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                className="ea-ext-footer-secondary"
+                                                                onClick={() => { window.location.href = '/settings?tab=browser_sync'; }}
+                                                            >
+                                                                <FiSettings size={15} />
+                                                                <span>Sync Settings</span>
+                                                            </button>
+                                                        )}
                                                         <button
                                                             type="button"
                                                             className="ea-ext-footer-primary"
@@ -24916,147 +24906,240 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             </div>
                                                         </div>
 
-                                                        {/* Synced Facebook Profile Status & Switcher */}
-                                                        <div
-                                                            className="ea-trigger-card"
-                                                            style={{
-                                                                display: 'flex',
-                                                                flexDirection: 'column',
-                                                                gap: '0.5rem',
-                                                                padding: '0.75rem 0.875rem',
-                                                                borderRadius: '8px',
-                                                                backgroundColor: isDark ? 'var(--bg-surface)' : 'var(--bg-main)',
-                                                                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
-                                                            }}
-                                                        >
-                                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                                                                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                                                    Synced Facebook Account
-                                                                </span>
-                                                                <span
-                                                                    className={`ea-trigger-status-pill ${triggerFbStatus.isConnected ? 'is-green' : 'is-amber'}`}
+                                                        {/* Synced Facebook Profile Status & Switcher (Existing Synced vs Current Process) */}
+                                                        {(() => {
+                                                            const trigSource: 'existing' | 'current' =
+                                                                (config.trigger as any)?.triggerProfileSource === 'current' ? 'current' : 'existing';
+                                                            const activeSyncedKey =
+                                                                triggerFbStatus.syncedProfiles.find((sp) => sp.c_user && sp.c_user === triggerFbStatus.cUser)?.profile_key ||
+                                                                triggerFbStatus.syncedProfiles[0]?.profile_key ||
+                                                                '';
+                                                            const switchSyncedAccount = async (pk: string) => {
+                                                                if (!pk) return;
+                                                                setTriggerFbStatus((prev) => ({ ...prev, switching: true, feedback: '' }));
+                                                                try {
+                                                                    const r = await fetch(apiUrl('/api/social/facebook/browser/switch-synced'), {
+                                                                        method: 'POST',
+                                                                        headers: { 'Content-Type': 'application/json' },
+                                                                        body: JSON.stringify({ profile_key: pk }),
+                                                                    });
+                                                                    const d = await r.json().catch(() => null);
+                                                                    setTriggerFbStatus((prev) => ({
+                                                                        ...prev,
+                                                                        switching: false,
+                                                                        isConnected: Boolean(d?.is_connected),
+                                                                        cUser: String(d?.c_user || ''),
+                                                                        sessionLabel: d?.session?.account_display_name || prev.sessionLabel,
+                                                                        syncedProfiles: Array.isArray(d?.synced_profiles) ? d.synced_profiles : prev.syncedProfiles,
+                                                                        feedback: d?.is_connected ? `Switched to ${d?.session?.account_display_name || pk}` : (d?.message || 'Switch failed — session expired'),
+                                                                    }));
+                                                                } catch {
+                                                                    setTriggerFbStatus((prev) => ({ ...prev, switching: false, feedback: 'Failed to switch synced profile' }));
+                                                                }
+                                                            };
+                                                            return (
+                                                                <div
+                                                                    className="ea-trigger-card"
                                                                     style={{
-                                                                        fontSize: '0.625rem',
-                                                                        fontWeight: 600,
-                                                                        padding: '2px 7px',
-                                                                        borderRadius: '999px',
-                                                                        backgroundColor: triggerFbStatus.isConnected ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
-                                                                        color: triggerFbStatus.isConnected ? '#10B981' : '#F59E0B',
+                                                                        display: 'flex',
+                                                                        flexDirection: 'column',
+                                                                        gap: '0.5rem',
+                                                                        padding: '0.75rem 0.875rem',
+                                                                        borderRadius: '8px',
+                                                                        backgroundColor: isDark ? 'var(--bg-surface)' : 'var(--bg-main)',
+                                                                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
                                                                     }}
                                                                 >
-                                                                    {triggerFbStatus.loading ? 'Checking...' : (triggerFbStatus.isConnected ? 'Connected' : 'Re-Sync Needed')}
-                                                                </span>
-                                                            </div>
+                                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                                                                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                                                            Synced Facebook Account
+                                                                        </span>
+                                                                        <span
+                                                                            className={`ea-trigger-status-pill ${triggerFbStatus.isConnected ? 'is-green' : 'is-amber'}`}
+                                                                            style={{
+                                                                                fontSize: '0.625rem',
+                                                                                fontWeight: 600,
+                                                                                padding: '2px 7px',
+                                                                                borderRadius: '999px',
+                                                                                backgroundColor: triggerFbStatus.isConnected ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
+                                                                                color: triggerFbStatus.isConnected ? '#10B981' : '#F59E0B',
+                                                                            }}
+                                                                        >
+                                                                            {triggerFbStatus.loading ? 'Checking...' : (triggerFbStatus.isConnected ? 'Connected' : 'Re-Sync Needed')}
+                                                                        </span>
+                                                                    </div>
 
-                                                            <div
-                                                                className={triggerFbStatus.syncedProfiles.length > 0 ? 'ea-mobile-hide-hint' : undefined}
-                                                                style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', wordBreak: 'break-word' }}
-                                                            >
-                                                                {triggerFbStatus.sessionLabel || 'No active synced Facebook account'}
-                                                            </div>
-
-                                                            {triggerFbStatus.syncedProfiles.length > 0 && (
-                                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                    <select
-                                                                        className="ea-trigger-account-select"
-                                                                        value={
-                                                                            triggerFbStatus.syncedProfiles.find((sp) => sp.c_user && sp.c_user === triggerFbStatus.cUser)?.profile_key ||
-                                                                            triggerFbStatus.syncedProfiles[0]?.profile_key ||
-                                                                            ''
-                                                                        }
-                                                                        disabled={triggerFbStatus.switching}
-                                                                        onChange={async (e) => {
-                                                                            const pk = e.target.value;
-                                                                            if (!pk) return;
-                                                                            setTriggerFbStatus((prev) => ({ ...prev, switching: true, feedback: '' }));
-                                                                            try {
-                                                                                const r = await fetch(apiUrl('/api/social/facebook/browser/switch-synced'), {
-                                                                                    method: 'POST',
-                                                                                    headers: { 'Content-Type': 'application/json' },
-                                                                                    body: JSON.stringify({ profile_key: pk }),
-                                                                                });
-                                                                                const d = await r.json().catch(() => null);
-                                                                                setTriggerFbStatus((prev) => ({
-                                                                                    ...prev,
-                                                                                    switching: false,
-                                                                                    isConnected: Boolean(d?.is_connected),
-                                                                                    cUser: String(d?.c_user || ''),
-                                                                                    sessionLabel: d?.session?.account_display_name || prev.sessionLabel,
-                                                                                    syncedProfiles: Array.isArray(d?.synced_profiles) ? d.synced_profiles : prev.syncedProfiles,
-                                                                                    feedback: d?.is_connected ? `Switched to ${d?.session?.account_display_name || pk}` : (d?.message || 'Switch failed — session expired'),
-                                                                                }));
-                                                                            } catch {
-                                                                                setTriggerFbStatus((prev) => ({ ...prev, switching: false, feedback: 'Failed to switch synced profile' }));
-                                                                            }
-                                                                        }}
+                                                                    {/* Existing Synced vs Current Process Toggle */}
+                                                                    <div
+                                                                        className="ea-ext-mode-seg"
                                                                         style={{
-                                                                            flex: 1,
-                                                                            minWidth: 0,
-                                                                            height: '30px',
-                                                                            padding: '0 8px',
-                                                                            borderRadius: '6px',
-                                                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-                                                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
-                                                                            color: 'var(--text-primary)',
-                                                                            fontSize: '0.72rem',
-                                                                            outline: 'none',
+                                                                            display: 'grid',
+                                                                            gridTemplateColumns: '1fr 1fr',
+                                                                            gap: '4px',
+                                                                            padding: '3px',
+                                                                            borderRadius: '9999px',
+                                                                            backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : '#E2E8F0',
                                                                         }}
                                                                     >
-                                                                        {triggerFbStatus.syncedProfiles.map((sp) => (
-                                                                            <option key={sp.profile_key} value={sp.profile_key}>
-                                                                                {sp.account_display_name || sp.profile_name || sp.profile_key}
-                                                                            </option>
-                                                                        ))}
-                                                                    </select>
-                                                                </div>
-                                                            )}
+                                                                        {(
+                                                                            [
+                                                                                { id: 'existing', label: 'Existing Synced' },
+                                                                                { id: 'current', label: 'Current Process' },
+                                                                            ] as const
+                                                                        ).map((opt) => {
+                                                                            const isSel = trigSource === opt.id;
+                                                                            return (
+                                                                                <button
+                                                                                    key={opt.id}
+                                                                                    type="button"
+                                                                                    className={`ea-seg-btn${isSel ? ' is-active' : ''}`}
+                                                                                    onClick={() => {
+                                                                                        updateConfig({
+                                                                                            ...config,
+                                                                                            trigger: {
+                                                                                                ...config.trigger,
+                                                                                                triggerProfileSource: opt.id,
+                                                                                            } as any,
+                                                                                        });
+                                                                                        if (opt.id === 'existing' && globalSyncConfig.defaultProfileKey) {
+                                                                                            switchSyncedAccount(globalSyncConfig.defaultProfileKey);
+                                                                                        }
+                                                                                    }}
+                                                                                    style={{
+                                                                                        height: '28px',
+                                                                                        borderRadius: '9999px',
+                                                                                        border: 'none',
+                                                                                        backgroundColor: isSel ? (isDark ? '#3A3A3C' : '#FFFFFF') : 'transparent',
+                                                                                        color: isSel ? (isDark ? '#FFFFFF' : '#0F172A') : (isDark ? 'rgba(235, 235, 245, 0.68)' : '#64748B'),
+                                                                                        fontSize: '0.6875rem',
+                                                                                        fontWeight: 600,
+                                                                                        cursor: 'pointer',
+                                                                                    }}
+                                                                                >
+                                                                                    {opt.label}
+                                                                                </button>
+                                                                            );
+                                                                        })}
+                                                                    </div>
 
-                                                            <div className="ea-trigger-inline-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={triggerFbStatus.testing}
-                                                                    onClick={handleVerifyTriggerFbSession}
-                                                                    style={{
-                                                                        flex: 1,
-                                                                        height: '28px',
-                                                                        padding: '0 8px',
-                                                                        borderRadius: '6px',
-                                                                        border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-                                                                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#FFFFFF',
-                                                                        color: 'var(--text-primary)',
-                                                                        fontSize: '0.7rem',
-                                                                        fontWeight: 600,
-                                                                        cursor: triggerFbStatus.testing ? 'wait' : 'pointer',
-                                                                    }}
-                                                                >
-                                                                    {triggerFbStatus.testing ? 'Verifying...' : 'Verify Session'}
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => { window.location.href = '/settings/facebook-login'; }}
-                                                                    style={{
-                                                                        height: '28px',
-                                                                        padding: '0 10px',
-                                                                        borderRadius: '6px',
-                                                                        border: 'none',
-                                                                        backgroundColor: '#2563EB',
-                                                                        color: '#FFFFFF',
-                                                                        fontSize: '0.7rem',
-                                                                        fontWeight: 600,
-                                                                        cursor: 'pointer',
-                                                                        whiteSpace: 'nowrap',
-                                                                    }}
-                                                                >
-                                                                    Sync Chrome
-                                                                </button>
-                                                            </div>
+                                                                    <div
+                                                                        className={triggerFbStatus.syncedProfiles.length > 0 ? 'ea-mobile-hide-hint' : undefined}
+                                                                        style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', wordBreak: 'break-word' }}
+                                                                    >
+                                                                        {trigSource === 'existing' && globalSyncConfig.defaultProfileName
+                                                                            ? `${triggerFbStatus.sessionLabel || `${globalSyncConfig.defaultProfileName} (${globalSyncConfig.defaultProfileKey})`}`
+                                                                            : (triggerFbStatus.sessionLabel || 'No active synced Facebook account')}
+                                                                    </div>
 
-                                                            {triggerFbStatus.feedback && (
-                                                                <div style={{ fontSize: '0.6875rem', color: triggerFbStatus.isConnected ? '#10B981' : '#F59E0B', lineHeight: 1.4 }}>
-                                                                    {triggerFbStatus.feedback}
+                                                                    {triggerFbStatus.syncedProfiles.length > 0 && (
+                                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                                            <select
+                                                                                className="ea-trigger-account-select"
+                                                                                value={activeSyncedKey}
+                                                                                disabled={triggerFbStatus.switching}
+                                                                                onChange={(e) => {
+                                                                                    const pk = e.target.value;
+                                                                                    if (!pk) return;
+                                                                                    updateConfig({
+                                                                                        ...config,
+                                                                                        trigger: {
+                                                                                            ...config.trigger,
+                                                                                            triggerProfileKey: pk,
+                                                                                        } as any,
+                                                                                    });
+                                                                                    switchSyncedAccount(pk);
+                                                                                }}
+                                                                                style={{
+                                                                                    flex: 1,
+                                                                                    minWidth: 0,
+                                                                                    height: '30px',
+                                                                                    padding: '0 8px',
+                                                                                    borderRadius: '6px',
+                                                                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+                                                                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+                                                                                    color: 'var(--text-primary)',
+                                                                                    fontSize: '0.72rem',
+                                                                                    outline: 'none',
+                                                                                }}
+                                                                            >
+                                                                                {triggerFbStatus.syncedProfiles.map((sp) => (
+                                                                                    <option key={sp.profile_key} value={sp.profile_key}>
+                                                                                        {sp.account_display_name || sp.profile_name || sp.profile_key}
+                                                                                    </option>
+                                                                                ))}
+                                                                            </select>
+                                                                        </div>
+                                                                    )}
+
+                                                                    <div className="ea-trigger-inline-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={triggerFbStatus.testing}
+                                                                            onClick={handleVerifyTriggerFbSession}
+                                                                            style={{
+                                                                                flex: 1,
+                                                                                height: '28px',
+                                                                                padding: '0 8px',
+                                                                                borderRadius: '6px',
+                                                                                border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
+                                                                                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#FFFFFF',
+                                                                                color: 'var(--text-primary)',
+                                                                                fontSize: '0.7rem',
+                                                                                fontWeight: 600,
+                                                                                cursor: triggerFbStatus.testing ? 'wait' : 'pointer',
+                                                                            }}
+                                                                        >
+                                                                            {triggerFbStatus.testing ? 'Verifying...' : 'Verify Session'}
+                                                                        </button>
+                                                                        {trigSource === 'current' ? (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => { window.location.href = '/settings/facebook-login'; }}
+                                                                                style={{
+                                                                                    height: '28px',
+                                                                                    padding: '0 10px',
+                                                                                    borderRadius: '6px',
+                                                                                    border: 'none',
+                                                                                    backgroundColor: '#2563EB',
+                                                                                    color: '#FFFFFF',
+                                                                                    fontSize: '0.7rem',
+                                                                                    fontWeight: 600,
+                                                                                    cursor: 'pointer',
+                                                                                    whiteSpace: 'nowrap',
+                                                                                }}
+                                                                            >
+                                                                                Sync Chrome
+                                                                            </button>
+                                                                        ) : (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => { window.location.href = '/settings?tab=browser_sync'; }}
+                                                                                style={{
+                                                                                    height: '28px',
+                                                                                    padding: '0 10px',
+                                                                                    borderRadius: '6px',
+                                                                                    border: isDark ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid #93C5FD',
+                                                                                    backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#EFF6FF',
+                                                                                    color: isDark ? '#7DD3FC' : '#1D4ED8',
+                                                                                    fontSize: '0.7rem',
+                                                                                    fontWeight: 600,
+                                                                                    cursor: 'pointer',
+                                                                                    whiteSpace: 'nowrap',
+                                                                                }}
+                                                                            >
+                                                                                Manage Sync
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
+
+                                                                    {triggerFbStatus.feedback && (
+                                                                        <div style={{ fontSize: '0.6875rem', color: triggerFbStatus.isConnected ? '#10B981' : '#F59E0B', lineHeight: 1.4 }}>
+                                                                            {triggerFbStatus.feedback}
+                                                                        </div>
+                                                                    )}
                                                                 </div>
-                                                            )}
-                                                        </div>
+                                                            );
+                                                        })()}
 
                                                         {/* Source / Label input */}
                                                         <div

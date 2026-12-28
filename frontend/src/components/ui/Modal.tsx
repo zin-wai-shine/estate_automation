@@ -17,6 +17,7 @@ export interface ModalProps {
   zIndex?: number;
   headerCenter?: React.ReactNode;
   headerExtra?: React.ReactNode;
+  footer?: React.ReactNode;
   hideHeader?: boolean;
   fullHeight?: boolean;
   transparentHeader?: boolean;
@@ -36,6 +37,7 @@ export const Modal: React.FC<ModalProps> = ({
   zIndex = 100000,
   headerCenter,
   headerExtra,
+  footer,
   hideHeader = false,
   fullHeight = false,
   transparentHeader = false,
@@ -94,8 +96,9 @@ export const Modal: React.FC<ModalProps> = ({
         left: 0,
         right: 0,
         bottom: 0,
-        backgroundColor: fullHeight ? 'var(--bg-main)' : 'rgba(0, 0, 0, 0.65)',
-        backdropFilter: fullHeight ? undefined : 'blur(2px)',
+        backgroundColor: fullHeight ? 'var(--bg-main)' : 'rgba(0, 0, 0, 0.56)',
+        backdropFilter: fullHeight ? undefined : 'blur(10px)',
+        WebkitBackdropFilter: fullHeight ? undefined : 'blur(10px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -118,8 +121,8 @@ export const Modal: React.FC<ModalProps> = ({
           maxHeight: fullHeight ? '100vh' : (height || '90vh'),
           backgroundColor: 'var(--bg-surface)',
           border: fullHeight ? 'none' : '1px solid var(--border-color)',
-          borderRadius: fullHeight ? '0' : '0.75rem',
-          boxShadow: fullHeight ? 'none' : 'var(--shadow-md)',
+          borderRadius: fullHeight ? '0' : '20px',
+          boxShadow: fullHeight ? 'none' : '0 24px 64px rgba(0, 0, 0, 0.45)',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
@@ -137,7 +140,7 @@ export const Modal: React.FC<ModalProps> = ({
             className={!fullHeight ? 'ea-modal-sheet-header' : undefined}
             style={{
               padding: transparentHeader ? '0.75rem 1.25rem' : '0.875rem 1.25rem',
-              borderBottom: transparentHeader ? 'none' : '1px solid var(--border-color)',
+              borderBottom: transparentHeader ? 'none' : '0.5px solid var(--border-color)',
               backgroundColor: transparentHeader ? 'transparent' : undefined,
               display: 'flex',
               alignItems: 'center',
@@ -183,18 +186,18 @@ export const Modal: React.FC<ModalProps> = ({
                 className={!fullHeight ? 'ea-modal-sheet-close' : undefined}
                 onClick={onClose}
                 style={{
-                  background: transparentHeader ? 'var(--bg-surface)' : 'transparent',
+                  background: transparentHeader ? 'var(--bg-surface)' : 'rgba(120, 120, 128, 0.16)',
                   border: transparentHeader ? '1px solid var(--border-color)' : 'none',
-                  color: 'var(--text-muted)',
-                  fontSize: '1rem',
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.95rem',
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  width: transparentHeader ? '32px' : 'auto',
-                  height: transparentHeader ? '32px' : 'auto',
-                  padding: transparentHeader ? 0 : '0.25rem',
-                  borderRadius: transparentHeader ? '6px' : '0.25rem',
+                  width: '30px',
+                  height: '30px',
+                  padding: 0,
+                  borderRadius: '9999px',
                   boxShadow: transparentHeader ? '0 1px 2px rgba(0, 0, 0, 0.04)' : 'none',
                   transition: 'all 0.15s ease',
                 }}
@@ -238,6 +241,21 @@ export const Modal: React.FC<ModalProps> = ({
         >
           {children}
         </div>
+
+        {/* Optional Pinned Footer */}
+        {footer && (
+          <div
+            className={!fullHeight ? 'ea-modal-sheet-footer' : undefined}
+            style={{
+              padding: '0.75rem 1.25rem',
+              borderTop: '0.5px solid var(--border-color)',
+              backgroundColor: 'var(--bg-surface)',
+              flexShrink: 0,
+            }}
+          >
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { resolveMediaUrl } from '../../services/apiClient';
 import {
   findCustomAIModelById,
   resolveExternalModelCredentials,
@@ -130,10 +131,7 @@ export interface ExtractedPortalProperty {
 }
 
 export function resolvePortalImageUrl(rawUrl?: string): string {
-  const s = String(rawUrl || '').trim();
-  if (!s) return '';
-  if (s.startsWith('/storage/')) return `${API_HOST}${s}`;
-  return s;
+  return resolveMediaUrl(String(rawUrl || '').trim());
 }
 
 export function resolveAIProviderForPortal(model?: string, explicitProvider?: string): {
