@@ -2815,35 +2815,46 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
     }
   };
 
-  const borderCol = isDark ? 'rgba(255,255,255,0.1)' : '#CBD5E1';
-  const cardBg = isDark ? '#25282B' : '#F1F5F9';
-  const textPrimary = isDark ? '#F0F6FC' : '#0F172A';
-  const textMuted = isDark ? '#8B949E' : '#64748B';
+  const borderCol = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.09)';
+  const rowDivider = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(60, 60, 67, 0.08)';
+  const cardBg = isDark ? '#252528' : '#FFFFFF';
+  const pillBg = isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)';
+  const pillBorder = isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)';
+  const textPrimary = isDark ? '#F5F5F7' : '#1C1C1E';
+  const textMuted = isDark ? 'rgba(235, 235, 245, 0.6)' : 'rgba(60, 60, 67, 0.68)';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-      {/* Joined Inputs Chips */}
-      <div style={{ paddingBottom: '0.75rem', borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #F1F5F9' }}>
-        <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: textMuted, marginBottom: '0.5rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+      {/* Joined Inputs Card */}
+      <div
+        className="ea-gp-card"
+        style={{
+          padding: '12px 14px',
+          borderRadius: '14px',
+          backgroundColor: cardBg,
+          border: `1px solid ${borderCol}`,
+        }}
+      >
+        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted, marginBottom: '0.55rem', letterSpacing: '-0.01em' }}>
           Joined Inputs ({joinedSources.length})
         </div>
         {joinedSources.length === 0 ? (
-          <div style={{ fontSize: '0.78125rem', color: textMuted, fontStyle: 'italic' }}>
+          <div style={{ fontSize: '0.75rem', color: textMuted, opacity: 0.8 }}>
             No boxes joined yet. Connect Content, Format, or Image nodes to this box.
           </div>
         ) : (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
             {joinedSources.map((s) => (
               <span
                 key={s.id}
                 style={{
                   fontSize: '0.75rem',
                   fontWeight: 500,
-                  padding: '0.3rem 0.65rem',
-                  borderRadius: '7px',
-                  backgroundColor: cardBg,
+                  padding: '4px 11px',
+                  borderRadius: '9999px',
+                  backgroundColor: pillBg,
                   color: textPrimary,
-                  border: `1px solid ${borderCol}`,
+                  border: pillBorder,
                 }}
               >
                 {s.title}
@@ -2854,15 +2865,27 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
       </div>
 
       {/* Group Post Payload Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', minWidth: 0 }}>
-          <span style={{ fontSize: '0.84375rem', fontWeight: 700, color: textPrimary }}>Group Post Payload</span>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+          padding: '2px 2px 0',
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+          <span style={{ fontSize: '0.875rem', fontWeight: 600, color: textPrimary, letterSpacing: '-0.015em' }}>
+            Group Post Payload
+          </span>
           {box.groupFbConnected && (
             <span
               style={{
-                fontSize: '0.6875rem',
+                fontSize: '0.71875rem',
                 fontWeight: 600,
-                color: box.groupFbPostAsType === 'page' && box.groupFbPageName ? '#60A5FA' : '#10B981',
+                color: box.groupFbPostAsType === 'page' && box.groupFbPageName
+                  ? (isDark ? '#5AC8FA' : '#007AFF')
+                  : (isDark ? '#30D158' : '#1F9D45'),
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -2876,13 +2899,13 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
         </div>
         <span
           style={{
-            fontSize: '0.6875rem',
+            fontSize: '0.71875rem',
             fontWeight: 600,
-            padding: '0.18rem 0.5rem',
-            borderRadius: '6px',
-            backgroundColor: cardBg,
+            padding: '3px 10px',
+            borderRadius: '9999px',
+            backgroundColor: pillBg,
             color: textMuted,
-            border: `1px solid ${borderCol}`,
+            border: pillBorder,
             flexShrink: 0,
           }}
         >
@@ -2901,46 +2924,51 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
         onUpdateBox={onUpdateBox}
       />
 
-      {/* Images Grid */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
-          Images ({orderedImageEntries.length})
+      {/* Images Grid Card */}
+      <div
+        className="ea-gp-card"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.55rem',
+          padding: '12px 14px',
+          borderRadius: '14px',
+          border: `1px solid ${borderCol}`,
+          backgroundColor: cardBg,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
+            Images ({orderedImageEntries.length})
+          </span>
         </div>
         {orderedImageEntries.length > 0 ? (
-          <div
-            style={{
-              padding: '0.5rem',
-              borderRadius: '8px',
-              border: `1px solid ${borderCol}`,
-              backgroundColor: isDark ? '#181B20' : '#F8FAFC',
-              maxHeight: '320px',
-              overflowY: 'auto',
-            }}
-          >
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.45rem' }}>
+          <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px' }}>
               {orderedImageEntries.map((entry, idx) => (
                 <div
                   key={`${entry.url}-${idx}`}
                   style={{
                     position: 'relative',
                     aspectRatio: '1 / 1',
-                    borderRadius: '7px',
+                    borderRadius: '10px',
                     overflow: 'hidden',
-                    border: `1px solid ${borderCol}`,
-                    backgroundColor: '#0B0F17',
+                    border: `0.5px solid ${borderCol}`,
+                    backgroundColor: isDark ? '#1C1C1E' : '#E5E5EA',
                   }}
                 >
-                  <img src={entry.url} alt={`#${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <img src={entry.url} alt={`#${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                   <span
                     style={{
                       position: 'absolute',
-                      left: '4px',
-                      bottom: '4px',
+                      left: '5px',
+                      bottom: '5px',
                       fontSize: '0.625rem',
-                      fontWeight: 700,
-                      padding: '1px 5px',
-                      borderRadius: '4px',
-                      backgroundColor: 'rgba(0,0,0,0.72)',
+                      fontWeight: 600,
+                      padding: '1px 6px',
+                      borderRadius: '9999px',
+                      backgroundColor: 'rgba(0, 0, 0, 0.68)',
+                      backdropFilter: 'blur(6px)',
                       color: '#FFFFFF',
                     }}
                   >
@@ -2951,31 +2979,65 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: '0.75rem', color: textMuted, fontStyle: 'italic' }}>No images attached yet.</div>
+          <div
+            style={{
+              padding: '12px',
+              borderRadius: '10px',
+              backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : '#F5F5F7',
+              fontSize: '0.75rem',
+              color: textMuted,
+              textAlign: 'center',
+            }}
+          >
+            No images attached yet.
+          </div>
         )}
       </div>
 
-      {/* Group Run Status */}
+      {/* Group Run Status (Inset Grouped List) */}
       {runResults.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', maxHeight: '140px', overflowY: 'auto' }}>
-          {dedupeResults(runResults).map((r) => (
+        <div
+          className="ea-gp-card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            maxHeight: '164px',
+            overflowY: 'auto',
+            borderRadius: '14px',
+            backgroundColor: cardBg,
+            border: `1px solid ${borderCol}`,
+          }}
+        >
+          {dedupeResults(runResults).map((r, rIdx, rArr) => (
             <div
               key={r.url}
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                fontSize: '0.6875rem',
-                padding: '0.3rem 0.5rem',
-                borderRadius: '6px',
-                backgroundColor: cardBg,
-                border: `1px solid ${borderCol}`,
+                gap: '8px',
+                fontSize: '0.72rem',
+                padding: '8px 14px',
+                borderBottom: rIdx < rArr.length - 1 ? `1px solid ${rowDivider}` : 'none',
               }}
             >
               <span style={{ color: textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
                 {r.url}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: r.status === 'error' ? '#EF4444' : r.status === 'skipped' ? '#F59E0B' : '#10B981', fontWeight: 600 }}>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  color: r.status === 'error'
+                    ? (isDark ? '#FF453A' : '#FF3B30')
+                    : r.status === 'skipped'
+                    ? (isDark ? '#FFD60A' : '#B25000')
+                    : (isDark ? '#30D158' : '#1F9D45'),
+                  fontWeight: 600,
+                  flexShrink: 0,
+                }}
+              >
                 {r.status === 'error' ? <FiAlertCircle size={11} /> : <FiCheckCircle size={11} />}
                 {r.status}
               </span>
@@ -2985,84 +3047,104 @@ export const GroupPostPayloadPanel: React.FC<GroupPostSharedProps> = ({
       )}
 
       {statusMsg && (
-        <div style={{ fontSize: '0.6875rem', color: isRunning ? '#F59E0B' : '#38BDF8', padding: '0.4rem 0.55rem', borderRadius: '6px', backgroundColor: isRunning ? 'rgba(245,158,11,0.12)' : 'rgba(56,189,248,0.1)', fontWeight: 600 }}>
+        <div
+          style={{
+            fontSize: '0.72rem',
+            color: isRunning ? (isDark ? '#FFD60A' : '#B25000') : (isDark ? '#5AC8FA' : '#007AFF'),
+            padding: '9px 12px',
+            borderRadius: '12px',
+            backgroundColor: isRunning
+              ? 'rgba(255, 214, 10, 0.12)'
+              : (isDark ? 'rgba(10, 132, 255, 0.12)' : 'rgba(0, 122, 255, 0.08)'),
+            fontWeight: 600,
+          }}
+        >
           {statusMsg}
         </div>
       )}
 
-      {isRunning ? (
-        <button
-          type="button"
-          onClick={handleStopGroupPost}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.4rem',
-            padding: '0.55rem 0.85rem',
-            borderRadius: '8px',
-            border: 'none',
-            backgroundColor: '#EF4444',
-            color: '#FFFFFF',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
-          <FiSquare size={13} />
-          Stop Group Post
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={handleRunGroupPost}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.4rem',
-            padding: '0.55rem 0.85rem',
-            borderRadius: '8px',
-            border: 'none',
-            backgroundColor: '#1877F2',
-            color: '#FFFFFF',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
-          <FiPlay size={14} />
-          {postedInListCount > 0 && remainingUrls.length > 0
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {isRunning ? (
+          <button
+            type="button"
+            className="ea-gp-danger-btn"
+            onClick={handleStopGroupPost}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '7px',
+              height: '40px',
+              padding: '0 18px',
+              borderRadius: '9999px',
+              border: 'none',
+              backgroundColor: isDark ? '#FF453A' : '#FF3B30',
+              color: '#FFFFFF',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            <FiSquare size={13} />
+            Stop Group Post
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="ea-gp-primary-btn"
+            onClick={handleRunGroupPost}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '7px',
+              height: '40px',
+              padding: '0 18px',
+              borderRadius: '9999px',
+              border: 'none',
+              backgroundColor: isDark ? '#0A84FF' : '#007AFF',
+              color: '#FFFFFF',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              boxShadow: '0 1px 4px rgba(10, 132, 255, 0.28)',
+              cursor: 'pointer',
+            }}
+          >
+            <FiPlay size={13} />
+            {postedInListCount > 0 && remainingUrls.length > 0
               ? `Resume Group Post (${remainingUrls.length} Left · ${postedInListCount} Done)`
               : postedInListCount > 0 && remainingUrls.length === 0 && groupUrls.length > 0
                 ? `All ${groupUrls.length} Posted ✓ — Run Again`
                 : `Run Group Post (${groupUrls.length} Groups)`}
-        </button>
-      )}
+          </button>
+        )}
 
-      {!isRunning && processMode !== 'extension' && allEnabledGroupBoxesCount > 1 && onRunAllGroupPosts && (
-        <button
-          type="button"
-          onClick={onRunAllGroupPosts}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.4rem',
-            padding: '0.5rem 0.85rem',
-            borderRadius: '8px',
-            border: '1px solid rgba(56, 189, 248, 0.35)',
-            backgroundColor: 'rgba(56, 189, 248, 0.12)',
-            color: '#38BDF8',
-            fontSize: '0.75rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
-          <FiLayers size={13} />
-          Run All {allEnabledGroupBoxesCount} FB Groups Together (Parallel Tabs)
-        </button>
-      )}
+        {!isRunning && processMode !== 'extension' && allEnabledGroupBoxesCount > 1 && onRunAllGroupPosts && (
+          <button
+            type="button"
+            className="ea-gp-secondary-btn"
+            onClick={onRunAllGroupPosts}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '7px',
+              height: '38px',
+              padding: '0 16px',
+              borderRadius: '9999px',
+              border: pillBorder,
+              backgroundColor: pillBg,
+              color: textPrimary,
+              fontSize: '0.78125rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            <FiLayers size={13} />
+            Run All {allEnabledGroupBoxesCount} FB Groups Together (Parallel Tabs)
+          </button>
+        )}
+      </div>
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FiCheck, FiEdit2, FiRotateCcw } from 'react-icons/fi';
+import { FiCheck, FiCopy, FiEdit2, FiRotateCcw } from 'react-icons/fi';
 
 export function resolveEndDescriptionOverride(
   box: any,
@@ -49,7 +49,28 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
   onUpdateBox,
 }) => {
   const [isEditing, setIsEditing] = useState(false);
+  const [copiedDesc, setCopiedDesc] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const handleCopyAllDescription = () => {
+    const textToCopy = String(effectiveDescription || '');
+    if (!textToCopy) return;
+    try {
+      navigator.clipboard?.writeText?.(textToCopy).catch(() => {});
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = textToCopy;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch {}
+    setCopiedDesc(true);
+    setTimeout(() => setCopiedDesc(false), 1800);
+  };
 
   useEffect(() => {
     setIsEditing(false);
@@ -61,10 +82,12 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
     }
   }, [isEditing]);
 
-  const borderCol = isDark ? 'rgba(255,255,255,0.1)' : '#CBD5E1';
-  const textPrimary = isDark ? '#F0F6FC' : '#0F172A';
-  const textMuted = isDark ? '#8B949E' : '#64748B';
-  const boxBg = isDark ? '#181B20' : '#F8FAFC';
+  const borderCol = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.1)';
+  const pillBorderCol = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(60, 60, 67, 0.12)';
+  const pillBg = isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)';
+  const textPrimary = isDark ? '#F5F5F7' : '#1C1C1E';
+  const textMuted = isDark ? 'rgba(235, 235, 245, 0.6)' : 'rgba(60, 60, 67, 0.68)';
+  const boxBg = isDark ? '#252528' : '#FFFFFF';
 
   const charCounterText = maxLengthLimit
     ? `${effectiveDescription.length} / ${maxLengthLimit} chars`
@@ -90,11 +113,11 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
             <span
               style={{
                 fontSize: '0.625rem',
-                fontWeight: 700,
-                padding: '1px 5px',
-                borderRadius: '4px',
-                backgroundColor: 'rgba(59, 130, 246, 0.14)',
-                color: '#3B82F6',
+                fontWeight: 600,
+                padding: '2px 8px',
+                borderRadius: '9999px',
+                backgroundColor: isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)',
+                color: isDark ? '#5AC8FA' : '#007AFF',
               }}
             >
               Edited
@@ -103,7 +126,35 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-          <span style={{ color: overLimit ? '#F59E0B' : textMuted }}>{charCounterText}</span>
+          <span style={{ color: overLimit ? (isDark ? '#FFD60A' : '#B25000') : textMuted }}>{charCounterText}</span>
+          {effectiveDescription && (
+            <button
+              type="button"
+              onClick={handleCopyAllDescription}
+              title="Copy description"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                height: '26px',
+                padding: '0 10px',
+                borderRadius: '9999px',
+                border: copiedDesc
+                  ? '0.5px solid rgba(48, 209, 88, 0.35)'
+                  : `0.5px solid ${pillBorderCol}`,
+                backgroundColor: copiedDesc
+                  ? (isDark ? 'rgba(48, 209, 88, 0.16)' : 'rgba(52, 199, 89, 0.14)')
+                  : pillBg,
+                color: copiedDesc ? (isDark ? '#30D158' : '#1F9D45') : textPrimary,
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {copiedDesc ? <FiCheck size={10} /> : <FiCopy size={10} />}
+              <span>{copiedDesc ? 'Copied' : 'Copy'}</span>
+            </button>
+          )}
           {isEdited && (
             <button
               type="button"
@@ -118,14 +169,14 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '3px',
-                height: '22px',
-                padding: '0 6px',
-                borderRadius: '5px',
-                border: `1px solid ${borderCol}`,
-                backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                gap: '4px',
+                height: '26px',
+                padding: '0 10px',
+                borderRadius: '9999px',
+                border: `0.5px solid ${pillBorderCol}`,
+                backgroundColor: pillBg,
                 color: textMuted,
-                fontSize: '0.6875rem',
+                fontSize: '0.72rem',
                 fontWeight: 600,
                 cursor: 'pointer',
               }}
@@ -142,19 +193,17 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
               display: 'inline-flex',
               alignItems: 'center',
               gap: '4px',
-              height: '22px',
-              padding: '0 7px',
-              borderRadius: '5px',
+              height: '26px',
+              padding: '0 10px',
+              borderRadius: '9999px',
               border: isEditing
-                ? '1px solid rgba(16, 185, 129, 0.4)'
-                : `1px solid ${borderCol}`,
+                ? '0.5px solid rgba(48, 209, 88, 0.35)'
+                : `0.5px solid ${pillBorderCol}`,
               backgroundColor: isEditing
-                ? 'rgba(16, 185, 129, 0.14)'
-                : isDark
-                ? '#25282B'
-                : '#FFFFFF',
-              color: isEditing ? '#10B981' : textPrimary,
-              fontSize: '0.6875rem',
+                ? (isDark ? 'rgba(48, 209, 88, 0.16)' : 'rgba(52, 199, 89, 0.14)')
+                : pillBg,
+              color: isEditing ? (isDark ? '#30D158' : '#1F9D45') : textPrimary,
+              fontSize: '0.72rem',
               fontWeight: 600,
               cursor: 'pointer',
             }}
@@ -195,14 +244,14 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
             width: '100%',
             minHeight: `${Math.max(minHeight, 150)}px`,
             maxHeight: '280px',
-            padding: '0.65rem',
-            borderRadius: '8px',
-            border: '1px solid var(--accent-primary, #3B82F6)',
+            padding: '12px 14px',
+            borderRadius: '14px',
+            border: isDark ? '1px solid rgba(10, 132, 255, 0.7)' : '1px solid #007AFF',
             backgroundColor: boxBg,
             color: textPrimary,
-            fontSize: '0.75rem',
+            fontSize: '0.78125rem',
             fontFamily: 'inherit',
-            lineHeight: 1.5,
+            lineHeight: 1.55,
             resize: 'vertical',
             outline: 'none',
             boxSizing: 'border-box',
@@ -214,17 +263,20 @@ export const EditableDescriptionBox: React.FC<EditableDescriptionBoxProps> = ({
           onDoubleClick={() => setIsEditing(true)}
           title={typeof window !== 'undefined' && window.innerWidth <= 768 ? undefined : 'Click Edit (or double-click) to edit description'}
           style={{
-            padding: '0.65rem',
-            borderRadius: '8px',
+            padding: '12px 14px',
+            borderRadius: '14px',
             border: `1px solid ${borderCol}`,
             backgroundColor: boxBg,
             color: effectiveDescription ? textPrimary : textMuted,
-            fontSize: '0.75rem',
+            fontSize: '0.78125rem',
             minHeight: `${minHeight}px`,
             maxHeight: `${maxHeight}px`,
             overflowY: 'auto',
             whiteSpace: 'pre-wrap',
-            lineHeight: 1.5,
+            userSelect: 'text',
+            WebkitUserSelect: 'text',
+            cursor: 'text',
+            lineHeight: 1.55,
           }}
         >
           {effectiveDescription || emptyPlaceholder}

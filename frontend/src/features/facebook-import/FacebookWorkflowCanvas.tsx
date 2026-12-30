@@ -93,6 +93,21 @@ import {
 import { SiGooglegemini, SiGooglesheets, SiLine } from 'react-icons/si';
 import { HiSparkles } from 'react-icons/hi2';
 import { LuPanelLeftOpen, LuPanelLeftClose } from 'react-icons/lu';
+import {
+    dispatchScopedHeroUpdated,
+    getScopedEnhancedCodeKey,
+    getScopedEnhancedFmtKey,
+    getScopedFolderMapKey,
+    getScopedHeroImageKey,
+    getScopedHeroPrefix,
+    getScopedLastHeroKey,
+    isDefaultCanvasFormat,
+    matchesFormatEvent,
+    normalizeCanvasFormatKey,
+    readScopedHeroImage,
+    readScopedLastHeroImage,
+    writeScopedHeroImage,
+} from '../workflow/canvasIsolationStorage';
 import { useScrollLock } from '../../hooks/useScrollLock';
 import { AITrainingChatbot, ModelSelectorMenu, LaoZhangIcon, RunwareIcon } from './AITrainingChatbot';
 import { useTheme } from '../../context/ThemeContext';
@@ -654,6 +669,35 @@ export const DEFAULT_MANAGED_TIKTOK_ACCOUNTS: ManagedSocialAccountMeta[] = [
 ];
 
 const LOCAL_STORAGE_KEY = 'estate_fb_workflow_config_v1';
+
+// Module-level shared cache + in-flight dedupe so opening/switching canvases never hammers /api/prompt-templates
+let _promptTemplatesCache: { templates: any[]; fetchedAt: number } | null = null;
+let _promptTemplatesInFlight: Promise<any[] | null> | null = null;
+const PROMPT_TEMPLATES_CACHE_TTL_MS = 10_000;
+
+async function fetchPromptTemplatesCached(force = false): Promise<any[] | null> {
+    if (!force && _promptTemplatesCache && Date.now() - _promptTemplatesCache.fetchedAt < PROMPT_TEMPLATES_CACHE_TTL_MS) {
+        return _promptTemplatesCache.templates;
+    }
+    if (!force && _promptTemplatesInFlight) {
+        return _promptTemplatesInFlight;
+    }
+    const req = fetch('/api/prompt-templates')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+            if (data && Array.isArray(data.templates) && data.templates.length > 0) {
+                _promptTemplatesCache = { templates: data.templates, fetchedAt: Date.now() };
+                return data.templates as any[];
+            }
+            return null;
+        })
+        .catch(() => null)
+        .finally(() => {
+            if (_promptTemplatesInFlight === req) _promptTemplatesInFlight = null;
+        });
+    _promptTemplatesInFlight = req;
+    return req;
+}
 
 export const PROCESS_TYPE_OPTIONS = [
     { value: 'rental', label: 'FB Rental Copy (Thai/EN)' },
@@ -4331,14 +4375,28 @@ export const FacebookWorkflowCanvas = forwardRef<
     const viewportStorageKey = `bolthaven_viewport_${canvasStorageKey}`;
     const hasUserViewportRef = useRef<boolean>(false);
     const viewportPersistTimerRef = useRef<any>(null);
+    const lastCanvasLocalCacheRef = useRef<string>('');
+    const lastEnhancedLocalCacheRef = useRef<string>('');
+
+    const persistCanvasConfigToLocalStorage = (cfg: FacebookWorkflowConfig) => {
+        try {
+            const stripped = JSON.stringify(stripLargeBase64FromWorkflowConfig(cfg));
+            if (stripped === lastCanvasLocalCacheRef.current) return;
+            localStorage.setItem(canvasStorageKey, stripped);
+            if (!formatId || isFormatActive) {
+                localStorage.setItem(LOCAL_STORAGE_KEY, stripped);
+            }
+            lastCanvasLocalCacheRef.current = stripped;
+        } catch { }
+    };
 
     const persistViewportState = (zoomVal: number, panVal: { x: number; y: number }) => {
         hasUserViewportRef.current = true;
-        try {
-            localStorage.setItem(viewportStorageKey, JSON.stringify({ zoom: zoomVal, panOffset: panVal }));
-        } catch { }
         if (viewportPersistTimerRef.current) clearTimeout(viewportPersistTimerRef.current);
         viewportPersistTimerRef.current = setTimeout(() => {
+            try {
+                localStorage.setItem(viewportStorageKey, JSON.stringify({ zoom: zoomVal, panOffset: panVal }));
+            } catch { }
             const nextCfg = {
                 ...latestConfigRef.current,
                 zoom: zoomVal,
@@ -4517,10 +4575,10 @@ export const FacebookWorkflowCanvas = forwardRef<
     const [companionEnhancedMap, setCompanionEnhancedMap] = useState<Record<number, string>>(() => {
         try {
             const activeCode = executionState?.listingCode || previewSampleCode || 'current';
-            const fmtKey = `bolthaven_canvas_enhanced_fmt_${formatId || 'default'}`;
-            const codeKey = `bolthaven_canvas_enhanced_${activeCode}`;
+            const fmtKey = getScopedEnhancedFmtKey(formatId);
+            const codeKey = getScopedEnhancedCodeKey(formatId, activeCode);
             const savedFmt = localStorage.getItem(fmtKey);
-            const savedCode = localStorage.getItem(codeKey);
+            const savedCode = localStorage.getItem(codeKey) || (isDefaultCanvasFormat(formatId) ? localStorage.getItem(`bolthaven_canvas_enhanced_${activeCode}`) : null);
             const mergedRaw: Record<string, any> = {};
             if (savedFmt) Object.assign(mergedRaw, JSON.parse(savedFmt));
             if (savedCode) Object.assign(mergedRaw, JSON.parse(savedCode));
@@ -4547,13 +4605,23 @@ export const FacebookWorkflowCanvas = forwardRef<
     const persistCompanionEnhancedMap = (next: Record<number, string>) => {
         try {
             const codeKey = executionState?.listingCode || previewSampleCode || 'current';
-            const payload = JSON.stringify(next);
-            try {
-                localStorage.setItem(`bolthaven_canvas_enhanced_${codeKey}`, payload);
-            } catch { }
-            try {
-                localStorage.setItem(`bolthaven_canvas_enhanced_fmt_${formatId || 'default'}`, payload);
-            } catch { }
+            const compactNext: Record<number, string> = {};
+            for (const [k, v] of Object.entries(next || {})) {
+                if (typeof v === 'string' && !(v.startsWith('data:') && v.length > 80000)) {
+                    compactNext[Number(k)] = v;
+                }
+            }
+            const payload = JSON.stringify(compactNext);
+            const sig = `${codeKey}:${payload}`;
+            if (sig !== lastEnhancedLocalCacheRef.current) {
+                lastEnhancedLocalCacheRef.current = sig;
+                try {
+                    localStorage.setItem(getScopedEnhancedCodeKey(formatId, codeKey), payload);
+                } catch { }
+                try {
+                    localStorage.setItem(getScopedEnhancedFmtKey(formatId), payload);
+                } catch { }
+            }
         } catch { }
         try {
             onEnhancedPhotosChange?.(next);
@@ -4562,7 +4630,8 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     // Listen for workflow reset/cleared event or trigger error to keep canvas fresh
     useEffect(() => {
-        const handleWorkflowCleared = () => {
+        const handleWorkflowCleared = (e: Event) => {
+            if (!matchesFormatEvent(e, formatId)) return;
             setLocallyCompletedNodeIds([]);
             setLocallyRunningNodeIds([]);
             setCompanionEnhancedMap({});
@@ -4594,7 +4663,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         };
         window.addEventListener('ea_workflow_cleared', handleWorkflowCleared);
         return () => window.removeEventListener('ea_workflow_cleared', handleWorkflowCleared);
-    }, [config, onConfigChange]);
+    }, [config, formatId, onConfigChange]);
 
     useEffect(() => {
         if (executionState?.hasError && executionState?.failedNodeIds?.includes('trigger')) {
@@ -4612,14 +4681,46 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     useEffect(() => {
         let isCancelled = false;
+        const isEnhanceCandidateId = (nid: string) => {
+            const b = (config.aiBoxes || []).find((x) => x.id === nid);
+            if (!b) return false;
+            const isBrowser =
+                isExternalBrowserAIBox(b) ||
+                isInsiteExternalBrowserMainBox(b) ||
+                isChromeTabGroupAIBox(b) ||
+                isInsiteTabGroupBox(b) ||
+                isEnhanceAIBox(b, config.connections);
+            if (!isBrowser) return false;
+            const t = (b.title || '').toLowerCase();
+            const g = (b.browserGroupName || '').toLowerCase();
+            return !t.includes('hero') && !g.includes('hero');
+        };
+        const hasRunningEnhanceNode =
+            locallyRunningNodeIds.some(isEnhanceCandidateId) ||
+            (Boolean(executionState?.isRunning) && (executionState?.activeNodeIds || []).some(isEnhanceCandidateId));
+        const isActivelyRunning = hasRunningEnhanceNode;
+
         const pollCompanionEnhanced = async () => {
             try {
                 const activeCode = executionState?.listingCode || previewSampleCode;
+                // Do not let an idle/background canvas overwrite saved photos with Companion outputs from another run
+                if (!isActivelyRunning && (!isFormatActive || !executionState?.listingCode)) return;
                 const list = await fetchEnhancedDownloadedImages(executionState?.propertyId, activeCode);
                 if (list && list.length > 0 && !isCancelled) {
-                    const valid = (images && images.length > 0)
-                        ? list.filter((img) => (img.position || 1) <= images.length)
+                    const codeScopedList = activeCode
+                        ? list.filter((img: any) => {
+                            const lc = String(img?.listing_code || '').trim().toUpperCase();
+                            const fn = String(img?.filename || '').toUpperCase();
+                            const targetUpper = String(activeCode).trim().toUpperCase();
+                            if (lc) return lc === targetUpper;
+                            const m = fn.match(/^([A-Z]{2,5}-\d{4,8}-[A-Z]{2})_/);
+                            return !m || m[1] === targetUpper;
+                        })
                         : list;
+                    if (codeScopedList.length === 0) return;
+                    const valid = (images && images.length > 0)
+                        ? codeScopedList.filter((img) => (img.position || 1) <= images.length)
+                        : codeScopedList;
                     const customOrderBox = (config.aiBoxes || []).find(
                         (b) => Array.isArray((b as any).enhancedImagesOrder) && (b as any).enhancedImagesOrder.length > 0
                     );
@@ -4646,6 +4747,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                         map[key] = img.url || (img.filename ? `http://127.0.0.1:9224/downloaded-image?file=${encodeURIComponent(img.filename)}` : cleanBackend);
                     });
                     setCompanionEnhancedMap((prev) => {
+                        // Never overwrite existing saved photos while idle
+                        if (!isActivelyRunning && Object.keys(prev).length > 0) return prev;
                         let hasChange = false;
                         for (const [k, v] of Object.entries(map)) {
                             if (prev[Number(k)] !== v) {
@@ -4669,15 +4772,9 @@ export const FacebookWorkflowCanvas = forwardRef<
             } catch (e) { }
         };
 
-        pollCompanionEnhanced();
-        const hasRunningEnhanceNode = locallyRunningNodeIds.some((nid) => {
-            const b = (config.aiBoxes || []).find((x) => x.id === nid);
-            if (!b) return false;
-            const t = (b.title || '').toLowerCase();
-            const g = (b.browserGroupName || '').toLowerCase();
-            return !t.includes('hero') && !g.includes('hero');
-        });
-        const isActivelyRunning = Boolean(executionState?.isRunning || hasRunningEnhanceNode);
+        if (isActivelyRunning) {
+            pollCompanionEnhanced();
+        }
         const interval = isActivelyRunning
             ? setInterval(() => {
                 if (typeof document !== 'undefined' && document.hidden) return;
@@ -4688,7 +4785,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             isCancelled = true;
             if (interval) clearInterval(interval);
         };
-    }, [executionState?.propertyId, images?.length, executionState?.listingCode, previewSampleCode, locallyRunningNodeIds.length, executionState?.isRunning, enhancedOrderKey]);
+    }, [executionState?.propertyId, images?.length, executionState?.listingCode, previewSampleCode, locallyRunningNodeIds.length, executionState?.isRunning, executionState?.activeNodeIds?.length, isFormatActive, enhancedOrderKey]);
 
     const isManualTrigger = config.trigger?.sourceMode === 'manual';
     const isContentManual = config.getContent?.mode === 'manual' || (isManualTrigger && config.getContent?.mode !== 'extracted');
@@ -4731,54 +4828,52 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     // Live hero image generated/downloaded by FB Hero node
     const [heroImage, setHeroImage] = useState<{ url: string; fileName?: string; condoName?: string } | null>(() => {
-        try {
-            const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                if (parsed?.url) return parsed;
-            }
-        } catch (_) { }
-        return null;
+        const parsed = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
+        return parsed?.url ? parsed : null;
     });
 
     useEffect(() => {
-        const handleHeroUpdated = (e: any) => {
-            if (e?.detail?.nodeId && e?.detail?.url) {
+        const handleHeroUpdated = (e: Event) => {
+            if (!matchesFormatEvent(e, formatId)) return;
+            const detail = (e as CustomEvent)?.detail;
+            if (detail?.nodeId && detail?.url) {
                 setLocallyCompletedNodeIds((prev) =>
-                    prev.includes(e.detail.nodeId) ? prev : [...prev, e.detail.nodeId]
+                    prev.includes(detail.nodeId) ? prev : [...prev, detail.nodeId]
                 );
             }
-            if (e?.detail) {
-                setHeroImage(e.detail);
+            if (detail && typeof detail === 'object') {
+                setHeroImage(detail?.url ? detail : null);
             } else {
-                try {
-                    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-                    if (saved) {
-                        setHeroImage(JSON.parse(saved));
-                    } else {
-                        setHeroImage(null);
-                    }
-                } catch (_) {
-                    setHeroImage(null);
-                }
+                const saved = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
+                setHeroImage(saved?.url ? saved : null);
             }
         };
-        const handleCleared = () => {
+        const handleCleared = (e: Event) => {
+            if (!matchesFormatEvent(e, formatId)) return;
             clearCropSlicesCache();
             setHeroImage(null);
         };
         window.addEventListener('ea_hero_image_updated', handleHeroUpdated);
-        window.addEventListener('storage', handleHeroUpdated);
         window.addEventListener('ea_workflow_cleared', handleCleared);
         return () => {
             window.removeEventListener('ea_hero_image_updated', handleHeroUpdated);
-            window.removeEventListener('storage', handleHeroUpdated);
             window.removeEventListener('ea_workflow_cleared', handleCleared);
         };
-    }, []);
+    }, [formatId]);
 
-    // Poll Companion directly for Hero image so all downstream crop and format nodes receive the downloaded hero image
+    // Poll Companion directly for Hero image ONLY while a Hero / image browser node is actively running
     useEffect(() => {
+        const isHeroCandidateId = (nid: string) => {
+            const b = (config.aiBoxes || []).find((x) => x.id === nid);
+            if (!b) return false;
+            const t = (b.title || '').toLowerCase();
+            const g = (b.browserGroupName || '').toLowerCase();
+            return isImageAIBox(b) || t.includes('hero') || g.includes('hero') || t.includes('stage') || g.includes('stage');
+        };
+        const isHeroFlowActive =
+            locallyRunningNodeIds.some(isHeroCandidateId) ||
+            (Boolean(executionState?.isRunning) && (executionState?.activeNodeIds || []).some(isHeroCandidateId));
+        if (!isHeroFlowActive) return;
         let isCancelled = false;
         const fetchHeroFromCompanion = async () => {
             if (!isLocalClientHost()) return;
@@ -4794,6 +4889,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 const p = new URLSearchParams();
                 p.set('group', 'Facebook Hero IMG');
                 if (queryCondo) p.set('condo', queryCondo);
+                if (executionState?.listingCode) p.set('listing_code', executionState.listingCode);
                 const url = `http://127.0.0.1:9224/two-stage-status?${p.toString()}`;
                 const resp = await fetch(url);
                 if (resp.ok && !isCancelled) {
@@ -4812,12 +4908,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 url: imgUrl,
                                 fileName: file,
                                 condoName: data.state.condo_name || queryCondo,
+                                formatId,
                             };
                             setHeroImage((prev) => {
                                 if (prev?.fileName === file && prev?.url === imgUrl) return prev;
                                 try {
-                                    localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(heroObj));
-                                    window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: heroObj }));
+                                    localStorage.setItem(getScopedLastHeroKey(formatId), JSON.stringify(heroObj));
+                                    if (isDefaultCanvasFormat(formatId)) {
+                                        localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(heroObj));
+                                    }
+                                    dispatchScopedHeroUpdated(formatId, heroObj);
                                 } catch (_) { }
                                 return heroObj;
                             });
@@ -4828,18 +4928,30 @@ export const FacebookWorkflowCanvas = forwardRef<
         };
 
         fetchHeroFromCompanion();
-        const isHeroFlowActive = Boolean(executionState?.isRunning || locallyRunningNodeIds.length > 0);
-        const interval = isHeroFlowActive
-            ? setInterval(fetchHeroFromCompanion, 3000)
-            : null;
+        const interval = setInterval(fetchHeroFromCompanion, 3000);
         return () => {
             isCancelled = true;
-            if (interval) clearInterval(interval);
+            clearInterval(interval);
         };
-    }, [_projectName, config.aiBoxes, executionState?.isRunning, locallyRunningNodeIds.length]);
+    }, [_projectName, config.aiBoxes, executionState?.isRunning, executionState?.activeNodeIds?.length, executionState?.listingCode, formatId, locallyRunningNodeIds.length]);
 
     useEffect(() => {
-        if (locallyRunningNodeIds.length === 0 && !executionState?.isRunning) {
+        const isBrowserNodeId = (nid: string) => {
+            const b = (config.aiBoxes || []).find((x) => x.id === nid);
+            if (!b) return false;
+            return (
+                isExternalBrowserAIBox(b) ||
+                isInsiteExternalBrowserMainBox(b) ||
+                isChromeTabGroupAIBox(b) ||
+                isInsiteTabGroupBox(b) ||
+                isChromeProfileAIBox(b) ||
+                isInsiteProfileBox(b)
+            );
+        };
+        const hasActiveBrowserAutomation =
+            locallyRunningNodeIds.length > 0 ||
+            (Boolean(executionState?.isRunning) && (executionState?.activeNodeIds || []).some(isBrowserNodeId));
+        if (!hasActiveBrowserAutomation) {
             return;
         }
         let timer: any = null;
@@ -4874,7 +4986,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         return () => {
             if (timer) clearInterval(timer);
         };
-    }, [locallyRunningNodeIds.length, executionState?.isRunning]);
+    }, [locallyRunningNodeIds.length, executionState?.isRunning, executionState?.activeNodeIds?.length]);
 
     useEffect(() => {
         const handleStopAll = (e: Event) => {
@@ -5019,9 +5131,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     try {
                         const boxTitle = (targetBox.title || '').toLowerCase();
                         const isTikTok = boxTitle.includes('tiktok') || (targetBox.browserGroupName || '').toLowerCase().includes('tiktok');
-                        const nodeRawHero = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${targetBox.id}`) : null;
-                        if (nodeRawHero) {
-                            const parsed = JSON.parse(nodeRawHero);
+                        const parsed = readScopedHeroImage<{ url?: string; fileName?: string }>(formatId, targetBox.id);
+                        if (parsed) {
                             const fname = (parsed?.fileName || '').toLowerCase();
                             if (parsed?.url) {
                                 if (isTikTok) {
@@ -5161,14 +5272,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                         : prevBox && typeof prevBox.enabled === 'boolean'
                             ? prevBox.enabled
                             : b.enabled;
-                const isExplicitlyNoRef = b.referenceImage === '' || isReferenceImageExplicitlyDeleted();
+                const isExplicitlyNoRef = b.referenceImage === '' || isReferenceImageExplicitlyDeleted(b.id);
                 const persistedRef = isExplicitlyNoRef
                     ? ''
-                    : (b.referenceImage || prevBox?.referenceImage || (
-                        (b.title?.toLowerCase().includes('hero') || b.browserGroupName?.toLowerCase().includes('hero'))
-                            ? getPersistedReferenceImage(b.id)
-                            : ''
-                    ));
+                    : (b.referenceImage || prevBox?.referenceImage || getPersistedReferenceImage(b.id));
                 // PRESERVE LIVE USER POSITION IF AVAILABLE
                 const userX = prevBox && typeof prevBox.x === 'number' ? prevBox.x : b.x;
                 const userY = prevBox && typeof prevBox.y === 'number' ? prevBox.y : b.y;
@@ -5280,12 +5387,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     // Ensure sanitized, deduplicated config is persisted on mount to immediately repair any legacy corrupted/duplicate connections
     useEffect(() => {
-        try {
-            localStorage.setItem(canvasStorageKey, JSON.stringify(config));
-            if (!formatId || isFormatActive) {
-                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(config));
-            }
-        } catch (e) { }
+        persistCanvasConfigToLocalStorage(config);
     }, [canvasStorageKey, formatId, isFormatActive]);
 
     const [folderImagesMap, setFolderImagesMap] = useState<Record<string, {
@@ -5296,7 +5398,10 @@ export const FacebookWorkflowCanvas = forwardRef<
         images: Array<{ name: string; path: string; size: number; url: string }>;
     }>>(() => {
         try {
-            const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_folder_images_map') : null;
+            const scopedKey = getScopedFolderMapKey(formatId);
+            const saved = typeof localStorage !== 'undefined'
+                ? (localStorage.getItem(scopedKey) || (isDefaultCanvasFormat(formatId) ? localStorage.getItem('bolthaven_folder_images_map') : null))
+                : null;
             if (saved) {
                 const parsed = JSON.parse(saved);
                 if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
@@ -5307,8 +5412,12 @@ export const FacebookWorkflowCanvas = forwardRef<
     const [loadingFolderBoxIds, setLoadingFolderBoxIds] = useState<Record<string, boolean>>({});
 
     useEffect(() => {
-        (window as any).__eaFolderImagesMap = folderImagesMap;
-    }, [folderImagesMap]);
+        const w = window as any;
+        w.__eaFolderImagesByFormat = { ...(w.__eaFolderImagesByFormat || {}), [formatId || 'default']: folderImagesMap };
+        if (isFormatActive || isDefaultCanvasFormat(formatId)) {
+            w.__eaFolderImagesMap = folderImagesMap;
+        }
+    }, [folderImagesMap, formatId, isFormatActive]);
 
     const resolveFolderBoxName = (box: any): string => {
         const mode = box?.folderNameSourceMode || 'connected';
@@ -5367,7 +5476,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                 };
                 try {
-                    localStorage.setItem('bolthaven_folder_images_map', JSON.stringify(next));
+                    localStorage.setItem(getScopedFolderMapKey(formatId), JSON.stringify(next));
                 } catch { }
                 return next;
             });
@@ -5423,7 +5532,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             const next = { ...prev };
                             delete next[b.id];
                             try {
-                                localStorage.setItem('bolthaven_folder_images_map', JSON.stringify(next));
+                                localStorage.setItem(getScopedFolderMapKey(formatId), JSON.stringify(next));
                             } catch { }
                             return next;
                         });
@@ -5469,6 +5578,93 @@ export const FacebookWorkflowCanvas = forwardRef<
         }
     });
     const [canvasContextMenu, setCanvasContextMenu] = useState<{ x: number; y: number } | null>(null);
+    const [textContextMenu, setTextContextMenu] = useState<{
+        x: number;
+        y: number;
+        selectedText: string;
+        isEditable: boolean;
+        targetEl: HTMLElement | null;
+        fullContainerText: string;
+    } | null>(null);
+
+    const copyPlainTextSafely = (text: string) => {
+        if (!text) return;
+        try {
+            navigator.clipboard?.writeText?.(text).catch(() => {});
+        } catch { }
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        } catch { }
+    };
+
+    // Immediate HMR fallback context menu for running Electron windows that have not restarted to load main.cjs context-menu yet
+    useEffect(() => {
+        const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+        if (!bridge?.isElectron || bridge?.hasNativeTextContextMenu) return;
+
+        const onContextMenu = (e: MouseEvent) => {
+            if (!isCanvasVisibleRef.current || e.defaultPrevented) return;
+            const target = e.target as HTMLElement | null;
+            if (!target) return;
+            if (target.closest('.canvas-context-menu, .canvas-node-context-menu, .ea-text-context-menu')) return;
+
+            const inputEl = target.closest('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null;
+            let selectedText = '';
+            let fullContainerText = '';
+            if (inputEl) {
+                const start = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : 0;
+                const end = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : 0;
+                selectedText = (inputEl.value || '').slice(start, end);
+                fullContainerText = inputEl.value || '';
+            } else {
+                selectedText = window.getSelection()?.toString() || '';
+                const textBoxEl = target.closest('.ea-editable-desc-box, pre, code, [data-copy-text]') as HTMLElement | null;
+                fullContainerText = textBoxEl?.innerText || target.innerText || '';
+            }
+
+            const isInUiText = Boolean(
+                target.closest('.workflow-sidebar, aside, [role="dialog"], .modal-content, .ea-editable-desc-wrap, .ea-ext-payload-shell, input, textarea, [contenteditable]')
+            );
+            const hasSelection = selectedText.trim().length > 0;
+            if (!hasSelection && !inputEl && !isInUiText) return;
+
+            e.preventDefault();
+            setTextContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                selectedText,
+                isEditable: Boolean(inputEl && !inputEl.readOnly && !inputEl.disabled),
+                targetEl: inputEl || target,
+                fullContainerText: fullContainerText.trim(),
+            });
+        };
+
+        const closeTextMenu = (e: Event) => {
+            if ((e.target as HTMLElement)?.closest?.('.ea-text-context-menu')) return;
+            setTextContextMenu(null);
+        };
+        const closeOnEsc = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setTextContextMenu(null);
+        };
+
+        document.addEventListener('contextmenu', onContextMenu);
+        window.addEventListener('mousedown', closeTextMenu, true);
+        window.addEventListener('scroll', closeTextMenu, true);
+        window.addEventListener('keydown', closeOnEsc);
+        return () => {
+            document.removeEventListener('contextmenu', onContextMenu);
+            window.removeEventListener('mousedown', closeTextMenu, true);
+            window.removeEventListener('scroll', closeTextMenu, true);
+            window.removeEventListener('keydown', closeOnEsc);
+        };
+    }, []);
 
     useEffect(() => {
         if (!canvasContextMenu) return;
@@ -5537,20 +5733,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
             const runPersist = () => {
                 if (draggedNodeIdRef.current) return;
-                try {
-                    localStorage.setItem(canvasStorageKey, JSON.stringify(cfg));
-                    if (!formatId || isFormatActive) {
-                        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(cfg));
-                    }
-                } catch (e) {
-                    try {
-                        const stripped = JSON.stringify(stripLargeBase64FromWorkflowConfig(cfg));
-                        localStorage.setItem(canvasStorageKey, stripped);
-                        if (!formatId || isFormatActive) {
-                            localStorage.setItem(LOCAL_STORAGE_KEY, stripped);
-                        }
-                    } catch { }
-                }
+                persistCanvasConfigToLocalStorage(cfg);
 
                 lastEmittedConfigRef.current = cfg;
                 lastEmittedConfigStrRef.current = JSON.stringify(cfg);
@@ -5568,24 +5751,22 @@ export const FacebookWorkflowCanvas = forwardRef<
         }, 1200);
     };
 
+    const onConfigChangeRef = useRef(onConfigChange);
+    onConfigChangeRef.current = onConfigChange;
+
     // Flush any pending in-memory persistence cleanly on unmount so no coordinate changes are lost
     useEffect(() => {
         return () => {
             if (persistTimerRef.current) {
                 clearTimeout(persistTimerRef.current);
                 persistTimerRef.current = null;
-                try {
-                    localStorage.setItem(canvasStorageKey, JSON.stringify(latestConfigRef.current));
-                    if (!formatId || isFormatActive) {
-                        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(latestConfigRef.current));
-                    }
-                } catch { }
-                if (onConfigChange) {
-                    onConfigChange(latestConfigRef.current, formatId);
+                persistCanvasConfigToLocalStorage(latestConfigRef.current);
+                if (onConfigChangeRef.current) {
+                    onConfigChangeRef.current(latestConfigRef.current, formatId);
                 }
             }
         };
-    }, [canvasStorageKey, formatId, isFormatActive, onConfigChange]);
+    }, [canvasStorageKey, formatId, isFormatActive]);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [isZoomDockOpen, setIsZoomDockOpen] = useState<boolean>(false);
     const zoomDockRef = useRef<HTMLDivElement | null>(null);
@@ -5761,7 +5942,18 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     // Listen for global workflow cleared event (Clear Canvas Data & Results)
     useEffect(() => {
-        const handleWorkflowCleared = () => {
+        const handleWorkflowCleared = (e: Event) => {
+            if (!matchesFormatEvent(e, formatId)) return;
+            const scope = (e as CustomEvent)?.detail?.scope || 'all';
+            if (scope === 'images') {
+                setCompanionEnhancedMap({});
+                onEnhancedPhotosChange?.({});
+                setHeroImage(null);
+                setCombineMediaAssets([]);
+                setCombineCropSlices([]);
+                clearCropSlicesCache();
+                return;
+            }
             setConfig((prev) => {
                 const nextBoxes = (prev.aiBoxes || []).map((b) => ({
                     ...b,
@@ -5821,12 +6013,18 @@ export const FacebookWorkflowCanvas = forwardRef<
             setCombineCropSlices([]);
             clearCropSlicesCache();
             try {
-                localStorage.removeItem('bolthaven_last_hero_image');
+                const fmtKey = normalizeCanvasFormatKey(formatId);
+                localStorage.removeItem(getScopedLastHeroKey(formatId));
+                localStorage.removeItem(getScopedFolderMapKey(formatId));
+                const heroPrefix = getScopedHeroPrefix(formatId);
                 Object.keys(localStorage).forEach((k) => {
-                    if (k.startsWith('bolthaven_hero_image_')) {
+                    if (k.startsWith(heroPrefix) || k.startsWith(`bolthaven_canvas_enhanced_${fmtKey}_`)) {
                         localStorage.removeItem(k);
                     }
                 });
+                if (isDefaultCanvasFormat(formatId)) {
+                    localStorage.removeItem('bolthaven_last_hero_image');
+                }
             } catch { }
         };
 
@@ -5834,7 +6032,7 @@ export const FacebookWorkflowCanvas = forwardRef<
         return () => {
             window.removeEventListener('ea_workflow_cleared', handleWorkflowCleared);
         };
-    }, []);
+    }, [formatId]);
     const [dontAskDeleteAgain, setDontAskDeleteAgain] = useState<boolean>(() => {
         try {
             return localStorage.getItem('ea_workflow_skip_delete_confirm') === 'true';
@@ -6961,15 +7159,10 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                     // 1. Check target node specific storage (where Facebook Hero IMG saves its result)
                     if (heroNode) {
-                        try {
-                            const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${heroNode.id}`) : null;
-                            if (raw) {
-                                const parsed = JSON.parse(raw);
-                                if (parsed?.url && isImageMatchingListing(parsed.fileName, activeListingCode)) {
-                                    resolvedHeroUrl = parsed.url;
-                                }
-                            }
-                        } catch (_) { }
+                        const parsed = readScopedHeroImage<{ url?: string; fileName?: string }>(formatId, heroNode.id);
+                        if (parsed?.url && isImageMatchingListing(parsed.fileName, activeListingCode)) {
+                            resolvedHeroUrl = parsed.url;
+                        }
                     }
 
                     // 2. Check heroImage state / prop
@@ -6977,23 +7170,20 @@ export const FacebookWorkflowCanvas = forwardRef<
                         resolvedHeroUrl = heroImage.url;
                     }
 
-                    // 3. Fallback to bolthaven_last_hero_image in localStorage
+                    // 3. Fallback to scoped last hero image in localStorage
                     if (!resolvedHeroUrl) {
-                        try {
-                            const savedHero = localStorage.getItem('bolthaven_last_hero_image');
-                            if (savedHero) {
-                                const parsed = JSON.parse(savedHero);
-                                const fn = (parsed?.fileName || '').toLowerCase();
-                                const isTikTok = (cropBox.title || '').toLowerCase().includes('tiktok') || (heroNode?.title || '').toLowerCase().includes('tiktok');
-                                const matchesListing = isImageMatchingListing(parsed?.fileName, activeListingCode);
-                                if (parsed?.url && matchesListing) {
-                                    if (isTikTok && fn.includes('tiktok')) resolvedHeroUrl = parsed.url;
-                                    if (!isTikTok && !fn.includes('tiktok')) resolvedHeroUrl = parsed.url;
-                                } else if (parsed?.url && !activeListingCode) {
-                                    resolvedHeroUrl = parsed.url;
-                                }
+                        const parsed = readScopedLastHeroImage<{ url?: string; fileName?: string }>(formatId);
+                        if (parsed) {
+                            const fn = (parsed?.fileName || '').toLowerCase();
+                            const isTikTok = (cropBox.title || '').toLowerCase().includes('tiktok') || (heroNode?.title || '').toLowerCase().includes('tiktok');
+                            const matchesListing = isImageMatchingListing(parsed?.fileName, activeListingCode);
+                            if (parsed?.url && matchesListing) {
+                                if (isTikTok && fn.includes('tiktok')) resolvedHeroUrl = parsed.url;
+                                if (!isTikTok && !fn.includes('tiktok')) resolvedHeroUrl = parsed.url;
+                            } else if (parsed?.url && !activeListingCode) {
+                                resolvedHeroUrl = parsed.url;
                             }
-                        } catch (_) { }
+                        }
                     }
 
                     if (resolvedHeroUrl) {
@@ -7042,13 +7232,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                         });
                     } else {
                         // Fallback hero
-                        try {
-                            const savedHero = localStorage.getItem('bolthaven_last_hero_image');
-                            if (savedHero) {
-                                const parsed = JSON.parse(savedHero);
-                                if (parsed?.url) sourcePhotos.push({ url: parsed.url, photoIndex: 0, isEnhanced: false });
-                            }
-                        } catch (e) { }
+                        const parsed = readScopedLastHeroImage<{ url?: string }>(formatId);
+                        if (parsed?.url) sourcePhotos.push({ url: parsed.url, photoIndex: 0, isEnhanced: false });
                     }
                 }
 
@@ -7251,21 +7436,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 titleLower.includes('hero') ||
                                 titleLower.includes('generate');
                             if (isHeroTab) {
-                                try {
-                                    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${nb.id}`) : null;
-                                    if (raw) {
-                                        const parsed = JSON.parse(raw);
-                                        if (parsed?.url) return [String(parsed.url)];
-                                    }
-                                } catch { }
+                                const parsedNode = readScopedHeroImage<{ url?: string }>(formatId, nb.id);
+                                if (parsedNode?.url) return [String(parsedNode.url)];
                                 if (heroImage?.url) return [String(heroImage.url)];
-                                try {
-                                    const savedHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-                                    if (savedHero) {
-                                        const parsed = JSON.parse(savedHero);
-                                        if (parsed?.url) return [String(parsed.url)];
-                                    }
-                                } catch { }
+                                const parsedLast = readScopedLastHeroImage<{ url?: string }>(formatId);
+                                if (parsedLast?.url) return [String(parsedLast.url)];
                                 return [];
                             }
                             return Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
@@ -7822,10 +7997,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
         let currentHero = heroImage;
         if (!currentHero && typeof localStorage !== 'undefined') {
-            try {
-                const saved = localStorage.getItem('bolthaven_last_hero_image');
-                if (saved) currentHero = JSON.parse(saved);
-            } catch (_) { }
+            currentHero = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
         }
         const formattedHeroImages = currentHero?.url ? [{
             url: currentHero.url,
@@ -8839,17 +9011,24 @@ export const FacebookWorkflowCanvas = forwardRef<
                     createdAt: new Date().toISOString(),
                     nodeId: p.nodeId || '',
                     groupName: p.groupName || '',
+                    formatId,
                 };
                 try {
-                    if (p.nodeId) {
-                        localStorage.setItem(`bolthaven_hero_image_${p.nodeId}`, JSON.stringify(heroPayload));
-                        setLocallyCompletedNodeIds((prev) => (prev.includes(p.nodeId) ? prev : [...prev, p.nodeId]));
-                    }
                     const grpLow = String(p.groupName || '').toLowerCase();
-                    if (!grpLow.includes('tiktok')) {
-                        localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(heroPayload));
+                    if (p.nodeId) {
+                        if (!grpLow.includes('tiktok')) {
+                            writeScopedHeroImage(formatId, p.nodeId, heroPayload);
+                        } else {
+                            localStorage.setItem(getScopedHeroImageKey(formatId, p.nodeId), JSON.stringify(heroPayload));
+                        }
+                        setLocallyCompletedNodeIds((prev) => (prev.includes(p.nodeId) ? prev : [...prev, p.nodeId]));
+                    } else if (!grpLow.includes('tiktok')) {
+                        localStorage.setItem(getScopedLastHeroKey(formatId), JSON.stringify(heroPayload));
+                        if (isDefaultCanvasFormat(formatId)) {
+                            localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(heroPayload));
+                        }
                     }
-                    window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: heroPayload }));
+                    dispatchScopedHeroUpdated(formatId, heroPayload);
                 } catch { }
             }
             if (p?.photosMap && typeof p.photosMap === 'object' && Object.keys(p.photosMap).length > 0) {
@@ -9327,22 +9506,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                         titleLower.includes('generate');
                     let tabUrls: string[] = [];
                     if (isHeroTab) {
-                        try {
-                            const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${nb.id}`) : null;
-                            if (raw) {
-                                const parsed = JSON.parse(raw);
-                                if (parsed?.url) tabUrls = [String(parsed.url)];
-                            }
-                        } catch { }
+                        const parsedNode = readScopedHeroImage<{ url?: string }>(formatId, nb.id);
+                        if (parsedNode?.url) tabUrls = [String(parsedNode.url)];
                         if (tabUrls.length === 0 && heroImage?.url) tabUrls = [String(heroImage.url)];
                         if (tabUrls.length === 0) {
-                            try {
-                                const savedHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-                                if (savedHero) {
-                                    const parsed = JSON.parse(savedHero);
-                                    if (parsed?.url) tabUrls = [String(parsed.url)];
-                                }
-                            } catch { }
+                            const parsedLast = readScopedLastHeroImage<{ url?: string }>(formatId);
+                            if (parsedLast?.url) tabUrls = [String(parsedLast.url)];
                         }
                     } else {
                         tabUrls = Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
@@ -10041,13 +10210,13 @@ export const FacebookWorkflowCanvas = forwardRef<
             'default'
         ).trim() || 'default';
 
-    const fetchLiveBrowserSnapshot = async (signal?: AbortSignal) => {
+    const fetchLiveBrowserSnapshot = async (signal?: AbortSignal, autoLoad = false) => {
         try {
             const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
             if (bridge?.insiteFbExtractLiveScreenshot) {
                 const profileKey = resolveActiveLiveProfileKey();
                 const [shotData, prog] = await Promise.all([
-                    bridge.insiteFbExtractLiveScreenshot({ profileKey }).catch((err: any) => {
+                    bridge.insiteFbExtractLiveScreenshot({ profileKey, autoLoad }).catch((err: any) => {
                         const rawMsg = String(err?.message || err || '');
                         return {
                             ok: false,
@@ -10142,28 +10311,36 @@ export const FacebookWorkflowCanvas = forwardRef<
         } catch (_) { }
     };
 
+    const livePhaseRef = useRef<string>('idle');
+    livePhaseRef.current = liveBrowserSnap?.phase || 'idle';
+
     useEffect(() => {
-        if (!showLiveBrowserBox || isLiveBrowserPaused) return;
+        if (isCanvasVisible === false || !showLiveBrowserBox || isLiveBrowserPaused) return;
         const controller = new AbortController();
         let inFlight = false;
-        const runPoll = async () => {
+        const runPoll = async (force = false) => {
             if (inFlight) return;
+            if (!isCanvasVisibleRef.current) return;
             if (typeof document !== 'undefined' && document.hidden) return;
+            // Once extraction finished (even during downstream AI Formatting), avoid waking Facebook compositor continuously
+            if (!force && (livePhaseRef.current === 'completed' || livePhaseRef.current === 'caption_ready')) return;
+            if (!force && !executionState?.isRunning && livePhaseRef.current === 'idle') return;
             inFlight = true;
             try {
-                await fetchLiveBrowserSnapshot(controller.signal);
+                await fetchLiveBrowserSnapshot(controller.signal, force);
             } finally {
                 inFlight = false;
             }
         };
-        runPoll();
-        const pollIntervalMs = executionState?.isRunning ? 1500 : 2500;
-        const interval = window.setInterval(runPoll, pollIntervalMs);
+        runPoll(true);
+        const pollIntervalMs = executionState?.isRunning ? 2600 : 6500;
+        const interval = window.setInterval(() => runPoll(false), pollIntervalMs);
         return () => {
             controller.abort();
             window.clearInterval(interval);
         };
     }, [
+        isCanvasVisible,
         showLiveBrowserBox,
         isLiveBrowserPaused,
         executionState?.isRunning,
@@ -10628,11 +10805,9 @@ export const FacebookWorkflowCanvas = forwardRef<
         const syncFromServer = async () => {
             syncFromLocal();
             try {
-                const res = await fetch('/api/prompt-templates');
-                if (!res.ok || cancelled) return;
-                const data = await res.json().catch(() => null);
-                if (!cancelled && data && Array.isArray(data.templates) && data.templates.length > 0) {
-                    applyRawTemplates(data.templates);
+                const templates = await fetchPromptTemplatesCached();
+                if (!cancelled && templates && templates.length > 0) {
+                    applyRawTemplates(templates);
                 }
             } catch { }
         };
@@ -10652,11 +10827,10 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (!isCanvasVisible && !activeModalNode) return;
         setAvailablePrompts(loadAvailablePromptTemplates());
         let cancelled = false;
-        fetch('/api/prompt-templates')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data) => {
-                if (cancelled || !data || !Array.isArray(data.templates) || data.templates.length === 0) return;
-                const normalized = normalizePromptTemplateOptions(data.templates, true);
+        fetchPromptTemplatesCached()
+            .then((templates) => {
+                if (cancelled || !templates || templates.length === 0) return;
+                const normalized = normalizePromptTemplateOptions(templates, true);
                 if (normalized.length > 0) {
                     setAvailablePrompts(normalized);
                 }
@@ -13371,22 +13545,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                         titleLower.includes('hero') ||
                         titleLower.includes('generate');
                     if (isHeroTab) {
-                        try {
-                            const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${srcBox.id}`) : null;
-                            if (raw) {
-                                const parsed = JSON.parse(raw);
-                                if (parsed?.url) resolvedImgs = [String(parsed.url)];
-                            }
-                        } catch { }
+                        const parsedNode = readScopedHeroImage<{ url?: string }>(formatId, srcBox.id);
+                        if (parsedNode?.url) resolvedImgs = [String(parsedNode.url)];
                         if (resolvedImgs.length === 0 && heroImage?.url) resolvedImgs = [String(heroImage.url)];
                         if (resolvedImgs.length === 0) {
-                            try {
-                                const savedHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-                                if (savedHero) {
-                                    const parsed = JSON.parse(savedHero);
-                                    if (parsed?.url) resolvedImgs = [String(parsed.url)];
-                                }
-                            } catch { }
+                            const parsedLast = readScopedLastHeroImage<{ url?: string }>(formatId);
+                            if (parsedLast?.url) resolvedImgs = [String(parsedLast.url)];
                         }
                     } else {
                         resolvedImgs = Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
@@ -13491,6 +13655,17 @@ export const FacebookWorkflowCanvas = forwardRef<
     // Open a floating, draggable, resizable interactive browser overlay (no wire) using that Group Post node's isolated FB account
     const handleOpenGroupBrowserBoxOnCanvas = (groupPostBoxId: string, url: string, label: string) => {
         const parentBox = config.aiBoxes.find((b) => b.id === groupPostBoxId) as any;
+        const effectiveGroupProf = resolveEffectiveNodeProfile({
+            sourceMode: parentBox?.groupProfileSource,
+            existingProfileKey: parentBox?.groupExistingProfileKey,
+            existingProfileName: parentBox?.groupExistingProfileName,
+            currentProfileKey: parentBox?.groupProfileKey,
+            currentProfileName: parentBox?.groupProfileName,
+            defaultProfileKey: globalSyncConfig.defaultProfileKey,
+            defaultProfileName: globalSyncConfig.defaultProfileName,
+            profilesList: browserProfilesList,
+            syncedProfiles: globalSyncConfig.syncedProfiles,
+        });
         const postAsType: 'account' | 'page' = parentBox?.groupFbPostAsType === 'page' ? 'page' : 'account';
         const pageId = String(parentBox?.groupFbPageId || '');
         const pageName = String(parentBox?.groupFbPageName || '');
@@ -13499,9 +13674,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                 ? `Page · ${pageName}`
                 : parentBox?.groupFbAccountName
                     ? `FB · ${parentBox.groupFbAccountName}`
-                    : parentBox?.groupFbUserId
-                        ? `FB · ${parentBox.groupFbUserId}`
-                        : 'Isolated FB';
+                    : effectiveGroupProf.profileName
+                        ? `FB · ${effectiveGroupProf.profileName}`
+                        : parentBox?.groupFbUserId
+                            ? `FB · ${parentBox.groupFbUserId}`
+                            : 'Isolated FB';
         const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
         const existingWin = groupFloatingBrowsers.find(
             (w) => w.boxId === groupPostBoxId || w.jobs?.some((j) => j.boxId === groupPostBoxId)
@@ -13517,8 +13694,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                 boxId: groupPostBoxId,
                 boxTitle: parentBox?.title || 'Group Post',
                 accountLabel,
-                profileKey: String(parentBox?.groupProfileKey || ''),
-                profileName: String(parentBox?.groupProfileName || ''),
+                profileKey: effectiveGroupProf.profileKey,
+                profileName: effectiveGroupProf.profileName,
                 groupTitle: label || 'Facebook Group',
                 url,
                 postAsType,
@@ -13540,8 +13717,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                     url,
                     title: label || 'Facebook Group',
                     accountLabel,
-                    profileKey: String(parentBox?.groupProfileKey || ''),
-                    profileName: String(parentBox?.groupProfileName || ''),
+                    profileKey: effectiveGroupProf.profileKey,
+                    profileName: effectiveGroupProf.profileName,
                     postAsType,
                     pageId,
                     pageName,
@@ -15344,7 +15521,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                 return;
             }
 
+            const hasTextSelection = Boolean(
+                typeof window !== 'undefined' && window.getSelection()?.toString()?.trim()
+            );
+            const isInsideUiOverlay = Boolean(
+                (e.target as HTMLElement)?.closest?.(
+                    '.workflow-sidebar, aside, [role="dialog"], .modal-content, .ea-editable-desc-wrap, .ea-ext-payload-shell'
+                )
+            );
+
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+                if (isInsideUiOverlay || activeModalNode) return;
                 e.preventDefault();
                 const allIds = new Set<string>();
                 if (config.trigger) allIds.add('trigger');
@@ -15361,6 +15548,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             }
 
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
+                if (hasTextSelection || isInsideUiOverlay) return;
                 const hasSelection =
                     selectedNodeIds.size > 0 ||
                     Boolean(selectedBoxId) ||
@@ -15373,6 +15561,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             }
 
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {
+                if (isInsideUiOverlay) return;
                 if (readCopiedNodesClipboard()) {
                     e.preventDefault();
                     handlePasteNodesFromClipboard();
@@ -15381,6 +15570,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             }
 
             if (e.key === 'Delete' || e.key === 'Backspace') {
+                if (isInsideUiOverlay) return;
                 if (selectedNodeIds.size > 0) {
                     e.preventDefault();
                     handleDeleteMultipleNodes(selectedNodeIds);
@@ -16026,20 +16216,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     persistTimerRef.current = null;
                 }
                 const cfgToSave = latestConfigRef.current;
-                try {
-                    localStorage.setItem(canvasStorageKey, JSON.stringify(cfgToSave));
-                    if (!formatId || isFormatActive) {
-                        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(cfgToSave));
-                    }
-                } catch {
-                    try {
-                        const stripped = JSON.stringify(stripLargeBase64FromWorkflowConfig(cfgToSave));
-                        localStorage.setItem(canvasStorageKey, stripped);
-                        if (!formatId || isFormatActive) {
-                            localStorage.setItem(LOCAL_STORAGE_KEY, stripped);
-                        }
-                    } catch { }
-                }
+                persistCanvasConfigToLocalStorage(cfgToSave);
                 lastEmittedConfigRef.current = cfgToSave;
                 lastEmittedConfigStrRef.current = JSON.stringify(cfgToSave);
                 if (onConfigChange) {
@@ -16501,12 +16678,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                 }}
                 onClick={handleCanvasClick}
                 onContextMenu={(e) => {
+                    const targetEl = e.target as HTMLElement;
+                    const hasTextSelection = Boolean(typeof window !== 'undefined' && window.getSelection()?.toString()?.trim());
                     if (
-                        (e.target as HTMLElement).closest('.canvas-node') ||
-                        (e.target as HTMLElement).closest('.canvas-control') ||
-                        (e.target as HTMLElement).closest('.quick-add-popover') ||
-                        (e.target as HTMLElement).closest('.workflow-sidebar') ||
-                        (e.target as HTMLElement).closest('aside')
+                        hasTextSelection ||
+                        targetEl.closest('.canvas-node') ||
+                        targetEl.closest('.canvas-control') ||
+                        targetEl.closest('.quick-add-popover') ||
+                        targetEl.closest('.workflow-sidebar') ||
+                        targetEl.closest('aside') ||
+                        targetEl.closest('[role="dialog"]') ||
+                        targetEl.closest('.ea-editable-desc-wrap') ||
+                        targetEl.closest('.ea-ext-payload-shell') ||
+                        targetEl.closest('input, textarea, [contenteditable]')
                     ) {
                         return;
                     }
@@ -16536,6 +16720,186 @@ export const FacebookWorkflowCanvas = forwardRef<
 
 
 
+
+                {/* Fallback Apple Context Menu for Text Selection / Inputs when Electron lacks native handler */}
+                {textContextMenu &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                        <div
+                            className="ea-text-context-menu"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                                position: 'fixed',
+                                left: Math.max(8, Math.min(textContextMenu.x, window.innerWidth - 190)),
+                                top: Math.max(8, Math.min(textContextMenu.y, window.innerHeight - 160)),
+                                minWidth: '176px',
+                                padding: '5px',
+                                borderRadius: '11px',
+                                backgroundColor: isDark ? 'rgba(44, 44, 46, 0.96)' : 'rgba(255, 255, 255, 0.97)',
+                                backdropFilter: 'blur(24px) saturate(180%)',
+                                WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+                                border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid rgba(0, 0, 0, 0.09)',
+                                boxShadow: isDark ? '0 14px 36px rgba(0, 0, 0, 0.56)' : '0 12px 30px rgba(0, 0, 0, 0.15)',
+                                fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+                                zIndex: 999999,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '2px',
+                            }}
+                        >
+                            {textContextMenu.selectedText.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        copyPlainTextSafely(textContextMenu.selectedText);
+                                        setTextContextMenu(null);
+                                    }}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        padding: '7px 10px',
+                                        borderRadius: '7px',
+                                        border: 'none',
+                                        backgroundColor: 'transparent',
+                                        color: isDark ? '#F5F5F7' : '#1D1D1F',
+                                        fontSize: '12.5px',
+                                        fontWeight: 500,
+                                        cursor: 'pointer',
+                                        textAlign: 'left',
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.28)' : 'rgba(0, 122, 255, 0.12)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.currentTarget.style.backgroundColor = 'transparent';
+                                    }}
+                                >
+                                    <span>Copy</span>
+                                    <span style={{ fontSize: '11px', opacity: 0.6 }}>⌘C</span>
+                                </button>
+                            )}
+                            {textContextMenu.fullContainerText && textContextMenu.fullContainerText !== textContextMenu.selectedText && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        copyPlainTextSafely(textContextMenu.fullContainerText);
+                                        setTextContextMenu(null);
+                                    }}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        padding: '7px 10px',
+                                        borderRadius: '7px',
+                                        border: 'none',
+                                        backgroundColor: 'transparent',
+                                        color: isDark ? '#F5F5F7' : '#1D1D1F',
+                                        fontSize: '12.5px',
+                                        fontWeight: 500,
+                                        cursor: 'pointer',
+                                        textAlign: 'left',
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.28)' : 'rgba(0, 122, 255, 0.12)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.currentTarget.style.backgroundColor = 'transparent';
+                                    }}
+                                >
+                                    <span>Copy All Text</span>
+                                </button>
+                            )}
+                            {textContextMenu.isEditable && (
+                                <button
+                                    type="button"
+                                    onClick={async () => {
+                                        const el = textContextMenu.targetEl as HTMLInputElement | HTMLTextAreaElement | null;
+                                        setTextContextMenu(null);
+                                        if (!el) return;
+                                        try {
+                                            const clip = await navigator.clipboard.readText();
+                                            if (typeof clip === 'string') {
+                                                el.focus();
+                                                document.execCommand('insertText', false, clip);
+                                            }
+                                        } catch {
+                                            try {
+                                                el.focus();
+                                                document.execCommand('paste');
+                                            } catch { }
+                                        }
+                                    }}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        padding: '7px 10px',
+                                        borderRadius: '7px',
+                                        border: 'none',
+                                        backgroundColor: 'transparent',
+                                        color: isDark ? '#F5F5F7' : '#1D1D1F',
+                                        fontSize: '12.5px',
+                                        fontWeight: 500,
+                                        cursor: 'pointer',
+                                        textAlign: 'left',
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.28)' : 'rgba(0, 122, 255, 0.12)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.currentTarget.style.backgroundColor = 'transparent';
+                                    }}
+                                >
+                                    <span>Paste</span>
+                                    <span style={{ fontSize: '11px', opacity: 0.6 }}>⌘V</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const el = textContextMenu.targetEl;
+                                    setTextContextMenu(null);
+                                    if (!el) return;
+                                    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+                                        el.focus();
+                                        el.select();
+                                    } else {
+                                        const sel = window.getSelection();
+                                        const range = document.createRange();
+                                        range.selectNodeContents(el);
+                                        sel?.removeAllRanges();
+                                        sel?.addRange(range);
+                                    }
+                                }}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '7px 10px',
+                                    borderRadius: '7px',
+                                    border: 'none',
+                                    backgroundColor: 'transparent',
+                                    color: isDark ? '#F5F5F7' : '#1D1D1F',
+                                    fontSize: '12.5px',
+                                    fontWeight: 500,
+                                    cursor: 'pointer',
+                                    textAlign: 'left',
+                                }}
+                                onMouseEnter={(e) => {
+                                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.28)' : 'rgba(0, 122, 255, 0.12)';
+                                }}
+                                onMouseLeave={(e) => {
+                                    e.currentTarget.style.backgroundColor = 'transparent';
+                                }}
+                            >
+                                <span>Select All</span>
+                                <span style={{ fontSize: '11px', opacity: 0.6 }}>⌘A</span>
+                            </button>
+                        </div>,
+                        document.body
+                    )}
 
                 {/* Blank-canvas Right-Click Context Menu */}
                 {canvasContextMenu && (
@@ -17487,7 +17851,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         strokeDasharray={isRunningFlow ? '4, 4' : 'none'}
                                         strokeLinecap="round"
                                         style={{
-                                            animation: isRunningFlow ? (isFastFlow ? 'n8nFlow 0.8s linear infinite' : 'n8nFlow 1.2s linear infinite') : 'none',
+                                            animation: isRunningFlow && (executionState?.activeNodeIds?.length || 0) <= 4 ? (isFastFlow ? 'n8nFlow 0.8s linear infinite' : 'n8nFlow 1.2s linear infinite') : 'none',
                                             transition: 'stroke 0.25s ease',
                                         }}
                                     />
@@ -17619,7 +17983,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         strokeDasharray={isRunningFlow ? '4, 4' : 'none'}
                                         strokeLinecap="round"
                                         style={{
-                                            animation: isRunningFlow ? (isFastFlow ? 'n8nFlow 0.8s linear infinite' : 'n8nFlow 1.2s linear infinite') : 'none',
+                                            animation: isRunningFlow && (executionState?.activeNodeIds?.length || 0) <= 4 ? (isFastFlow ? 'n8nFlow 0.8s linear infinite' : 'n8nFlow 1.2s linear infinite') : 'none',
                                             transition: 'stroke 0.25s ease',
                                         }}
                                     />
@@ -17926,7 +18290,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         strokeDasharray={isExecActive || isWireHovered ? '6, 5' : !isConnectedAndEnabled ? '4, 4' : 'none'}
                                         strokeLinecap="round"
                                         style={{
-                                            animation: isExecActive || isWireHovered ? (isFastFlow ? 'n8nFlow 0.8s linear infinite' : 'n8nFlow 1.2s linear infinite') : 'none',
+                                            animation: (isExecActive && (executionState?.activeNodeIds?.length || 0) <= 4) || isWireHovered ? (isFastFlow ? 'n8nFlow 0.8s linear infinite' : 'n8nFlow 1.2s linear infinite') : 'none',
                                             transition: 'stroke 0.18s ease, stroke-width 0.18s ease',
                                             pointerEvents: 'none',
                                         }}
@@ -20877,13 +21241,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         : (currentModalAIBox.browserGroupName || ''))
                     ) : '';
 
-                    const isExplicitlyNoRef = currentModalAIBox?.referenceImage === '' || isReferenceImageExplicitlyDeleted();
+                    const isExplicitlyNoRef = currentModalAIBox?.referenceImage === '' || isReferenceImageExplicitlyDeleted(currentModalAIBox?.id);
                     const effectiveBoxConfig = currentModalAIBox ? {
                         ...currentModalAIBox,
                         referenceImage: isExplicitlyNoRef
                             ? ''
-                            : (currentModalAIBox.referenceImage ||
-                                (isHeroTitle ? getPersistedReferenceImage(currentModalAIBox.id) : '')),
+                            : (currentModalAIBox.referenceImage || getPersistedReferenceImage(currentModalAIBox.id)),
                         tabGroupMode: currentModalAIBox.tabGroupMode || (isEnhanceTitle ? 'enhance' : isHeroTitle ? 'generate' : undefined),
                         processKind: currentModalAIBox.processKind || (isEnhanceTitle ? 'enhance_images' : isHeroTitle ? 'generate_image' : undefined),
                         browserProfileId: isTabGroupNode && connectedProfileBox
@@ -22802,6 +23165,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 embedded
                                                 key={currentModalAIBox.id}
                                                 isOpen={showFBHeroSettingsSidebox}
+                                                formatId={formatId}
                                                 onClose={() => setShowFBHeroSettingsSidebox(false)}
                                                 onToggleEnabled={() => handleToggleAIBox(currentModalAIBox.id)}
                                                 executionEngine={isNodeInsiteEngine(currentModalAIBox, connectedProfileBox) ? 'insite' : 'external'}
@@ -26604,13 +26968,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     style={{
                                                         display: 'flex',
                                                         flexDirection: 'column',
-                                                        borderRadius: '8px',
+                                                        borderRadius: '14px',
                                                         border: isDraggingGetImageFiles
-                                                            ? '1px dashed #10B981'
-                                                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0'),
+                                                            ? (isDark ? '1.5px dashed rgba(10, 132, 255, 0.7)' : '1.5px dashed #007AFF')
+                                                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.09)'),
                                                         backgroundColor: isDraggingGetImageFiles
-                                                            ? (isDark ? 'rgba(16, 185, 129, 0.08)' : '#ECFDF5')
-                                                            : (isDark ? '#25282B' : '#FFFFFF'),
+                                                            ? (isDark ? 'rgba(10, 132, 255, 0.08)' : 'rgba(0, 122, 255, 0.05)')
+                                                            : (isDark ? '#252528' : '#FFFFFF'),
                                                         overflow: 'hidden',
                                                         marginTop: '0.25rem',
                                                         transition: 'border-color 0.15s ease, background-color 0.15s ease',
@@ -26631,10 +26995,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             display: 'flex',
                                                             alignItems: 'center',
                                                             justifyContent: 'space-between',
-                                                            padding: '10px 12px',
+                                                            padding: '12px 14px',
                                                             borderBottom: isDark
-                                                                ? '1px solid rgba(255, 255, 255, 0.06)'
-                                                                : '1px solid rgba(15, 23, 42, 0.06)',
+                                                                ? '1px solid rgba(255, 255, 255, 0.08)'
+                                                                : '1px solid rgba(60, 60, 67, 0.09)',
                                                         }}
                                                     >
                                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
@@ -26655,10 +27019,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         style={{
                                                                             fontSize: '0.625rem',
                                                                             fontWeight: 600,
-                                                                            color: '#10B981',
-                                                                            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#DCFCE7',
-                                                                            padding: '1px 6px',
-                                                                            borderRadius: '6px',
+                                                                            color: isDark ? '#30D158' : '#1F9D45',
+                                                                            backgroundColor: isDark ? 'rgba(48, 209, 88, 0.14)' : 'rgba(52, 199, 89, 0.14)',
+                                                                            padding: '2px 8px',
+                                                                            borderRadius: '9999px',
                                                                         }}
                                                                     >
                                                                         ✓ {rawExtractedImages.length} Photos Ready
@@ -26668,10 +27032,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         style={{
                                                                             fontSize: '0.625rem',
                                                                             fontWeight: 600,
-                                                                            color: '#38BDF8',
-                                                                            backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : '#E0F2FE',
-                                                                            padding: '1px 6px',
-                                                                            borderRadius: '6px',
+                                                                            color: isDark ? '#5AC8FA' : '#007AFF',
+                                                                            backgroundColor: isDark ? 'rgba(10, 132, 255, 0.16)' : 'rgba(0, 122, 255, 0.12)',
+                                                                            padding: '2px 8px',
+                                                                            borderRadius: '9999px',
                                                                         }}
                                                                     >
                                                                         ● Downloading...
@@ -26682,10 +27046,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         style={{
                                                                             fontSize: '0.625rem',
                                                                             fontWeight: 600,
-                                                                            color: isDark ? '#A1A1AA' : '#475569',
-                                                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-                                                                            padding: '1px 6px',
-                                                                            borderRadius: '6px',
+                                                                            color: isDark ? 'rgba(235, 235, 245, 0.78)' : 'rgba(60, 60, 67, 0.78)',
+                                                                            backgroundColor: isDark ? 'rgba(120, 120, 128, 0.18)' : 'rgba(120, 120, 128, 0.1)',
+                                                                            padding: '2px 8px',
+                                                                            borderRadius: '9999px',
                                                                         }}
                                                                     >
                                                                         {effectiveRemovedImages.length} removed
@@ -26714,17 +27078,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     onClick={() => getImagesUploadInputRef.current?.click()}
                                                                     title="Upload additional images from your computer"
                                                                     style={{
-                                                                        height: '24px',
-                                                                        padding: '0 8px',
-                                                                        fontSize: '0.6875rem',
-                                                                        fontWeight: 500,
-                                                                        borderRadius: '5px',
-                                                                        border: isDark ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid #A7F3D0',
-                                                                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.12)' : '#ECFDF5',
-                                                                        color: isDark ? '#34D399' : '#059669',
+                                                                        height: '28px',
+                                                                        padding: '0 12px',
+                                                                        fontSize: '0.75rem',
+                                                                        fontWeight: 600,
+                                                                        borderRadius: '9999px',
+                                                                        border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                                                                        backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                                                                        color: isDark ? '#F5F5F7' : '#1C1C1E',
                                                                         display: 'inline-flex',
                                                                         alignItems: 'center',
-                                                                        gap: '4px',
+                                                                        gap: '5px',
                                                                         cursor: isUploadingGetImages ? 'wait' : 'pointer',
                                                                         opacity: isUploadingGetImages ? 0.65 : 1,
                                                                         whiteSpace: 'nowrap',
@@ -26742,17 +27106,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                     onClick={() => setShowGetImagesOrderModal(true)}
                                                                     title={`Adjust images order (${formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_image_order')?.key || 'j')})`}
                                                                     style={{
-                                                                        height: '24px',
-                                                                        padding: '0 8px',
-                                                                        fontSize: '0.6875rem',
-                                                                        fontWeight: 500,
-                                                                        borderRadius: '5px',
-                                                                        border: '1px solid rgba(59, 130, 246, 0.35)',
-                                                                        backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                                                                        color: '#60A5FA',
+                                                                        height: '28px',
+                                                                        padding: '0 12px',
+                                                                        fontSize: '0.75rem',
+                                                                        fontWeight: 600,
+                                                                        borderRadius: '9999px',
+                                                                        border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                                                                        backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                                                                        color: isDark ? '#F5F5F7' : '#1C1C1E',
                                                                         display: 'inline-flex',
                                                                         alignItems: 'center',
-                                                                        gap: '4px',
+                                                                        gap: '5px',
                                                                         cursor: 'pointer',
                                                                         whiteSpace: 'nowrap',
                                                                         flexShrink: 0,
@@ -26778,18 +27142,22 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             onRemoveImage={(idx) => handleRemoveGetImage(idx)}
                                                         />
                                                     ) : imagesStatus === 'running' ? (
-                                                        <div style={{ padding: '24px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                                        <div style={{ padding: '26px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                                                             Downloading high-resolution photos...
                                                         </div>
                                                     ) : effectiveRemovedImages.length > 0 ? (
-                                                        <div style={{ padding: '22px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                                        <div style={{ padding: '24px 14px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                                                             All photos removed — none will be passed to connected nodes. Restore any photo below.
                                                         </div>
                                                     ) : (
                                                         <div
                                                             onClick={() => onReorderImages && getImagesUploadInputRef.current?.click()}
                                                             style={{
+                                                                margin: '12px',
                                                                 padding: '22px 14px',
+                                                                borderRadius: '11px',
+                                                                border: isDark ? '1px dashed rgba(255, 255, 255, 0.14)' : '1px dashed rgba(60, 60, 67, 0.18)',
+                                                                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.08)' : '#F5F5F7',
                                                                 textAlign: 'center',
                                                                 fontSize: '0.75rem',
                                                                 color: 'var(--text-muted)',
@@ -26798,9 +27166,40 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 alignItems: 'center',
                                                                 gap: '6px',
                                                                 cursor: onReorderImages ? 'pointer' : 'default',
+                                                                transition: 'border-color 0.15s ease, background-color 0.15s ease',
                                                             }}
                                                         >
-                                                            <span className="ea-desktop-only">Run the workflow with a post link, or drag / upload images here.</span>
+                                                            <div
+                                                                className="ea-desktop-only"
+                                                                style={{
+                                                                    width: '36px',
+                                                                    height: '36px',
+                                                                    borderRadius: '10px',
+                                                                    backgroundColor: isDark ? 'rgba(120, 120, 128, 0.16)' : 'rgba(120, 120, 128, 0.1)',
+                                                                    border: isDark ? '0.5px solid rgba(255, 255, 255, 0.08)' : '0.5px solid rgba(60, 60, 67, 0.08)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    color: isDark ? 'rgba(235, 235, 245, 0.72)' : 'rgba(60, 60, 67, 0.65)',
+                                                                    marginBottom: '2px',
+                                                                }}
+                                                            >
+                                                                <FiImage size={16} />
+                                                            </div>
+                                                            <span
+                                                                className="ea-desktop-only"
+                                                                style={{
+                                                                    fontSize: '0.78125rem',
+                                                                    fontWeight: 600,
+                                                                    color: 'var(--text-primary)',
+                                                                    letterSpacing: '-0.01em',
+                                                                }}
+                                                            >
+                                                                No photos extracted yet
+                                                            </span>
+                                                            <span className="ea-desktop-only" style={{ fontSize: '0.71875rem', opacity: 0.78, lineHeight: 1.45 }}>
+                                                                Run the workflow with a post link, or drag / click to upload photos.
+                                                            </span>
                                                             <span className="ea-mobile-only">Run workflow or upload images.</span>
                                                         </div>
                                                     )}
@@ -26808,10 +27207,11 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                 {effectiveRemovedImages.length > 0 && (
                                                     <div
+                                                        className="ea-removed-images-card"
                                                         style={{
-                                                            borderRadius: '10px',
-                                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : '#F8FAFC',
+                                                            borderRadius: '14px',
+                                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.09)',
+                                                            backgroundColor: isDark ? '#252528' : '#FFFFFF',
                                                             overflow: 'hidden',
                                                             display: 'flex',
                                                             flexDirection: 'column',
@@ -26823,8 +27223,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 alignItems: 'center',
                                                                 justifyContent: 'space-between',
                                                                 gap: '8px',
-                                                                padding: '9px 12px',
-                                                                borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(15, 23, 42, 0.06)',
+                                                                padding: '10px 14px',
+                                                                borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.09)',
                                                             }}
                                                         >
                                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
@@ -26842,10 +27242,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         style={{
                                                                             fontSize: '0.625rem',
                                                                             fontWeight: 600,
-                                                                            color: isDark ? '#A1A1AA' : '#475569',
-                                                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-                                                                            padding: '1px 6px',
-                                                                            borderRadius: '6px',
+                                                                            color: isDark ? 'rgba(235, 235, 245, 0.78)' : 'rgba(60, 60, 67, 0.78)',
+                                                                            backgroundColor: isDark ? 'rgba(120, 120, 128, 0.18)' : 'rgba(120, 120, 128, 0.1)',
+                                                                            padding: '2px 8px',
+                                                                            borderRadius: '9999px',
                                                                         }}
                                                                     >
                                                                         {effectiveRemovedImages.length}
@@ -26857,15 +27257,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             </div>
                                                             <button
                                                                 type="button"
+                                                                className="ea-restore-all-btn"
                                                                 onClick={handleRestoreAllGetImages}
                                                                 style={{
-                                                                    height: '26px',
-                                                                    padding: '0 10px',
-                                                                    borderRadius: '6px',
-                                                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid #CBD5E1',
-                                                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
-                                                                    color: isDark ? '#F4F4F5' : '#0F172A',
-                                                                    fontSize: '0.6875rem',
+                                                                    height: '28px',
+                                                                    padding: '0 12px',
+                                                                    borderRadius: '9999px',
+                                                                    border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                                                                    backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                                                                    color: isDark ? '#F5F5F7' : '#1C1C1E',
+                                                                    fontSize: '0.75rem',
                                                                     fontWeight: 600,
                                                                     display: 'inline-flex',
                                                                     alignItems: 'center',
@@ -26888,7 +27289,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 gap: '8px',
                                                                 maxHeight: '220px',
                                                                 overflowY: 'auto',
-                                                                padding: '10px',
+                                                                padding: '12px',
                                                             }}
                                                         >
                                                             {effectiveRemovedImages.map((entry, idx) => {
@@ -26900,10 +27301,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                             position: 'relative',
                                                                             width: '100%',
                                                                             paddingTop: '100%',
-                                                                            borderRadius: '6px',
+                                                                            borderRadius: '10px',
                                                                             overflow: 'hidden',
-                                                                            backgroundColor: isDark ? '#181A1D' : '#E2E8F0',
-                                                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
+                                                                            backgroundColor: isDark ? '#1C1C1E' : '#E5E5EA',
+                                                                            border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
                                                                         }}
                                                                     >
                                                                         <div style={{ position: 'absolute', inset: 0 }}>
@@ -28525,6 +28926,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 const linePayload = resolveLinePayloadForBox({
                                                     box: currentModalAIBox,
                                                     config,
+                                                    formatId,
                                                     aiGeneratedOutputs,
                                                     rawContent,
                                                     primaryCopy: aiGeneratedCopy,
@@ -29277,13 +29679,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         titleLower.includes('generate');
                                                                     let tabUrls: string[] = [];
                                                                     if (isHeroTab) {
-                                                                        try {
-                                                                            const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${b.id}`) : null;
-                                                                            if (raw) {
-                                                                                const parsed = JSON.parse(raw);
-                                                                                if (parsed?.url) tabUrls = [String(parsed.url)];
-                                                                            }
-                                                                        } catch { }
+                                                                        const parsedNode = readScopedHeroImage<{ url?: string }>(formatId, b.id);
+                                                                        if (parsedNode?.url) tabUrls = [String(parsedNode.url)];
                                                                         if (tabUrls.length === 0 && heroImage?.url) tabUrls = [String(heroImage.url)];
                                                                     } else {
                                                                         tabUrls = Object.values(allEnhancedPhotos || {}).filter(Boolean).map(String);
@@ -31221,13 +31618,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         ? (currentModalAIBox.title && currentModalAIBox.title !== 'Tab Group' ? currentModalAIBox.title : (currentModalAIBox.browserGroupName || currentModalAIBox.title || 'Tab Group'))
                                                                         : currentModalAIBox.browserGroupName);
 
-                                                    const isExplicitlyNoRef = currentModalAIBox.referenceImage === '' || isReferenceImageExplicitlyDeleted();
+                                                    const isExplicitlyNoRef = currentModalAIBox.referenceImage === '' || isReferenceImageExplicitlyDeleted(currentModalAIBox.id);
                                                     const effectiveBoxConfig = {
                                                         ...currentModalAIBox,
                                                         referenceImage: isExplicitlyNoRef
                                                             ? ''
-                                                            : (currentModalAIBox.referenceImage ||
-                                                                (isHeroTitle ? getPersistedReferenceImage(currentModalAIBox.id) : '')),
+                                                            : (currentModalAIBox.referenceImage || getPersistedReferenceImage(currentModalAIBox.id)),
                                                         tabGroupMode: currentModalAIBox.tabGroupMode || (isEnhanceTitle ? 'enhance' : isHeroTitle ? 'generate' : undefined),
                                                         processKind: currentModalAIBox.processKind || (isEnhanceTitle ? 'enhance_images' : isHeroTitle ? 'generate_image' : undefined),
                                                         browserProfileId: isTabGroupNode && connectedProfileBox
@@ -33270,6 +33666,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             embedded
                                             key={effectiveTargetFormatBox.id}
                                             isOpen={showPhotoCropSettingsSidebox}
+                                            formatId={formatId}
                                             onClose={() => setShowPhotoCropSettingsSidebox(false)}
                                             isDark={isDark}
                                             box={effectiveTargetFormatBox}
@@ -33757,6 +34154,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         <WatermarkNodeModal
                                             key={effectiveTargetFormatBox.id}
                                             box={effectiveTargetFormatBox}
+                                            formatId={formatId}
                                             isDark={isDark}
                                             onUpdateBox={(_id, updates) => handleUpdateAIBox(effectiveTargetFormatBox.id, updates)}
                                             onDeleteBox={(id) => {
@@ -34844,10 +35242,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                     let currentHero = heroImage;
                     if (!currentHero && typeof localStorage !== 'undefined') {
-                        try {
-                            const saved = localStorage.getItem('bolthaven_last_hero_image');
-                            if (saved) currentHero = JSON.parse(saved);
-                        } catch (_) { }
+                        currentHero = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
                     }
                     const formattedHeroImages = currentHero?.url ? [{
                         url: currentHero.url,
@@ -42138,7 +42533,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             body: JSON.stringify({ url: targetUrl }),
                                         });
                                     }
-                                    fetchLiveBrowserSnapshot();
+                                    fetchLiveBrowserSnapshot(undefined, true);
                                 } catch (_) { }
                             }}
                             style={{ flex: 1, minWidth: 0 }}
@@ -42179,7 +42574,14 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                         <button
                             type="button"
-                            onClick={() => setShowLiveBrowserBox(false)}
+                            onClick={() => {
+                                setShowLiveBrowserBox(false);
+                                if (!executionState?.isRunning) {
+                                    try {
+                                        (window as any).electronInsiteBridge?.insiteFbExtractPark?.()?.catch?.(() => {});
+                                    } catch {}
+                                }
+                            }}
                             title="Close"
                             style={{
                                 width: '26px',
@@ -42255,7 +42657,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             } else {
                                                 await fetch('http://127.0.0.1:9223/restart-browser', { method: 'POST' });
                                             }
-                                            fetchLiveBrowserSnapshot();
+                                            fetchLiveBrowserSnapshot(undefined, true);
                                         } catch (_) { }
                                     }}
                                     style={{

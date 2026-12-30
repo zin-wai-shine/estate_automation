@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, shell, Menu, ipcMain, session } = require('electron');
+const { app, BrowserWindow, WebContentsView, shell, Menu, ipcMain, session, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -244,6 +244,66 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Enable native right-click context menu (Copy / Cut / Paste / Select All) on all Electron BrowserWindows & WebContentsViews
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('context-menu', (_ctxEvent, params) => {
+      if (!params) return;
+      const selText = typeof params.selectionText === 'string' ? params.selectionText : '';
+      const hasSel = selText.trim().length > 0;
+      const flags = params.editFlags || {};
+      const template = [];
+
+      if (params.isEditable) {
+        template.push(
+          { label: 'Undo', role: 'undo', enabled: Boolean(flags.canUndo) },
+          { label: 'Redo', role: 'redo', enabled: Boolean(flags.canRedo) },
+          { type: 'separator' },
+          { label: 'Cut', role: 'cut', enabled: Boolean(flags.canCut) },
+          {
+            label: 'Copy',
+            accelerator: 'CmdOrCtrl+C',
+            enabled: Boolean(flags.canCopy || hasSel),
+            click: () => {
+              if (selText) {
+                try { clipboard.writeText(selText); } catch (_) {}
+              }
+              try { contents.copy(); } catch (_) {}
+            },
+          },
+          { label: 'Paste', role: 'paste', enabled: Boolean(flags.canPaste) },
+          { type: 'separator' },
+          { label: 'Select All', role: 'selectAll', enabled: flags.canSelectAll !== false }
+        );
+      } else if (hasSel) {
+        template.push(
+          {
+            label: 'Copy',
+            accelerator: 'CmdOrCtrl+C',
+            click: () => {
+              try { clipboard.writeText(selText); } catch (_) {}
+              try { contents.copy(); } catch (_) {}
+            },
+          },
+          { type: 'separator' },
+          {
+            label: 'Select All',
+            accelerator: 'CmdOrCtrl+A',
+            click: () => {
+              try { contents.selectAll(); } catch (_) {}
+            },
+          }
+        );
+      }
+
+      if (template.length === 0) return;
+      try {
+        const win = BrowserWindow.fromWebContents(contents) || BrowserWindow.getFocusedWindow() || mainWindow;
+        const menu = Menu.buildFromTemplate(template);
+        menu.popup({ window: win || undefined });
+      } catch (_) {}
+    });
+  });
+
   // Prune disposable HTTP/JS/GPU caches across Chromium partitions on startup (keeps logins, cookies & storage intact)
   const pruneBavePartitionCachesSync = () => {
     try {
@@ -268,13 +328,14 @@ app.whenReady().then(async () => {
         } catch (_) { }
         return bytes;
       };
-      for (const ent of entries) {
-        if (!ent.isDirectory()) continue;
-        const partDir = path.join(partitionsRoot, ent.name);
-        // Reset corrupted Session Storage LevelDB journals (e.g. 0-byte LOG from prior crash; keeps Cookies/Local Storage intact)
-        const ssDir = path.join(partDir, 'Session Storage');
-        if (fs.existsSync(ssDir)) {
-          try {
+      const cleanCorruptSessionStorage = (baseDir) => {
+        try {
+          const ssTmp = path.join(baseDir, 'Session Storage__tmp_for_rebuild');
+          if (fs.existsSync(ssTmp)) {
+            fs.rmSync(ssTmp, { recursive: true, force: true });
+          }
+          const ssDir = path.join(baseDir, 'Session Storage');
+          if (fs.existsSync(ssDir)) {
             const ssLog = path.join(ssDir, 'LOG');
             const ssLogOld = path.join(ssDir, 'LOG.old');
             const ssCur = path.join(ssDir, 'CURRENT');
@@ -288,8 +349,23 @@ app.whenReady().then(async () => {
             if (ssCorrupt) {
               fs.rmSync(ssDir, { recursive: true, force: true });
             }
-          } catch (_) { }
-        }
+          }
+          for (const f of fs.readdirSync(baseDir)) {
+            if (f.startsWith('.com.github.Electron.TransportSecurity.')) {
+              try { fs.rmSync(path.join(baseDir, f), { force: true }); } catch (_) { }
+            }
+          }
+        } catch (_) { }
+      };
+
+      // Also repair corrupted Session Storage & orphaned crash temp files in root userData
+      cleanCorruptSessionStorage(app.getPath('userData'));
+
+      for (const ent of entries) {
+        if (!ent.isDirectory()) continue;
+        const partDir = path.join(partitionsRoot, ent.name);
+        // Reset corrupted Session Storage LevelDB journals (e.g. 0-byte LOG from prior crash; keeps Cookies/Local Storage intact)
+        cleanCorruptSessionStorage(partDir);
         let cacheBytes = 0;
         for (const sub of ['Cache', 'Code Cache']) {
           const p = path.join(partDir, sub);
@@ -1022,7 +1098,7 @@ app.whenReady().then(async () => {
       const resolvedWindowId = String(windowId || resolvedCanvasId || 'default').trim();
       const winScope = ensureGroupWindowMeta(resolvedWindowId, resolvedCanvasId);
       const resolvedUrl = String(url || '').trim();
-      const partition = getGroupPartition(cleanBoxId);
+      const partition = getGroupPartition(cleanBoxId, profileKey);
       const ses = session.fromPartition(partition);
       try {
         ses.setUserAgent(getCleanChromeUserAgent(ses));
@@ -1065,6 +1141,7 @@ app.whenReady().then(async () => {
               t.view &&
               !t.view.webContents.isDestroyed() &&
               t.boxId === cleanBoxId &&
+              t.partition === partition &&
               t.windowId === resolvedWindowId &&
               (!resolvedCanvasId || !t.canvasId || t.canvasId === resolvedCanvasId) &&
               t.url === resolvedUrl
@@ -2400,9 +2477,9 @@ app.whenReady().then(async () => {
 
   // ── Isolated Group Post Per-Node / Per-Account Facebook Login & Multi-Group Runner ────────
   const getGroupPartition = (boxId, profileKey = '') => {
-    const pk = String(profileKey || '').trim();
+    const pk = String(profileKey || '').trim().toLowerCase();
     if (pk) {
-      return `persist:insite-profile-${pk.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      return `persist:insite-profile-${pk.replace(/[^a-z0-9_-]/g, '_')}`;
     }
     return `persist:group-post-${String(boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   };
@@ -5000,7 +5077,7 @@ app.whenReady().then(async () => {
 
   // ── In-App Multi-Tab Insite Browser Engine & CDP Tab Automation ──────────
   const getInsitePartition = (profileKey) =>
-    `persist:insite-profile-${String(profileKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    `persist:insite-profile-${String(profileKey || 'default').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`;
 
   const getCleanChromeUserAgent = (ses) => {
     try {
@@ -5478,6 +5555,48 @@ app.whenReady().then(async () => {
   // Never forward Facebook cookies to Docker Linux browser-worker (:9223); FB stays natively inside Electron persist partitions
   const forwardFacebookCookiesToBackend = () => {};
 
+  const clearStaleOpenAICookiesIfIncomingHasAuth = async (ses, incomingCookies = []) => {
+    const hasIncomingChatGptAuth = incomingCookies.some(
+      (c) =>
+        c &&
+        c.value &&
+        String(c.domain || '').toLowerCase().includes('chatgpt.com') &&
+        String(c.name || '').includes('session-token')
+    );
+    if (!hasIncomingChatGptAuth) return;
+    try {
+      const existing = await ses.cookies.get({}).catch(() => []);
+      const staleOpenAI = existing.filter((c) => {
+        const d = String(c?.domain || '').toLowerCase();
+        return d.includes('chatgpt.com') || d.includes('openai.com');
+      });
+      await Promise.all(
+        staleOpenAI.map((c) => {
+          const host = String(c.domain || '').replace(/^\./, '');
+          const scheme = c.secure ? 'https' : 'http';
+          const cookiePath = c.path || '/';
+          return ses.cookies.remove(`${scheme}://${host}${cookiePath}`, c.name).catch(() => { });
+        })
+      );
+    } catch (_) { }
+  };
+
+  const resolvePostSyncTabUrl = (rawUrl, fallbackUrl = 'https://chatgpt.com/') => {
+    const cur = String(rawUrl || '').trim();
+    if (!cur) return fallbackUrl;
+    try {
+      const u = new URL(cur);
+      if (u.hostname.includes('chatgpt.com') && u.pathname.startsWith('/auth/login')) {
+        const nextParam = u.searchParams.get('next');
+        if (nextParam && nextParam.startsWith('/')) {
+          return `https://chatgpt.com${nextParam}`;
+        }
+        return 'https://chatgpt.com/';
+      }
+    } catch (_) { }
+    return cur;
+  };
+
   const syncChromeProfileCookiesIfNeeded = async (profileKey, profileName, forceSync = false, targetUrl = '') => {
     const partition = getInsitePartition(profileKey);
     const ses = session.fromPartition(partition);
@@ -5486,7 +5605,7 @@ app.whenReady().then(async () => {
     } catch (_) { }
 
     const activeTabUrl = insiteSession.tabs.find((t) => t.id === insiteSession.activeTabId)?.url || insiteSession.tabs[0]?.url || '';
-    const resolvedTargetUrl = String(targetUrl || activeTabUrl || 'https://chatgpt.com/').trim() || 'https://chatgpt.com/';
+    const resolvedTargetUrl = resolvePostSyncTabUrl(targetUrl || activeTabUrl || 'https://chatgpt.com/', 'https://chatgpt.com/');
 
     if (!forceSync) {
       const existing = await ses.cookies.get({}).catch(() => []);
@@ -5509,6 +5628,7 @@ app.whenReady().then(async () => {
         const cookies = filterNonFacebookCookies(data?.cookies);
         const remoteTs = Number(data?.updated_at || 0);
         if (cookies.length > 0 && (!hasSessionAuth || (remoteTs > 0 && remoteTs > prevAppliedTs))) {
+          await clearStaleOpenAICookiesIfIncomingHasAuth(ses, cookies);
           const applied = await applyPartitionCookies(ses, cookies);
           lastSyncedCookieTsByPartition.set(partition, remoteTs || Date.now());
           return { ok: true, count: applied || cookies.length, originStorage: data?.originStorage || null, reused: false };
@@ -5533,6 +5653,7 @@ app.whenReady().then(async () => {
       const data = await res.json().catch(() => null);
       if (data?.ok && Array.isArray(data.cookies) && data.cookies.length > 0) {
         const nonFbCookies = filterNonFacebookCookies(data.cookies);
+        await clearStaleOpenAICookiesIfIncomingHasAuth(ses, nonFbCookies);
         const applied = nonFbCookies.length > 0 ? await applyPartitionCookies(ses, nonFbCookies) : 0;
         lastSyncedCookieTsByPartition.set(partition, Number(data.updated_at || Date.now()));
         return {
@@ -5822,7 +5943,7 @@ app.whenReady().then(async () => {
       }
 
       const desiredUrls = (Array.isArray(tabUrls) && tabUrls.length > 0 ? tabUrls : ['https://chatgpt.com/'])
-        .map((u) => String(u || 'https://chatgpt.com/').trim())
+        .map((u) => resolvePostSyncTabUrl(String(u || 'https://chatgpt.com/').trim(), 'https://chatgpt.com/'))
         .filter(Boolean);
       const targetCount = Math.max(desiredUrls.length, Number(workerCount) || desiredUrls.length || 1);
       while (desiredUrls.length < targetCount) {
@@ -6206,7 +6327,16 @@ app.whenReady().then(async () => {
         await applyOriginStorageToInsiteTabs(res.originStorage);
       }
       for (const tab of insiteSession.tabs) {
-        if (tab.partition === partition && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+        if (tab.partition === partition && !tab.view.webContents.isDestroyed()) {
+          const curUrl = tab.view.webContents.getURL() || tab.url || '';
+          const nextUrl = resolvePostSyncTabUrl(curUrl, 'https://chatgpt.com/');
+          if (nextUrl && nextUrl !== curUrl) {
+            tab.url = nextUrl;
+            tab.view.webContents.loadURL(nextUrl).catch(() => { });
+          } else {
+            tab.view.webContents.reload();
+          }
+        }
       }
       if (mainWindow && !mainWindow.isDestroyed()) {
         try {
@@ -6708,6 +6838,9 @@ app.whenReady().then(async () => {
     partition: '',
     jobId: '',
     stopped: false,
+    extracting: false,
+    lastPreviewAt: 0,
+    idleUnloadTimer: null,
     phase: 'idle',
     url: '',
     caption: '',
@@ -6715,6 +6848,28 @@ app.whenReady().then(async () => {
     postId: '',
     estimatedTotalImages: 0,
     updatedAt: 0,
+  };
+
+  const parkExtractorWindow = async ({ forceClose = false } = {}) => {
+    if (fbExtractorState.idleUnloadTimer) {
+      clearTimeout(fbExtractorState.idleUnloadTimer);
+      fbExtractorState.idleUnloadTimer = null;
+    }
+    const win = fbExtractorState.win;
+    if (!win || win.isDestroyed()) return;
+    const wc = win.webContents;
+    setWebContentsActive(wc, false);
+    if (forceClose) {
+      safeCloseBrowserWindow(win);
+      fbExtractorState.win = null;
+      return;
+    }
+    try {
+      const cur = wc.getURL() || '';
+      if (cur && cur !== 'about:blank') {
+        await wc.loadURL('about:blank').catch(() => { });
+      }
+    } catch (_) { }
   };
 
   const extDelay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -6753,8 +6908,8 @@ app.whenReady().then(async () => {
     }
 
     const win = new BrowserWindow({
-      width: 1280,
-      height: 900,
+      width: 1080,
+      height: 760,
       show: false,
       webPreferences: {
         nodeIntegration: false,
@@ -6766,6 +6921,9 @@ app.whenReady().then(async () => {
     try {
       win.webContents.setUserAgent(getCleanChromeUserAgent(win.webContents.session));
       win.webContents.setAudioMuted(true);
+      if (typeof win.webContents.setFrameRate === 'function') {
+        win.webContents.setFrameRate(12);
+      }
     } catch (_) { }
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (url && (url.includes('facebook.com') || url.includes('fb.com'))) {
@@ -6789,17 +6947,58 @@ app.whenReady().then(async () => {
     if (!wc || wc.isDestroyed()) return;
     await new Promise((resolve) => {
       let done = false;
+      let pollTimer = null;
+      let settleTimer = null;
       const finish = () => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        if (pollTimer) clearInterval(pollTimer);
+        if (settleTimer) clearTimeout(settleTimer);
         wc.removeListener('did-finish-load', finish);
         wc.removeListener('did-fail-load', finish);
+        wc.removeListener('dom-ready', onDomReady);
         resolve();
+      };
+      const checkReadyDom = async () => {
+        if (done || !wc || wc.isDestroyed()) {
+          finish();
+          return;
+        }
+        try {
+          const ready = await wc.executeJavaScript(`(() => {
+            if (document.readyState === 'loading') return false;
+            if (document.querySelector('form[action*="/login"], input[name="email"][type="text"], input[name="pass"][type="password"]')) return true;
+            const postEl = document.querySelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]');
+            if (postEl && (postEl.innerText || '').trim().length > 0) return true;
+            const dlg = Array.from(document.querySelectorAll('div[role="dialog"]')).find((d) => {
+              const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+              if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+              const r = d.getBoundingClientRect();
+              return r.width > 300 && r.height > 140;
+            });
+            if (dlg && ((dlg.innerText || '').trim().length > 40 || dlg.querySelector('img[src*="fbcdn"]'))) return true;
+            const article = document.querySelector('div[role="article"]');
+            if (article && (article.innerText || '').trim().length > 40) return true;
+            return false;
+          })()`);
+          if (ready && !done && !settleTimer) {
+            settleTimer = setTimeout(finish, 900);
+          }
+        } catch (_) { }
+      };
+      const onDomReady = () => {
+        if (done || pollTimer) return;
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          checkReadyDom();
+          if (!done) pollTimer = setInterval(checkReadyDom, 450);
+        }, 900);
       };
       const timer = setTimeout(finish, timeoutMs);
       wc.once('did-finish-load', finish);
       wc.once('did-fail-load', finish);
+      wc.once('dom-ready', onDomReady);
       wc.loadURL(targetUrl).catch(finish);
     });
   };
@@ -6844,8 +7043,13 @@ app.whenReady().then(async () => {
       };
     }
 
+    if (fbExtractorState.idleUnloadTimer) {
+      clearTimeout(fbExtractorState.idleUnloadTimer);
+      fbExtractorState.idleUnloadTimer = null;
+    }
     fbExtractorState.jobId = effJobId;
     fbExtractorState.stopped = false;
+    fbExtractorState.extracting = true;
     fbExtractorState.phase = 'navigating';
     fbExtractorState.url = cleanUrl;
     fbExtractorState.caption = '';
@@ -6865,7 +7069,11 @@ app.whenReady().then(async () => {
 
       await loadExtractorUrl(wc, cleanUrl, 28000);
       if (isCancelled()) return { ok: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' };
-      await extDelay(2600);
+      // Pause any autoplaying Facebook video/reels so hardware video decoder stays idle
+      await wc.executeJavaScript(`(() => {
+        document.querySelectorAll('video').forEach((v) => { try { v.pause(); v.preload = 'none'; v.removeAttribute('autoplay'); } catch (_) {} });
+      })()`).catch(() => { });
+      await extDelay(800);
       if (isCancelled()) return { ok: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' };
 
       let currentUrl = '';
@@ -7201,7 +7409,7 @@ app.whenReady().then(async () => {
         }
 
         if (viewerOpen) {
-          const readViewerImg = async (tries = 12) => {
+          const readViewerImg = async (tries = 8) => {
             for (let t = 0; t < tries; t++) {
               const r = await wc.executeJavaScript(`(() => {
                 const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-pagelet*="MediaViewer"]'));
@@ -7209,22 +7417,31 @@ app.whenReady().then(async () => {
                 for (let i = dialogs.length - 1; i >= 0; i--) {
                   const hasBig = Array.from(dialogs[i].querySelectorAll('img')).some((img) => {
                     const src = img.currentSrc || img.src || '';
-                    const rect = img.getBoundingClientRect();
-                    return (src.includes('scontent') || src.includes('fbcdn')) && rect.width >= 200 && rect.height >= 200;
+                    if (!src.includes('scontent') && !src.includes('fbcdn')) return false;
+                    return (img.naturalWidth >= 200 || img.width >= 200) && (img.naturalHeight >= 200 || img.height >= 200);
                   });
                   if (hasBig) { viewer = dialogs[i]; break; }
                 }
                 if (!viewer) viewer = dialogs[dialogs.length - 1] || document;
-                const imgs = Array.from(viewer.querySelectorAll('img')).filter((img) => {
+                const candidates = [];
+                for (const img of viewer.querySelectorAll('img')) {
                   const src = img.currentSrc || img.src || '';
-                  if (!src || src.includes('/static.xx/') || src.includes('/rsrc.php/') || src.includes('/emoji/')) return false;
-                  if (/[_\\/](p|s)(32|40|50|60|80|100|120|130|160)x(32|40|50|60|80|100|120|130|160)[_\\/.]/.test(src)) return false;
-                  if (!src.includes('scontent') && !src.includes('fbcdn')) return false;
-                  const rect = img.getBoundingClientRect();
-                  const cs = window.getComputedStyle(img);
-                  return rect.width >= 150 && rect.height >= 150 && cs.borderRadius !== '50%' && !cs.borderRadius.includes('9999px');
-                }).sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height));
-                const best = imgs[0];
+                  if (!src || src.includes('/static.xx/') || src.includes('/rsrc.php/') || src.includes('/emoji/')) continue;
+                  if (!src.includes('scontent') && !src.includes('fbcdn')) continue;
+                  if (/[_\\/](p|s)(32|40|50|60|80|100|120|130|160)x(32|40|50|60|80|100|120|130|160)[_\\/.]/.test(src)) continue;
+                  const nw = img.naturalWidth || img.width || 0;
+                  const nh = img.naturalHeight || img.height || 0;
+                  if (nw < 150 || nh < 150) continue;
+                  candidates.push({ img, area: nw * nh });
+                }
+                candidates.sort((a, b) => b.area - a.area);
+                let best = null;
+                for (const c of candidates) {
+                  const cs = window.getComputedStyle(c.img);
+                  if (cs.borderRadius === '50%' || cs.borderRadius.includes('9999px')) continue;
+                  best = c.img;
+                  break;
+                }
                 if (!best) return null;
                 let bestUrl = best.currentSrc || best.src;
                 if (best.srcset) {
@@ -7236,10 +7453,10 @@ app.whenReady().then(async () => {
                   }
                 }
                 const fm = location.href.match(/fbid=([0-9]+)/) || location.href.match(/media_id=([0-9]+)/);
-                return { source_url: bestUrl, fbid: fm ? fm[1] : '', width: best.naturalWidth || Math.round(best.getBoundingClientRect().width), height: best.naturalHeight || Math.round(best.getBoundingClientRect().height) };
+                return { source_url: bestUrl, fbid: fm ? fm[1] : '', width: best.naturalWidth || best.width || 1200, height: best.naturalHeight || best.height || 900 };
               })()`).catch(() => null);
               if (r && r.source_url && r.width > 0) return r;
-              await extDelay(220);
+              await extDelay(300);
             }
             return null;
           };
@@ -7295,7 +7512,7 @@ app.whenReady().then(async () => {
             } else {
               await sendExtractorKey(wc, 'Right');
             }
-            await extDelay(700);
+            await extDelay(450);
           }
         }
 
@@ -7333,7 +7550,21 @@ app.whenReady().then(async () => {
       fbExtractorState.updatedAt = Date.now();
       return { ok: false, error_code: 'EXTRACT_FAILED', error_message: err?.message || 'Extraction failed inside In-App Electron browser.' };
     } finally {
+      fbExtractorState.extracting = false;
       if (activeExtractWc) setWebContentsActive(activeExtractWc, false);
+      // Park the hidden Facebook SPA window to about:blank right after extraction unless preview is actively viewing
+      if (fbExtractorState.idleUnloadTimer) clearTimeout(fbExtractorState.idleUnloadTimer);
+      const previewRecentlyActive = Date.now() - Number(fbExtractorState.lastPreviewAt || 0) < 4000;
+      if (!previewRecentlyActive) {
+        parkExtractorWindow({ forceClose: false }).catch(() => { });
+      } else {
+        fbExtractorState.idleUnloadTimer = setTimeout(() => {
+          fbExtractorState.idleUnloadTimer = null;
+          if (!fbExtractorState.extracting && Date.now() - Number(fbExtractorState.lastPreviewAt || 0) >= 4000) {
+            parkExtractorWindow({ forceClose: false }).catch(() => { });
+          }
+        }, 3500);
+      }
     }
   });
 
@@ -7351,18 +7582,51 @@ app.whenReady().then(async () => {
     };
   });
 
-  ipcMain.handle('insite-fb:extract-live-screenshot', async (_event, { profileKey } = {}) => {
+  ipcMain.handle('insite-fb:extract-live-screenshot', async (_event, { profileKey, autoLoad = false } = {}) => {
     try {
+      const existingWin = fbExtractorState.win && !fbExtractorState.win.isDestroyed() ? fbExtractorState.win : null;
+      if (!existingWin && !autoLoad && !fbExtractorState.extracting) {
+        return {
+          ok: true,
+          success: false,
+          screenshot: '',
+          current_url: '',
+          phase: fbExtractorState.phase || 'idle',
+          parked: true,
+        };
+      }
       const key = String(profileKey || fbExtractorState.profileKey || insiteSession.profileKey || 'default').trim() || 'default';
-      const win = await ensureExtractorWindow(key);
+      const win = existingWin || (await ensureExtractorWindow(key));
       const wc = win.webContents;
       const curUrl = (() => { try { return wc.getURL() || ''; } catch (_) { return ''; } })();
       if (!curUrl || curUrl === 'about:blank') {
+        if (!autoLoad && !fbExtractorState.extracting) {
+          return {
+            ok: true,
+            success: false,
+            screenshot: '',
+            current_url: '',
+            phase: fbExtractorState.phase || 'idle',
+            parked: true,
+          };
+        }
+        fbExtractorState.lastPreviewAt = Date.now();
         await wc.loadURL('https://www.facebook.com/').catch(() => { });
         await extDelay(900);
+      } else if (autoLoad || fbExtractorState.extracting) {
+        fbExtractorState.lastPreviewAt = Date.now();
       }
       const img = await wc.capturePage();
-      const dataUrl = img && !img.isEmpty() ? img.toDataURL() : '';
+      let dataUrl = '';
+      if (img && !img.isEmpty()) {
+        // Resize + JPEG encode (~45 KB vs ~1.5 MB lossless PNG) to eliminate GPU readback & IPC heat
+        const sz = img.getSize();
+        const scaled = sz && sz.width > 720 ? img.resize({ width: 720, quality: 'good' }) : img;
+        const jpegBuf = scaled.toJPEG(60);
+        if (jpegBuf && jpegBuf.length > 0) {
+          dataUrl = `data:image/jpeg;base64,${jpegBuf.toString('base64')}`;
+        }
+      }
       return {
         ok: true,
         success: Boolean(dataUrl),
@@ -7373,6 +7637,14 @@ app.whenReady().then(async () => {
     } catch (err) {
       return { ok: false, success: false, error: err?.message || 'Could not capture In-App screenshot' };
     }
+  });
+
+  ipcMain.handle('insite-fb:extract-park', async () => {
+    fbExtractorState.lastPreviewAt = 0;
+    if (!fbExtractorState.extracting) {
+      await parkExtractorWindow({ forceClose: false });
+    }
+    return { ok: true };
   });
 
   ipcMain.handle('insite-fb:extract-navigate', async (_event, { url: nextUrl, profileKey } = {}) => {
@@ -7402,8 +7674,10 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('insite-fb:extract-stop', async () => {
     fbExtractorState.stopped = true;
+    fbExtractorState.extracting = false;
     fbExtractorState.phase = 'idle';
     fbExtractorState.updatedAt = Date.now();
+    await parkExtractorWindow({ forceClose: false });
     return { ok: true };
   });
 

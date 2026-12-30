@@ -25,6 +25,7 @@ const createChannelListener = (channel) => (cb) => {
 
 contextBridge.exposeInMainWorld('electronInsiteBridge', {
   isElectron: true,
+  hasNativeTextContextMenu: true,
   setPartitionCookies: (partition, cookies) =>
     ipcRenderer.invoke('insite:set-partition-cookies', { partition, cookies }),
   clearPartitionCookies: (partition) =>
@@ -175,6 +176,8 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-fb:extract-navigate', payload || {}),
   insiteFbExtractRestart: (payload) =>
     ipcRenderer.invoke('insite-fb:extract-restart', payload || {}),
+  insiteFbExtractPark: (payload) =>
+    ipcRenderer.invoke('insite-fb:extract-park', payload || {}),
   insiteFbExtractStop: (payload) =>
     ipcRenderer.invoke('insite-fb:extract-stop', payload || {}),
   insiteTabsShowSettingsMenu: (payload) =>

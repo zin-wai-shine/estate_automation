@@ -96,6 +96,19 @@ import {
 } from './browserPromptUtils';
 import { loadAvailablePromptTemplates } from '../facebook-import/FacebookWorkflowCanvas';
 import { extractCleanCondoNameFromAiText } from './FBHeroSettingsSidebox';
+import {
+  dispatchScopedHeroUpdated,
+  getScopedEnhancedCodeKey,
+  getScopedHeroImageKey,
+  getScopedLastHeroKey,
+  isDefaultCanvasFormat,
+  matchesFormatEvent,
+  readScopedHeroImage,
+  readScopedLastHeroImage,
+  readScopedListingCode,
+  writeScopedHeroImage,
+  writeScopedListingCode,
+} from '../workflow/canvasIsolationStorage';
 import { AttachmentGroupsManager, type AttachmentStep, resolveAttachedPhotosFromSteps, type WorkflowImageSource, clearCondoFolderCache } from './AttachmentGroupsManager';
 import type {
   BrowserProfile,
@@ -998,14 +1011,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
   };
 
   const effectiveListingCode = useMemo(() => {
-    return (propertyContext?.listingCode || (() => {
-      try {
-        return localStorage.getItem('bolthaven_active_session_listing_code') || '';
-      } catch {
-        return '';
-      }
-    })() || '').trim();
-  }, [propertyContext?.listingCode]);
+    return (propertyContext?.listingCode || readScopedListingCode(formatId) || '').trim();
+  }, [propertyContext?.listingCode, formatId]);
 
   const heroPreviewId = useMemo(() => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1549,25 +1556,26 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     groupName?: string;
   } | null>(() => {
     try {
-      // 1. Check node-specific storage first
-      const nodeSaved = localStorage.getItem(`bolthaven_hero_image_${boxConfig.id}`);
-      if (nodeSaved) {
-        const parsedNode = JSON.parse(nodeSaved);
+      // 1. Check node-specific storage first (scoped by canvas formatId)
+      const parsedNode = readScopedHeroImage<any>(formatId, boxConfig.id);
+      if (parsedNode) {
         if (isImageRelevantToThisNode(parsedNode, boxConfig, targetGroupName)) {
           return parsedNode;
         } else {
-          localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
+          localStorage.removeItem(getScopedHeroImageKey(formatId, boxConfig.id));
+          if (isDefaultCanvasFormat(formatId)) {
+            localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
+          }
         }
       }
 
-      // 2. Fall back to bolthaven_last_hero_image ONLY if strictly relevant to this node (never for TikTok nodes!)
+      // 2. Fall back to scoped last hero image ONLY if strictly relevant to this node (never for TikTok nodes!)
       const boxTitleLower = (boxConfig.title || '').toLowerCase();
       const isTikTok = boxTitleLower.includes('tiktok') || (targetGroupName || '').toLowerCase().includes('tiktok');
       if (isTikTok) return null;
 
-      const saved = localStorage.getItem('bolthaven_last_hero_image');
-      if (!saved) return null;
-      const parsed = JSON.parse(saved);
+      const parsed = readScopedLastHeroImage<any>(formatId);
+      if (!parsed) return null;
       if (!isImageRelevantToThisNode(parsed, boxConfig, targetGroupName)) {
         return null;
       }
@@ -1602,19 +1610,24 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
           typeof img.url === 'string' && img.url.startsWith('data:') && img.url.length > 200000 && img.fileName
             ? `http://127.0.0.1:9224/hero-downloaded-image?file=${encodeURIComponent(img.fileName)}`
             : img.url;
-        const payload = { ...img, url: safeUrl, nodeId: boxConfig.id, groupName: targetGroupName };
-        localStorage.setItem(`bolthaven_hero_image_${boxConfig.id}`, JSON.stringify(payload));
-        // Only update global bolthaven_last_hero_image if relevant to FB Hero
+        const payload = { ...img, url: safeUrl, nodeId: boxConfig.id, groupName: targetGroupName, formatId };
+        // Only update scoped last hero image if relevant to FB Hero
         if (isImageRelevantToThisNode(img, { title: 'Facebook Hero IMG', browserGroupName: 'FB Hero' } as any, 'FB Hero')) {
-          localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(payload));
+          writeScopedHeroImage(formatId, boxConfig.id, payload);
+        } else {
+          localStorage.setItem(getScopedHeroImageKey(formatId, boxConfig.id), JSON.stringify(payload));
+          if (isDefaultCanvasFormat(formatId)) {
+            localStorage.setItem(`bolthaven_hero_image_${boxConfig.id}`, JSON.stringify(payload));
+          }
         }
       } else {
-        localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
+        localStorage.removeItem(getScopedHeroImageKey(formatId, boxConfig.id));
+        if (isDefaultCanvasFormat(formatId)) {
+          localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
+        }
       }
     } catch (e) { }
-    try {
-      window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: img }));
-    } catch (_) { }
+    dispatchScopedHeroUpdated(formatId, img ? { ...img, formatId } : {});
   };
 
   // Auto-fetch latest downloaded Hero image on mount or when sidebar is opened
@@ -1624,9 +1637,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     const fetchLatestStatus = async () => {
       try {
         const queryCondo = (condoName || condoSearchQuery || '').trim();
-        const effCode = propertyContext?.listingCode || (() => {
-          try { return localStorage.getItem('bolthaven_active_session_listing_code') || ''; } catch { return ''; }
-        })();
+        const effCode = propertyContext?.listingCode || readScopedListingCode(formatId);
         const params = new URLSearchParams();
         if (boxConfig.id) params.set('node_id', boxConfig.id);
         if (targetGroupName) params.set('group', targetGroupName);
@@ -1687,10 +1698,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               if (condoMatches) {
                 const imgUrl = data.state.downloaded_image_url || `http://127.0.0.1:9224/hero-downloaded-image?file=${encodeURIComponent(file)}`;
                 try {
-                  if (!localStorage.getItem('bolthaven_active_session_listing_code')) {
+                  if (!readScopedListingCode(formatId)) {
                     const codeMatch = file.match(/^([A-Z]{2,5}-\d{4,8}-[A-Z]{2})_/i);
                     if (codeMatch?.[1]) {
-                      localStorage.setItem('bolthaven_active_session_listing_code', codeMatch[1].toUpperCase());
+                      writeScopedListingCode(formatId, codeMatch[1].toUpperCase());
                     }
                   }
                 } catch {}
@@ -1720,13 +1731,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     };
   }, [isHeroNode, condoName, condoSearchQuery, boxConfig.id, boxConfig.title, targetGroupName, isAutomating]);
 
-  // Restore persisted reference image on mount or box change (and keep it until changed or deleted)
+  // Restore persisted reference image on mount or box change (strictly per boxConfig.id)
   useEffect(() => {
     let cancelled = false;
     if (boxConfig.referenceImage) {
       savePersistedReferenceImage(boxConfig.referenceImage, boxConfig.id);
       setReferenceImage(boxConfig.referenceImage);
-      setReferenceImageMode('custom_upload');
+      setReferenceImageMode(boxConfig.referenceImageMode || 'custom_upload');
+      return;
+    }
+    setReferenceImage('');
+    if (boxConfig.referenceImage === '' || isReferenceImageExplicitlyDeleted(boxConfig.id)) {
       return;
     }
     loadPersistedReferenceImageAsync(boxConfig.id).then((persisted) => {
@@ -2023,12 +2038,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       }
       try {
         const activeCode = (propertyContext?.listingCode || effectiveListingCode || 'current').trim();
-        const saved = localStorage.getItem(`bolthaven_canvas_enhanced_${activeCode}`);
+        const codeKey = getScopedEnhancedCodeKey(formatId, activeCode);
+        const saved = localStorage.getItem(codeKey);
         if (saved) {
           const parsed = JSON.parse(saved);
           delete parsed[pos - 1];
-          if (Object.keys(parsed).length === 0) localStorage.removeItem(`bolthaven_canvas_enhanced_${activeCode}`);
-          else localStorage.setItem(`bolthaven_canvas_enhanced_${activeCode}`, JSON.stringify(parsed));
+          if (Object.keys(parsed).length === 0) localStorage.removeItem(codeKey);
+          else localStorage.setItem(codeKey, JSON.stringify(parsed));
         }
       } catch {}
       setRegetFeedback('Deleted');
@@ -2060,8 +2076,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       if (targetGroupName) delParams.set('group', targetGroupName);
       await fetch(`http://127.0.0.1:9224/two-stage-status?${delParams.toString()}`, { method: 'DELETE' }).catch(() => {});
       try {
-        localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
-        localStorage.removeItem('bolthaven_last_hero_image');
+        localStorage.removeItem(getScopedHeroImageKey(formatId, boxConfig.id));
+        localStorage.removeItem(getScopedLastHeroKey(formatId));
+        if (isDefaultCanvasFormat(formatId)) {
+          localStorage.removeItem(`bolthaven_hero_image_${boxConfig.id}`);
+          localStorage.removeItem('bolthaven_last_hero_image');
+        }
       } catch {}
       updateLatestHeroImage(null);
       setTwoStageStatus(null);
@@ -2137,7 +2157,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
   // Listen for global workflow cleared event (Clear Canvas Data & Results)
   useEffect(() => {
-    const handleWorkflowCleared = () => {
+    const handleWorkflowCleared = (e: Event) => {
+      if (!matchesFormatEvent(e, formatId)) return;
       clearCondoFolderCache();
       setCondoSearchQuery('');
       setMatchedCondoInfo(null);
@@ -2151,10 +2172,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       setIsAutomating(false);
       setAutomationMessage(null);
       onEnhancedPhotosUpdate?.({});
-      try {
-        localStorage.removeItem('bolthaven_active_session_listing_code');
-        localStorage.removeItem('bolthaven_active_listing_code');
-      } catch { }
+      writeScopedListingCode(formatId, '');
       setAttachmentSteps([
         {
           id: 'group-1',
@@ -2178,7 +2196,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     return () => {
       window.removeEventListener('ea_workflow_cleared', handleWorkflowCleared);
     };
-  }, [boxConfig?.id]);
+  }, [boxConfig?.id, formatId]);
 
   useEffect(() => {
     const scopedFolderKey = boxConfig.id ? `bolthaven_condo_target_folder_${boxConfig.id}` : null;
@@ -2217,17 +2235,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     if (boxConfig.referenceImage) {
       if (boxConfig.referenceImage !== referenceImage) {
         setReferenceImage(boxConfig.referenceImage);
-        setReferenceImageMode('custom_upload');
+        setReferenceImageMode(boxConfig.referenceImageMode || 'custom_upload');
       }
-    } else if (boxConfig.referenceImage === '' || isReferenceImageExplicitlyDeleted()) {
+    } else if (boxConfig.referenceImage === '' || isReferenceImageExplicitlyDeleted(boxConfig.id)) {
       if (referenceImage !== '') {
         setReferenceImage('');
       }
     } else {
       const persisted = getPersistedReferenceImage(boxConfig.id);
-      if (persisted && persisted !== referenceImage) {
+      if (persisted !== referenceImage) {
         setReferenceImage(persisted);
-        setReferenceImageMode('custom_upload');
+        if (persisted) setReferenceImageMode('custom_upload');
       }
     }
   }, [boxConfig.referenceImage, boxConfig.id]);
@@ -2703,7 +2721,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     const preservedRefImg =
       'referenceImage' in updates
         ? updates.referenceImage
-        : (current.referenceImage || referenceImage || getPersistedReferenceImage(current.id) || undefined);
+        : (current.referenceImage !== undefined
+            ? current.referenceImage
+            : (getPersistedReferenceImage(current.id) || undefined));
     const nextConfig = {
       ...current,
       ...(preservedRefImg !== undefined ? { referenceImage: preservedRefImg } : {}),
@@ -2973,13 +2993,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
       }
 
       try {
-        const effectiveListingCode = propertyContext?.listingCode || (() => {
-          try {
-            return localStorage.getItem('bolthaven_active_session_listing_code') || '';
-          } catch {
-            return '';
-          }
-        })();
+        const effectiveListingCode = propertyContext?.listingCode || readScopedListingCode(formatId);
         if (boxConfig.isFreshNode && !isAutomating) {
           return;
         }
@@ -5843,6 +5857,8 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             hideAddGroup={true}
                             hideDeleteGroup={true}
                             isMainBox={true}
+                            formatId={formatId}
+                            storageScopeId={formatId ? `${formatId}__${boxConfig.id}` : boxConfig.id}
                             steps={attachmentSteps}
                             onChange={handleAttachmentStepsChange}
                             isDark={isDark}

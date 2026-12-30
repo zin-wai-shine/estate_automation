@@ -187,14 +187,28 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
 
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
   const hasNative = Boolean(bridge?.insiteTabsOpen);
-  const topChromeHeight = syncBanner ? 118 : 82;
   const canvasesDrawerOpen = useCanvasesDrawerOpen();
+  const activeTabForChrome = tabs.find((t) => t.id === activeTabId) || tabs[0] || null;
+  const hasMobileActionBar = Boolean(
+    isMobileView &&
+      (activeTabForChrome?.statusMessage ||
+        statusMessage ||
+        notice ||
+        session.socialAutofill ||
+        (activeTabForChrome?.boxId && session.socialAutofillByBox?.[activeTabForChrome.boxId]))
+  );
+  const row1Height = isMobileView ? 42 : 40;
+  const row2Height = 44;
+  const row3Height = hasMobileActionBar ? 38 : 0;
+  const bannerHeight = syncBanner ? 36 : 0;
+  const bottomGripHeight = isMaximized ? 1 : isMobileView ? 18 : 14;
+  const topChromeHeight = 1 + row1Height + row2Height + row3Height + bannerHeight;
 
   const getNativeBounds = (p: { x: number; y: number }, s: { width: number; height: number }) => ({
     x: Math.round(p.x + 1),
     y: Math.round(p.y + topChromeHeight),
     width: Math.max(240, Math.round(s.width - 2)),
-    height: Math.max(180, Math.round(s.height - topChromeHeight - 17)),
+    height: Math.max(180, Math.round(s.height - topChromeHeight - bottomGripHeight)),
   });
 
   const getClippedNativeLayout = (p: { x: number; y: number }, s: { width: number; height: number }, drawerOpen = canvasesDrawerOpen) =>
@@ -389,7 +403,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         ...(formatId ? { canvasId: formatId } : {}),
       }).catch?.(() => {});
     }
-  }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative, syncBanner, canvasesDrawerOpen, isCanvasVisible]);
+  }, [pos.x, pos.y, size.width, size.height, isMinimized, hasNative, topChromeHeight, bottomGripHeight, canvasesDrawerOpen, isCanvasVisible]);
 
   // Hide native view on unmount only if no sibling canvas overlay is visible
   useEffect(() => {
@@ -536,13 +550,19 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     }
   };
 
-  const bgFrame = isDark ? '#161B22' : '#FFFFFF';
-  const bgStrip = isDark ? '#0D1117' : '#E2E8F0';
-  const bgInput = isDark ? '#0D1117' : '#F1F5F9';
-  const borderCol = isDark ? 'rgba(255,255,255,0.08)' : '#CBD5E1';
-  const textPrimary = isDark ? '#E6EDF3' : '#0F172A';
-  const textMuted = isDark ? '#8B949E' : '#64748B';
-  const hoverBg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
+  const bgFrame = isDark ? '#1C1C1E' : '#FFFFFF';
+  const bgStrip = isDark ? '#151517' : '#F2F2F7';
+  const bgInput = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.05)';
+  const bgElevated = isDark ? '#2C2C2E' : '#FFFFFF';
+  const borderCol = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.08)';
+  const borderHairline = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.06)';
+  const textPrimary = isDark ? '#F5F5F7' : '#1D1D1F';
+  const textMuted = isDark ? '#8E8E93' : '#6E6E73';
+  const hoverBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+  const appleBlue = isDark ? '#0A84FF' : '#007AFF';
+  const appleGreen = isDark ? '#30D158' : '#34C759';
+  const appleRed = isDark ? '#FF453A' : '#FF3B30';
+  const appleFont = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif';
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0] || null;
   const activeProfileKey = activeTab?.profileKey || session.profileKey;
@@ -734,7 +754,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
     const statusTooltip = anyTabActive
       ? `${activeProfileName} · ${runningTabCount} working (${totalCount} ${totalCount === 1 ? 'tab' : 'tabs'}) — ${activeStatusText}`
       : `${activeProfileName} · ${totalCount} ${totalCount === 1 ? 'tab' : 'tabs'} — Click to open browser`;
-    const badgeBg = anyTabActive ? '#2563EB' : doneTabCount > 0 ? '#059669' : isDark ? '#3F3F46' : '#475569';
+    const badgeBg = anyTabActive ? appleBlue : doneTabCount > 0 ? appleGreen : isDark ? '#48484A' : '#8E8E93';
 
     return (
       <motion.div
@@ -754,6 +774,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           userSelect: 'none',
+          fontFamily: appleFont,
           transition: 'left 0.18s ease',
         }}
       >
@@ -768,42 +789,43 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             borderRadius: '50%',
             border: `1px solid ${
               anyTabActive
-                ? 'rgba(56, 189, 248, 0.45)'
+                ? 'rgba(10, 132, 255, 0.45)'
                 : isDark
-                  ? 'rgba(255, 255, 255, 0.14)'
-                  : '#CBD5E1'
+                  ? 'rgba(255, 255, 255, 0.16)'
+                  : 'rgba(0, 0, 0, 0.1)'
             }`,
-            backgroundColor: isDark ? 'rgba(20, 24, 31, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+            backgroundColor: isDark ? 'rgba(28, 28, 30, 0.88)' : 'rgba(255, 255, 255, 0.9)',
             boxShadow: isDark
-              ? '0 10px 26px rgba(0, 0, 0, 0.5)'
-              : '0 8px 22px rgba(15, 23, 42, 0.14)',
-            backdropFilter: 'blur(16px)',
+              ? '0 12px 30px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255,255,255,0.06) inset'
+              : '0 10px 24px rgba(0, 0, 0, 0.14)',
+            backdropFilter: 'blur(20px) saturate(180%)',
+            WebkitBackdropFilter: 'blur(20px) saturate(180%)',
             color: textPrimary,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
             cursor: 'pointer',
             padding: 0,
-            transform: isMinHovered ? 'scale(1.05)' : 'scale(1)',
-            transition: 'transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease',
+            transform: isMinHovered ? 'scale(1.06)' : 'scale(1)',
+            transition: 'transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, background-color 0.16s ease',
           }}
         >
-          <FiGlobe size={18} style={{ color: anyTabActive ? '#38BDF8' : isDark ? '#E4E4E7' : '#334155' }} />
+          <FiGlobe size={18} style={{ color: anyTabActive ? appleBlue : textPrimary }} />
 
           <span
             style={{
               position: 'absolute',
-              top: '-5px',
-              right: '-5px',
-              minWidth: '20px',
-              height: '20px',
+              top: '-4px',
+              right: '-4px',
+              minWidth: '19px',
+              height: '19px',
               padding: totalCount >= 10 ? '0 5px' : '0',
               borderRadius: '999px',
               backgroundColor: badgeBg,
-              border: `1.5px solid ${isDark ? '#0D1017' : '#FFFFFF'}`,
+              border: `1.5px solid ${isDark ? '#1C1C1E' : '#FFFFFF'}`,
               color: '#FFFFFF',
-              fontSize: '0.72rem',
-              fontWeight: 700,
+              fontSize: '0.6875rem',
+              fontWeight: 600,
               fontVariantNumeric: 'tabular-nums',
               lineHeight: 1,
               letterSpacing: '-0.01em',
@@ -811,7 +833,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               alignItems: 'center',
               justifyContent: 'center',
               boxSizing: 'border-box',
-              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.35)',
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.3)',
             }}
           >
             {totalCount}
@@ -825,22 +847,23 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             title="Close Insite Browser"
             style={{
               position: 'absolute',
-              top: '-5px',
-              left: '-5px',
+              top: '-4px',
+              left: '-4px',
               width: '18px',
               height: '18px',
               borderRadius: '50%',
-              border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.18)' : '#CBD5E1'}`,
-              backgroundColor: isDark ? '#1F242D' : '#FFFFFF',
+              border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0, 0, 0, 0.1)'}`,
+              backgroundColor: bgElevated,
               color: textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
               padding: 0,
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.color = '#F87171';
+              e.currentTarget.style.color = appleRed;
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.color = textMuted;
@@ -872,53 +895,58 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         width: `${size.width}px`,
         height: `${size.height}px`,
         zIndex: 9999,
-        borderRadius: '12px',
+        borderRadius: isMaximized ? '12px' : '16px',
         backgroundColor: bgFrame,
         border: `1px solid ${borderCol}`,
-        boxShadow: '0 24px 64px rgba(0, 0, 0, 0.65)',
+        boxShadow: isDark
+          ? '0 28px 72px rgba(0, 0, 0, 0.68), 0 0 0 0.5px rgba(255, 255, 255, 0.06) inset'
+          : '0 24px 60px rgba(0, 0, 0, 0.18)',
         overflow: 'hidden',
         display: isCanvasVisible ? 'flex' : 'none',
         flexDirection: 'column',
         transformOrigin: 'bottom left',
+        fontFamily: appleFont,
         pointerEvents: isCollapsingToMin ? 'none' : 'auto',
       }}
     >
-      {/* Row 1: Clean Attached-Tab Strip */}
+      {/* Row 1: macOS Unified Floating Tab Strip */}
       <div
         onMouseDown={handleDragStart}
         onTouchStart={handleTouchDragStart}
         style={{
-          height: isMobileView ? '40px' : '38px',
+          height: `${row1Height}px`,
           backgroundColor: bgStrip,
+          borderBottom: `1px solid ${borderHairline}`,
           display: 'flex',
-          alignItems: 'flex-end',
+          alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 0.5rem 0 0.6rem',
-          gap: '0.45rem',
+          padding: '0 10px',
+          gap: '8px',
           cursor: isMaximized ? 'default' : 'grab',
           userSelect: 'none',
+          flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', minWidth: 0, flex: 1, overflowX: 'auto', height: '100%' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1, overflowX: 'auto', height: '100%' }}>
           <span
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.35rem',
-              height: '24px',
-              padding: '0 0.55rem',
-              marginRight: '0.2rem',
+              gap: '5px',
+              height: '26px',
+              padding: '0 10px',
               borderRadius: '999px',
-              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
-              border: `1px solid ${borderCol}`,
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.045)',
+              border: `1px solid ${borderHairline}`,
               color: textPrimary,
-              fontSize: '0.6875rem',
+              fontSize: '11.5px',
               fontWeight: 600,
+              letterSpacing: '-0.01em',
               flexShrink: 0,
             }}
             title={uniqueProfileNames.join(', ')}
           >
-            <FiGlobe size={11} style={{ color: runningTabCount > 0 ? '#38BDF8' : '#10B981' }} />
+            <FiGlobe size={11.5} style={{ color: runningTabCount > 0 ? appleBlue : appleGreen }} />
             <span>
               {uniqueProfileNames.length > 1
                 ? `${uniqueProfileNames.length} Profiles`
@@ -941,22 +969,26 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 onClick={() => bridge?.insiteTabsSwitch?.(tab.id)}
                 title={`${tabProfile ? `${tabProfile} · ` : ''}${tab.boxLabel || tab.title}\n${tab.statusMessage || tab.url}`}
                 style={{
-                  alignSelf: 'flex-end',
-                  height: '31px',
-                  maxWidth: '220px',
-                  minWidth: '108px',
-                  padding: '0 0.5rem 0 0.65rem',
-                  borderRadius: '8px 8px 0 0',
-                  backgroundColor: active ? bgFrame : 'transparent',
+                  height: '28px',
+                  maxWidth: '228px',
+                  minWidth: '112px',
+                  padding: '0 6px 0 10px',
+                  borderRadius: '8px',
+                  backgroundColor: active ? bgElevated : 'transparent',
+                  border: active ? `1px solid ${borderCol}` : '1px solid transparent',
+                  boxShadow: active
+                    ? (isDark ? '0 1px 4px rgba(0, 0, 0, 0.28)' : '0 1px 3px rgba(0, 0, 0, 0.08)')
+                    : 'none',
                   color: active ? textPrimary : textMuted,
-                  fontSize: '0.72rem',
+                  fontSize: '12px',
                   fontWeight: active ? 600 : 500,
+                  letterSpacing: '-0.01em',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.4rem',
+                  gap: '6px',
                   cursor: 'pointer',
                   flexShrink: 0,
-                  transition: 'background-color 0.15s ease, color 0.15s ease',
+                  transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
                 }}
                 onMouseEnter={(e) => {
                   if (!active) e.currentTarget.style.backgroundColor = hoverBg;
@@ -966,16 +998,21 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 }}
               >
                 {tab.status === 'done' ? (
-                  <FiCheckCircle size={11} style={{ color: '#10B981', flexShrink: 0 }} />
+                  <FiCheckCircle size={11} style={{ color: appleGreen, flexShrink: 0 }} />
                 ) : tab.status === 'error' ? (
-                  <FiAlertCircle size={11} style={{ color: '#EF4444', flexShrink: 0 }} />
+                  <FiAlertCircle size={11} style={{ color: appleRed, flexShrink: 0 }} />
                 ) : (
                   <span
                     style={{
                       width: '6px',
                       height: '6px',
                       borderRadius: '50%',
-                      backgroundColor: tab.isLoading || tab.status === 'running' ? '#38BDF8' : active ? '#10B981' : '#64748B',
+                      backgroundColor:
+                        tab.isLoading || tab.status === 'running'
+                          ? appleBlue
+                          : active
+                            ? appleGreen
+                            : textMuted,
                       flexShrink: 0,
                     }}
                   />
@@ -996,12 +1033,13 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                       color: textMuted,
                       width: '16px',
                       height: '16px',
-                      borderRadius: '4px',
+                      borderRadius: '999px',
                       padding: 0,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       cursor: 'pointer',
+                      transition: 'background-color 0.12s ease, color 0.12s ease',
                     }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.backgroundColor = hoverBg;
@@ -1027,7 +1065,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '26px',
               height: '26px',
-              borderRadius: '6px',
+              borderRadius: '7px',
               border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
@@ -1036,7 +1074,6 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               justifyContent: 'center',
               cursor: 'pointer',
               flexShrink: 0,
-              marginLeft: '0.1rem',
               transition: 'background-color 0.15s ease, color 0.15s ease',
             }}
             onMouseEnter={(e) => {
@@ -1048,13 +1085,13 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               e.currentTarget.style.color = textMuted;
             }}
           >
-            <FiPlus size={13} />
+            <FiPlus size={13.5} />
           </button>
         </div>
 
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          style={{ display: 'flex', alignItems: 'center', gap: '0.2rem', height: '100%', flexShrink: 0 }}
+          style={{ display: 'flex', alignItems: 'center', gap: '3px', height: '100%', flexShrink: 0 }}
         >
           <button
             type="button"
@@ -1063,7 +1100,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '26px',
               height: '26px',
-              borderRadius: '6px',
+              borderRadius: '7px',
               border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
@@ -1091,7 +1128,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '26px',
               height: '26px',
-              borderRadius: '6px',
+              borderRadius: '7px',
               border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
@@ -1119,7 +1156,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '26px',
               height: '26px',
-              borderRadius: '6px',
+              borderRadius: '7px',
               border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
@@ -1130,33 +1167,34 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               transition: 'background-color 0.15s ease, color 0.15s ease',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.18)';
-              e.currentTarget.style.color = '#F87171';
+              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 69, 58, 0.18)' : 'rgba(255, 59, 48, 0.12)';
+              e.currentTarget.style.color = appleRed;
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = 'transparent';
               e.currentTarget.style.color = textMuted;
             }}
           >
-            <FiX size={13} />
+            <FiX size={13.5} />
           </button>
         </div>
       </div>
 
-      {/* Row 2: Clean Omnibox & Settings Gear */}
+      {/* Row 2: Apple Safari Unified Omnibox & Actions */}
       <div
         style={{
-          height: '44px',
+          height: `${row2Height}px`,
           backgroundColor: bgFrame,
-          borderBottom: `1px solid ${borderCol}`,
+          borderBottom: `1px solid ${borderHairline}`,
           display: 'flex',
           alignItems: 'center',
-          gap: '0.35rem',
-          padding: '0 0.6rem',
+          gap: '8px',
+          padding: '0 10px',
           position: 'relative',
+          flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.15rem', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
           <button
             type="button"
             onClick={() => bridge?.insiteTabsNav?.({ type: 'back' })}
@@ -1164,7 +1202,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '28px',
               height: '28px',
-              borderRadius: '999px',
+              borderRadius: '8px',
               border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
@@ -1183,7 +1221,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               e.currentTarget.style.color = textMuted;
             }}
           >
-            <FiArrowLeft size={13} />
+            <FiArrowLeft size={13.5} />
           </button>
           <button
             type="button"
@@ -1192,7 +1230,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '28px',
               height: '28px',
-              borderRadius: '999px',
+              borderRadius: '8px',
               border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
@@ -1211,7 +1249,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               e.currentTarget.style.color = textMuted;
             }}
           >
-            <FiArrowRight size={13} />
+            <FiArrowRight size={13.5} />
           </button>
           <button
             type="button"
@@ -1220,7 +1258,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '28px',
               height: '28px',
-              borderRadius: '999px',
+              borderRadius: '8px',
               border: 'none',
               backgroundColor: 'transparent',
               color: textMuted,
@@ -1239,7 +1277,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               e.currentTarget.style.color = textMuted;
             }}
           >
-            <FiRefreshCw size={12} />
+            <FiRefreshCw size={12.5} />
           </button>
         </div>
 
@@ -1251,20 +1289,20 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           style={{
             flex: 1,
             minWidth: 0,
-            height: '29px',
-            borderRadius: '999px',
-            border: `1px solid ${isUrlFocused ? 'rgba(249, 115, 22, 0.55)' : borderCol}`,
+            height: '30px',
+            borderRadius: '9px',
+            border: `1px solid ${isUrlFocused ? 'rgba(10, 132, 255, 0.55)' : borderHairline}`,
             backgroundColor: bgInput,
             display: 'flex',
             alignItems: 'center',
-            gap: '0.45rem',
-            padding: '0 0.75rem',
-            transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
-            boxShadow: isUrlFocused ? '0 0 0 2px rgba(249, 115, 22, 0.14)' : 'none',
+            gap: '7px',
+            padding: '0 10px',
+            transition: 'border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease',
+            boxShadow: isUrlFocused ? '0 0 0 2.5px rgba(10, 132, 255, 0.18)' : 'none',
           }}
         >
           {urlInput.startsWith('https://') ? (
-            <FiLock size={11} style={{ color: '#10B981', flexShrink: 0, opacity: 0.85 }} />
+            <FiLock size={11} style={{ color: appleGreen, flexShrink: 0, opacity: 0.9 }} />
           ) : (
             <FiGlobe size={11} style={{ color: textMuted, flexShrink: 0 }} />
           )}
@@ -1287,7 +1325,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               border: 'none',
               backgroundColor: 'transparent',
               color: textPrimary,
-              fontSize: '0.75rem',
+              fontSize: '12.5px',
+              letterSpacing: '-0.005em',
               outline: 'none',
             }}
           />
@@ -1297,12 +1336,14 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
           <span
             title={activeTab?.statusMessage || statusMessage || notice}
             style={{
-              fontSize: '0.6875rem',
-              fontWeight: 600,
-              color: isDark ? '#CBD5E1' : '#334155',
-              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-              border: `1px solid ${borderCol}`,
-              padding: '0.2rem 0.55rem',
+              height: '26px',
+              fontSize: '11.5px',
+              fontWeight: 500,
+              letterSpacing: '-0.01em',
+              color: isDark ? '#D1D1D6' : '#3A3A3C',
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.045)',
+              border: `1px solid ${borderHairline}`,
+              padding: '0 10px',
               borderRadius: '999px',
               maxWidth: '220px',
               overflow: 'hidden',
@@ -1311,7 +1352,7 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               flexShrink: 0,
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.35rem',
+              gap: '6px',
             }}
           >
             <span
@@ -1321,12 +1362,12 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 borderRadius: '50%',
                 backgroundColor:
                   activeTab?.status === 'done'
-                    ? '#10B981'
+                    ? appleGreen
                     : activeTab?.status === 'error'
-                      ? '#EF4444'
+                      ? appleRed
                       : runningTabCount > 0
-                        ? '#38BDF8'
-                        : '#10B981',
+                        ? appleBlue
+                        : appleGreen,
                 flexShrink: 0,
               }}
             />
@@ -1622,12 +1663,12 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             onClick={handleOpenSettingsMenu}
             title={isSyncing ? 'Syncing cookies...' : 'Browser Settings (Sync Cookies & Sign Out)'}
             style={{
-              width: '29px',
-              height: '29px',
-              borderRadius: '999px',
+              width: '28px',
+              height: '28px',
+              borderRadius: '8px',
               border: 'none',
-              backgroundColor: isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
-              color: isSyncing ? '#38BDF8' : textMuted,
+              backgroundColor: isSyncing ? 'rgba(10, 132, 255, 0.16)' : 'transparent',
+              color: isSyncing ? appleBlue : textMuted,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1639,8 +1680,8 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
               e.currentTarget.style.color = textPrimary;
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = isSyncing ? 'rgba(56, 189, 248, 0.16)' : 'transparent';
-              e.currentTarget.style.color = isSyncing ? '#38BDF8' : textMuted;
+              e.currentTarget.style.backgroundColor = isSyncing ? 'rgba(10, 132, 255, 0.16)' : 'transparent';
+              e.currentTarget.style.color = isSyncing ? appleBlue : textMuted;
             }}
           >
             <FiSettings size={14} className={isSyncing ? 'animate-spin' : ''} />
@@ -1654,32 +1695,36 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 position: 'absolute',
                 top: '36px',
                 right: 0,
-                width: '215px',
-                borderRadius: '11px',
-                backgroundColor: bgFrame,
+                width: '220px',
+                borderRadius: '12px',
+                backgroundColor: isDark ? 'rgba(44, 44, 46, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+                backdropFilter: 'blur(24px) saturate(180%)',
+                WebkitBackdropFilter: 'blur(24px) saturate(180%)',
                 border: `1px solid ${borderCol}`,
-                boxShadow: '0 14px 34px rgba(0, 0, 0, 0.52)',
-                padding: '0.4rem',
+                boxShadow: isDark
+                  ? '0 16px 40px rgba(0, 0, 0, 0.56)'
+                  : '0 14px 34px rgba(0, 0, 0, 0.14)',
+                padding: '6px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.22rem',
+                gap: '2px',
                 zIndex: 10000,
               }}
             >
               <div
                 style={{
-                  padding: '0.3rem 0.6rem',
-                  fontSize: '0.6875rem',
+                  padding: '5px 10px 7px',
+                  fontSize: '11px',
                   fontWeight: 600,
                   color: textMuted,
-                  borderBottom: `1px solid ${borderCol}`,
-                  marginBottom: '0.15rem',
+                  borderBottom: `1px solid ${borderHairline}`,
+                  marginBottom: '4px',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
                 }}
               >
-                Profile: {activeProfileName}
+                Profile · {activeProfileName}
               </div>
               <button
                 type="button"
@@ -1691,16 +1736,23 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.55rem',
-                  padding: '0.55rem 0.65rem',
-                  borderRadius: '7px',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
                   border: 'none',
                   backgroundColor: 'transparent',
-                  color: '#38BDF8',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
+                  color: appleBlue,
+                  fontSize: '13px',
+                  fontWeight: 500,
                   cursor: 'pointer',
                   textAlign: 'left',
+                  transition: 'background-color 0.12s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = hoverBg;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
                 }}
               >
                 <FiRefreshCw size={13} />
@@ -1715,16 +1767,23 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.55rem',
-                  padding: '0.55rem 0.65rem',
-                  borderRadius: '7px',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
                   border: 'none',
                   backgroundColor: 'transparent',
-                  color: '#F87171',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
+                  color: appleRed,
+                  fontSize: '13px',
+                  fontWeight: 500,
                   cursor: 'pointer',
                   textAlign: 'left',
+                  transition: 'background-color 0.12s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = hoverBg;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
                 }}
               >
                 <FiLogOut size={13} />
@@ -1735,18 +1794,18 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         </div>
       </div>
 
-      {/* Mobile Row 3: Readable Status + Social Action Controls (never squishes mobile omnibox) */}
+      {/* Mobile Row 3: Readable Status + Social Action Controls */}
       {isMobileView && (activeTab?.statusMessage || statusMessage || notice || activeSocialAutofill) && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
           style={{
-            minHeight: '38px',
-            backgroundColor: isDark ? '#11161F' : '#F8FAFC',
-            borderBottom: `1px solid ${borderCol}`,
+            height: '38px',
+            backgroundColor: bgStrip,
+            borderBottom: `1px solid ${borderHairline}`,
             display: 'flex',
             alignItems: 'center',
-            gap: '0.4rem',
-            padding: '0.3rem 0.6rem',
+            gap: '6px',
+            padding: '0 10px',
             overflowX: 'auto',
             flexShrink: 0,
           }}
@@ -1989,16 +2048,16 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             height: '36px',
             display: 'flex',
             alignItems: 'center',
-            gap: '0.5rem',
-            padding: '0 0.75rem',
-            backgroundColor: isDark ? 'rgba(249, 115, 22, 0.14)' : '#FFF7ED',
-            borderBottom: `1px solid ${borderCol}`,
-            color: isDark ? '#FDBA74' : '#9A3412',
-            fontSize: '0.72rem',
+            gap: '8px',
+            padding: '0 12px',
+            backgroundColor: isDark ? 'rgba(255, 159, 10, 0.14)' : '#FFF7ED',
+            borderBottom: `1px solid ${borderHairline}`,
+            color: isDark ? '#FFD60A' : '#9A3412',
+            fontSize: '11.5px',
             flexShrink: 0,
           }}
         >
-          <FiAlertCircle size={13} style={{ flexShrink: 0, color: '#F97316' }} />
+          <FiAlertCircle size={13} style={{ flexShrink: 0, color: '#FF9F0A' }} />
           <span
             title={syncBanner}
             style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}
@@ -2011,12 +2070,12 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             onClick={handleSyncCookies}
             style={{
               height: '22px',
-              padding: '0 0.55rem',
-              borderRadius: '6px',
+              padding: '0 10px',
+              borderRadius: '999px',
               border: 'none',
-              backgroundColor: '#F97316',
+              backgroundColor: '#FF9F0A',
               color: '#FFFFFF',
-              fontSize: '0.6875rem',
+              fontSize: '11px',
               fontWeight: 600,
               cursor: isSyncing ? 'wait' : 'pointer',
               flexShrink: 0,
@@ -2031,10 +2090,10 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
             style={{
               width: '20px',
               height: '20px',
-              borderRadius: '5px',
+              borderRadius: '999px',
               border: 'none',
               backgroundColor: 'transparent',
-              color: isDark ? '#FDBA74' : '#9A3412',
+              color: isDark ? '#FFD60A' : '#9A3412',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -2051,12 +2110,12 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
       <div
         style={{
           flex: 1,
-          backgroundColor: '#0b0f17',
+          backgroundColor: isDark ? '#000000' : '#F9F9FB',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           color: textMuted,
-          fontSize: '0.8125rem',
+          fontSize: '13px',
           position: 'relative',
           overflow: 'hidden',
         }}
@@ -2086,26 +2145,31 @@ export const InsiteMultiTabOverlay: React.FC<InsiteMultiTabOverlayProps> = ({
         )}
       </div>
 
-      {/* Bottom Corner Resize Handle Strip */}
+      {/* Subtle Bottom Resize Handle Strip */}
       {!isMaximized && (
         <div
           onMouseDown={handleResizeStart}
           onTouchStart={handleTouchResizeStart}
           title="Drag corner to resize"
           style={{
-            height: isMobileView ? '20px' : '16px',
+            height: `${bottomGripHeight}px`,
             backgroundColor: bgStrip,
-            borderTop: `1px solid ${borderCol}`,
+            borderTop: `1px solid ${borderHairline}`,
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'flex-end',
-            padding: '0 8px',
+            justifyContent: 'center',
             cursor: 'nwse-resize',
-            fontSize: '0.625rem',
-            color: textMuted,
+            flexShrink: 0,
           }}
         >
-          ⋮⋮
+          <span
+            style={{
+              width: '32px',
+              height: '3px',
+              borderRadius: '999px',
+              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.14)',
+            }}
+          />
         </div>
       )}
 

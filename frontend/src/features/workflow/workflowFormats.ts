@@ -405,6 +405,23 @@ export const isDefaultSeedWorkflowList = (list: WorkflowFormat[]): boolean => {
   return list.every((f) => f && seedIds.has(String(f.id || '')));
 };
 
+let lastWrittenFormatsLocalStr = '';
+
+const writeCompactWorkflowFormatsToLocalStorage = (formats: WorkflowFormat[]): void => {
+  try {
+    const compactFormats = formats.map((f) =>
+      f.config ? { ...f, config: stripLargeBase64FromWorkflowConfig(f.config) } : f
+    );
+    const serialized = JSON.stringify(compactFormats);
+    if (serialized === lastWrittenFormatsLocalStr) return;
+    localStorage.setItem(STORAGE_FORMATS_KEY, serialized);
+    localStorage.setItem(STORAGE_FORMATS_COMPACT_KEY, '1');
+    lastWrittenFormatsLocalStr = serialized;
+  } catch (err) {
+    console.error('Failed to save workflow formats to localStorage', err);
+  }
+};
+
 export const ensureFormatsAreIsolated = (formats: WorkflowFormat[], persistToStorage = true): WorkflowFormat[] => {
   if (!Array.isArray(formats) || formats.length <= 1) return formats;
 
@@ -438,9 +455,7 @@ export const ensureFormatsAreIsolated = (formats: WorkflowFormat[], persistToSto
   });
 
   if (hasModified && persistToStorage) {
-    try {
-      localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(isolated));
-    } catch {}
+    writeCompactWorkflowFormatsToLocalStorage(isolated);
   }
 
   return isolated;
@@ -468,20 +483,7 @@ export const hasCachedWorkflowFormats = (): boolean => {
 export const setCachedWorkflowFormatsLocal = (formats: WorkflowFormat[]) => {
   const isolatedFormats = ensureFormatsAreIsolated(formats);
   inMemoryWorkflowFormats = isolatedFormats;
-  try {
-    localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(isolatedFormats));
-    localStorage.removeItem(STORAGE_FORMATS_COMPACT_KEY);
-  } catch {
-    try {
-      const compactFormats = isolatedFormats.map((f) =>
-        f.config ? { ...f, config: stripLargeBase64FromWorkflowConfig(f.config) } : f
-      );
-      localStorage.setItem(STORAGE_FORMATS_KEY, JSON.stringify(compactFormats));
-      localStorage.setItem(STORAGE_FORMATS_COMPACT_KEY, '1');
-    } catch (err) {
-      console.error('Failed to save workflow formats to localStorage', err);
-    }
-  }
+  writeCompactWorkflowFormatsToLocalStorage(isolatedFormats);
 };
 
 export const getSavedWorkflowFormats = (fallbackToDefaults = true): WorkflowFormat[] => {

@@ -128,75 +128,104 @@ function writeCachedDefaultBrowserProfile(profileKey: string, profileName: strin
   }
 }
 
+let _syncBundleCache: {
+  data: { config: GlobalBrowserSyncConfig; profiles: BrowserProfile[] };
+  fetchedAt: number;
+} | null = null;
+let _syncBundleInFlight: Promise<{
+  config: GlobalBrowserSyncConfig;
+  profiles: BrowserProfile[];
+}> | null = null;
+const SYNC_BUNDLE_CACHE_TTL_MS = 10_000;
+
 export function dispatchBrowserSyncChanged(config: GlobalBrowserSyncConfig): void {
+  _syncBundleCache = null;
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(BROWSER_SYNC_CONFIG_EVENT, { detail: config }));
 }
 
-export async function fetchGlobalBrowserSyncConfig(): Promise<{
+export async function fetchGlobalBrowserSyncConfig(force = false): Promise<{
   config: GlobalBrowserSyncConfig;
   profiles: BrowserProfile[];
 }> {
-  const [profilesRes, syncCfgRes] = await Promise.all([
-    fetchBrowserProfiles().catch(() => [] as BrowserProfile[]),
-    fetch(apiUrl('/api/browser/sync-config'))
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-  ]);
-
-  if (syncCfgRes?.browser_sync_disabled) {
-    setCachedBrowserSyncDisabled(true);
-    return {
-      config: {
-        defaultProfileKey: '',
-        defaultProfileName: '',
-        activeFbProfileKey: '',
-        syncedProfiles: [],
-        browserSyncDisabled: true,
-      },
-      profiles: [],
-    };
+  if (!force && _syncBundleCache && Date.now() - _syncBundleCache.fetchedAt < SYNC_BUNDLE_CACHE_TTL_MS) {
+    return _syncBundleCache.data;
   }
-  setCachedBrowserSyncDisabled(false);
-
-  const cached = getCachedDefaultBrowserProfile();
-  let defaultProfileKey = String(syncCfgRes?.default_profile_key || cached.profileKey || '').trim();
-  let defaultProfileName = String(syncCfgRes?.default_profile_name || cached.profileName || '').trim();
-  const activeFbProfileKey = String(syncCfgRes?.active_fb_profile_key || '').trim();
-  const syncedProfiles: SyncedSocialProfileSummary[] = Array.isArray(syncCfgRes?.synced_profiles)
-    ? syncCfgRes.synced_profiles
-    : [];
-
-  if (!defaultProfileKey && syncedProfiles.length > 0) {
-    defaultProfileKey = syncedProfiles[0].profile_key;
-    defaultProfileName = syncedProfiles[0].profile_name || syncedProfiles[0].profile_key;
-  } else if (!defaultProfileKey && profilesRes.length > 0) {
-    defaultProfileKey = profilesRes[0].profile_key;
-    defaultProfileName = profilesRes[0].display_name || profilesRes[0].profile_key;
+  if (!force && _syncBundleInFlight) {
+    return _syncBundleInFlight;
   }
 
-  if (defaultProfileKey) {
-    const matched = profilesRes.find((p) => p.profile_key === defaultProfileKey);
-    const syncedMatch = syncedProfiles.find((s) => s.profile_key === defaultProfileKey);
-    const richerName = matched?.display_name || syncedMatch?.profile_name || '';
-    if (!defaultProfileName || defaultProfileName.toLowerCase() === defaultProfileKey.toLowerCase()) {
-      defaultProfileName = richerName || defaultProfileName || defaultProfileKey;
+  const req = (async () => {
+    const [profilesRes, syncCfgRes] = await Promise.all([
+      fetchBrowserProfiles().catch(() => [] as BrowserProfile[]),
+      fetch(apiUrl('/api/browser/sync-config'))
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    if (syncCfgRes?.browser_sync_disabled) {
+      setCachedBrowserSyncDisabled(true);
+      const disabledResult = {
+        config: {
+          defaultProfileKey: '',
+          defaultProfileName: '',
+          activeFbProfileKey: '',
+          syncedProfiles: [],
+          browserSyncDisabled: true,
+        },
+        profiles: [],
+      };
+      _syncBundleCache = { data: disabledResult, fetchedAt: Date.now() };
+      return disabledResult;
     }
-  }
+    setCachedBrowserSyncDisabled(false);
 
-  if (defaultProfileKey) {
-    writeCachedDefaultBrowserProfile(defaultProfileKey, defaultProfileName || defaultProfileKey);
-  }
+    const cached = getCachedDefaultBrowserProfile();
+    let defaultProfileKey = String(syncCfgRes?.default_profile_key || cached.profileKey || '').trim();
+    let defaultProfileName = String(syncCfgRes?.default_profile_name || cached.profileName || '').trim();
+    const activeFbProfileKey = String(syncCfgRes?.active_fb_profile_key || '').trim();
+    const syncedProfiles: SyncedSocialProfileSummary[] = Array.isArray(syncCfgRes?.synced_profiles)
+      ? syncCfgRes.synced_profiles
+      : [];
 
-  return {
-    config: {
-      defaultProfileKey,
-      defaultProfileName: defaultProfileName || defaultProfileKey,
-      activeFbProfileKey,
-      syncedProfiles,
-    },
-    profiles: profilesRes,
-  };
+    if (!defaultProfileKey && syncedProfiles.length > 0) {
+      defaultProfileKey = syncedProfiles[0].profile_key;
+      defaultProfileName = syncedProfiles[0].profile_name || syncedProfiles[0].profile_key;
+    } else if (!defaultProfileKey && profilesRes.length > 0) {
+      defaultProfileKey = profilesRes[0].profile_key;
+      defaultProfileName = profilesRes[0].display_name || profilesRes[0].profile_key;
+    }
+
+    if (defaultProfileKey) {
+      const matched = profilesRes.find((p) => p.profile_key === defaultProfileKey);
+      const syncedMatch = syncedProfiles.find((s) => s.profile_key === defaultProfileKey);
+      const richerName = matched?.display_name || syncedMatch?.profile_name || '';
+      if (!defaultProfileName || defaultProfileName.toLowerCase() === defaultProfileKey.toLowerCase()) {
+        defaultProfileName = richerName || defaultProfileName || defaultProfileKey;
+      }
+    }
+
+    if (defaultProfileKey) {
+      writeCachedDefaultBrowserProfile(defaultProfileKey, defaultProfileName || defaultProfileKey);
+    }
+
+    const result = {
+      config: {
+        defaultProfileKey,
+        defaultProfileName: defaultProfileName || defaultProfileKey,
+        activeFbProfileKey,
+        syncedProfiles,
+      },
+      profiles: profilesRes,
+    };
+    _syncBundleCache = { data: result, fetchedAt: Date.now() };
+    return result;
+  })().finally(() => {
+    if (_syncBundleInFlight === req) _syncBundleInFlight = null;
+  });
+
+  _syncBundleInFlight = req;
+  return req;
 }
 
 export async function saveGlobalDefaultBrowserProfile(
@@ -347,6 +376,7 @@ export async function syncProfileSessionUnified(
 
   try {
     let allCookies: any[] = [];
+    let electronSyncedCount = 0;
 
     if (bridge?.insiteTabsSyncCookies) {
       const res = await bridge.insiteTabsSyncCookies({
@@ -362,6 +392,17 @@ export async function syncProfileSessionUnified(
       }
       if (Array.isArray(res.cookies)) {
         allCookies = res.cookies;
+      }
+      electronSyncedCount = Number(res.count || 0);
+      // Electron already completed the companion sync and applied cookies into its partition — do not trigger a duplicate Chrome sync popup!
+      if (electronSyncedCount > 0 && allCookies.length === 0) {
+        const { config } = await fetchGlobalBrowserSyncConfig(true);
+        dispatchBrowserSyncChanged(config);
+        return {
+          ok: true,
+          msg: `Synced ${electronSyncedCount} ChatGPT/TikTok workflow cookies (${profileName}) ✓`,
+          cookieCount: electronSyncedCount,
+        };
       }
     }
 

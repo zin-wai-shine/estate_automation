@@ -21,6 +21,14 @@ import type { DynamicAIBoxConfig, WorkflowWireConnection } from './FacebookWorkf
 import { Select, type SelectOption } from '../../components/ui/Select';
 import { Button } from '../../components/ui/Button';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
+import {
+  getScopedLastHeroKey,
+  isDefaultCanvasFormat,
+  matchesFormatEvent,
+  readScopedHeroImage,
+  readScopedLastHeroImage,
+  readScopedListingCode,
+} from '../workflow/canvasIsolationStorage';
 
 export interface PhotoCropSettingsSideboxProps {
   isOpen: boolean;
@@ -28,6 +36,7 @@ export interface PhotoCropSettingsSideboxProps {
   isDark: boolean;
   box: DynamicAIBoxConfig;
   onUpdateBox: (id: string, updates: Partial<DynamicAIBoxConfig>) => void;
+  formatId?: string;
   images?: any[];
   workflowBoxes?: DynamicAIBoxConfig[];
   connections?: WorkflowWireConnection[];
@@ -45,6 +54,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
   isDark,
   box,
   onUpdateBox,
+  formatId,
   images = [],
   workflowBoxes = [],
   connections = [],
@@ -55,13 +65,7 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
   heroImage,
   embedded = false,
 }) => {
-  const listingCode = _listingCode || (() => {
-    try {
-      return localStorage.getItem('bolthaven_active_session_listing_code') || '';
-    } catch {
-      return '';
-    }
-  })();
+  const listingCode = _listingCode || readScopedListingCode(formatId);
   const [savedFormats, setSavedFormats] = useState<CropStudioFormat[]>(() => getSavedCropFormats());
 
   useEffect(() => {
@@ -347,19 +351,17 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
         return heroImage;
       }
     }
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed?.url) {
-          if (!listingCode || isImageMatchingListing(parsed.fileName, listingCode)) {
-            return parsed;
-          } else {
-            localStorage.removeItem('bolthaven_last_hero_image');
-          }
-        }
+    const parsed = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
+    if (parsed?.url) {
+      if (!listingCode || isImageMatchingListing(parsed.fileName, listingCode)) {
+        return parsed;
+      } else {
+        try {
+          localStorage.removeItem(getScopedLastHeroKey(formatId));
+          if (isDefaultCanvasFormat(formatId)) localStorage.removeItem('bolthaven_last_hero_image');
+        } catch {}
       }
-    } catch (_) { }
+    }
     return null;
   });
 
@@ -375,43 +377,38 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
 
   useEffect(() => {
     const handleHeroUpdated = (e: any) => {
-      if (e?.detail) {
+      if (!matchesFormatEvent(e, formatId)) return;
+      if (e?.detail?.url) {
         if (!listingCode || isImageMatchingListing(e.detail.fileName, listingCode)) {
           setLiveHeroImage(e.detail);
         } else {
           setLiveHeroImage(null);
         }
       } else {
-        try {
-          const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-          if (saved) {
-            const parsed = JSON.parse(saved);
-            const fname = (parsed?.fileName || '').toLowerCase();
-            if (fname.includes('hero') && (!listingCode || isImageMatchingListing(parsed.fileName, listingCode))) {
-              setLiveHeroImage(parsed);
-            } else {
-              setLiveHeroImage(null);
-            }
+        const parsed = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
+        if (parsed) {
+          const fname = (parsed?.fileName || '').toLowerCase();
+          if (fname.includes('hero') && (!listingCode || isImageMatchingListing(parsed.fileName, listingCode))) {
+            setLiveHeroImage(parsed);
           } else {
             setLiveHeroImage(null);
           }
-        } catch (_) {
+        } else {
           setLiveHeroImage(null);
         }
       }
     };
-    const handleCleared = () => {
+    const handleCleared = (e: Event) => {
+      if (!matchesFormatEvent(e, formatId)) return;
       setLiveHeroImage(null);
     };
     window.addEventListener('ea_hero_image_updated', handleHeroUpdated);
-    window.addEventListener('storage', handleHeroUpdated);
     window.addEventListener('ea_workflow_cleared', handleCleared);
     return () => {
       window.removeEventListener('ea_hero_image_updated', handleHeroUpdated);
-      window.removeEventListener('storage', handleHeroUpdated);
       window.removeEventListener('ea_workflow_cleared', handleCleared);
     };
-  }, [listingCode]);
+  }, [listingCode, formatId]);
 
   const effectiveHeroImage = useMemo(() => {
     const candidate = (liveHeroImage && liveHeroImage.url) ? liveHeroImage : (heroImage && heroImage.url) ? heroImage : null;
@@ -501,15 +498,10 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
   const activeHeroImage = useMemo(() => {
     const target = isTargetHero ? selectedSourceNode : heroNode;
     if (target) {
-      try {
-        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${target.id}`) : null;
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed?.url && isImageMatchingListing(parsed.fileName, listingCode)) {
-            return parsed;
-          }
-        }
-      } catch (_) { }
+      const parsed = readScopedHeroImage<{ url?: string; fileName?: string }>(formatId, target.id);
+      if (parsed?.url && isImageMatchingListing(parsed.fileName, listingCode)) {
+        return parsed;
+      }
     }
     if (effectiveHeroImage && effectiveHeroImage.url && isImageMatchingListing(effectiveHeroImage.fileName, listingCode)) {
       const targetTitle = (target?.title || '').toLowerCase();
@@ -901,13 +893,8 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
       heroNodes.forEach((hn) => {
         const title = (hn.title || hn.browserGroupName || 'Hero').trim();
         let hasImg = false;
-        try {
-          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${hn.id}`) : null;
-          if (raw) {
-            const p = JSON.parse(raw);
-            if (p?.url && isImageMatchingListing(p.fileName, listingCode)) hasImg = true;
-          }
-        } catch (_) { }
+        const p = readScopedHeroImage<{ url?: string; fileName?: string }>(formatId, hn.id);
+        if (p?.url && isImageMatchingListing(p.fileName, listingCode)) hasImg = true;
         if (!hasImg && effectiveHeroImage?.url && isImageMatchingListing(effectiveHeroImage.fileName, listingCode)) {
           const tLower = title.toLowerCase();
           const fn = (effectiveHeroImage.fileName || '').toLowerCase();

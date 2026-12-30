@@ -10,17 +10,26 @@ function getBoxKey(boxId?: string): string {
   return boxId ? `bolthaven_ref_img_${boxId}` : GLOBAL_REF_KEY;
 }
 
-export function isReferenceImageExplicitlyDeleted(): boolean {
+function getBoxDeletedKey(boxId?: string): string {
+  return boxId ? `bolthaven_ref_img_deleted_${boxId}` : DELETED_FLAG_KEY;
+}
+
+export function isReferenceImageExplicitlyDeleted(boxId?: string): boolean {
   try {
-    return localStorage.getItem(DELETED_FLAG_KEY) === 'true';
+    return localStorage.getItem(getBoxDeletedKey(boxId)) === 'true';
   } catch {
     return false;
   }
 }
 
-function setExplicitlyDeleted(deleted: boolean): void {
+function setExplicitlyDeleted(deleted: boolean, boxId?: string): void {
   try {
-    localStorage.setItem(DELETED_FLAG_KEY, deleted ? 'true' : 'false');
+    const key = getBoxDeletedKey(boxId);
+    if (deleted) {
+      localStorage.setItem(key, 'true');
+    } else {
+      localStorage.removeItem(key);
+    }
   } catch { }
 }
 
@@ -145,39 +154,31 @@ export async function optimizeReferenceImageDataUrl(dataUrl: string): Promise<st
 }
 
 /**
- * Synchronously retrieve the persisted Reference Image from memory or localStorage.
+ * Synchronously retrieve the persisted Reference Image for a specific node from memory or localStorage.
  */
 export function getPersistedReferenceImage(boxId?: string): string {
-  if (isReferenceImageExplicitlyDeleted()) {
+  if (isReferenceImageExplicitlyDeleted(boxId)) {
     return '';
   }
   const boxKey = getBoxKey(boxId);
   if (memoryCache[boxKey]) return memoryCache[boxKey];
-  if (memoryCache[GLOBAL_REF_KEY]) return memoryCache[GLOBAL_REF_KEY];
 
   try {
-    if (boxId) {
-      const byBox = localStorage.getItem(boxKey);
-      if (byBox) {
-        memoryCache[boxKey] = byBox;
-        return byBox;
-      }
-    }
-    const globalImg = localStorage.getItem(GLOBAL_REF_KEY);
-    if (globalImg) {
-      memoryCache[GLOBAL_REF_KEY] = globalImg;
-      return globalImg;
+    const val = localStorage.getItem(boxKey);
+    if (val) {
+      memoryCache[boxKey] = val;
+      return val;
     }
   } catch { }
   return '';
 }
 
 /**
- * Asynchronously retrieve the persisted Reference Image from memory, localStorage,
- * IndexedDB, or macOS Companion disk storage.
+ * Asynchronously retrieve the persisted Reference Image for a specific node from memory,
+ * localStorage, IndexedDB, or macOS Companion disk storage.
  */
 export async function loadPersistedReferenceImageAsync(boxId?: string): Promise<string> {
-  if (isReferenceImageExplicitlyDeleted()) {
+  if (isReferenceImageExplicitlyDeleted(boxId)) {
     return '';
   }
 
@@ -186,46 +187,30 @@ export async function loadPersistedReferenceImageAsync(boxId?: string): Promise<
 
   const boxKey = getBoxKey(boxId);
 
-  // Check IndexedDB
-  if (boxId) {
-    const idbBoxVal = await idbGet(boxKey);
-    if (idbBoxVal) {
-      memoryCache[boxKey] = idbBoxVal;
-      memoryCache[GLOBAL_REF_KEY] = idbBoxVal;
-      try {
-        localStorage.setItem(boxKey, idbBoxVal);
-        localStorage.setItem(GLOBAL_REF_KEY, idbBoxVal);
-      } catch { }
-      return idbBoxVal;
-    }
-  }
-
-  const idbGlobalVal = await idbGet(GLOBAL_REF_KEY);
-  if (idbGlobalVal) {
-    memoryCache[GLOBAL_REF_KEY] = idbGlobalVal;
-    if (boxId) memoryCache[boxKey] = idbGlobalVal;
+  // Check IndexedDB strictly for this boxKey
+  const idbVal = await idbGet(boxKey);
+  if (idbVal) {
+    memoryCache[boxKey] = idbVal;
     try {
-      localStorage.setItem(GLOBAL_REF_KEY, idbGlobalVal);
-      if (boxId) localStorage.setItem(boxKey, idbGlobalVal);
+      localStorage.setItem(boxKey, idbVal);
     } catch { }
-    return idbGlobalVal;
+    return idbVal;
   }
 
-  // Check macOS Companion disk cache
+  // Check macOS Companion disk cache scoped strictly by box_id when boxId is provided
   try {
-    const resp = await fetch(COMPANION_URL);
+    const url = boxId ? `${COMPANION_URL}?box_id=${encodeURIComponent(boxId)}` : COMPANION_URL;
+    const resp = await fetch(url);
     if (resp.ok) {
       const data = await resp.json();
-      if (data && typeof data.reference_image === 'string' && data.reference_image.length > 0) {
+      const matchesBox = !boxId || data?.box_id === boxId;
+      if (matchesBox && data && typeof data.reference_image === 'string' && data.reference_image.length > 0) {
         const img = data.reference_image;
-        memoryCache[GLOBAL_REF_KEY] = img;
-        if (boxId) memoryCache[boxKey] = img;
+        memoryCache[boxKey] = img;
         try {
-          localStorage.setItem(GLOBAL_REF_KEY, img);
-          if (boxId) localStorage.setItem(boxKey, img);
+          localStorage.setItem(boxKey, img);
         } catch { }
-        await idbSet(GLOBAL_REF_KEY, img);
-        if (boxId) await idbSet(boxKey, img);
+        await idbSet(boxKey, img);
         return img;
       }
     }
@@ -235,32 +220,27 @@ export async function loadPersistedReferenceImageAsync(boxId?: string): Promise<
 }
 
 /**
- * Save a newly uploaded Reference Image permanently across memory, localStorage,
- * IndexedDB, and macOS Companion disk storage until changed or removed.
+ * Save a newly uploaded Reference Image strictly for this node across memory,
+ * localStorage, IndexedDB, and macOS Companion disk storage until changed or removed.
  */
 export async function savePersistedReferenceImage(rawDataUrl: string, boxId?: string): Promise<string> {
   if (!rawDataUrl) return '';
-  setExplicitlyDeleted(false);
+  setExplicitlyDeleted(false, boxId);
 
-  const optimized = await optimizeReferenceImageDataUrl(rawDataUrl);
+  const optimized = rawDataUrl.startsWith('data:')
+    ? await optimizeReferenceImageDataUrl(rawDataUrl)
+    : rawDataUrl;
   const boxKey = getBoxKey(boxId);
 
-  memoryCache[GLOBAL_REF_KEY] = optimized;
   memoryCache[boxKey] = optimized;
 
   try {
-    localStorage.setItem(GLOBAL_REF_KEY, optimized);
-    if (boxId) {
-      localStorage.setItem(boxKey, optimized);
-    }
+    localStorage.setItem(boxKey, optimized);
   } catch (e) {
     console.warn('localStorage quota warning while saving referenceImage (falling back to IndexedDB + Companion):', e);
   }
 
-  await idbSet(GLOBAL_REF_KEY, optimized);
-  if (boxId) {
-    await idbSet(boxKey, optimized);
-  }
+  await idbSet(boxKey, optimized);
 
   try {
     await fetch(COMPANION_URL, {
@@ -277,38 +257,31 @@ export async function savePersistedReferenceImage(rawDataUrl: string, boxId?: st
 }
 
 /**
- * Explicitly remove the Reference Image when the user clicks "Remove".
+ * Explicitly remove the Reference Image for this specific node when the user clicks "Remove".
  */
 export async function clearPersistedReferenceImage(boxId?: string): Promise<void> {
-  setExplicitlyDeleted(true);
+  setExplicitlyDeleted(true, boxId);
 
   const boxKey = getBoxKey(boxId);
-  delete memoryCache[GLOBAL_REF_KEY];
   delete memoryCache[boxKey];
-  for (const k of Object.keys(memoryCache)) {
-    delete memoryCache[k];
-  }
 
   try {
-    localStorage.removeItem(GLOBAL_REF_KEY);
-    if (boxId) {
-      localStorage.removeItem(boxKey);
-    }
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith('bolthaven_ref_img_') && k !== DELETED_FLAG_KEY) {
-        localStorage.removeItem(k);
+    localStorage.removeItem(boxKey);
+    if (!boxId) {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('bolthaven_ref_img_') && !k.startsWith('bolthaven_ref_img_deleted_') && k !== DELETED_FLAG_KEY) {
+          localStorage.removeItem(k);
+        }
       }
     }
   } catch { }
 
-  await idbDelete(GLOBAL_REF_KEY);
-  if (boxId) {
-    await idbDelete(boxKey);
-  }
+  await idbDelete(boxKey);
 
   try {
-    await fetch(COMPANION_URL, {
+    const url = boxId ? `${COMPANION_URL}?box_id=${encodeURIComponent(boxId)}` : COMPANION_URL;
+    await fetch(url, {
       method: 'DELETE',
     });
   } catch { }

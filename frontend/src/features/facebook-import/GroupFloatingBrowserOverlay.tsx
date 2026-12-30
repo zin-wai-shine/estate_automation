@@ -341,13 +341,22 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     } catch (_) { }
   };
 
-  const fetchCookiesForBox = async (boxId: string): Promise<any[]> => {
-    if (cookiesByBoxRef.current[boxId]) return cookiesByBoxRef.current[boxId];
+  const fetchCookiesForBox = async (boxId: string, profileKeyOverride = ''): Promise<any[]> => {
+    const resolvedKey = String(profileKeyOverride || session.profileKey || '').trim();
+    const cacheKey = `${boxId}::${resolvedKey}`;
+    if (cookiesByBoxRef.current[cacheKey]) return cookiesByBoxRef.current[cacheKey];
     try {
+      if (bridge?.groupPostGetCookies) {
+        const nativeRes = await bridge.groupPostGetCookies(boxId, resolvedKey || undefined).catch(() => null);
+        if (nativeRes?.ok && Array.isArray(nativeRes.cookies) && nativeRes.cookies.length > 0) {
+          cookiesByBoxRef.current[cacheKey] = nativeRes.cookies;
+          return nativeRes.cookies;
+        }
+      }
       const cRes = await fetch(`http://127.0.0.1:9224/group-post/cookies?boxId=${encodeURIComponent(boxId)}`);
       const cData = await cRes.json();
       const list = Array.isArray(cData?.cookies) ? cData.cookies : [];
-      cookiesByBoxRef.current[boxId] = list;
+      cookiesByBoxRef.current[cacheKey] = list;
       return list;
     } catch (_) {
       return [];
@@ -493,7 +502,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     const isStaleAttempt = () =>
       unmountedRef.current || task.attemptId !== myAttemptId || task.status === 'skipped';
 
-    const cookies = await fetchCookiesForBox(task.boxId);
+    const cookies = await fetchCookiesForBox(task.boxId, task.profileKey || session.profileKey || '');
     if (isStaleAttempt()) return;
 
     // If recycling a tab from a DIFFERENT boxId (different isolated FB partition), close that old tab first so total open tabs never exceeds N
@@ -894,7 +903,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     setErrorMsg('');
     setUrlInput(session.url);
     (async () => {
-      const cookies = await fetchCookiesForBox(session.boxId);
+      const cookies = await fetchCookiesForBox(session.boxId, session.profileKey || '');
       if (cancelled) return;
       const clipped = isCanvasVisible
         ? clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(pos, size), canvasesDrawerOpen, 200).bounds
@@ -1232,7 +1241,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
     const activeTab = nativeTabs.find((t) => t.id === activeTabId);
     const targetBoxId = activeTab?.boxId || session.boxId;
     const matchJob = effectiveJobs.find((j) => j.boxId === targetBoxId);
-    const cookies = await fetchCookiesForBox(targetBoxId);
+    const cookies = await fetchCookiesForBox(targetBoxId, matchJob?.profileKey || session.profileKey || '');
     const clipped = isCanvasVisible
       ? clipNativeBoundsAroundCanvasesDrawer(getNativeBounds(pos, size), canvasesDrawerOpen, 200).bounds
       : { x: -10000, y: -10000, width: 200, height: 160 };

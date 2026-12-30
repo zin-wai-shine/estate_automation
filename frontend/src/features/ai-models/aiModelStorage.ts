@@ -1075,6 +1075,7 @@ export const saveModelRoutingPrefs = (prefs: Partial<ModelRoutingPrefs>): ModelR
 // ─── Server Sync (Mac Browser / Electron <-> VPS / Phone) ──────────────────
 
 let aiSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let aiSyncPendingImmediate = false;
 let isApplyingServerAISync = false;
 let initialServerSyncPromise: Promise<void> | null = null;
 
@@ -1127,13 +1128,16 @@ export async function pushAIModelsConfigToServer(): Promise<void> {
   }
 }
 
-export function scheduleAIModelsConfigSync(): void {
+export function scheduleAIModelsConfigSync(delayMs = 2500): void {
   if (isApplyingServerAISync || typeof window === 'undefined') return;
+  if (delayMs <= 500) aiSyncPendingImmediate = true;
   if (aiSyncTimer) clearTimeout(aiSyncTimer);
+  const wait = aiSyncPendingImmediate ? Math.min(delayMs, 400) : delayMs;
   aiSyncTimer = setTimeout(() => {
     aiSyncTimer = null;
+    aiSyncPendingImmediate = false;
     void pushAIModelsConfigToServer();
-  }, 250);
+  }, wait);
 }
 
 export function syncAIModelsConfigFromServer(force = false): Promise<void> {

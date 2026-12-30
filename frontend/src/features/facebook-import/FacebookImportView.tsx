@@ -1941,8 +1941,7 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
             const resolvedRefImage = useRefImg
               ? (stagingBox.referenceImage ||
                  (extBox as any).referenceImage ||
-                 localStorage.getItem(`bolthaven_ref_img_${connectedTabGroupBox?.id}`) ||
-                 localStorage.getItem('bolthaven_ref_img_global_fb_hero') ||
+                 (connectedTabGroupBox?.id ? localStorage.getItem(`bolthaven_ref_img_${connectedTabGroupBox.id}`) : localStorage.getItem('bolthaven_ref_img_global_fb_hero')) ||
                  null)
               : null;
 

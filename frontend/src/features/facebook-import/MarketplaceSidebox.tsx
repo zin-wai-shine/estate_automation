@@ -1556,35 +1556,46 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
 
   const isExtAutoRun = box.autoRun !== false && box.marketplaceAutoRunOnWorkflow !== false;
   const isCloudSyncDisabled = useBrowserSyncDisabled();
-  const borderCol = isDark ? 'rgba(255,255,255,0.1)' : '#CBD5E1';
-  const cardBg = isDark ? '#25282B' : '#F1F5F9';
-  const textPrimary = isDark ? '#F0F6FC' : '#0F172A';
-  const textMuted = isDark ? '#8B949E' : '#64748B';
+  const borderCol = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.09)';
+  const rowDivider = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(60, 60, 67, 0.08)';
+  const cardBg = isDark ? '#252528' : '#FFFFFF';
+  const pillBg = isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)';
+  const pillBorder = isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)';
+  const textPrimary = isDark ? '#F5F5F7' : '#1C1C1E';
+  const textMuted = isDark ? 'rgba(235, 235, 245, 0.6)' : 'rgba(60, 60, 67, 0.68)';
 
   return (
-    <div className="ea-mp-payload-shell" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+    <div className="ea-mp-payload-shell" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
       {/* Joined Inputs */}
-      <div className="ea-mp-card ea-mp-joined-card" style={{ paddingBottom: '0.75rem', borderBottom: `1px solid ${borderCol}` }}>
-        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted, marginBottom: '0.45rem' }}>
+      <div
+        className="ea-mp-card ea-mp-joined-card"
+        style={{
+          padding: '12px 14px',
+          borderRadius: '14px',
+          backgroundColor: cardBg,
+          border: `1px solid ${borderCol}`,
+        }}
+      >
+        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted, marginBottom: '0.55rem', letterSpacing: '-0.01em' }}>
           Joined Inputs ({joinedSources.length})
         </div>
         {joinedSources.length === 0 ? (
-          <div style={{ fontSize: '0.75rem', color: textMuted, fontStyle: 'italic' }}>
+          <div style={{ fontSize: '0.75rem', color: textMuted, opacity: 0.8 }}>
             Connect Content / AI Format and Image nodes to this FB Marketplace box.
           </div>
         ) : (
-          <div className="ea-mp-joined-pills" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+          <div className="ea-mp-joined-pills" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
             {joinedSources.map((s) => (
               <span
                 key={s.id}
                 style={{
-                  fontSize: '0.72rem',
+                  fontSize: '0.75rem',
                   fontWeight: 500,
-                  padding: '0.25rem 0.55rem',
-                  borderRadius: '6px',
-                  backgroundColor: cardBg,
+                  padding: '4px 11px',
+                  borderRadius: '9999px',
+                  backgroundColor: pillBg,
                   color: textPrimary,
-                  border: `1px solid ${borderCol}`,
+                  border: pillBorder,
                 }}
               >
                 {s.title}
@@ -1594,14 +1605,51 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
         )}
       </div>
 
-      {/* Listing Details Preview (Clean Key-Value Text List) */}
-      <div className="ea-mp-card ea-mp-details-card" style={{ paddingBottom: '0.75rem', borderBottom: `1px solid ${borderCol}`, display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
+      {/* Listing Details Preview (Apple Inset Grouped Card) */}
+      <div
+        className="ea-mp-card ea-mp-details-card"
+        style={{
+          padding: '12px 14px',
+          borderRadius: '14px',
+          backgroundColor: cardBg,
+          border: `1px solid ${borderCol}`,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            paddingBottom: '9px',
+            marginBottom: '4px',
+            borderBottom: `1px solid ${rowDivider}`,
+          }}
+        >
+          <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: textPrimary, letterSpacing: '-0.01em' }}>
             <span className="ea-desktop-only">Listing Details Preview</span>
             <span className="ea-mobile-only">Listing Details</span>
           </span>
-          <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isCloudSyncDisabled ? textMuted : (box.marketplaceProfileKey || box.marketplaceFbConnected) ? '#38BDF8' : '#F59E0B' }}>
+          <span
+            style={{
+              fontSize: '0.6875rem',
+              fontWeight: 600,
+              padding: '2px 9px',
+              borderRadius: '9999px',
+              backgroundColor: isCloudSyncDisabled
+                ? pillBg
+                : (box.marketplaceProfileKey || box.marketplaceFbConnected)
+                  ? (isDark ? 'rgba(10, 132, 255, 0.16)' : 'rgba(0, 122, 255, 0.1)')
+                  : 'rgba(255, 214, 10, 0.14)',
+              color: isCloudSyncDisabled
+                ? textMuted
+                : (box.marketplaceProfileKey || box.marketplaceFbConnected)
+                  ? (isDark ? '#5AC8FA' : '#007AFF')
+                  : (isDark ? '#FFD60A' : '#B25000'),
+            }}
+          >
             {isCloudSyncDisabled
               ? 'Disabled on Cloud VPS'
               : /facebook\.com\/groups\//i.test(String(box.marketplaceUrl || '')) && box.marketplacePostAsType === 'page' && box.marketplacePageName
@@ -1636,11 +1684,8 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
               alignItems: 'baseline',
               justifyContent: 'space-between',
               gap: '1rem',
-              padding: '5px 0',
-              borderBottom:
-                idx < arr.length - 1
-                  ? `1px solid ${isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.06)'}`
-                  : 'none',
+              padding: '7px 0',
+              borderBottom: idx < arr.length - 1 ? `1px solid ${rowDivider}` : 'none',
             }}
           >
             <span style={{ fontSize: '0.75rem', color: textMuted, flexShrink: 0 }}>{row.label}</span>
@@ -1673,18 +1718,54 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
         onUpdateBox={onUpdateBox}
       />
 
-      {/* Photos Grid */}
-      <div className="ea-mp-card ea-mp-photos-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+      {/* Photos Grid Card */}
+      <div
+        className="ea-mp-card ea-mp-photos-card"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.55rem',
+          padding: '12px 14px',
+          borderRadius: '14px',
+          backgroundColor: cardBg,
+          border: `1px solid ${borderCol}`,
+        }}
+      >
         <div style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
           Photos ({Math.min(orderedImageEntries.length, 50)} / 50 max)
         </div>
         {orderedImageEntries.length > 0 ? (
-          <div className="ea-mp-photos-scroll" style={{ padding: '0.45rem', borderRadius: '8px', border: `1px solid ${borderCol}`, backgroundColor: isDark ? '#181B20' : '#F8FAFC', maxHeight: '240px', overflowY: 'auto' }}>
-            <div className="ea-mp-photos-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.4rem' }}>
+          <div className="ea-mp-photos-scroll" style={{ maxHeight: '240px', overflowY: 'auto' }}>
+            <div className="ea-mp-photos-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px' }}>
               {orderedImageEntries.slice(0, 50).map((entry, idx) => (
-                <div key={`${entry.url}-${idx}`} className="ea-mp-photo-tile" style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: '6px', overflow: 'hidden', border: `1px solid ${borderCol}`, backgroundColor: '#0B0F17' }}>
-                  <img src={entry.url} alt={`#${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  <span className="ea-mp-photo-idx" style={{ position: 'absolute', left: '4px', bottom: '4px', fontSize: '0.6rem', fontWeight: 700, padding: '1px 4px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.72)', color: '#FFF' }}>
+                <div
+                  key={`${entry.url}-${idx}`}
+                  className="ea-mp-photo-tile"
+                  style={{
+                    position: 'relative',
+                    aspectRatio: '1 / 1',
+                    borderRadius: '10px',
+                    overflow: 'hidden',
+                    border: `0.5px solid ${borderCol}`,
+                    backgroundColor: isDark ? '#1C1C1E' : '#E5E5EA',
+                  }}
+                >
+                  <img src={entry.url} alt={`#${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                  <span
+                    className="ea-mp-photo-idx"
+                    style={{
+                      position: 'absolute',
+                      left: '5px',
+                      bottom: '5px',
+                      fontSize: '0.625rem',
+                      fontWeight: 600,
+                      padding: '1px 6px',
+                      borderRadius: '9999px',
+                      backgroundColor: 'rgba(0, 0, 0, 0.68)',
+                      backdropFilter: 'blur(6px)',
+                      color: '#FFF',
+                    }}
+                  >
                     #{idx + 1}
                   </span>
                 </div>
@@ -1692,7 +1773,18 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: '0.75rem', color: textMuted, fontStyle: 'italic' }}>No images attached yet.</div>
+          <div
+            style={{
+              padding: '12px',
+              borderRadius: '10px',
+              backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : '#F5F5F7',
+              fontSize: '0.75rem',
+              color: textMuted,
+              textAlign: 'center',
+            }}
+          >
+            No images attached yet.
+          </div>
         )}
       </div>
 
@@ -1703,22 +1795,24 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '6px 10px',
-          borderRadius: '6px',
-          background: isExtAutoRun ? 'rgba(16, 185, 129, 0.08)' : isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
-          border: isExtAutoRun ? '1px solid rgba(16, 185, 129, 0.25)' : `1px solid ${borderCol}`,
+          padding: '8px 10px 8px 14px',
+          borderRadius: '9999px',
+          backgroundColor: isExtAutoRun
+            ? (isDark ? 'rgba(48, 209, 88, 0.12)' : 'rgba(52, 199, 89, 0.1)')
+            : pillBg,
+          border: isExtAutoRun ? '0.5px solid rgba(48, 209, 88, 0.28)' : pillBorder,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
           <span
             style={{
               width: '7px',
               height: '7px',
               borderRadius: '50%',
-              backgroundColor: isExtAutoRun ? '#10B981' : '#94A3B8',
+              backgroundColor: isExtAutoRun ? (isDark ? '#30D158' : '#1F9D45') : textMuted,
             }}
           />
-          <span className="ea-desktop-only" style={{ fontSize: '0.6875rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : textMuted }}>
+          <span className="ea-desktop-only" style={{ fontSize: '0.75rem', fontWeight: 600, color: isExtAutoRun ? (isDark ? '#30D158' : '#1F9D45') : textMuted }}>
             {isExtAutoRun ? 'Auto-Run: Active (Auto-opens & fills on workflow run)' : 'Auto-Run: Off (Manual click)'}
           </span>
           <span className="ea-mobile-only" style={{ fontSize: '0.8125rem', fontWeight: 600, color: isExtAutoRun ? '#10B981' : '#F5F5F7' }}>
@@ -1728,7 +1822,7 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
         <ToggleSwitch
           checked={isExtAutoRun}
           onChange={(checked) => onUpdateBox({ autoRun: checked, marketplaceAutoRunOnWorkflow: checked })}
-          activeColor="#10B981"
+          activeColor="#30D158"
           size="sm"
         />
       </div>
@@ -1736,7 +1830,7 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
       {box.marketplaceLastStatus && (() => {
         const isErr = /could not|error|failed|stopped|blocked|checkpoint|warning/i.test(String(box.marketplaceLastStatus));
         return (
-          <div style={{ fontSize: '0.72rem', fontWeight: 600, color: isErr ? '#F87171' : '#10B981', display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <div style={{ fontSize: '0.75rem', fontWeight: 600, color: isErr ? (isDark ? '#FF6961' : '#D70015') : (isDark ? '#30D158' : '#1F9D45'), display: 'flex', alignItems: 'center', gap: '6px' }}>
             {isErr ? <FiAlertTriangle size={13} /> : <FiCheckCircle size={13} />}
             <span>{box.marketplaceLastStatus}</span>
           </div>
@@ -1754,11 +1848,11 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
       {isCloudSyncDisabled ? (
         <div
           style={{
-            padding: '0.65rem 0.75rem',
-            borderRadius: '8px',
-            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+            padding: '12px 14px',
+            borderRadius: '14px',
+            backgroundColor: cardBg,
             border: `1px solid ${borderCol}`,
-            fontSize: '0.72rem',
+            fontSize: '0.75rem',
             color: textMuted,
             lineHeight: 1.45,
           }}
@@ -1769,15 +1863,16 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
         <div className="ea-desktop-only" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button
             type="button"
+            className="ea-mp-secondary-btn"
             onClick={() => onRunMarketplace?.(false)}
             style={{
               height: '38px',
-              padding: '0 14px',
-              borderRadius: '8px',
-              border: `1px solid ${borderCol}`,
-              backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+              padding: '0 15px',
+              borderRadius: '9999px',
+              border: pillBorder,
+              backgroundColor: pillBg,
               color: textPrimary,
-              fontSize: '0.8125rem',
+              fontSize: '0.78125rem',
               fontWeight: 600,
               cursor: 'pointer',
               display: 'inline-flex',
@@ -1791,17 +1886,19 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
 
           <button
             type="button"
+            className="ea-mp-primary-btn"
             onClick={() => onRunMarketplace?.(true)}
             style={{
               flex: 1,
               height: '38px',
-              padding: '0 16px',
-              borderRadius: '8px',
+              padding: '0 18px',
+              borderRadius: '9999px',
               border: 'none',
-              backgroundColor: '#1877F2',
+              backgroundColor: isDark ? '#0A84FF' : '#007AFF',
               color: '#FFFFFF',
               fontSize: '0.8125rem',
-              fontWeight: 700,
+              fontWeight: 600,
+              boxShadow: '0 1px 4px rgba(10, 132, 255, 0.28)',
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',

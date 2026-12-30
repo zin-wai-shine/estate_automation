@@ -1,6 +1,7 @@
 import { apiUrl } from '../../services/apiClient';
 import type { LineLinkMode } from '../../services/lineService';
 import { resolveEndDescriptionOverride } from './EditableDescriptionBox';
+import { readScopedHeroImage } from '../workflow/canvasIsolationStorage';
 import {
   isChromeProfileAIBox,
   isChromeTabGroupAIBox,
@@ -232,6 +233,7 @@ export function formatLineTextWithLink(baseText: string, linkUrl: string, linkLa
 export function resolveLinePayloadForBox(params: {
   box: any;
   config: any;
+  formatId?: string;
   aiGeneratedOutputs?: Record<string, string>;
   rawContent?: string;
   primaryCopy?: string;
@@ -246,6 +248,7 @@ export function resolveLinePayloadForBox(params: {
   const {
     box,
     config,
+    formatId,
     aiGeneratedOutputs = {},
     rawContent = '',
     primaryCopy = '',
@@ -376,13 +379,8 @@ export function resolveLinePayloadForBox(params: {
           titleLower.includes('generate');
         let tabUrls: string[] = [];
         if (isHeroTab) {
-          try {
-            const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${b.id}`) : null;
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              if (parsed?.url) tabUrls = [String(parsed.url)];
-            }
-          } catch {}
+          const parsed = readScopedHeroImage<{ url?: string }>(formatId, b.id);
+          if (parsed?.url) tabUrls = [String(parsed.url)];
           if (tabUrls.length === 0 && heroImage?.url) tabUrls = [String(heroImage.url)];
         } else {
           tabUrls = Object.values(enhancedPhotos || {}).filter(Boolean).map(String);

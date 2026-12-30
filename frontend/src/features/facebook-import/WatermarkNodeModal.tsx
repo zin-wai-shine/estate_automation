@@ -35,11 +35,22 @@ import { Select, type SelectOption } from '../../components/ui/Select';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import { fetchEnhancedDownloadedImages } from '../browser-processing/browserAutomationService';
 import { fetchImageBlob, saveImagesForDevice } from '../../utils/mobileMediaSave';
+import {
+  getScopedEnhancedCodePrefix,
+  getScopedEnhancedFmtKey,
+  getScopedLastHeroKey,
+  isDefaultCanvasFormat,
+  matchesFormatEvent,
+  normalizeCanvasFormatKey,
+  readScopedHeroImage,
+  readScopedLastHeroImage,
+} from '../workflow/canvasIsolationStorage';
 
 interface WatermarkNodeModalProps {
   box: DynamicAIBoxConfig;
   isDark: boolean;
   onUpdateBox: (id: string, updates: Partial<DynamicAIBoxConfig>) => void;
+  formatId?: string;
   onDeleteBox?: (id: string) => void;
   onClose?: () => void;
   images?: Array<{
@@ -72,6 +83,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
   box,
   isDark,
   onUpdateBox,
+  formatId,
   images,
   watermarkedPhotos,
   enhancedPhotos,
@@ -618,20 +630,20 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         return heroImage;
       }
     }
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const fname = (parsed?.fileName || '').toLowerCase();
-        if (parsed?.url && fname.includes('hero')) {
-          if (!listingCode || isImageMatchingListing(parsed.fileName, listingCode)) {
-            return parsed;
-          } else {
-            localStorage.removeItem('bolthaven_last_hero_image');
-          }
+    const parsed = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
+    if (parsed) {
+      const fname = (parsed?.fileName || '').toLowerCase();
+      if (parsed?.url && fname.includes('hero')) {
+        if (!listingCode || isImageMatchingListing(parsed.fileName, listingCode)) {
+          return parsed;
+        } else {
+          try {
+            localStorage.removeItem(getScopedLastHeroKey(formatId));
+            if (isDefaultCanvasFormat(formatId)) localStorage.removeItem('bolthaven_last_hero_image');
+          } catch {}
         }
       }
-    } catch (_) { }
+    }
     return null;
   });
 
@@ -647,43 +659,38 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
 
   useEffect(() => {
     const handleHeroUpdated = (e: any) => {
-      if (e?.detail) {
+      if (!matchesFormatEvent(e, formatId)) return;
+      if (e?.detail?.url) {
         if (!listingCode || isImageMatchingListing(e.detail.fileName, listingCode)) {
           setLiveHeroImage(e.detail);
         } else {
           setLiveHeroImage(null);
         }
       } else {
-        try {
-          const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-          if (saved) {
-            const parsed = JSON.parse(saved);
-            const fname = (parsed?.fileName || '').toLowerCase();
-            if (fname.includes('hero') && (!listingCode || isImageMatchingListing(parsed.fileName, listingCode))) {
-              setLiveHeroImage(parsed);
-            } else {
-              setLiveHeroImage(null);
-            }
+        const parsed = readScopedLastHeroImage<{ url: string; fileName?: string; condoName?: string }>(formatId);
+        if (parsed) {
+          const fname = (parsed?.fileName || '').toLowerCase();
+          if (fname.includes('hero') && (!listingCode || isImageMatchingListing(parsed.fileName, listingCode))) {
+            setLiveHeroImage(parsed);
           } else {
             setLiveHeroImage(null);
           }
-        } catch (_) {
+        } else {
           setLiveHeroImage(null);
         }
       }
     };
-    const handleCleared = () => {
+    const handleCleared = (e: Event) => {
+      if (!matchesFormatEvent(e, formatId)) return;
       setLiveHeroImage(null);
     };
     window.addEventListener('ea_hero_image_updated', handleHeroUpdated);
-    window.addEventListener('storage', handleHeroUpdated);
     window.addEventListener('ea_workflow_cleared', handleCleared);
     return () => {
       window.removeEventListener('ea_hero_image_updated', handleHeroUpdated);
-      window.removeEventListener('storage', handleHeroUpdated);
       window.removeEventListener('ea_workflow_cleared', handleCleared);
     };
-  }, [listingCode]);
+  }, [listingCode, formatId]);
 
   const effectiveHeroImage = useMemo(() => {
     const candidate = (liveHeroImage && liveHeroImage.url) ? liveHeroImage : (heroImage && heroImage.url) ? heroImage : null;
@@ -738,7 +745,8 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
       }));
     }
     try {
-      const saved = localStorage.getItem(`bolthaven_format_uploads_${box.id}`);
+      const uploadsKey = `bolthaven_format_uploads_${normalizeCanvasFormatKey(formatId)}_${box.id}`;
+      const saved = localStorage.getItem(uploadsKey) || (isDefaultCanvasFormat(formatId) ? localStorage.getItem(`bolthaven_format_uploads_${box.id}`) : null);
       if (saved) return JSON.parse(saved);
     } catch { }
     return [];
@@ -810,7 +818,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
         selectedImageIndices: updated.map((_, i) => i + 1),
       });
       try {
-        localStorage.setItem(`bolthaven_format_uploads_${box.id}`, JSON.stringify(updated));
+        localStorage.setItem(`bolthaven_format_uploads_${normalizeCanvasFormatKey(formatId)}_${box.id}`, JSON.stringify(updated));
       } catch { }
 
       lastRenderedKeyRef.current = '';
@@ -838,14 +846,15 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
       selectedImageIndices: next.map((_, i) => i + 1),
     });
     try {
-      localStorage.setItem(`bolthaven_format_uploads_${box.id}`, JSON.stringify(next));
+      localStorage.setItem(`bolthaven_format_uploads_${normalizeCanvasFormatKey(formatId)}_${box.id}`, JSON.stringify(next));
     } catch { }
     lastRenderedKeyRef.current = '';
   };
 
   // Listen for global canvas clear event
   useEffect(() => {
-    const handleCleared = () => {
+    const handleCleared = (e: Event) => {
+      if (!matchesFormatEvent(e, formatId)) return;
       clearCropSlicesCache();
       setUploadedImages([]);
       setFormattedPreviewItems([]);
@@ -854,12 +863,17 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
       setSelectedIndices([]);
       lastRenderedKeyRef.current = '';
       try {
-        localStorage.removeItem(`bolthaven_format_uploads_${box.id}`);
+        localStorage.removeItem(`bolthaven_format_uploads_${normalizeCanvasFormatKey(formatId)}_${box.id}`);
+        if (isDefaultCanvasFormat(formatId)) {
+          localStorage.removeItem(`bolthaven_format_uploads_${box.id}`);
+        }
       } catch { }
       try {
+        const enhPrefix = getScopedEnhancedCodePrefix(formatId);
+        localStorage.removeItem(getScopedEnhancedFmtKey(formatId));
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const k = localStorage.key(i);
-          if (k && k.startsWith('bolthaven_canvas_enhanced_')) {
+          if (k && k.startsWith(enhPrefix)) {
             localStorage.removeItem(k);
           }
         }
@@ -867,7 +881,7 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     };
     window.addEventListener('ea_workflow_cleared', handleCleared);
     return () => window.removeEventListener('ea_workflow_cleared', handleCleared);
-  }, [box.id, listingCode]);
+  }, [box.id, listingCode, formatId]);
 
   // Clear cached crop slices ONLY when image source or listing code ACTUALLY changes (not on initial mount!)
   const prevListingCodeRef = useRef<string>(listingCode);
@@ -1146,15 +1160,10 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
     const activeHeroImage = (() => {
       const target = isTargetHero ? selectedSourceNode : heroNode;
       if (target) {
-        try {
-          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${target.id}`) : null;
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed?.url && isImageMatchingListing(parsed.fileName, listingCode)) {
-              return parsed;
-            }
-          }
-        } catch (_) { }
+        const parsed = readScopedHeroImage<{ url?: string; fileName?: string }>(formatId, target.id);
+        if (parsed?.url && isImageMatchingListing(parsed.fileName, listingCode)) {
+          return parsed;
+        }
       }
       if (effectiveHeroImage && effectiveHeroImage.url && isImageMatchingListing(effectiveHeroImage.fileName, listingCode)) {
         const targetTitle = (target?.title || '').toLowerCase();
@@ -1605,13 +1614,8 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
       heroNodes.forEach((hn) => {
         const title = (hn.title || hn.browserGroupName || 'Hero').trim();
         let hasImg = false;
-        try {
-          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${hn.id}`) : null;
-          if (raw) {
-            const p = JSON.parse(raw);
-            if (p?.url && isImageMatchingListing(p.fileName, listingCode)) hasImg = true;
-          }
-        } catch (_) { }
+        const p = readScopedHeroImage<{ url?: string; fileName?: string }>(formatId, hn.id);
+        if (p?.url && isImageMatchingListing(p.fileName, listingCode)) hasImg = true;
         if (!hasImg && effectiveHeroImage?.url && isImageMatchingListing(effectiveHeroImage.fileName, listingCode)) {
           const tLower = title.toLowerCase();
           const fn = (effectiveHeroImage.fileName || '').toLowerCase();
@@ -2045,7 +2049,10 @@ export const WatermarkNodeModal: React.FC<WatermarkNodeModalProps> = ({
                   setSelectedIndices([]);
                   lastRenderedKeyRef.current = '';
                   try {
-                    localStorage.removeItem(`bolthaven_format_uploads_${box.id}`);
+                    localStorage.removeItem(`bolthaven_format_uploads_${normalizeCanvasFormatKey(formatId)}_${box.id}`);
+                    if (isDefaultCanvasFormat(formatId)) {
+                      localStorage.removeItem(`bolthaven_format_uploads_${box.id}`);
+                    }
                   } catch { }
                   onUpdateBox(box.id, {
                     uploadedImages: [],

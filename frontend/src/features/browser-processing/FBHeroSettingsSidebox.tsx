@@ -35,6 +35,7 @@ import {
 } from './referenceImageStorage';
 import { fetchMemorizedTabs, clearMemorizedTabs, focusBrowserTabGroup, fetchEnhancedDownloadedImages, type MemorizedTabItem } from './browserAutomationService';
 import { AttachmentGroupsManager, type AttachmentStep, type WorkflowImageSource } from './AttachmentGroupsManager';
+import { matchesFormatEvent } from '../workflow/canvasIsolationStorage';
 
 interface FBHeroSettingsSideboxProps {
   isOpen: boolean;
@@ -42,6 +43,7 @@ interface FBHeroSettingsSideboxProps {
   isDark: boolean;
   boxConfig: any;
   onUpdateBoxConfig: (updated: any) => void;
+  formatId?: string;
   propertyContext?: {
     id?: string;
     listingCode?: string;
@@ -73,6 +75,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
   isDark,
   boxConfig,
   onUpdateBoxConfig,
+  formatId,
   propertyContext,
   availablePrompts = [],
   workflowImageSources = [],
@@ -455,13 +458,14 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
     const resolvedTabGroups = boxConfig.showTabGroupsPipelines !== undefined ? boxConfig.showTabGroupsPipelines !== false : !isHero;
     const resolvedPrompt = boxConfig.usePromptConfig !== false && boxConfig.showEnhancementPrompt !== false;
 
+    let cancelled = false;
     setUseReferenceImage(resolvedRef);
-    const isExplicitlyNoRef = boxConfig.referenceImage === '' || isReferenceImageExplicitlyDeleted();
+    const isExplicitlyNoRef = boxConfig.referenceImage === '' || isReferenceImageExplicitlyDeleted(boxConfig.id);
     const initialRefImg = isExplicitlyNoRef ? '' : (boxConfig.referenceImage || getPersistedReferenceImage(boxConfig.id) || '');
     setReferenceImageData(initialRefImg);
     if (!initialRefImg && isHero && !isExplicitlyNoRef) {
       loadPersistedReferenceImageAsync(boxConfig.id).then((persisted) => {
-        if (persisted) {
+        if (!cancelled && persisted) {
           setReferenceImageData(persisted);
           updateSettings({ referenceImage: persisted, useReferenceImage: true, referenceImageMode: 'custom_upload' });
         }
@@ -505,6 +509,9 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
     );
     setCondoNameAiBoxId(boxConfig.condoNameAiBoxId || defaultCondoAiBoxId);
     setCondoSearchQuery(boxConfig.browserCondoName || (propertyContext?.title && propertyContext.title !== 'Featured Property Listing' && propertyContext.title !== 'Facebook Property Post' ? propertyContext.title : '') || '');
+    return () => {
+      cancelled = true;
+    };
   }, [boxConfig.id, isHero, isOpen]);
 
   // ── Sync Helper ───────────────────────────────────────────────────────────
@@ -513,7 +520,9 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
     const preservedRefImg =
       'referenceImage' in updates
         ? updates.referenceImage
-        : (current.referenceImage || referenceImageData || getPersistedReferenceImage(current.id) || undefined);
+        : (current.referenceImage !== undefined
+            ? current.referenceImage
+            : (getPersistedReferenceImage(current.id) || undefined));
     const nextConfig = {
       ...current,
       ...(preservedRefImg !== undefined ? { referenceImage: preservedRefImg } : {}),
@@ -719,7 +728,8 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
 
   // Listen for global workflow cleared event (Clear Canvas Data & Results)
   useEffect(() => {
-    const handleWorkflowCleared = () => {
+    const handleWorkflowCleared = (e: Event) => {
+      if (!matchesFormatEvent(e, formatId)) return;
       setMatchedCondoInfo(null);
       setCondoSearchQuery('');
       lastScannedSettingsKeyRef.current = '';
@@ -734,7 +744,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
     return () => {
       window.removeEventListener('ea_workflow_cleared', handleWorkflowCleared);
     };
-  }, [boxConfig?.id]);
+  }, [boxConfig?.id, formatId]);
 
   // Automatically scan when Target Folder or AI-extracted Condo Name changes
   useEffect(() => {
@@ -1336,7 +1346,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                             const val = e.target.value;
                             setReferenceImageData(val);
                             updateSettings({ referenceImage: val });
-                            if (val) savePersistedReferenceImage(boxConfig.id, val);
+                            if (val) savePersistedReferenceImage(val, boxConfig.id);
                           }}
                           style={{
                             flex: 1,
@@ -1415,6 +1425,8 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
               {/* Condo Photos Multi-Group Manager (Boxless) */}
               <AttachmentGroupsManager
                 boxless={true}
+                formatId={formatId}
+                storageScopeId={formatId ? `${formatId}__${boxConfig.id}` : boxConfig.id}
                 steps={attachmentSteps}
                 onChange={handleAttachmentStepsChange}
                 isDark={isDark}

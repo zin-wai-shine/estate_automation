@@ -22,6 +22,7 @@ export interface ModalProps {
   fullHeight?: boolean;
   transparentHeader?: boolean;
   headerStyle?: React.CSSProperties;
+  dialogClassName?: string;
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -42,6 +43,7 @@ export const Modal: React.FC<ModalProps> = ({
   fullHeight = false,
   transparentHeader = false,
   headerStyle,
+  dialogClassName,
 }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onConfirmRef = useRef(onConfirm);
@@ -113,7 +115,7 @@ export const Modal: React.FC<ModalProps> = ({
       onClick={closeOnOverlayClick ? onClose : undefined}
     >
       <div
-        className={!fullHeight ? 'ea-modal-sheet-dialog' : undefined}
+        className={!fullHeight ? ['ea-modal-sheet-dialog', dialogClassName].filter(Boolean).join(' ') : dialogClassName}
         style={{
           width: fullHeight ? '100vw' : '95%',
           maxWidth: fullHeight ? '100vw' : maxWidth,

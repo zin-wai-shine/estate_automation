@@ -292,6 +292,8 @@ export const MarketplaceBrowserOverlay: React.FC<MarketplaceBrowserOverlayProps>
           usingFallbackViewRef.current = true;
           res = await bridge.groupViewOpen({
             boxId: sess.boxId,
+            profileKey: sess.profileKey || '',
+            profileName: sess.profileName || '',
             url: sess.url || 'https://www.facebook.com/marketplace',
             bounds: getNativeBounds(pos, size),
           }).catch(() => null);

@@ -21,6 +21,7 @@ import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
 import { Select } from '../../components/ui/Select';
 import { LazyImage } from '../../components/ui/LazyImage';
 import { Skeleton } from '../../components/ui/Skeleton';
+import { matchesFormatEvent } from '../workflow/canvasIsolationStorage';
 import {
   findBestMatchingCondoFolder,
   matchesCondoFolder,
@@ -308,6 +309,7 @@ interface AttachmentGroupsManagerProps {
   allowReorder?: boolean;
   strictWorkflowSources?: boolean;
   storageScopeId?: string;
+  formatId?: string;
 }
 
 const DEFAULT_CONDO_BASE_DIR = '/Users/zinwaishine/Desktop/Condo Building';
@@ -344,6 +346,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
   allowReorder = false,
   strictWorkflowSources = false,
   storageScopeId = '',
+  formatId = '',
 }) => {
   const getScopedRefKey = (stepId: string) => (storageScopeId ? `${storageScopeId}__${stepId}` : stepId);
   const getSourceLocKey = (step?: Pick<AttachmentStep, 'folderSourceType' | 'folderBasePath' | 'folderDriveUrl'>) => {
@@ -686,7 +689,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     if (current.every((s) => s.folderSourceType !== 'local' && s.sourceType !== 'folder')) {
       loadCondoFolders(undefined, 'local', DEFAULT_CONDO_BASE_DIR);
     }
-    const handleWorkflowCleared = () => {
+    const handleWorkflowCleared = (e: Event) => {
+      if (!matchesFormatEvent(e, formatId)) return;
       clearCondoFolderCache();
       prevCondoNameRef.current = '';
       setLoadingSteps({});
@@ -707,7 +711,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     return () => {
       window.removeEventListener('ea_workflow_cleared', handleWorkflowCleared);
     };
-  }, []);
+  }, [formatId]);
 
   // Auto-sync folderName with condoName only when condo name actually changes
   const prevCondoNameRef = React.useRef<string>((condoName || '').trim());
@@ -896,7 +900,8 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
     };
     hydrateRefs();
 
-    const onCleared = () => {
+    const onCleared = (e: Event) => {
+      if (!matchesFormatEvent(e, formatId)) return;
       setTimeout(() => {
         if (!cancelled) hydrateRefs();
       }, 60);
@@ -906,7 +911,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
       cancelled = true;
       window.removeEventListener('ea_workflow_cleared', onCleared);
     };
-  }, [steps.map((s) => `${s.id}:${s.sourceType}:${Boolean(s.referenceImageUrl)}`).join('|')]);
+  }, [formatId, steps.map((s) => `${s.id}:${s.sourceType}:${Boolean(s.referenceImageUrl)}`).join('|')]);
 
   const renderCountStepper = (s: AttachmentStep) => {
     if (isMainBox) return null;

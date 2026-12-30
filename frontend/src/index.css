@@ -286,17 +286,14 @@ button svg {
 @keyframes cutLinePulse {
   0% {
     opacity: 0.4;
-    filter: drop-shadow(0 0 2px #3B82F6);
   }
 
   50% {
     opacity: 1;
-    filter: drop-shadow(0 0 8px #60A5FA);
   }
 
   100% {
     opacity: 0.4;
-    filter: drop-shadow(0 0 2px #3B82F6);
   }
 }
 
@@ -7859,6 +7856,7 @@ input[type="range"]::-moz-range-thumb {
 
   .ea-delete-modal-actions button:last-child,
   .ea-confirm-modal-actions button:last-child,
+  .ea-modal-sheet-body>div>div:last-child:not(.ea-prop-detail-actions):not(.ea-prop-sheet-footer):has(> button:nth-child(2))>button.ea-confirm-danger-btn,
   .ea-modal-sheet-body>div>div:last-child:not(.ea-prop-detail-actions):not(.ea-prop-sheet-footer):has(> button:nth-child(2))>button:last-child[style*='220, 38, 38'],
   .ea-modal-sheet-body>div>div:last-child:not(.ea-prop-detail-actions):not(.ea-prop-sheet-footer):has(> button:nth-child(2))>button:last-child[style*='DC2626'] {
     background-color: #FF453A !important;
@@ -7867,6 +7865,7 @@ input[type="range"]::-moz-range-thumb {
 
   .ea-delete-modal-actions button:last-child:disabled,
   .ea-confirm-modal-actions button:last-child:disabled,
+  .ea-modal-sheet-body>div>div:last-child:not(.ea-prop-detail-actions):not(.ea-prop-sheet-footer):has(> button:nth-child(2))>button.ea-confirm-danger-btn:disabled,
   .ea-modal-sheet-body>div>div:last-child:not(.ea-prop-detail-actions):not(.ea-prop-sheet-footer):has(> button:nth-child(2))>button:last-child[style*='220, 38, 38']:disabled,
   .ea-modal-sheet-body>div>div:last-child:not(.ea-prop-detail-actions):not(.ea-prop-sheet-footer):has(> button:nth-child(2))>button:last-child[style*='DC2626']:disabled {
     background-color: rgba(255, 69, 58, 0.22) !important;
@@ -7876,6 +7875,7 @@ input[type="range"]::-moz-range-thumb {
 
   .ea-delete-modal-actions button:last-child svg,
   .ea-confirm-modal-actions button:last-child svg,
+  .ea-modal-sheet-body>div>div:last-child:has(> button:nth-child(2))>button.ea-confirm-danger-btn svg,
   .ea-modal-sheet-body>div>div:last-child:has(> button:nth-child(2))>button:last-child[style*='220, 38, 38'] svg,
   .ea-modal-sheet-body>div>div:last-child:has(> button:nth-child(2))>button:last-child[style*='DC2626'] svg {
     display: none !important;
@@ -16385,7 +16385,7 @@ button.ea-set-row.is-clickable:hover {
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
-  .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+  .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
     border-radius: 9999px !important;
     min-height: 32px !important;
     padding-left: 13px !important;
@@ -16407,10 +16407,47 @@ button.ea-set-row.is-clickable:hover {
   /* Restrained Apple systemBlue for real Primary CTA buttons (Open Profile in Insite, Open & Fill) */
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-profile-actions > button:nth-child(2),
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ui-btn[style*="background-color: var(--accent-primary)"],
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-mp-primary-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-gp-primary-btn,
   .workflow-sidebar:not(.sheet-viewer-mobile) button[style*="background-color: rgb(37, 99, 235)"]:not(#workflow-sidebar-pinned-footer button) {
     background-color: #0A84FF !important;
     border-color: transparent !important;
     color: #FFFFFF !important;
+    box-shadow: 0 1px 4px rgba(10, 132, 255, 0.28) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-mp-primary-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-gp-primary-btn {
+    background-color: #007AFF !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-gp-danger-btn {
+    background-color: #FF453A !important;
+    border-color: transparent !important;
+    color: #FFFFFF !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-gp-danger-btn {
+    background-color: #FF3B30 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-editable-desc-wrap .ea-editable-desc-box {
+    border-radius: 14px !important;
+    padding: 12px 14px !important;
+    background-color: #252528 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-editable-desc-wrap .ea-editable-desc-box {
+    background-color: #FFFFFF !important;
+    border: 1px solid rgba(60, 60, 67, 0.09) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-editable-desc-wrap button {
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 10px !important;
+    border-radius: 9999px !important;
   }
 
   /* Connect as Box in Discovered Chrome Tab Groups -> clean neutral Apple pill instead of screaming blue stack */
@@ -16449,13 +16486,15 @@ button.ea-set-row.is-clickable:hover {
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
-  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
     background-color: rgba(120, 120, 128, 0.1) !important;
     border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
     color: #1C1C1E !important;
   }
 
-  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-profile-actions > button:nth-child(2) {
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-profile-actions > button:nth-child(2),
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-mp-primary-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-gp-primary-btn {
     background-color: #007AFF !important;
     border-color: transparent !important;
     color: #FFFFFF !important;
@@ -16674,4 +16713,136 @@ button.ea-set-row.is-clickable:hover {
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-photo-tile {
     border-radius: 12px !important;
   }
+
+  /* 10. Get Images Branch Desktop Apple Card & Action Pills */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-get-images-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-removed-images-card {
+    background-color: #252528 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 14px !important;
+    box-shadow: none !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-get-images-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-removed-images-card {
+    background-color: #FFFFFF !important;
+    border: 1px solid rgba(60, 60, 67, 0.09) !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-media-action-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-restore-all-btn {
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 12px !important;
+    border-radius: 9999px !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: #F5F5F7 !important;
+    font-weight: 600 !important;
+    font-size: 0.75rem !important;
+    letter-spacing: -0.01em !important;
+    box-shadow: none !important;
+    transition: background-color 0.15s ease, transform 0.12s ease !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-media-action-btn:hover:not(:disabled),
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-restore-all-btn:hover:not(:disabled) {
+    background-color: rgba(120, 120, 128, 0.34) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-media-action-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-restore-all-btn {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-media-action-btn:hover:not(:disabled),
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-restore-all-btn:hover:not(:disabled) {
+    background-color: rgba(120, 120, 128, 0.18) !important;
+  }
+
+  /* 11. Run Workflow & Run Manual Workflow Desktop Apple Sheet Modal */
+  .ea-modal-sheet-dialog.ea-run-workflow-modal {
+    background-color: #1C1C1E !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    border-radius: 20px !important;
+    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.58), 0 0 0 0.5px rgba(255, 255, 255, 0.06) inset !important;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif !important;
+  }
+
+  [data-theme='light'] .ea-modal-sheet-dialog.ea-run-workflow-modal {
+    background-color: #FFFFFF !important;
+    border: 1px solid rgba(60, 60, 67, 0.12) !important;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.06) !important;
+  }
+
+  .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-header {
+    padding: 15px 20px !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    background-color: rgba(28, 28, 30, 0.94) !important;
+  }
+
+  [data-theme='light'] .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-header {
+    border-bottom: 1px solid rgba(60, 60, 67, 0.1) !important;
+    background-color: rgba(255, 255, 255, 0.94) !important;
+  }
+
+  .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-header h3 {
+    font-size: 0.9375rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.015em !important;
+  }
+
+  .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-close {
+    width: 28px !important;
+    height: 28px !important;
+    border-radius: 9999px !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    color: rgba(235, 235, 245, 0.84) !important;
+  }
+
+  .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-close:hover {
+    background-color: rgba(120, 120, 128, 0.34) !important;
+    color: #FFFFFF !important;
+  }
+
+  [data-theme='light'] .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-close {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+    color: rgba(60, 60, 67, 0.8) !important;
+  }
+
+  [data-theme='light'] .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-close:hover {
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    color: #1C1C1E !important;
+  }
+
+  .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-body {
+    padding: 18px 20px 20px !important;
+  }
+}
+
+/* Allow selecting & right-click copying text inside canvas sideboxes & modals despite parent canvas user-select: none */
+.workflow-sidebar,
+.workflow-sidebar .ea-editable-desc-box,
+.workflow-sidebar .ea-ext-payload-shell,
+.workflow-sidebar p,
+.workflow-sidebar span,
+.workflow-sidebar pre,
+.workflow-sidebar code,
+.workflow-sidebar textarea,
+.workflow-sidebar input,
+[role='dialog'] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.workflow-sidebar button,
+.workflow-sidebar button *,
+.workflow-sidebar svg {
+  -webkit-user-select: none;
+  user-select: none;
 }

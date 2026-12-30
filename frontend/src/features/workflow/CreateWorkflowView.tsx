@@ -35,6 +35,25 @@ import {
 } from '../facebook-import/FacebookWorkflowCanvas';
 import { saveRemainingPost, checkSocialPlatform } from '../remaining-posts/remainingPostsStorage';
 import { saveAutoPostItem } from '../autopost/autoPostStorage';
+import {
+  clearScopedCanvasKeys,
+  dispatchScopedHeroUpdated,
+  getScopedEnhancedCodePrefix,
+  getScopedEnhancedFmtKey,
+  getScopedFbSessionKey,
+  getScopedFolderMapKey,
+  getScopedHeroImageKey,
+  getScopedHeroPrefix,
+  getScopedLastHeroKey,
+  isDefaultCanvasFormat,
+  matchesFormatEvent,
+  normalizeCanvasFormatKey,
+  readScopedHeroImage,
+  readScopedLastHeroImage,
+  readScopedListingCode,
+  writeScopedHeroImage,
+  writeScopedListingCode,
+} from './canvasIsolationStorage';
 import { addAIHistoryEntry, isAIProviderActive, findCustomAIModelById, resolveExternalModelCredentials, buildEnhanceImageRequestPayload } from '../ai-models/aiModelStorage';
 import {
   INITIAL_DEFAULT_FORMATS,
@@ -182,7 +201,8 @@ function resolveExtensionImagesWithSources(
   box: any,
   cfg: any,
   inIds: string[],
-  fallbackImages: string[]
+  fallbackImages: string[],
+  formatId?: string
 ): string[] {
   const srcIds: string[] = Array.isArray(box?.extensionImageSourceIds)
     ? box.extensionImageSourceIds.filter((id: string) => inIds.includes(id))
@@ -200,16 +220,11 @@ function resolveExtensionImagesWithSources(
       const titleLower = String(nb?.title || nb?.browserGroupName || '').toLowerCase();
       const isHero = nb?.tabGroupMode === 'generate' || nb?.processKind === 'generate_image' || titleLower.includes('hero') || titleLower.includes('generate');
       if (isHero) {
-        try {
-          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${nb.id}`) : null;
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed?.url) {
-              collected.push(String(parsed.url));
-              continue;
-            }
-          }
-        } catch {}
+        const parsed = readScopedHeroImage(formatId, nb.id);
+        if (parsed?.url) {
+          collected.push(String(parsed.url));
+          continue;
+        }
       }
     }
     if (!addedFallback) {
@@ -237,7 +252,8 @@ function buildMarketplaceJoinedSources(
   cfg: any,
   outMap: Record<string, any>,
   rawCaption: string,
-  fallbackImages: string[]
+  fallbackImages: string[],
+  formatId?: string
 ): GroupPostSourceOption[] {
   const conns = (cfg?.connections || []).filter((c: any) => c.toNodeId === box.id);
   const seen = new Set<string>();
@@ -283,11 +299,8 @@ function buildMarketplaceJoinedSources(
           ? [rawOut.imageUrl]
           : [];
     if (outImgs.length === 0) {
-      try {
-        const heroRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(`bolthaven_hero_image_${srcId}`) : null;
-        const parsed = heroRaw ? JSON.parse(heroRaw) : null;
-        if (parsed?.url) outImgs = [String(parsed.url)];
-      } catch {}
+      const parsed = readScopedHeroImage(formatId, srcId);
+      if (parsed?.url) outImgs = [String(parsed.url)];
     }
     if (outImgs.length === 0 && (isImgProducer || !outText)) {
       outImgs = fallbackImages;
@@ -340,7 +353,8 @@ async function runMarketplaceBoxStep(
     cfg,
     outMap,
     primaryCopy || rawCaption || '',
-    mpImages
+    mpImages,
+    formatId
   );
   const allTextSources = collectAllCanvasTextSources(cfg, outMap, rawCaption);
   const payloadPreview = resolveMarketplacePayload(box, joinedSources, projName || '');
@@ -412,7 +426,8 @@ async function runPropertyListBoxStep(
     cfg,
     outMap,
     primaryCopy || rawCaption || '',
-    plImages
+    plImages,
+    formatId
   );
   const { combinedText, images } = resolvePropertyListPayload(box, joinedSources);
   const chosenModel = String(box.propertyListAiModel || box.model || '').trim();
@@ -915,7 +930,11 @@ const sleepWithAbort = (ms: number, signal?: AbortSignal) =>
 
 let lastAIGenerationError = '';
 
-async function requestAIGeneration(payload: Record<string, any>, signal?: AbortSignal): Promise<string> {
+async function requestAIGeneration(
+  payload: Record<string, any>,
+  signal?: AbortSignal,
+  onSlotAcquired?: () => void
+): Promise<string> {
   const initialProvider = String(payload.provider || 'google_ai').toLowerCase().trim();
   const resolvedModel = payload.model || (initialProvider === 'openai' ? 'gpt-4o' : 'gemini-flash-lite-latest');
   const creds = resolveExternalModelCredentials(resolvedModel, initialProvider);
@@ -929,18 +948,22 @@ async function requestAIGeneration(payload: Record<string, any>, signal?: AbortS
   };
   lastAIGenerationError = '';
 
-  const endpoints =
-    provider === 'openai' || provider === 'laozhang_ai' || provider === 'custom_openai'
-      ? ['/api/facebook-import/generate-ai', 'http://localhost:8085/api/facebook-import/generate-ai']
-      : [
-          'http://localhost:9224/generate-ai',
-          '/api/facebook-import/generate-ai',
-          'http://localhost:8085/api/facebook-import/generate-ai',
-        ];
+  const isSlowStreamingProvider =
+    provider === 'openai' || provider === 'laozhang_ai' || provider === 'custom_openai';
+  const requestTimeoutMs = isSlowStreamingProvider ? 95000 : 60000;
+  const isFileProtocol = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  const endpoints = isSlowStreamingProvider
+    ? isFileProtocol
+      ? ['http://localhost:8085/api/facebook-import/generate-ai']
+      : ['/api/facebook-import/generate-ai']
+    : isFileProtocol
+      ? ['http://localhost:9224/generate-ai', 'http://localhost:8085/api/facebook-import/generate-ai']
+      : ['http://localhost:9224/generate-ai', '/api/facebook-import/generate-ai'];
 
   await acquireAISlot(signal);
   try {
-    const backoffDelays = [0, 700, 1600];
+    onSlotAcquired?.();
+    const backoffDelays = [0, 800];
     for (let attempt = 0; attempt < backoffDelays.length; attempt++) {
       if (signal?.aborted) return '';
       if (backoffDelays[attempt] > 0) {
@@ -950,11 +973,15 @@ async function requestAIGeneration(payload: Record<string, any>, signal?: AbortS
       for (const ep of endpoints) {
         if (signal?.aborted) return '';
         try {
+          const reqSignal =
+            typeof (AbortSignal as any).any === 'function'
+              ? (AbortSignal as any).any([...(signal ? [signal] : []), AbortSignal.timeout(requestTimeoutMs)])
+              : (signal || AbortSignal.timeout(requestTimeoutMs));
           const resp = await fetch(ep, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(cleanPayload),
-            signal,
+            signal: reqSignal,
           });
           const data = await resp.json().catch(() => null);
           if (resp.ok && data?.success && data.generated_content && typeof data.generated_content === 'string') {
@@ -964,14 +991,19 @@ async function requestAIGeneration(payload: Record<string, any>, signal?: AbortS
           const errDetail = data?.error || data?.message;
           if (errDetail && typeof errDetail === 'string') {
             lastAIGenerationError = errDetail;
-            if (/no credits|quota exceeded|upstream_quota_exhausted|quota_exhausted|insufficient_quota|billing|invalid api key|context deadline exceeded|client\.timeout/i.test(errDetail)) {
+            if (/no credits|insufficient credits|minimum balance|quota exceeded|upstream_quota_exhausted|quota_exhausted|insufficient_quota|billing|invalid api key|context deadline exceeded|client\.timeout/i.test(errDetail)) {
               return '';
             }
           }
-          // Backend responded (not unreachable) — avoid hitting duplicate localhost:8085 alias in the same attempt.
+          // Backend responded (not unreachable) — avoid hitting duplicate fallback alias in the same attempt.
           break;
         } catch (err: any) {
+          const isTimeout = err?.name === 'TimeoutError' || /timed? out/i.test(String(err?.message || ''));
           if (err?.name === 'AbortError' || signal?.aborted) return '';
+          if (isTimeout) {
+            lastAIGenerationError = `AI request timed out after ${Math.round(requestTimeoutMs / 1000)}s`;
+            return '';
+          }
         }
       }
     }
@@ -986,15 +1018,16 @@ const getWorkflowRunStorageKey = (formatId?: string) => `ea_workflow_execution_d
 // In-memory cache preserves full run data (including large images) across route navigation
 let cachedWorkflowRunMemory: Record<string, any> = {};
 
-const collectHeroImagesSnapshot = (): Record<string, any> => {
+const collectHeroImagesSnapshot = (formatId?: string): Record<string, any> => {
   if (typeof localStorage === 'undefined') return {};
   const map: Record<string, any> = {};
+  const heroPrefix = getScopedHeroPrefix(formatId);
   try {
-    const last = localStorage.getItem('bolthaven_last_hero_image');
-    if (last) map.__last__ = JSON.parse(last);
+    const last = readScopedLastHeroImage(formatId);
+    if (last) map.__last__ = last;
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('bolthaven_hero_image_')) {
+      if (k && k.startsWith(heroPrefix)) {
         const raw = localStorage.getItem(k);
         if (raw) map[k] = JSON.parse(raw);
       }
@@ -1003,26 +1036,36 @@ const collectHeroImagesSnapshot = (): Record<string, any> => {
   return map;
 };
 
-const restoreHeroImagesSnapshot = (snapshot?: Record<string, any>) => {
+const restoreHeroImagesSnapshot = (snapshot?: Record<string, any>, formatId?: string) => {
   if (typeof localStorage === 'undefined' || !snapshot || typeof snapshot !== 'object') return;
   let restoredAny = false;
+  const scopedLastKey = getScopedLastHeroKey(formatId);
+  const heroPrefix = getScopedHeroPrefix(formatId);
   try {
     for (const [k, v] of Object.entries(snapshot)) {
       if (!v || typeof v !== 'object' || !v.url) continue;
       if (k === '__last__') {
-        if (!localStorage.getItem('bolthaven_last_hero_image')) {
-          localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(v));
+        if (!localStorage.getItem(scopedLastKey)) {
+          localStorage.setItem(scopedLastKey, JSON.stringify(v));
           restoredAny = true;
         }
-      } else if (k.startsWith('bolthaven_hero_image_')) {
+      } else if (k.startsWith(heroPrefix)) {
         if (!localStorage.getItem(k)) {
           localStorage.setItem(k, JSON.stringify(v));
+          restoredAny = true;
+        }
+      } else if (k.startsWith('bolthaven_hero_image_') && !k.includes('fmt_')) {
+        // Migrate legacy key without touching other canvases
+        const legacyNodeId = k.slice('bolthaven_hero_image_'.length);
+        const targetScopedKey = getScopedHeroImageKey(formatId, legacyNodeId);
+        if (legacyNodeId && !localStorage.getItem(targetScopedKey)) {
+          localStorage.setItem(targetScopedKey, JSON.stringify(v));
           restoredAny = true;
         }
       }
     }
     if (restoredAny) {
-      window.dispatchEvent(new CustomEvent('ea_hero_image_updated'));
+      dispatchScopedHeroUpdated(formatId, {});
     }
   } catch {}
 };
@@ -1343,14 +1386,17 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
   const [lineLastResults, setLineLastResults] = useState<Record<string, LinePushResult>>({});
   const [heroPersistTick, setHeroPersistTick] = useState<number>(0);
   useEffect(() => {
-    const bumpHero = () => setHeroPersistTick((t) => t + 1);
+    const bumpHero = (e: Event) => {
+      if (!matchesFormatEvent(e, format.id)) return;
+      setHeroPersistTick((t) => t + 1);
+    };
     window.addEventListener('ea_hero_image_updated', bumpHero);
     window.addEventListener('bolthaven_hero_image_updated', bumpHero);
     return () => {
       window.removeEventListener('ea_hero_image_updated', bumpHero);
       window.removeEventListener('bolthaven_hero_image_updated', bumpHero);
     };
-  }, []);
+  }, [format.id]);
   const [aiGeneratedOutputs, setAiGeneratedOutputs] = useState<Record<string, string>>(() => {
     const saved = getSavedWorkflowRunData(format.id);
     return saved?.aiGeneratedOutputs || {};
@@ -1795,22 +1841,53 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     return () => window.removeEventListener('ea_workflow_stop_all', onStopAllEvent);
   }, [format.id]);
 
+  const [idbHydratedFormatId, setIdbHydratedFormatId] = useState<string | null>(() =>
+    cachedWorkflowRunMemory[format.id] ? format.id : null
+  );
+
   // Restore full un-compacted run state & batch items from IndexedDB once on session mount
   useEffect(() => {
     let cancelled = false;
     const targetId = format.id;
     loadWorkflowRunFromIndexedDB(targetId).then((idbRun) => {
-      if (cancelled || !idbRun) return;
+      if (cancelled) return;
+      if (!idbRun) {
+        setIdbHydratedFormatId(targetId);
+        return;
+      }
       cachedWorkflowRunMemory[targetId] = { ...(cachedWorkflowRunMemory[targetId] || {}), ...idbRun };
       if (idbRun.executionState) {
         setExecutionState((prev) => prev || { ...idbRun.executionState, isRunning: false, activeNodeIds: [] });
       }
+      if (typeof idbRun.runFacebookUrl === 'string' && idbRun.runFacebookUrl) {
+        setRunFacebookUrl((prev) => prev || idbRun.runFacebookUrl);
+      }
+      if (typeof idbRun.extractedContent === 'string' && idbRun.extractedContent) {
+        setExtractedContent((prev) => prev || idbRun.extractedContent);
+        if (workflowContextRef.current && !workflowContextRef.current.rawCaption) {
+          workflowContextRef.current.rawCaption = idbRun.extractedContent;
+        }
+      }
+      if (typeof idbRun.aiGeneratedCopy === 'string' && idbRun.aiGeneratedCopy) {
+        setAiGeneratedCopy((prev) => prev || idbRun.aiGeneratedCopy);
+      }
+      if (typeof idbRun.projectName === 'string' && idbRun.projectName) {
+        setProjectName((prev) => prev || idbRun.projectName);
+      }
+      if (idbRun.propertyData) {
+        setPropertyData((prev: any) => prev || idbRun.propertyData);
+      }
       if (Array.isArray(idbRun.extractedImages) && idbRun.extractedImages.length > 0) {
         setExtractedImages((prev) => {
           if (!prev || prev.length === 0) return idbRun.extractedImages;
-          const prevHasLarge = prev.some((p: any) => Boolean(p?.url || p?.dataUrl || p?.stored_url));
-          return prevHasLarge ? prev : idbRun.extractedImages;
+          const prevMissingData = prev.some((p: any) => !p?.url && !p?.dataUrl && !p?.stored_url);
+          const idbHasMoreData = idbRun.extractedImages.some((p: any) => Boolean(p?.dataUrl || p?.url));
+          if (prevMissingData && idbHasMoreData) return idbRun.extractedImages;
+          return idbRun.extractedImages.length > prev.length ? idbRun.extractedImages : prev;
         });
+        if (workflowContextRef.current && workflowContextRef.current.imageList.length === 0) {
+          workflowContextRef.current.imageList = idbRun.extractedImages;
+        }
       }
       if (Array.isArray((idbRun as any).removedExtractedImages) && (idbRun as any).removedExtractedImages.length > 0) {
         setRemovedExtractedImages((prev) => (prev.length > 0 ? prev : (idbRun as any).removedExtractedImages));
@@ -1825,8 +1902,11 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         setAiGeneratedOutputs((prev) => ({ ...idbRun.aiGeneratedOutputs, ...prev }));
       }
       if (idbRun.heroImagesMap) {
-        restoreHeroImagesSnapshot(idbRun.heroImagesMap);
+        restoreHeroImagesSnapshot(idbRun.heroImagesMap, targetId);
       }
+      setIdbHydratedFormatId(targetId);
+    }).catch(() => {
+      if (!cancelled) setIdbHydratedFormatId(targetId);
     });
     loadBatchStateFromIndexedDB(targetId).then((idbData) => {
       if (cancelled || !idbData || !Array.isArray(idbData.items) || idbData.items.length === 0) return;
@@ -1853,12 +1933,78 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     saveBatchStateToIndexedDB(format.id, batchItems, activeBatchItemId);
   }, [format.id, batchItems, activeBatchItemId]);
 
-  // Automatically persist workflow run data for THIS canvas formatId
+  const runPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRunPersistRef = useRef<{ formatId: string; toSave: any; writeSession: boolean; sessionPayload?: any } | null>(null);
+  const lastRunLocalCacheRef = useRef<string>('');
+  const lastSessionLocalCacheRef = useRef<string>('');
+
+  const flushRunPersistenceNow = () => {
+    if (runPersistTimerRef.current) {
+      clearTimeout(runPersistTimerRef.current);
+      runPersistTimerRef.current = null;
+    }
+    const pending = pendingRunPersistRef.current;
+    pendingRunPersistRef.current = null;
+    if (!pending) return;
+
+    const { formatId: targetFormatId, toSave, writeSession, sessionPayload } = pending;
+    try {
+      saveWorkflowRunToIndexedDB(targetFormatId, toSave);
+      // Always strip large base64/data URLs before writing to Chromium localStorage so LevelDB Chrome_IOThread never saturates;
+      // full data remains safely in IndexedDB + cachedWorkflowRunMemory.
+      const compactStr = JSON.stringify(stripLargeDataUrlsFromRunData(toSave));
+      if (compactStr !== lastRunLocalCacheRef.current) {
+        lastRunLocalCacheRef.current = compactStr;
+        localStorage.setItem(getWorkflowRunStorageKey(targetFormatId), compactStr);
+      }
+    } catch { }
+
+    if (writeSession && sessionPayload) {
+      try {
+        const scopedSessionKey = getScopedFbSessionKey(targetFormatId);
+        const existingRaw = localStorage.getItem(scopedSessionKey);
+        const parsed = existingRaw ? JSON.parse(existingRaw) : {};
+        const compactSessionImgs = (
+          sessionPayload.extractedImages.length > 0 ? sessionPayload.extractedImages : parsed.images || []
+        ).map((im: any) => ({
+          ...im,
+          dataUrl: typeof im?.dataUrl === 'string' && im.dataUrl.length > 80000 ? undefined : im?.dataUrl,
+          url: typeof im?.url === 'string' && im.url.startsWith('data:') && im.url.length > 80000 ? '' : im?.url,
+        }));
+        const nextSessionStr = JSON.stringify({
+          ...parsed,
+          url: sessionPayload.runFacebookUrl || parsed.url || '',
+          caption: sessionPayload.extractedContent || parsed.caption || '',
+          images: compactSessionImgs,
+          aiGeneratedOutputs:
+            Object.keys(sessionPayload.aiGeneratedOutputs).length > 0
+              ? sessionPayload.aiGeneratedOutputs
+              : parsed.aiGeneratedOutputs || {},
+          aiGeneratedCopy: sessionPayload.aiGeneratedCopy || parsed.aiGeneratedCopy || '',
+          propertyData: sessionPayload.propertyData || parsed.propertyData || { project_name: sessionPayload.projectName },
+        });
+        if (nextSessionStr !== lastSessionLocalCacheRef.current) {
+          lastSessionLocalCacheRef.current = nextSessionStr;
+          localStorage.setItem(scopedSessionKey, nextSessionStr);
+        }
+      } catch { }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      flushRunPersistenceNow();
+    };
+  }, []);
+
+  // Automatically persist workflow run data for THIS canvas formatId (debounced + stripped for localStorage safety)
   useEffect(() => {
     const targetFormatId = format.id;
     if (!targetFormatId) return;
+    // Wait until IndexedDB restore settles before overwriting IDB with localStorage fallback
+    if (idbHydratedFormatId !== targetFormatId && !executionState?.isRunning) return;
 
-    const heroSnapshot = collectHeroImagesSnapshot();
+    const heroSnapshot = collectHeroImagesSnapshot(targetFormatId);
     const hasData =
       Boolean(executionState && (executionState.completedNodeIds?.length || 0) > 0) ||
       extractedImages.length > 0 ||
@@ -1896,41 +2042,35 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         timestamp: Date.now(),
       };
       cachedWorkflowRunMemory[targetFormatId] = toSave;
-      saveWorkflowRunToIndexedDB(targetFormatId, toSave);
-      try {
-        localStorage.setItem(getWorkflowRunStorageKey(targetFormatId), JSON.stringify(toSave));
-      } catch {
-        try {
-          const compact = stripLargeDataUrlsFromRunData(toSave);
-          localStorage.setItem(getWorkflowRunStorageKey(targetFormatId), JSON.stringify(compact));
-        } catch {}
+      pendingRunPersistRef.current = {
+        formatId: targetFormatId,
+        toSave,
+        writeSession: Boolean(isVisible),
+        sessionPayload: isVisible
+          ? {
+              runFacebookUrl,
+              extractedContent,
+              extractedImages,
+              aiGeneratedOutputs,
+              aiGeneratedCopy,
+              propertyData,
+              projectName,
+            }
+          : undefined,
+      };
+      if (runPersistTimerRef.current) {
+        clearTimeout(runPersistTimerRef.current);
       }
-
-      if (isVisible) {
-        try {
-          const existingRaw = localStorage.getItem('estate_facebook_import_session_v1');
-          const parsed = existingRaw ? JSON.parse(existingRaw) : {};
-          localStorage.setItem(
-            'estate_facebook_import_session_v1',
-            JSON.stringify({
-              ...parsed,
-              url: runFacebookUrl || parsed.url || '',
-              caption: extractedContent || parsed.caption || '',
-              images: extractedImages.length > 0 ? extractedImages : parsed.images || [],
-              watermarkedPhotos: Object.keys(watermarkedPhotos).length > 0 ? watermarkedPhotos : parsed.watermarkedPhotos || {},
-              enhancedPhotos: Object.keys(enhancedPhotos).length > 0 ? enhancedPhotos : parsed.enhancedPhotos || {},
-              aiGeneratedOutputs: Object.keys(aiGeneratedOutputs).length > 0 ? aiGeneratedOutputs : parsed.aiGeneratedOutputs || {},
-              aiGeneratedCopy: aiGeneratedCopy || parsed.aiGeneratedCopy || '',
-              propertyData: propertyData || parsed.propertyData || { project_name: projectName },
-            })
-          );
-        } catch {}
-      }
+      const delayMs = executionState?.isRunning ? 1200 : 250;
+      runPersistTimerRef.current = setTimeout(() => {
+        flushRunPersistenceNow();
+      }, delayMs);
     } catch (err) {
       console.warn('Failed to persist workflow execution data:', err);
     }
   }, [
     format.id,
+    idbHydratedFormatId,
     isVisible,
     executionState,
     runFacebookUrl,
@@ -1990,13 +2130,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     const clearFormatId = format.id;
     clearBatchStateFromIndexedDB(clearFormatId);
     clearWorkflowRunFromIndexedDB(clearFormatId);
-    const oldListingCode = workflowContextRef.current?.listingCode || (() => {
-      try {
-        return localStorage.getItem('bolthaven_active_session_listing_code') || '';
-      } catch {
-        return '';
-      }
-    })();
+    const oldListingCode = workflowContextRef.current?.listingCode || readScopedListingCode(clearFormatId);
     if (workflowContextRef.current) {
       workflowContextRef.current.rawCaption = '';
       workflowContextRef.current.imageList = [];
@@ -2041,34 +2175,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     try {
       localStorage.removeItem(getWorkflowRunStorageKey(clearFormatId));
     } catch {}
+    clearScopedCanvasKeys(clearFormatId);
     try {
-      localStorage.removeItem('bolthaven_active_session_listing_code');
-      localStorage.removeItem('bolthaven_active_listing_code');
-    } catch {}
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const k = localStorage.key(i);
-      if (
-        k &&
-        (k.startsWith('bolthaven_format_uploads_') ||
-         k.startsWith('bolthaven_canvas_enhanced_') ||
-         k.startsWith('ea_crop_studio_images_') ||
-         k.startsWith('ea_preview_sample_code_') ||
-         k.startsWith('ea_locally_completed_nodes_'))
-      ) {
-        localStorage.removeItem(k);
-      }
-    }
-    try {
-      (window as any).electronInsiteBridge?.insiteTabsClearOutputs?.().catch?.(() => {});
-      fetch('http://127.0.0.1:9224/two-stage-status', { method: 'DELETE' }).catch(() => {});
-      fetch('http://127.0.0.1:9224/clear-canvas', { method: 'POST' }).catch(() => {});
       fetch('http://127.0.0.1:9224/clear-canvas-images', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ listing_code: oldListingCode }),
       }).catch(() => {});
     } catch {}
-    window.dispatchEvent(new CustomEvent('ea_workflow_cleared'));
+    window.dispatchEvent(new CustomEvent('ea_workflow_cleared', { detail: { formatId: clearFormatId, scope: 'all' } }));
   };
 
   const handleClearManualData = (type: 'all' | 'content' | 'images' = 'all') => {
@@ -2111,7 +2226,6 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         workflowContextRef.current.localWatermarkedMap = {};
       }
       try {
-        (window as any).electronInsiteBridge?.insiteTabsClearOutputs?.().catch?.(() => {});
         fetch('http://127.0.0.1:9224/clear-canvas-images', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2142,17 +2256,18 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           })),
         });
       }
+      const clearFmtKey = normalizeCanvasFormatKey(editingFormat.id);
+      const scopedEnhFmt = getScopedEnhancedFmtKey(editingFormat.id);
+      const scopedEnhPrefix = getScopedEnhancedCodePrefix(editingFormat.id);
+      localStorage.removeItem(`bolthaven_format_uploads_${clearFmtKey}`);
+      localStorage.removeItem(scopedEnhFmt);
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (
-          k &&
-          (k.startsWith('bolthaven_format_uploads_') ||
-           k.startsWith('bolthaven_canvas_enhanced_'))
-        ) {
+        if (k && (k.startsWith(scopedEnhPrefix) || k.startsWith(`bolthaven_format_uploads_${clearFmtKey}_`))) {
           localStorage.removeItem(k);
         }
       }
-      window.dispatchEvent(new CustomEvent('ea_workflow_cleared'));
+      window.dispatchEvent(new CustomEvent('ea_workflow_cleared', { detail: { formatId: editingFormat.id, scope: 'images' } }));
     }
   };
 
@@ -2216,18 +2331,16 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     const emitLineRes = options?.onLineResult || ((bId: string, r: LinePushResult) => {
       setLineLastResults((prev) => ({ ...prev, [bId]: r }));
     });
-    const folderMap = ((typeof window !== 'undefined' && (window as any).__eaFolderImagesMap) || {}) as Record<string, any>;
-    let lastHero: { url?: string } | null = null;
-    try {
-      const rawHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-      if (rawHero) lastHero = JSON.parse(rawHero);
-    } catch {}
+    const folderByFmt = (typeof window !== 'undefined' && (window as any).__eaFolderImagesByFormat) || {};
+    const folderMap = (folderByFmt[editingFormat.id] || (!editingFormat.id && (window as any).__eaFolderImagesMap) || {}) as Record<string, any>;
+    const lastHero = readScopedLastHeroImage<{ url?: string }>(editingFormat.id);
 
     const payload =
       options?.resolvedPayloadOverride ||
       resolveLinePayloadForBox({
         box,
         config: activeCfg,
+        formatId: editingFormat.id,
         aiGeneratedOutputs: options?.generatedOutputsMap || aiGeneratedOutputs || ctx?.generatedOutputsMap || {},
         rawContent: options?.rawCaption ?? extractedContent ?? ctx?.rawCaption ?? '',
         primaryCopy: options?.primaryCopy ?? aiGeneratedCopy ?? ctx?.primaryCopy ?? '',
@@ -3217,17 +3330,13 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           (!batchItemId ? workflowContextRef.current?.listingCode : '') ||
           '';
         if (!sessionListingCode && !batchItemId) {
-          try {
-            sessionListingCode = localStorage.getItem('bolthaven_active_session_listing_code') || '';
-          } catch {}
+          sessionListingCode = readScopedListingCode(editingFormat.id);
         }
       }
       if (!sessionListingCode) {
         sessionListingCode = generateUniqueListingCode(codeFormatPattern);
         if (!batchItemId) {
-          try {
-            localStorage.setItem('bolthaven_active_session_listing_code', sessionListingCode);
-          } catch {}
+          writeScopedListingCode(editingFormat.id, sessionListingCode);
         }
       }
       itemMirror.listingCode = sessionListingCode;
@@ -3301,7 +3410,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             if (savedData?.extractedContent) rawCaption = savedData.extractedContent.trim();
             if (!rawCaption) {
               try {
-                const fbSession = localStorage.getItem('estate_facebook_import_session_v1');
+                const scopedKey = getScopedFbSessionKey(resolveCurrentFormatId());
+                const fbSession = localStorage.getItem(scopedKey) || (isDefaultCanvasFormat(resolveCurrentFormatId()) ? localStorage.getItem('estate_facebook_import_session_v1') : null);
                 if (fbSession) {
                   const parsed = JSON.parse(fbSession);
                   if (parsed?.caption) rawCaption = String(parsed.caption).trim();
@@ -3716,7 +3826,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               return rawCaption;
             }
           } catch {}
-          await delay(450);
+          await delay(850);
         }
         await extractFetchPromise;
         return rawCaption;
@@ -3916,29 +4026,44 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           return true;
         }
 
-        updateBranchNodes(
-          [],
-          [box.id],
-          [],
-          isCropStudio
-            ? `✂️ Processing Studio crop formats [${box.title || 'Photo Format & Crop'}]...`
-            : isWatermark
-            ? `✂️ Applying photo crop & frame preset [${box.title || 'Format'}]...`
-            : isExternalBrowser
-            ? `🌐 Coordinating External Browser & Image Queue [${box.title || 'External Browser'}]...`
-            : isEnhance
-            ? `🎨 Enhancing photos with [${box.title || 'Image Enhancer'}] (${box.model || 'runware:101@1'})...`
-            : isTextFormat
-            ? `📝 Formatting AI copy with [${box.title || 'Format Preset'}]...`
-            : isN8N
-            ? `🔄 Executing n8n Automation Engine [${box.title || 'n8n Workflow'}]...`
-            : isExtensionAutofill
-            ? `⚡ Pushing joined payload to Extension [${(box as any).extensionBoxId || box.title || 'Box'}]...`
-            : isGoogleSheet
-            ? `📊 Appending row to Google Sheet [${box.title || 'Google Sheet'}]...`
-            : `⚡ Generating AI copy with [${box.title || 'AI Model'}] (${box.model || 'Gemini 2.5 Flash'})...`,
-          { stepIndex: 4 }
-        );
+        const isQueuedTextAIBox =
+          !isCropStudio &&
+          !isWatermark &&
+          !isExternalBrowser &&
+          !isInsiteBrowser &&
+          !isEnhance &&
+          !isN8N &&
+          !isExtensionAutofill &&
+          !isMarketplace &&
+          !isPropertyList &&
+          !isGoogleSheet &&
+          !isGroupPostBox(box) &&
+          !isLineQuickShareBox(box) &&
+          !isFolderImagesBox(box);
+
+        if (!isQueuedTextAIBox) {
+          updateBranchNodes(
+            [],
+            [box.id],
+            [],
+            isCropStudio
+              ? `✂️ Processing Studio crop formats [${box.title || 'Photo Format & Crop'}]...`
+              : isWatermark
+              ? `✂️ Applying photo crop & frame preset [${box.title || 'Format'}]...`
+              : isExternalBrowser
+              ? `🌐 Coordinating External Browser & Image Queue [${box.title || 'External Browser'}]...`
+              : isEnhance
+              ? `🎨 Enhancing photos with [${box.title || 'Image Enhancer'}] (${box.model || 'runware:101@1'})...`
+              : isN8N
+              ? `🔄 Executing n8n Automation Engine [${box.title || 'n8n Workflow'}]...`
+              : isExtensionAutofill
+              ? `⚡ Pushing joined payload to Extension [${(box as any).extensionBoxId || box.title || 'Box'}]...`
+              : isGoogleSheet
+              ? `📊 Appending row to Google Sheet [${box.title || 'Google Sheet'}]...`
+              : `⚡ Generating AI copy with [${box.title || 'AI Model'}] (${box.model || 'Gemini 2.5 Flash'})...`,
+            { stepIndex: 4 }
+          );
+        }
 
         if (isEnhance) {
           try {
@@ -4026,7 +4151,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               : (hSrcId !== 'auto' && inIds.includes(hSrcId) ? [hSrcId] : []);
             const hRaw = hSrcList.map((id) => generatedOutputsMap[id] || '').filter(Boolean).join(' ');
             const parsedTags = Array.from(new Set((hRaw.match(/#[A-Za-z0-9_\u0E00-\u0E7F]+/g) || []).map((t) => t.trim())));
-            const resolvedInternalImgs = resolveExtensionImagesWithSources(box, cfg, inIds, extImages);
+            const resolvedInternalImgs = resolveExtensionImagesWithSources(box, cfg, inIds, extImages, editingFormat.id);
             await dispatchInternalSocialAutofill(box, {
               platform: extPlatform,
               title: firstLineTitle.slice(0, 90),
@@ -4218,14 +4343,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 console.log(`[Workflow] Skipping watermark/format [${currentTargetBox.title || currentTargetBox.id}] because upstream Enhance IMG has not produced photos.`);
               }
             } else if (currentTargetBox.imageSource === 'generate') {
-              let heroUrl = '';
-              try {
-                const rawHero = typeof localStorage !== 'undefined' ? localStorage.getItem('bolthaven_last_hero_image') : null;
-                if (rawHero) {
-                  const parsed = JSON.parse(rawHero);
-                  if (parsed?.url) heroUrl = parsed.url;
-                }
-              } catch (_) {}
+              const parsedHero = readScopedLastHeroImage<{ url?: string }>(editingFormat.id);
+              const heroUrl = parsedHero?.url ? String(parsedHero.url) : '';
 
               if (heroUrl) {
                 imagesToFormat.push({ index: 0, url: heroUrl });
@@ -5020,22 +5139,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     condoName: existingHero.condoName || projName,
                     nodeId: tabGroupNodeId,
                     groupName: stagingGroupTarget,
+                    formatId: editingFormat.id,
                     timestamp: Date.now(),
                   };
-                  localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
                   if (!isTikTokTarget) {
-                    localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                    writeScopedHeroImage(editingFormat.id, tabGroupNodeId, nodeHeroPayload);
+                  } else {
+                    localStorage.setItem(getScopedHeroImageKey(editingFormat.id, tabGroupNodeId), JSON.stringify(nodeHeroPayload));
                   }
-                  window.dispatchEvent(
-                    new CustomEvent('ea_hero_image_updated', {
-                      detail: nodeHeroPayload,
-                    })
-                  );
-                  window.dispatchEvent(
-                    new CustomEvent('bolthaven_hero_image_updated', {
-                      detail: { url: existingHero.url, fileName: existingHero.fileName, condoName: existingHero.condoName || projName, nodeId: tabGroupNodeId },
-                    })
-                  );
+                  dispatchScopedHeroUpdated(editingFormat.id, nodeHeroPayload);
                 } catch {}
                 updateBranchNodes(
                   [tabGroupNodeId],
@@ -5138,22 +5250,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                               createdAt: new Date().toISOString(),
                               nodeId: tabGroupNodeId,
                               groupName: stagingGroupTarget,
+                              formatId: editingFormat.id,
                               timestamp: Date.now(),
                             };
-                            localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
                             if (!isTikTokTarget) {
-                              localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                              writeScopedHeroImage(editingFormat.id, tabGroupNodeId, nodeHeroPayload);
+                            } else {
+                              localStorage.setItem(getScopedHeroImageKey(editingFormat.id, tabGroupNodeId), JSON.stringify(nodeHeroPayload));
                             }
-                            window.dispatchEvent(
-                              new CustomEvent('ea_hero_image_updated', {
-                                detail: nodeHeroPayload,
-                              })
-                            );
-                            window.dispatchEvent(
-                              new CustomEvent('bolthaven_hero_image_updated', {
-                                detail: { url: heroResultUrl, condoName: projName, nodeId: tabGroupNodeId },
-                              })
-                            );
+                            dispatchScopedHeroUpdated(editingFormat.id, nodeHeroPayload);
                           } catch (e) {}
                         }
                         updateBranchNodes(
@@ -5413,14 +5518,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     condoName: existingHero.condoName || effectiveCondoName,
                     nodeId: tabGroupNodeId,
                     groupName,
+                    formatId: editingFormat.id,
                     timestamp: Date.now(),
                   };
-                  localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
                   if (!isTkGroup) {
-                    localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                    writeScopedHeroImage(editingFormat.id, tabGroupNodeId, nodeHeroPayload);
+                  } else {
+                    localStorage.setItem(getScopedHeroImageKey(editingFormat.id, tabGroupNodeId), JSON.stringify(nodeHeroPayload));
                   }
-                  window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: nodeHeroPayload }));
-                  window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: existingHero.url, fileName: existingHero.fileName, condoName: existingHero.condoName || effectiveCondoName, nodeId: tabGroupNodeId } }));
+                  dispatchScopedHeroUpdated(editingFormat.id, nodeHeroPayload);
                 } catch {}
                 updateBranchNodes(
                   [tabGroupNodeId],
@@ -5519,14 +5625,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     createdAt: new Date().toISOString(),
                     nodeId: tabGroupNodeId,
                     groupName,
+                    formatId: editingFormat.id,
                     timestamp: Date.now(),
                   };
-                  localStorage.setItem(`bolthaven_hero_image_${tabGroupNodeId}`, JSON.stringify(nodeHeroPayload));
                   if (!isTikTokTarget) {
-                    localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(nodeHeroPayload));
+                    writeScopedHeroImage(editingFormat.id, tabGroupNodeId, nodeHeroPayload);
+                  } else {
+                    localStorage.setItem(getScopedHeroImageKey(editingFormat.id, tabGroupNodeId), JSON.stringify(nodeHeroPayload));
                   }
-                  window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: nodeHeroPayload }));
-                  window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroResultUrl, fileName: heroRes?.filename || '', condoName: effectiveCondoName, nodeId: tabGroupNodeId } }));
+                  dispatchScopedHeroUpdated(editingFormat.id, nodeHeroPayload);
                 } catch {}
               }
               if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
@@ -5652,40 +5759,30 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
 
           const aiStart = Date.now();
           try {
-            copyText = await requestAIGeneration({
-              provider: aiProvider,
-              model: aiModel,
-              template_id: box.templateId || '',
-              template_name: box.title || 'Dynamic Real Estate Copywriter',
-              template_text: promptToUse,
-              raw_content: upstreamText,
-              custom_prompt: effectiveCustomPrompt,
-              listing_code: shouldUseCode ? currentRunListingCode : '',
-            }, signal);
-          } catch (err) {
-            if (isRunStopped(myRunId) || branchFatalError) return false;
-            console.warn('AI API call threw:', err);
-          }
-
-          if (isRunStopped(myRunId) || branchFatalError) return false;
-
-          // If Google AI response was empty, retry once with gemini-3.5-flash (do not switch providers when OpenAI/LaoZhang was chosen)
-          if ((!copyText || copyText.trim().length === 0) && aiProvider === 'google_ai' && !/no credits|quota exceeded|billing|invalid api key/i.test(lastAIGenerationError)) {
-            try {
-              console.warn(`[AI Generation] Retrying [${box.title}] with gemini-3.5-flash...`);
-              copyText = await requestAIGeneration({
-                provider: 'google_ai',
-                model: 'gemini-3.5-flash',
+            copyText = await requestAIGeneration(
+              {
+                provider: aiProvider,
+                model: aiModel,
                 template_id: box.templateId || '',
                 template_name: box.title || 'Dynamic Real Estate Copywriter',
                 template_text: promptToUse,
                 raw_content: upstreamText,
                 custom_prompt: effectiveCustomPrompt,
                 listing_code: shouldUseCode ? currentRunListingCode : '',
-              }, signal);
-            } catch (retryErr) {
-              console.warn('AI retry also failed:', retryErr);
-            }
+              },
+              signal,
+              () => {
+                updateBranchNodes(
+                  [],
+                  [box.id],
+                  [],
+                  `✨ ${isTextFormat ? 'Formatting' : 'Generating'} [${box.title || 'AI'}]...`
+                );
+              }
+            );
+          } catch (err) {
+            if (isRunStopped(myRunId) || branchFatalError) return false;
+            console.warn('AI API call threw:', err);
           }
 
           if (isRunStopped(myRunId) || branchFatalError) return false;
@@ -5710,6 +5807,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           // Do NOT fall back to unformatted raw content and do NOT continue downstream!
           if (!copyText || copyText.trim().length === 0) {
             branchFatalError = true;
+            if (useInAppElectronExtract && electronBridge?.insiteFbExtractStop) {
+              electronBridge.insiteFbExtractStop().catch?.(() => {});
+            }
             const aiErrMsg = lastAIGenerationError
               ? `❌ AI generation failed for [${box.title || 'Formatted Content'}]: ${lastAIGenerationError}`
               : `❌ AI generation failed for [${box.title || 'Formatted Content'}]. Please write/fix content or re-generate to continue.`;
@@ -5815,11 +5915,29 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         for (const wave of contentWaves) {
           if (isRunStopped(myRunId) || branchFatalError) return;
           if (wave.length > 1) {
+            const nonQueuedIds = wave
+              .filter(
+                (b) =>
+                  !isTextFormatAIBox(b) &&
+                  (isWatermarkAIBox(b) ||
+                    isCropStudioBox(b) ||
+                    isN8NAIBox(b) ||
+                    isExtensionAutofillBox(b) ||
+                    isMarketplaceBox(b) ||
+                    isPropertyListBox(b) ||
+                    isGoogleSheetBox(b) ||
+                    isExternalBrowserAIBox(b) ||
+                    isInsiteExternalBrowserMainBox(b) ||
+                    isGroupPostBox(b) ||
+                    isLineQuickShareBox(b) ||
+                    isFolderImagesBox(b))
+              )
+              .map((b) => b.id);
             updateBranchNodes(
               [],
-              wave.map((b) => b.id),
+              nonQueuedIds,
               [],
-              `⚡ Executing ${wave.length} AI format presets in parallel...`
+              `⚡ Executing ${wave.length} AI presets (up to ${AI_MAX_CONCURRENT} at a time)...`
             );
           }
           const results = await Promise.all(wave.map((box) => executeSingleAIBox(box)));
@@ -5885,6 +6003,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         await Promise.all([runContentBranch(), runImagesBranch()]);
       }
       if (isRunStopped(myRunId) || branchFatalError) {
+        if (useInAppElectronExtract && !extractFinished && electronBridge?.insiteFbExtractStop) {
+          electronBridge.insiteFbExtractStop().catch?.(() => {});
+        }
         if (batchItemId && !itemMirror.terminalFailed) {
           markItemFailed(isRunStopped(myRunId) ? 'Stopped by user' : 'Workflow step failed');
         }
@@ -5916,6 +6037,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         return false;
       }
       if (isRunStopped(myRunId) || branchFatalError) {
+        if (useInAppElectronExtract && !extractFinished && electronBridge?.insiteFbExtractStop) {
+          electronBridge.insiteFbExtractStop().catch?.(() => {});
+        }
         if (batchItemId && !itemMirror.terminalFailed) {
           markItemFailed(isRunStopped(myRunId) ? 'Stopped by user' : 'Workflow step failed');
         }
@@ -6248,18 +6372,14 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
     const shouldUseCode = (box as any).useGeneratedCode !== false;
     let sessionCode = itemOverride ? (itemOverride.listingCode || '') : (workflowContextRef.current?.listingCode || '');
     if (!sessionCode && !itemOverride) {
-      try {
-        sessionCode = localStorage.getItem('bolthaven_active_session_listing_code') || '';
-      } catch {}
+      sessionCode = readScopedListingCode(editingFormat.id);
     }
     if (!sessionCode) {
       sessionCode = generateUniqueListingCode((box as any).codeFormat || (cfg as any)?.codeFormat || 'AAA-######-AA');
       if (itemOverride) {
         updateBatchItemById(itemOverride.id, (prev) => ({ ...prev, listingCode: sessionCode, updatedAt: Date.now() }));
       } else {
-        try {
-          localStorage.setItem('bolthaven_active_session_listing_code', sessionCode);
-        } catch {}
+        writeScopedListingCode(editingFormat.id, sessionCode);
       }
     }
     const activeListingCode = sessionCode;
@@ -7116,7 +7236,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               : (hSrcId !== 'auto' && inIds.includes(hSrcId) ? [hSrcId] : []);
             const hRaw = hSrcList.map((id) => outMap[id] || '').filter(Boolean).join(' ');
             const parsedTags = Array.from(new Set((hRaw.match(/#[A-Za-z0-9_\u0E00-\u0E7F]+/g) || []).map((t) => t.trim())));
-            const resolvedInternalImgs = resolveExtensionImagesWithSources(nextBox, cfg, inIds, extImages);
+            const resolvedInternalImgs = resolveExtensionImagesWithSources(nextBox, cfg, inIds, extImages, editingFormat.id);
             await dispatchInternalSocialAutofill(nextBox, {
               platform: extPlatform,
               title: firstLineTitle.slice(0, 90),
@@ -7525,7 +7645,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               : (hSrcId !== 'auto' && inIds.includes(hSrcId) ? [hSrcId] : []);
             const hRaw = hSrcList.map((id) => item.aiGeneratedOutputs?.[id] || '').filter(Boolean).join(' ');
             const parsedTags = Array.from(new Set((hRaw.match(/#[A-Za-z0-9_\u0E00-\u0E7F]+/g) || []).map((t) => t.trim())));
-            const resolvedInternalImgs = resolveExtensionImagesWithSources(targetBox, cfg, inIds, extImages);
+            const resolvedInternalImgs = resolveExtensionImagesWithSources(targetBox, cfg, inIds, extImages, editingFormat.id);
             await dispatchInternalSocialAutofill(targetBox, {
               platform: extPlatform,
               title: firstLineTitle.slice(0, 90),
@@ -7821,14 +7941,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 condoName: (tgBox as any).browserCondoName || projectName || '',
                 nodeId: tgId,
                 groupName,
+                formatId: editingFormat.id,
                 createdAt: new Date().toISOString(),
               };
-              localStorage.setItem(`bolthaven_hero_image_${tgId}`, JSON.stringify(payloadObj));
               if (!groupName.toLowerCase().includes('tiktok')) {
-                localStorage.setItem('bolthaven_last_hero_image', JSON.stringify(payloadObj));
+                writeScopedHeroImage(editingFormat.id, tgId, payloadObj);
+              } else {
+                localStorage.setItem(getScopedHeroImageKey(editingFormat.id, tgId), JSON.stringify(payloadObj));
               }
-              window.dispatchEvent(new CustomEvent('ea_hero_image_updated', { detail: payloadObj }));
-              window.dispatchEvent(new CustomEvent('bolthaven_hero_image_updated', { detail: { url: heroUrl, condoName: projectName, nodeId: tgId } }));
+              dispatchScopedHeroUpdated(editingFormat.id, payloadObj);
             }
             if (autoDeleteChat && heroRes?.ok && heroRes?.allTabsClosed && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('bave_close_insite_tabs', { detail: { formatId: editingFormat.id } }));
@@ -8042,9 +8163,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
 
           let stepListingCode = workflowContextRef.current?.listingCode || '';
           if (!stepListingCode) {
-            try {
-              stepListingCode = localStorage.getItem('bolthaven_active_session_listing_code') || '';
-            } catch {}
+            stepListingCode = readScopedListingCode(editingFormat.id);
           }
 
           await startAutomation({
@@ -9286,33 +9405,35 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           isOpen={isRunModalOpen}
           onClose={() => setIsRunModalOpen(false)}
           title={editingFormat?.config?.trigger?.sourceMode === 'manual' ? 'Run Manual Workflow' : 'Run Workflow'}
-          maxWidth={editingFormat?.config?.trigger?.sourceMode === 'manual' ? '920px' : '520px'}
+          maxWidth={editingFormat?.config?.trigger?.sourceMode === 'manual' ? '880px' : '490px'}
+          dialogClassName="ea-run-workflow-modal"
         >
           {editingFormat?.config?.trigger?.sourceMode === 'manual' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem', padding: '0.25rem 0' }}>
-              {/* Header Card (matched with Link Extraction Run modal) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {/* Header Card — Apple grouped inset banner */}
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.875rem',
-                  padding: '0.875rem 1rem',
-                  borderRadius: '10px',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
-                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                  gap: '0.75rem',
+                  padding: '0.75rem 0.875rem',
+                  borderRadius: '14px',
+                  backgroundColor: isDark ? '#252528' : '#F5F5F7',
+                  border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.09)',
                 }}
               >
                 <div
                   style={{
-                    width: '42px',
-                    height: '42px',
+                    width: '36px',
+                    height: '36px',
                     borderRadius: '10px',
-                    backgroundColor: '#326EE6',
-                    color: '#FFFFFF',
+                    backgroundColor: isDark ? 'rgba(120, 120, 128, 0.18)' : 'rgba(120, 120, 128, 0.1)',
+                    border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.1)',
+                    color: isDark ? '#F5F5F7' : '#1C1C1E',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '1.15rem',
+                    fontSize: '1rem',
                     flexShrink: 0,
                   }}
                 >
@@ -9320,17 +9441,18 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                    <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                    <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.015em' }}>
                       Run with Manual Input
                     </h4>
                     <span
                       style={{
-                        fontSize: '0.625rem',
-                        fontWeight: 700,
-                        padding: '2px 8px',
-                        borderRadius: '999px',
-                        backgroundColor: '#326EE6',
-                        color: '#FFFFFF',
+                        fontSize: '0.6875rem',
+                        fontWeight: 600,
+                        padding: '3px 10px',
+                        borderRadius: '9999px',
+                        backgroundColor: isDark ? 'rgba(120, 120, 128, 0.22)' : 'rgba(120, 120, 128, 0.12)',
+                        border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.1)',
+                        color: isDark ? '#F5F5F7' : '#1C1C1E',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
@@ -9339,7 +9461,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       <FiEdit3 size={10} /> Manual
                     </span>
                   </div>
-                  <p style={{ margin: '3px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                  <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
                     Enter property details and upload listing photos to run this workflow.
                   </p>
                 </div>
@@ -9350,24 +9472,24 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: '1fr 1fr',
-                  gap: '1rem',
+                  gap: '0.875rem',
                   alignItems: 'start',
                 }}
               >
                 {/* Left Column: Property Description / Content */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '24px' }}>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '26px' }}>
+                    <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.01em' }}>
                       Property Description / Content
                     </label>
                     <span
                       style={{
                         fontSize: '0.6875rem',
                         fontWeight: 600,
-                        padding: '1px 7px',
-                        borderRadius: '10px',
-                        backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9',
-                        color: 'var(--text-muted)',
+                        padding: '2px 9px',
+                        borderRadius: '9999px',
+                        backgroundColor: isDark ? 'rgba(120, 120, 128, 0.18)' : 'rgba(120, 120, 128, 0.1)',
+                        color: isDark ? 'rgba(235, 235, 245, 0.78)' : 'rgba(60, 60, 67, 0.78)',
                       }}
                     >
                       {manualDraftText.length} chars
@@ -9390,52 +9512,56 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     style={{
                       width: '100%',
                       boxSizing: 'border-box',
-                      height: '360px',
+                      height: '348px',
                       padding: '0.875rem',
-                      borderRadius: '10px',
-                      border: isDark ? '1px solid rgba(255, 255, 255, 0.09)' : '1px solid #CBD5E1',
-                      backgroundColor: isDark ? '#14171C' : '#FFFFFF',
+                      borderRadius: '14px',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.12)',
+                      backgroundColor: isDark ? 'rgba(118, 118, 128, 0.12)' : '#F5F5F7',
                       color: 'var(--text-primary)',
                       fontSize: '0.8125rem',
                       lineHeight: 1.55,
                       resize: 'none',
                       outline: 'none',
                       fontFamily: 'inherit',
-                      transition: 'border-color 0.15s ease',
+                      transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
                     }}
                     onFocus={(e) => {
-                      e.currentTarget.style.borderColor = '#326EE6';
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(10, 132, 255, 0.75)' : '#007AFF';
+                      e.currentTarget.style.boxShadow = isDark
+                        ? '0 0 0 3px rgba(10, 132, 255, 0.16)'
+                        : '0 0 0 3px rgba(0, 122, 255, 0.12)';
                     }}
                     onBlurCapture={(e) => {
-                      e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.09)' : '#CBD5E1';
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.12)';
+                      e.currentTarget.style.boxShadow = 'none';
                     }}
                   />
                 </div>
 
                 {/* Right Column: Upload Listing Photos & Grid Container */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '24px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '26px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <FiImage size={14} color="#326EE6" />
-                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      <FiImage size={14} style={{ color: isDark ? 'rgba(235, 235, 245, 0.78)' : 'rgba(60, 60, 67, 0.78)' }} />
+                      <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.01em' }}>
                         Listing Photos
                       </span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span
                         style={{
                           fontSize: '0.6875rem',
-                          fontWeight: 700,
-                          padding: '1px 7px',
-                          borderRadius: '10px',
+                          fontWeight: 600,
+                          padding: '2px 9px',
+                          borderRadius: '9999px',
                           backgroundColor:
                             (editingFormat.config.trigger.manualImages?.length || 0) > 0
-                              ? 'rgba(50, 110, 230, 0.16)'
-                              : (isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9'),
+                              ? (isDark ? 'rgba(48, 209, 88, 0.16)' : 'rgba(52, 199, 89, 0.14)')
+                              : (isDark ? 'rgba(120, 120, 128, 0.18)' : 'rgba(120, 120, 128, 0.1)'),
                           color:
                             (editingFormat.config.trigger.manualImages?.length || 0) > 0
-                              ? '#60A5FA'
-                              : 'var(--text-muted)',
+                              ? (isDark ? '#30D158' : '#1F9D45')
+                              : (isDark ? 'rgba(235, 235, 245, 0.78)' : 'rgba(60, 60, 67, 0.78)'),
                         }}
                       >
                         {editingFormat.config.trigger.manualImages?.length || 0} Photos
@@ -9447,13 +9573,13 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                           title={`Adjust images order (${formatShortcutKey(loadCanvasShortcuts().find((s) => s.id === 'open_image_order')?.key || 'j')})`}
                           style={{
                             height: '24px',
-                            padding: '0 8px',
+                            padding: '0 10px',
                             fontSize: '0.6875rem',
-                            fontWeight: 500,
-                            borderRadius: '5px',
-                            border: '1px solid rgba(59, 130, 246, 0.35)',
-                            backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                            color: '#60A5FA',
+                            fontWeight: 600,
+                            borderRadius: '9999px',
+                            border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                            backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                            color: isDark ? '#F5F5F7' : '#1C1C1E',
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '4px',
@@ -9479,12 +9605,14 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                           }}
                           title="Clear all photos"
                           style={{
-                            background: 'none',
+                            height: '24px',
+                            padding: '0 10px',
+                            borderRadius: '9999px',
                             border: 'none',
-                            color: '#EF4444',
+                            backgroundColor: isDark ? 'rgba(255, 69, 58, 0.16)' : 'rgba(255, 59, 48, 0.12)',
+                            color: isDark ? '#FF6961' : '#D70015',
                             fontSize: '0.6875rem',
                             cursor: 'pointer',
-                            padding: 0,
                             fontWeight: 600,
                           }}
                         >
@@ -9496,16 +9624,52 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
 
                   {/* Matching Height Container for Images Box */}
                   <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+                      if (files.length === 0) return;
+                      Promise.all(
+                        files.map(
+                          (file) =>
+                            new Promise<{ url: string; filename: string; mime_type: string; size_bytes: number }>((resolve) => {
+                              const reader = new FileReader();
+                              reader.onload = (ev) => {
+                                resolve({
+                                  url: ev.target?.result as string,
+                                  filename: file.name,
+                                  mime_type: file.type || 'image/jpeg',
+                                  size_bytes: file.size,
+                                });
+                              };
+                              reader.readAsDataURL(file);
+                            })
+                        )
+                      ).then((newImgs) => {
+                        const existing = editingFormat.config.trigger.manualImages || [];
+                        handleCanvasConfigChange({
+                          ...editingFormat.config,
+                          trigger: {
+                            ...editingFormat.config.trigger,
+                            manualImages: [...existing, ...newImgs],
+                          },
+                        });
+                      });
+                    }}
                     style={{
-                      height: '360px',
+                      height: '348px',
                       boxSizing: 'border-box',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '0.65rem',
                       padding: '0.75rem',
-                      borderRadius: '10px',
-                      backgroundColor: isDark ? '#14171C' : '#FFFFFF',
-                      border: isDark ? '1px solid rgba(255, 255, 255, 0.09)' : '1px solid #CBD5E1',
+                      borderRadius: '14px',
+                      backgroundColor: isDark ? 'rgba(118, 118, 128, 0.12)' : '#F5F5F7',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.12)',
                       overflow: 'hidden',
                     }}
                   >
@@ -9547,157 +9711,200 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       }}
                     />
 
-                    {/* Compact Upload Dropzone Header Bar */}
-                    <label
-                      htmlFor={`manual-run-modal-images-input-${format.id}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px',
-                        padding: '10px 12px',
-                        borderRadius: '8px',
-                        border: isDark ? '1px dashed rgba(255, 255, 255, 0.16)' : '1px dashed #CBD5E1',
-                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#F8FAFC',
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease',
-                        flexShrink: 0,
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = '#326EE6';
-                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(50, 110, 230, 0.08)' : '#EFF6FF';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.16)' : '#CBD5E1';
-                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.025)' : '#F8FAFC';
-                      }}
-                    >
-                      <FiUploadCloud size={16} color="#326EE6" />
-                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        Click to Upload Listing Photos
-                      </span>
-                      <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)' }}>
-                        · JPG, PNG, WEBP
-                      </span>
-                    </label>
-
-                    {/* Scrollable Photos Preview Grid with Clean Boundaries */}
                     {(editingFormat.config.trigger.manualImages || []).length > 0 ? (
-                      <div
-                        style={{
-                          flex: 1,
-                          minHeight: 0,
-                          overflowY: 'auto',
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(4, 1fr)',
-                          gridAutoRows: 'max-content',
-                          gap: '6px',
-                          paddingRight: '3px',
-                          paddingBottom: '8px',
-                        }}
-                      >
-                        {(editingFormat.config.trigger.manualImages || []).map((img, idx) => (
-                          <div
-                            key={idx}
-                            style={{
-                              position: 'relative',
-                              borderRadius: '7px',
-                              overflow: 'hidden',
-                              aspectRatio: '1',
-                              border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                              backgroundColor: isDark ? '#0B0D10' : '#E2E8F0',
-                            }}
-                          >
-                            <img
-                              src={img.url}
-                              alt={img.filename || `Photo ${idx + 1}`}
-                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                            />
-                            <span
+                      <>
+                        {/* Compact Upload More Bar when photos already exist */}
+                        <label
+                          htmlFor={`manual-run-modal-images-input-${format.id}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '7px',
+                            padding: '9px 12px',
+                            borderRadius: '11px',
+                            border: isDark ? '1.5px dashed rgba(255, 255, 255, 0.16)' : '1.5px dashed rgba(60, 60, 67, 0.2)',
+                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.035)' : '#FFFFFF',
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease',
+                            flexShrink: 0,
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.borderColor = isDark ? 'rgba(10, 132, 255, 0.65)' : '#007AFF';
+                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.1)' : 'rgba(0, 122, 255, 0.06)';
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(60, 60, 67, 0.2)';
+                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.035)' : '#FFFFFF';
+                          }}
+                        >
+                          <FiUploadCloud size={15} style={{ color: isDark ? '#0A84FF' : '#007AFF' }} />
+                          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                            Add More Photos
+                          </span>
+                          <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                            · JPG, PNG, WEBP
+                          </span>
+                        </label>
+
+                        {/* Scrollable Photos Preview Grid with Clean Boundaries */}
+                        <div
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            overflowY: 'auto',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(4, 1fr)',
+                            gridAutoRows: 'max-content',
+                            gap: '8px',
+                            paddingRight: '3px',
+                            paddingBottom: '8px',
+                          }}
+                        >
+                          {(editingFormat.config.trigger.manualImages || []).map((img, idx) => (
+                            <div
+                              key={idx}
                               style={{
-                                position: 'absolute',
-                                top: '4px',
-                                left: '4px',
-                                fontSize: '0.5625rem',
-                                fontWeight: 700,
-                                padding: '1px 5px',
-                                borderRadius: '4px',
-                                backgroundColor: 'rgba(0,0,0,0.72)',
-                                color: '#FFFFFF',
+                                position: 'relative',
+                                borderRadius: '10px',
+                                overflow: 'hidden',
+                                aspectRatio: '1',
+                                border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                                backgroundColor: isDark ? '#1C1C1E' : '#E5E5EA',
                               }}
                             >
-                              #{idx + 1}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                const updated = (editingFormat.config.trigger.manualImages || []).filter((_, i) => i !== idx);
-                                handleCanvasConfigChange({
-                                  ...editingFormat.config,
-                                  trigger: {
-                                    ...editingFormat.config.trigger,
-                                    manualImages: updated,
-                                  },
-                                });
-                              }}
-                              title="Remove photo"
-                              style={{
-                                position: 'absolute',
-                                top: '4px',
-                                right: '4px',
-                                width: '18px',
-                                height: '18px',
-                                borderRadius: '50%',
-                                backgroundColor: 'rgba(0,0,0,0.72)',
-                                color: '#FFFFFF',
-                                border: 'none',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                padding: 0,
-                              }}
-                            >
-                              <FiX size={10} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                              <img
+                                src={img.url}
+                                alt={img.filename || `Photo ${idx + 1}`}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                              />
+                              <span
+                                style={{
+                                  position: 'absolute',
+                                  top: '5px',
+                                  left: '5px',
+                                  fontSize: '0.5625rem',
+                                  fontWeight: 600,
+                                  padding: '1px 6px',
+                                  borderRadius: '9999px',
+                                  backgroundColor: 'rgba(0, 0, 0, 0.68)',
+                                  backdropFilter: 'blur(6px)',
+                                  color: '#FFFFFF',
+                                }}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  const updated = (editingFormat.config.trigger.manualImages || []).filter((_, i) => i !== idx);
+                                  handleCanvasConfigChange({
+                                    ...editingFormat.config,
+                                    trigger: {
+                                      ...editingFormat.config.trigger,
+                                      manualImages: updated,
+                                    },
+                                  });
+                                }}
+                                title="Remove photo"
+                                style={{
+                                  position: 'absolute',
+                                  top: '5px',
+                                  right: '5px',
+                                  width: '20px',
+                                  height: '20px',
+                                  borderRadius: '9999px',
+                                  backgroundColor: 'rgba(0, 0, 0, 0.68)',
+                                  backdropFilter: 'blur(6px)',
+                                  color: '#FFFFFF',
+                                  border: 'none',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  padding: 0,
+                                }}
+                              >
+                                <FiX size={10} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </>
                     ) : (
-                      <div
+                      /* Unified Centered Apple Upload Dropzone */
+                      <label
+                        htmlFor={`manual-run-modal-images-input-${format.id}`}
                         style={{
                           flex: 1,
                           display: 'flex',
                           flexDirection: 'column',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          gap: '6px',
-                          color: 'var(--text-muted)',
-                          fontSize: '0.75rem',
+                          gap: '10px',
+                          padding: '1.5rem',
+                          borderRadius: '11px',
+                          border: isDark ? '1.5px dashed rgba(255, 255, 255, 0.14)' : '1.5px dashed rgba(60, 60, 67, 0.18)',
+                          backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
                           textAlign: 'center',
-                          padding: '1rem',
+                          cursor: 'pointer',
+                          transition: 'border-color 0.15s ease, background-color 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.borderColor = isDark ? 'rgba(10, 132, 255, 0.65)' : '#007AFF';
+                          e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.08)' : 'rgba(0, 122, 255, 0.04)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(60, 60, 67, 0.18)';
+                          e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF';
                         }}
                       >
                         <div
                           style={{
-                            width: '40px',
-                            height: '40px',
-                            borderRadius: '10px',
-                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F1F5F9',
+                            width: '48px',
+                            height: '48px',
+                            borderRadius: '14px',
+                            backgroundColor: isDark ? 'rgba(10, 132, 255, 0.14)' : 'rgba(0, 122, 255, 0.1)',
+                            border: isDark ? '0.5px solid rgba(10, 132, 255, 0.28)' : '0.5px solid rgba(0, 122, 255, 0.2)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            marginBottom: '2px',
+                            color: isDark ? '#0A84FF' : '#007AFF',
                           }}
                         >
-                          <FiImage size={20} style={{ opacity: 0.5 }} />
+                          <FiUploadCloud size={22} />
                         </div>
-                        <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>No photos uploaded yet</span>
-                        <span style={{ fontSize: '0.6875rem', opacity: 0.7 }}>
-                          Click above to select multiple listing photos
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <span style={{ fontSize: '0.84375rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.015em' }}>
+                            Upload Listing Photos
+                          </span>
+                          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                            Click to browse or drag and drop photos here
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            marginTop: '2px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            height: '28px',
+                            padding: '0 14px',
+                            borderRadius: '9999px',
+                            backgroundColor: isDark ? 'rgba(120, 120, 128, 0.22)' : 'rgba(120, 120, 128, 0.1)',
+                            border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                            color: isDark ? '#F5F5F7' : '#1C1C1E',
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                          }}
+                        >
+                          Choose Photos
+                        </div>
+                        <span style={{ fontSize: '0.65625rem', color: 'var(--text-muted)', opacity: 0.78, letterSpacing: '0.02em' }}>
+                          JPG, PNG, WEBP
                         </span>
-                      </div>
+                      </label>
                     )}
                   </div>
                 </div>
@@ -9734,9 +9941,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                   display: 'flex',
                   justifyContent: 'flex-end',
                   alignItems: 'center',
-                  gap: '0.625rem',
+                  gap: '0.5rem',
                   paddingTop: '0.875rem',
-                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.1)',
                 }}
               >
                 <button
@@ -9744,14 +9951,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                   onClick={() => setIsRunModalOpen(false)}
                   style={{
                     height: '36px',
-                    padding: '0 16px',
-                    borderRadius: '8px',
-                    border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#FFFFFF',
-                    color: 'var(--text-secondary)',
+                    padding: '0 18px',
+                    borderRadius: '9999px',
+                    border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                    backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                    color: isDark ? 'rgba(235, 235, 245, 0.88)' : '#1C1C1E',
                     fontSize: '0.8125rem',
                     fontWeight: 600,
                     cursor: 'pointer',
+                    transition: 'background-color 0.15s ease',
                   }}
                 >
                   Cancel
@@ -9764,20 +9972,22 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                   }}
                   style={{
                     height: '36px',
-                    padding: '0 18px',
-                    borderRadius: '8px',
+                    padding: '0 20px',
+                    borderRadius: '9999px',
                     border: 'none',
-                    backgroundColor: '#326EE6',
+                    backgroundColor: isDark ? '#0A84FF' : '#007AFF',
                     color: '#FFFFFF',
                     fontSize: '0.8125rem',
                     fontWeight: 600,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '7px',
+                    boxShadow: '0 1px 4px rgba(10, 132, 255, 0.28)',
                     cursor: 'pointer',
+                    transition: 'background-color 0.15s ease',
                   }}
                 >
-                  <FiPlay size={13} style={{ fill: 'currentColor' }} />
+                  <FiPlay size={12} style={{ fill: 'currentColor' }} />
                   <span>Run Workflow</span>
                 </button>
               </div>
@@ -9793,44 +10003,46 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               const isTt = !isBatchMode && detected === 'tiktok';
               const isFb = !isBatchMode && detected === 'facebook';
               const hasUrl = isBatchMode ? supportedBatchUrls.length > 0 : Boolean(runFacebookUrl.trim());
-              const accentColor = isTt ? '#FE2C55' : isFb ? '#1877F2' : '#326EE6';
+              const accentColor = isTt ? '#FF375F' : isFb ? '#0A84FF' : (isDark ? '#0A84FF' : '#007AFF');
+              const iconColor = isTt ? '#FF375F' : isFb ? '#0A84FF' : (isDark ? '#F5F5F7' : '#1C1C1E');
 
               return (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', padding: '0.125rem 0' }}>
-                  {/* Compact Header + Inline Mode Switcher */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  {/* Header Card + Apple Pill Segmented Control */}
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: '10px',
-                      padding: '8px 10px',
-                      borderRadius: '10px',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
-                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                      gap: '12px',
+                      padding: '10px 12px',
+                      borderRadius: '14px',
+                      backgroundColor: isDark ? '#252528' : '#F5F5F7',
+                      border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.09)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                       <div
                         style={{
-                          width: '32px',
-                          height: '32px',
-                          borderRadius: '8px',
-                          backgroundColor: accentColor,
-                          color: '#FFFFFF',
+                          width: '34px',
+                          height: '34px',
+                          borderRadius: '10px',
+                          backgroundColor: isDark ? 'rgba(120, 120, 128, 0.18)' : 'rgba(120, 120, 128, 0.1)',
+                          border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.1)',
+                          color: iconColor,
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                           fontSize: '0.95rem',
                           flexShrink: 0,
-                          transition: 'background-color 0.15s ease',
+                          transition: 'color 0.15s ease',
                         }}
                       >
                         {isBatchMode ? <FiLayers /> : isTt ? <FaTiktok /> : isFb ? <FaFacebook /> : <FiLink />}
                       </div>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                          <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.015em' }}>
                             {isBatchMode
                               ? 'Batch Import'
                               : isTt
@@ -9842,12 +10054,12 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                           {isBatchMode && supportedBatchUrls.length > 0 && (
                             <span
                               style={{
-                                fontSize: '0.65rem',
-                                fontWeight: 700,
-                                padding: '1px 7px',
-                                borderRadius: '999px',
-                                backgroundColor: 'rgba(50, 110, 230, 0.2)',
-                                color: '#93C5FD',
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
+                                padding: '2px 8px',
+                                borderRadius: '9999px',
+                                backgroundColor: isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)',
+                                color: isDark ? '#5AC8FA' : '#007AFF',
                               }}
                             >
                               {supportedBatchUrls.length}
@@ -9856,7 +10068,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                             </span>
                           )}
                         </div>
-                        <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {isBatchMode
                             ? 'One Facebook or TikTok URL per line'
                             : 'Facebook or TikTok listing URL'}
@@ -9864,15 +10076,14 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       </div>
                     </div>
 
-                    {/* Slim Segmented Pill Toggle */}
+                    {/* Apple Segmented Pill Control */}
                     <div
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
                         padding: '3px',
-                        borderRadius: '8px',
-                        backgroundColor: isDark ? 'rgba(0, 0, 0, 0.35)' : '#E2E8F0',
-                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
+                        borderRadius: '9999px',
+                        backgroundColor: isDark ? 'rgba(118, 118, 128, 0.22)' : 'rgba(118, 118, 128, 0.12)',
                         flexShrink: 0,
                       }}
                     >
@@ -9880,18 +10091,22 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         type="button"
                         onClick={() => setRunLinkMode('single')}
                         style={{
-                          height: '26px',
-                          padding: '0 10px',
-                          borderRadius: '6px',
+                          height: '28px',
+                          padding: '0 12px',
+                          borderRadius: '9999px',
                           border: 'none',
                           backgroundColor: !isBatchMode
-                            ? isDark
-                              ? 'rgba(59, 130, 246, 0.28)'
-                              : '#FFFFFF'
+                            ? (isDark ? '#3A3A3C' : '#FFFFFF')
                             : 'transparent',
-                          color: !isBatchMode ? (isDark ? '#E0EAFF' : '#1E293B') : 'var(--text-muted)',
-                          fontSize: '0.72rem',
+                          color: !isBatchMode
+                            ? (isDark ? '#FFFFFF' : '#1C1C1E')
+                            : (isDark ? 'rgba(235, 235, 245, 0.6)' : 'rgba(60, 60, 67, 0.68)'),
+                          boxShadow: !isBatchMode
+                            ? (isDark ? '0 1px 3px rgba(0, 0, 0, 0.35)' : '0 1px 3px rgba(0, 0, 0, 0.1)')
+                            : 'none',
+                          fontSize: '0.75rem',
                           fontWeight: 600,
+                          letterSpacing: '-0.01em',
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -9906,18 +10121,22 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         type="button"
                         onClick={() => setRunLinkMode('batch')}
                         style={{
-                          height: '26px',
-                          padding: '0 10px',
-                          borderRadius: '6px',
+                          height: '28px',
+                          padding: '0 12px',
+                          borderRadius: '9999px',
                           border: 'none',
                           backgroundColor: isBatchMode
-                            ? isDark
-                              ? 'rgba(59, 130, 246, 0.28)'
-                              : '#FFFFFF'
+                            ? (isDark ? '#3A3A3C' : '#FFFFFF')
                             : 'transparent',
-                          color: isBatchMode ? (isDark ? '#E0EAFF' : '#1E293B') : 'var(--text-muted)',
-                          fontSize: '0.72rem',
+                          color: isBatchMode
+                            ? (isDark ? '#FFFFFF' : '#1C1C1E')
+                            : (isDark ? 'rgba(235, 235, 245, 0.6)' : 'rgba(60, 60, 67, 0.68)'),
+                          boxShadow: isBatchMode
+                            ? (isDark ? '0 1px 3px rgba(0, 0, 0, 0.35)' : '0 1px 3px rgba(0, 0, 0, 0.1)')
+                            : 'none',
+                          fontSize: '0.75rem',
                           fontWeight: 600,
+                          letterSpacing: '-0.01em',
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -9933,10 +10152,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
 
                   {/* URL Input Section */}
                   {isBatchMode ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                          Post URLs <span style={{ color: '#EF4444' }}>*</span>
+                        <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.01em' }}>
+                          Post URLs <span style={{ color: isDark ? '#FF453A' : '#FF3B30' }}>*</span>
                         </label>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                           {batchUrlsInput.trim() ? (
@@ -9944,13 +10163,13 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                               type="button"
                               onClick={() => setBatchUrlsInput('')}
                               style={{
-                                height: '22px',
-                                padding: '0 8px',
-                                borderRadius: '5px',
-                                border: '1px solid rgba(255, 255, 255, 0.12)',
-                                backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                                color: '#CBD5E1',
-                                fontSize: '0.67rem',
+                                height: '24px',
+                                padding: '0 10px',
+                                borderRadius: '9999px',
+                                border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                                backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                                color: isDark ? '#F5F5F7' : '#1C1C1E',
+                                fontSize: '0.6875rem',
                                 fontWeight: 600,
                                 cursor: 'pointer',
                               }}
@@ -9967,13 +10186,13 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                                 } catch {}
                               }}
                               style={{
-                                height: '22px',
-                                padding: '0 8px',
-                                borderRadius: '5px',
-                                border: '1px solid rgba(255, 255, 255, 0.12)',
-                                backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                                color: '#E2E8F0',
-                                fontSize: '0.67rem',
+                                height: '24px',
+                                padding: '0 10px',
+                                borderRadius: '9999px',
+                                border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                                backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                                color: isDark ? '#F5F5F7' : '#1C1C1E',
+                                fontSize: '0.6875rem',
                                 fontWeight: 600,
                                 cursor: 'pointer',
                               }}
@@ -9991,19 +10210,19 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         onChange={(e) => setBatchUrlsInput(e.target.value)}
                         style={{
                           width: '100%',
-                          minHeight: '96px',
+                          minHeight: '104px',
                           maxHeight: '180px',
-                          padding: '9px 11px',
-                          borderRadius: '8px',
+                          padding: '11px 13px',
+                          borderRadius: '12px',
                           border: hasUrl
-                            ? '1px solid rgba(59, 130, 246, 0.45)'
+                            ? (isDark ? '1px solid rgba(10, 132, 255, 0.65)' : '1px solid #007AFF')
                             : isDark
-                            ? '1px solid rgba(255, 255, 255, 0.1)'
-                            : '1px solid #CBD5E1',
-                          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : '#FFFFFF',
-                          color: isDark ? '#F1F5F9' : '#0F172A',
-                          fontSize: '0.76rem',
-                          lineHeight: 1.5,
+                            ? '1px solid rgba(255, 255, 255, 0.08)'
+                            : '1px solid rgba(60, 60, 67, 0.12)',
+                          backgroundColor: isDark ? 'rgba(118, 118, 128, 0.14)' : '#F5F5F7',
+                          color: isDark ? '#F5F5F7' : '#1C1C1E',
+                          fontSize: '0.78125rem',
+                          lineHeight: 1.55,
                           resize: 'vertical',
                           outline: 'none',
                           boxSizing: 'border-box',
@@ -10012,12 +10231,12 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       />
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                          Post URL <span style={{ color: '#EF4444' }}>*</span>
+                        <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.01em' }}>
+                          Post URL <span style={{ color: isDark ? '#FF453A' : '#FF3B30' }}>*</span>
                         </label>
-                        <span style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
+                        <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
                           Enter to run
                         </span>
                       </div>
@@ -10027,19 +10246,19 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           gap: '0.5rem',
-                          height: '38px',
-                          padding: '0 0.45rem 0 0.7rem',
-                          borderRadius: '8px',
+                          height: '42px',
+                          padding: '0 6px 0 12px',
+                          borderRadius: '12px',
                           border: hasUrl
-                            ? '1px solid rgba(59, 130, 246, 0.45)'
+                            ? (isDark ? '1px solid rgba(10, 132, 255, 0.65)' : '1px solid #007AFF')
                             : isDark
-                            ? '1px solid rgba(255, 255, 255, 0.1)'
-                            : '1px solid #CBD5E1',
-                          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : '#FFFFFF',
+                            ? '1px solid rgba(255, 255, 255, 0.08)'
+                            : '1px solid rgba(60, 60, 67, 0.12)',
+                          backgroundColor: isDark ? 'rgba(118, 118, 128, 0.14)' : '#F5F5F7',
                           transition: 'border-color 0.15s ease',
                         }}
                       >
-                        <FiLink size={14} style={{ color: hasUrl ? accentColor : 'var(--text-muted)', flexShrink: 0 }} />
+                        <FiLink size={14} style={{ color: hasUrl ? iconColor : 'var(--text-muted)', flexShrink: 0 }} />
                         <input
                           type="url"
                           autoFocus
@@ -10056,8 +10275,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                             border: 'none',
                             outline: 'none',
                             background: 'transparent',
-                            color: isDark ? '#F1F5F9' : '#0F172A',
-                            fontSize: '0.78rem',
+                            color: isDark ? '#F5F5F7' : '#1C1C1E',
+                            fontSize: '0.8125rem',
                             width: '100%',
                             minWidth: 0,
                           }}
@@ -10068,13 +10287,13 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                             onClick={() => setRunFacebookUrl('')}
                             title="Clear URL"
                             style={{
-                              height: '24px',
-                              padding: '0 9px',
-                              borderRadius: '5px',
-                              border: '1px solid rgba(255, 255, 255, 0.12)',
-                              backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                              color: '#CBD5E1',
-                              fontSize: '0.67rem',
+                              height: '28px',
+                              padding: '0 11px',
+                              borderRadius: '9999px',
+                              border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                              backgroundColor: isDark ? 'rgba(120, 120, 128, 0.22)' : '#FFFFFF',
+                              color: isDark ? '#F5F5F7' : '#1C1C1E',
+                              fontSize: '0.72rem',
                               fontWeight: 600,
                               cursor: 'pointer',
                               flexShrink: 0,
@@ -10093,13 +10312,13 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                             }}
                             title="Paste URL from clipboard"
                             style={{
-                              height: '24px',
-                              padding: '0 9px',
-                              borderRadius: '5px',
-                              border: '1px solid rgba(255, 255, 255, 0.12)',
-                              backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                              color: '#E2E8F0',
-                              fontSize: '0.67rem',
+                              height: '28px',
+                              padding: '0 11px',
+                              borderRadius: '9999px',
+                              border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                              backgroundColor: isDark ? 'rgba(120, 120, 128, 0.22)' : '#FFFFFF',
+                              color: isDark ? '#F5F5F7' : '#1C1C1E',
+                              fontSize: '0.72rem',
                               fontWeight: 600,
                               cursor: 'pointer',
                               flexShrink: 0,
@@ -10118,9 +10337,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       display: 'flex',
                       justifyContent: 'flex-end',
                       alignItems: 'center',
-                      gap: '0.625rem',
+                      gap: '0.5rem',
                       paddingTop: '0.875rem',
-                      borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                      borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.1)',
                     }}
                   >
                     <button
@@ -10128,21 +10347,21 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       onClick={() => setIsRunModalOpen(false)}
                       style={{
                         height: '36px',
-                        padding: '0 16px',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(255, 255, 255, 0.12)',
-                        backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                        color: '#E2E8F0',
+                        padding: '0 18px',
+                        borderRadius: '9999px',
+                        border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                        backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                        color: isDark ? 'rgba(235, 235, 245, 0.88)' : '#1C1C1E',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        transition: 'background-color 0.15s ease',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.1)';
+                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(120, 120, 128, 0.32)' : 'rgba(120, 120, 128, 0.18)';
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
+                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)';
                       }}
                     >
                       Cancel
@@ -10156,22 +10375,26 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       disabled={!hasUrl}
                       style={{
                         height: '36px',
-                        padding: '0 18px',
-                        borderRadius: '8px',
+                        padding: '0 20px',
+                        borderRadius: '9999px',
                         border: 'none',
-                        backgroundColor: accentColor,
-                        color: '#FFFFFF',
+                        backgroundColor: hasUrl
+                          ? accentColor
+                          : (isDark ? 'rgba(120, 120, 128, 0.24)' : 'rgba(120, 120, 128, 0.14)'),
+                        color: hasUrl
+                          ? '#FFFFFF'
+                          : (isDark ? 'rgba(235, 235, 245, 0.45)' : 'rgba(60, 60, 67, 0.38)'),
                         fontSize: '0.8125rem',
                         fontWeight: 600,
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '7px',
-                        opacity: !hasUrl ? 0.5 : 1,
+                        boxShadow: hasUrl ? '0 1px 4px rgba(10, 132, 255, 0.28)' : 'none',
                         cursor: !hasUrl ? 'not-allowed' : 'pointer',
-                        transition: 'all 0.15s ease',
+                        transition: 'background-color 0.15s ease, color 0.15s ease',
                       }}
                     >
-                      <FiPlay size={13} style={{ fill: 'currentColor' }} />
+                      <FiPlay size={12} style={{ fill: 'currentColor' }} />
                       <span>
                         {isBatchMode
                           ? `Run Batch (${supportedBatchUrls.length} Link${supportedBatchUrls.length === 1 ? '' : 's'})`
@@ -10210,35 +10433,35 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <div
                 style={{
-                  width: '38px',
-                  height: '38px',
+                  width: '36px',
+                  height: '36px',
                   borderRadius: '10px',
-                  backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : 'rgba(239, 68, 68, 0.08)',
-                  border: isDark ? '1px solid rgba(239, 68, 68, 0.22)' : '1px solid rgba(239, 68, 68, 0.18)',
+                  backgroundColor: isDark ? 'rgba(255, 69, 58, 0.15)' : 'rgba(255, 59, 48, 0.1)',
+                  border: isDark ? '0.5px solid rgba(255, 69, 58, 0.28)' : '0.5px solid rgba(255, 59, 48, 0.2)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: isDark ? '#F87171' : '#DC2626',
+                  color: isDark ? '#FF453A' : '#FF3B30',
                   flexShrink: 0,
-                  boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.05)',
                 }}
               >
-                <FiTrash2 size={17} />
+                <FiTrash2 size={16} />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                <span style={{ fontWeight: 650, fontSize: '0.95rem', color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                <span style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--text-primary)', letterSpacing: '-0.015em' }}>
                   Clear Canvas Data & Results
                 </span>
-                <span style={{ fontSize: '0.735rem', color: isDark ? '#94A3B8' : '#64748B' }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                   Reset node outputs while keeping workflow intact
                 </span>
               </div>
             </div>
           }
-          maxWidth="460px"
+          maxWidth="456px"
+          dialogClassName="ea-run-workflow-modal"
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '0.25rem 0' }}>
-            <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
+            <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
               Are you sure you want to clear all extracted post content, property photos, AI generated outputs, and execution results from the canvas? This will reset all nodes back to their ready state.
             </p>
 
@@ -10246,24 +10469,24 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               style={{
                 display: 'flex',
                 alignItems: 'flex-start',
-                gap: '0.625rem',
-                padding: '0.75rem 0.875rem',
-                borderRadius: '8px',
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(0, 0, 0, 0.02)',
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.07)' : '1px solid rgba(0, 0, 0, 0.06)',
+                gap: '0.65rem',
+                padding: '12px 14px',
+                borderRadius: '14px',
+                backgroundColor: isDark ? '#252528' : '#F5F5F7',
+                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.09)',
               }}
             >
               <div
                 style={{
-                  width: '18px',
-                  height: '18px',
-                  borderRadius: '50%',
-                  backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : 'rgba(16, 185, 129, 0.12)',
-                  border: isDark ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(16, 185, 129, 0.25)',
+                  width: '20px',
+                  height: '20px',
+                  borderRadius: '9999px',
+                  backgroundColor: isDark ? 'rgba(48, 209, 88, 0.16)' : 'rgba(52, 199, 89, 0.14)',
+                  border: isDark ? '0.5px solid rgba(48, 209, 88, 0.3)' : '0.5px solid rgba(52, 199, 89, 0.25)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: isDark ? '#34D399' : '#059669',
+                  color: isDark ? '#30D158' : '#1F9D45',
                   flexShrink: 0,
                   marginTop: '1px',
                 }}
@@ -10271,10 +10494,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 <FiCheck size={11} strokeWidth={3} />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                <span style={{ fontSize: '0.775rem', fontWeight: 600, color: isDark ? '#E2E8F0' : '#1E293B' }}>
+                <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
                   Workflow Preserved
                 </span>
-                <span style={{ fontSize: '0.735rem', color: isDark ? '#94A3B8' : '#64748B', lineHeight: 1.45 }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
                   Your workflow structure, prompt presets, browser profiles, and connections will remain untouched.
                 </span>
               </div>
@@ -10291,45 +10514,42 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'flex-end',
-                gap: '0.625rem',
+                gap: '0.5rem',
                 paddingTop: '0.875rem',
-                borderTop: '1px solid var(--border-color)',
+                borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(60, 60, 67, 0.1)',
               }}
             >
               <button
                 type="button"
                 onClick={() => setShowClearConfirmModal(false)}
                 style={{
-                  height: '34px',
-                  padding: '0 14px',
-                  borderRadius: '7px',
+                  height: '36px',
+                  padding: '0 18px',
+                  borderRadius: '9999px',
                   fontSize: '0.8125rem',
-                  fontWeight: 500,
+                  fontWeight: 600,
                   cursor: 'pointer',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#F8FAFC',
-                  border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #E2E8F0',
-                  color: isDark ? '#E2E8F0' : '#475569',
-                  transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
+                  backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+                  border: isDark ? '0.5px solid rgba(255, 255, 255, 0.1)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+                  color: isDark ? 'rgba(235, 235, 245, 0.88)' : '#1C1C1E',
+                  transition: 'background-color 0.15s ease',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   outline: 'none',
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.09)' : '#F1F5F9';
-                  e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.18)' : '#CBD5E1';
-                  e.currentTarget.style.color = isDark ? '#FFFFFF' : '#1E293B';
+                  e.currentTarget.style.backgroundColor = isDark ? 'rgba(120, 120, 128, 0.32)' : 'rgba(120, 120, 128, 0.18)';
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.05)' : '#F8FAFC';
-                  e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0';
-                  e.currentTarget.style.color = isDark ? '#E2E8F0' : '#475569';
+                  e.currentTarget.style.backgroundColor = isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)';
                 }}
               >
                 Cancel
               </button>
               <button
                 type="button"
+                className="ea-confirm-danger-btn"
                 disabled={!clearConfirmChecked}
                 onClick={() => {
                   if (!clearConfirmChecked) return;
@@ -10348,32 +10568,26 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                   } catch { }
                 }}
                 style={{
-                  height: '34px',
-                  padding: '0 14px',
-                  borderRadius: '7px',
+                  height: '36px',
+                  padding: '0 18px',
+                  borderRadius: '9999px',
                   fontSize: '0.8125rem',
-                  fontWeight: 550,
+                  fontWeight: 600,
                   cursor: clearConfirmChecked ? 'pointer' : 'not-allowed',
-                  opacity: clearConfirmChecked ? 1 : 0.45,
-                  backgroundColor: '#DC2626',
-                  border: '1px solid rgba(220, 38, 38, 0.8)',
-                  color: '#FFFFFF',
+                  backgroundColor: clearConfirmChecked
+                    ? (isDark ? '#FF453A' : '#FF3B30')
+                    : (isDark ? 'rgba(255, 69, 58, 0.22)' : 'rgba(255, 59, 48, 0.16)'),
+                  border: 'none',
+                  color: clearConfirmChecked
+                    ? '#FFFFFF'
+                    : (isDark ? 'rgba(255, 255, 255, 0.48)' : 'rgba(255, 59, 48, 0.55)'),
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '6px',
-                  boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.25)',
-                  transition: 'background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease',
+                  boxShadow: clearConfirmChecked ? '0 1px 4px rgba(255, 69, 58, 0.28)' : 'none',
+                  transition: 'background-color 0.15s ease, color 0.15s ease',
                   outline: 'none',
-                }}
-                onMouseEnter={(e) => {
-                  if (!clearConfirmChecked) return;
-                  e.currentTarget.style.backgroundColor = '#B91C1C';
-                  e.currentTarget.style.borderColor = '#991B1B';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = '#DC2626';
-                  e.currentTarget.style.borderColor = 'rgba(220, 38, 38, 0.8)';
                 }}
               >
                 <FiTrash2 size={13} />
@@ -11475,10 +11689,10 @@ export const CreateWorkflowView: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* Active & Background Parallel Canvas Sessions (only the visible canvas mounts DOM/SVG; background runs render null) */}
+          {/* Active & Running Canvas Sessions only (idle background canvases unmount cleanly; cachedWorkflowRunMemory + IndexedDB preserve state) */}
           {(() => {
             const activeSessionList = allowBackgroundSessions
-              ? mountedSessionIds
+              ? mountedSessionIds.filter((id) => (isCanvasOpen && visibleFormatId === id) || runningFormatIds.has(id))
               : mountedSessionIds.filter((id) => isCanvasOpen && visibleFormatId === id);
             const sessionIdsToRender =
               isCanvasOpen && editingFormat && !activeSessionList.includes(editingFormat.id)

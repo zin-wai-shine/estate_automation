@@ -101,10 +101,18 @@ function persistCanvasImage(sourceFilePath, fileName) {
 
 const REFERENCE_IMAGE_CACHE_FILE = path.join(defaultProcessingDir, '.fb_hero_reference_image.json');
 
-function loadPersistedReferenceImageFromDisk() {
+function getReferenceImageCacheFile(boxId) {
+  const safeId = String(boxId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  return safeId
+    ? path.join(defaultProcessingDir, `.fb_hero_reference_image_${safeId}.json`)
+    : REFERENCE_IMAGE_CACHE_FILE;
+}
+
+function loadPersistedReferenceImageFromDisk(boxId) {
   try {
-    if (fs.existsSync(REFERENCE_IMAGE_CACHE_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(REFERENCE_IMAGE_CACHE_FILE, 'utf8'));
+    const file = getReferenceImageCacheFile(boxId);
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (parsed && typeof parsed.reference_image === 'string' && parsed.reference_image.length > 0) {
         return parsed.reference_image;
       }
@@ -115,8 +123,9 @@ function loadPersistedReferenceImageFromDisk() {
 
 function savePersistedReferenceImageToDisk(dataUrl, boxId) {
   try {
+    const file = getReferenceImageCacheFile(boxId);
     fs.writeFileSync(
-      REFERENCE_IMAGE_CACHE_FILE,
+      file,
       JSON.stringify({
         reference_image: dataUrl || '',
         box_id: boxId || '',
@@ -129,10 +138,11 @@ function savePersistedReferenceImageToDisk(dataUrl, boxId) {
   }
 }
 
-function deletePersistedReferenceImageFromDisk() {
+function deletePersistedReferenceImageFromDisk(boxId) {
   try {
-    if (fs.existsSync(REFERENCE_IMAGE_CACHE_FILE)) {
-      fs.unlinkSync(REFERENCE_IMAGE_CACHE_FILE);
+    const file = getReferenceImageCacheFile(boxId);
+    if (fs.existsSync(file)) {
+      fs.unlinkSync(file);
     }
   } catch (e) {}
 }
@@ -4186,7 +4196,16 @@ function mergeTabGroups(scannedGroups, liveGroups) {
           profileKey: pKey || rawPKey,
           paired_at: new Date().toISOString(),
         };
-        registeredProfiles.push(entry);
+        const matchKey = entry.profileKey;
+        const existingIdx = registeredProfiles.findIndex((p) => p && p.profileKey === matchKey);
+        if (existingIdx >= 0) {
+          registeredProfiles[existingIdx] = entry;
+        } else {
+          registeredProfiles.push(entry);
+          if (registeredProfiles.length > 50) {
+            registeredProfiles.splice(0, registeredProfiles.length - 50);
+          }
+        }
         // Also update fast-lookup map so focusChromeTabGroup can find live data instantly
         if (pKey && Array.isArray(payload.tabGroups) && payload.tabGroups.length > 0) {
           const prevLive = liveTabGroupsByKey[pKey] || [];
@@ -4200,7 +4219,12 @@ function mergeTabGroups(scannedGroups, liveGroups) {
             if (key) liveMap.set(key, g);
           }
           liveTabGroupsByKey[pKey] = Array.from(liveMap.values());
-          console.log(`[COMPANION] Live tab groups updated for "${pKey}":`, liveTabGroupsByKey[pKey].map((g) => `${g.title || g.name}(${Array.isArray(g.tabs)?g.tabs.length:0})`).join(', '));
+          const tabGroupsSig = liveTabGroupsByKey[pKey].map((g) => `${g.title || g.name}(${Array.isArray(g.tabs) ? g.tabs.length : 0})`).join(', ');
+          if (!global.__lastTabGroupsSigByKey) global.__lastTabGroupsSigByKey = {};
+          if (global.__lastTabGroupsSigByKey[pKey] !== tabGroupsSig) {
+            global.__lastTabGroupsSigByKey[pKey] = tabGroupsSig;
+            console.log(`[COMPANION] Live tab groups updated for "${pKey}":`, tabGroupsSig);
+          }
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'success', paired: true }));
@@ -4981,57 +5005,66 @@ function mergeTabGroups(scannedGroups, liveGroups) {
             .filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i);
           const userContent = isJSONRequest ? `${prompt}\n\n=== CONTENT ===\n${rawContent}` : fullPrompt;
 
-          for (const rwModel of rwModelsToTry) {
-            try {
-              const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 45000);
-              const rwResp = await fetch('https://api.runware.ai/v1/chat/completions', {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${rwKey}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  model: rwModel,
-                  messages: [
-                    { role: 'system', content: 'You are a professional real estate marketing copywriter. Follow instructions precisely and output only the requested final text.' },
-                    { role: 'user', content: userContent },
-                  ],
-                  temperature: 0.2,
-                  max_tokens: 4096,
-                }),
-                signal: controller.signal,
-              });
-              clearTimeout(timeout);
-              const rwJson = await rwResp.json().catch(() => null);
-              const rwText = rwJson?.choices?.[0]?.message?.content;
-              if (rwResp.ok && typeof rwText === 'string' && rwText.trim()) {
-                generatedText = rwText.trim();
-                console.log(`[COMPANION] /generate-ai (Runware) succeeded with model: ${rwModel}`);
-                break;
-              } else {
-                lastError = rwJson?.error?.message || `Runware HTTP ${rwResp.status}`;
-                console.warn(`[COMPANION] /generate-ai Runware model ${rwModel} failed: ${lastError}`);
-                if (/insufficient|balance|credit|unauthorized|invalid api key/i.test(String(lastError))) break;
+          if (global.__rwTextQuotaExhaustedUntil && Date.now() < global.__rwTextQuotaExhaustedUntil) {
+            lastError = 'Insufficient credits (Runware quota cooldown)';
+          } else {
+            for (const rwModel of rwModelsToTry) {
+              try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 45000);
+                const rwResp = await fetch('https://api.runware.ai/v1/chat/completions', {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Bearer ${rwKey}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    model: rwModel,
+                    messages: [
+                      { role: 'system', content: 'You are a professional real estate marketing copywriter. Follow instructions precisely and output only the requested final text.' },
+                      { role: 'user', content: userContent },
+                    ],
+                    temperature: 0.2,
+                    max_tokens: 4096,
+                  }),
+                  signal: controller.signal,
+                });
+                clearTimeout(timeout);
+                const rwJson = await rwResp.json().catch(() => null);
+                const rwText = rwJson?.choices?.[0]?.message?.content;
+                if (rwResp.ok && typeof rwText === 'string' && rwText.trim()) {
+                  generatedText = rwText.trim();
+                  console.log(`[COMPANION] /generate-ai (Runware) succeeded with model: ${rwModel}`);
+                  break;
+                } else {
+                  lastError = rwJson?.error?.message || `Runware HTTP ${rwResp.status}`;
+                  console.warn(`[COMPANION] /generate-ai Runware model ${rwModel} failed: ${lastError}`);
+                  if (/insufficient|balance|credit|unauthorized|invalid api key/i.test(String(lastError))) {
+                    global.__rwTextQuotaExhaustedUntil = Date.now() + 5 * 60 * 1000;
+                    break;
+                  }
+                }
+              } catch (rwErr) {
+                lastError = rwErr.message;
+                console.warn(`[COMPANION] /generate-ai Runware model ${rwModel} error: ${rwErr.message}`);
               }
-            } catch (rwErr) {
-              lastError = rwErr.message;
-              console.warn(`[COMPANION] /generate-ai Runware model ${rwModel} error: ${rwErr.message}`);
             }
           }
         } else {
-          const initialModel = (requestedModel && !requestedModel.startsWith('gpt-'))
-            ? requestedModel
-            : 'gemini-flash-lite-latest';
+          const isValidGeminiModel =
+            requestedModel &&
+            !/^(claude|gpt-|openai:|o[134](?:-|$)|deepseek|runware:)/i.test(requestedModel) &&
+            !/gemini-3\.5/i.test(requestedModel);
+          const initialModel = isValidGeminiModel ? requestedModel : 'gemini-2.5-flash';
 
-          const modelsToTry = [initialModel, 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-flash-lite-latest', 'gemini-flash-latest']
+          const modelsToTry = [initialModel, 'gemini-2.5-flash', 'gemini-flash-lite-latest']
             .filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i);
 
           for (const candidateModel of modelsToTry) {
             try {
               const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${key}`;
               const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 60000);
+              const timeout = setTimeout(() => controller.abort(), 25000);
 
               const aiResp = await fetch(geminiEndpoint, {
                 method: 'POST',
@@ -5055,6 +5088,9 @@ function mergeTabGroups(scannedGroups, liveGroups) {
               } else {
                 lastError = data.error?.message || `HTTP ${aiResp.status}`;
                 console.warn(`[COMPANION] /generate-ai model ${candidateModel} failed: ${lastError}`);
+                if (aiResp.status === 400 || aiResp.status === 401 || aiResp.status === 403 || aiResp.status === 429) {
+                  break;
+                }
               }
             } catch (modelErr) {
               lastError = modelErr.message;
@@ -5137,10 +5173,11 @@ function mergeTabGroups(scannedGroups, liveGroups) {
 
   // ── Persistent Reference Image Storage (GET / POST / DELETE) ───────────────
   if (url.pathname === '/reference-image') {
+    const queryBoxId = (url.searchParams.get('box_id') || '').trim();
     if (req.method === 'GET') {
-      const refImg = loadPersistedReferenceImageFromDisk();
+      const refImg = loadPersistedReferenceImageFromDisk(queryBoxId);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ status: 'ok', reference_image: refImg || '' }));
+      return res.end(JSON.stringify({ status: 'ok', box_id: queryBoxId, reference_image: refImg || '' }));
     }
     if (req.method === 'POST') {
       let body = '';
@@ -5148,14 +5185,15 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       req.on('end', () => {
         try {
           const payload = JSON.parse(body || '{}');
+          const targetBoxId = String(payload.box_id || queryBoxId || '').trim();
           if (payload.reference_image) {
-            savePersistedReferenceImageToDisk(payload.reference_image, payload.box_id || '');
-            console.log(`[COMPANION] 🖼️ Saved persistent FB Hero Reference Image (${Math.round(payload.reference_image.length / 1024)} KB)`);
+            savePersistedReferenceImageToDisk(payload.reference_image, targetBoxId);
+            console.log(`[COMPANION] 🖼️ Saved persistent FB Hero Reference Image (${targetBoxId || 'global'}, ${Math.round(payload.reference_image.length / 1024)} KB)`);
           } else {
-            deletePersistedReferenceImageFromDisk();
+            deletePersistedReferenceImageFromDisk(targetBoxId);
           }
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ status: 'ok' }));
+          return res.end(JSON.stringify({ status: 'ok', box_id: targetBoxId }));
         } catch (err) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: err.message }));
@@ -5164,10 +5202,10 @@ function mergeTabGroups(scannedGroups, liveGroups) {
       return;
     }
     if (req.method === 'DELETE') {
-      deletePersistedReferenceImageFromDisk();
-      console.log('[COMPANION] 🗑️ Cleared persistent FB Hero Reference Image');
+      deletePersistedReferenceImageFromDisk(queryBoxId);
+      console.log(`[COMPANION] 🗑️ Cleared persistent FB Hero Reference Image (${queryBoxId || 'global'})`);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ status: 'ok' }));
+      return res.end(JSON.stringify({ status: 'ok', box_id: queryBoxId }));
     }
   }
 
