@@ -30,6 +30,9 @@ EXCLUDES=(
   --exclude 'backend/tmp'
   --exclude 'backend/browser-profiles'
   --exclude 'backend/data/browser-profiles'
+  --exclude 'backend/data/fb_synced_sessions.json'
+  --exclude 'backend/data/browser_sync_config.json'
+  --exclude 'backend/data/insite_*'
   --exclude 'backend/data/screenshots'
   --exclude 'backend/data/mobile_runs.json'
   --exclude 'backend/storage/uploads'
@@ -52,11 +55,11 @@ rsync -az \
   "$PROJECT_DIR/" "$VPS_HOST:$VPS_DIR/"
 
 if [ ${#SERVICES[@]} -eq 0 ]; then
-  SERVICES=(api frontend browser-worker public-web proxy)
+  SERVICES=(api frontend public-web proxy)
 fi
 
 echo "[deploy-vps] Rebuilding and restarting on VPS: ${SERVICES[*]} ..."
-ssh "$VPS_HOST" "cd $VPS_DIR && chmod +x proxy/entrypoint.vps.sh backend/entrypoint.browser.sh && docker compose -f docker-compose.vps.yml up -d --build ${SERVICES[*]}"
+ssh "$VPS_HOST" "cd $VPS_DIR && chmod +x proxy/entrypoint.vps.sh backend/entrypoint.browser.sh && docker compose -f docker-compose.vps.yml up -d --remove-orphans --build ${SERVICES[*]}"
 
 echo "[deploy-vps] Checking live VPS health..."
 sleep 2

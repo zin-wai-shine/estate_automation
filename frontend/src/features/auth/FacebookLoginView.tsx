@@ -4,12 +4,19 @@ import { Badge } from '../../components/ui/Badge';
 import { Select } from '../../components/ui/Select';
 import { apiUrl, isLocalClientHost } from '../../services/apiClient';
 import {
+  getAllInAppFacebookStatuses,
+  getInAppFacebookStatus,
+  openInAppFacebookLogin,
+  logoutInAppFacebook,
+} from '../../services/browserSyncService';
+import {
   fetchBrowserProfiles,
   syncBrowserProfiles,
   openBrowserTab,
   formatBrowserProfileOptionLabel,
 } from '../browser-processing/browserAutomationService';
 import type { BrowserProfile } from '../browser-processing/types';
+import { InAppFacebookLoginModal, type InAppFbOverlayResult } from './InAppFacebookLoginModal';
 import {
   FiArrowLeft,
   FiLock,
@@ -41,6 +48,7 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
   onSuccess,
 }) => {
   const [step, setStep] = useState<number>(2); // 2: awaiting sync, 4: connected
+  const [isBrowserSyncDisabled, setIsBrowserSyncDisabled] = useState<boolean>(false);
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [selectedProfileKey, setSelectedProfileKey] = useState<string>(() => {
     try {
@@ -66,7 +74,9 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
   const [accountEmail, setAccountEmail] = useState('');
   const [syncedCookieCount, setSyncedCookieCount] = useState<number>(0);
   const [syncedProfiles, setSyncedProfiles] = useState<Array<{ profile_key: string; profile_name?: string; c_user?: string; account_display_name?: string; cookie_count?: number }>>([]);
+  const [nativeFbByProfile, setNativeFbByProfile] = useState<Record<string, { connected: boolean; cUser: string }>>({});
   const [showCloudVnc, setShowCloudVnc] = useState<boolean>(false);
+  const [fbOverlayTarget, setFbOverlayTarget] = useState<{ profileKey: string; profileName: string } | null>(null);
 
   const matchedProfile = profiles.find((p) => p.profile_key === selectedProfileKey) || profiles[0] || null;
   const activeProfileKey = selectedProfileKey || matchedProfile?.profile_key || 'Default';
@@ -89,6 +99,14 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
       if (list.length > 0) {
         setProfiles(list);
         setCompanionReady(true);
+        const allMap = await getAllInAppFacebookStatuses(list.map((p) => p.profile_key));
+        if (allMap) {
+          const compact: Record<string, { connected: boolean; cUser: string }> = {};
+          for (const [k, v] of Object.entries(allMap)) {
+            compact[k] = { connected: Boolean(v?.connected), cUser: String(v?.cUser || '') };
+          }
+          setNativeFbByProfile(compact);
+        }
         setSelectedProfileKey((prevKey) => {
           const exists = list.find((p) => p.profile_key === prevKey);
           if (exists) {
@@ -117,6 +135,28 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
     try {
       const res = await fetch(apiUrl('/api/social/facebook/browser/status'));
       const data = await res.json();
+      if (data.browser_sync_disabled) {
+        setIsBrowserSyncDisabled(true);
+        setStep(2);
+        return;
+      }
+      setIsBrowserSyncDisabled(false);
+      const nativeStatus = await getInAppFacebookStatus(selectedProfileKey);
+      if (nativeStatus?.ok) {
+        setNativeFbByProfile((prev) => ({
+          ...prev,
+          [selectedProfileKey || 'Default']: { connected: Boolean(nativeStatus.connected), cUser: String(nativeStatus.cUser || '') },
+        }));
+        if (nativeStatus.connected) {
+          setStep(4);
+          setAccountEmail(`In-App Session (${selectedProfileName || selectedProfileKey || 'Default'}) · FB #${nativeStatus.cUser}`);
+          setNotification('Native In-App Facebook session active (isolated on your Mac).');
+        } else {
+          setStep(2);
+          setAccountEmail('');
+        }
+        return;
+      }
       if (Array.isArray(data.synced_profiles)) {
         setSyncedProfiles(data.synced_profiles);
       }
@@ -145,7 +185,7 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
     checkCurrentSessionStatus();
   }, [loadChromeProfiles, checkCurrentSessionStatus]);
 
-  const handleSelectProfile = (val: string) => {
+  const handleSelectProfile = async (val: string) => {
     setSelectedProfileKey(val);
     const found = profiles.find((p) => p.profile_key === val);
     const nextName = found?.display_name || val;
@@ -155,6 +195,21 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
       localStorage.setItem(STORAGE_PROFILE_KEY, val);
       localStorage.setItem(STORAGE_PROFILE_NAME, nextName);
     } catch {}
+    const nativeStatus = await getInAppFacebookStatus(val);
+    if (nativeStatus?.ok) {
+      setNativeFbByProfile((prev) => ({
+        ...prev,
+        [val]: { connected: Boolean(nativeStatus.connected), cUser: String(nativeStatus.cUser || '') },
+      }));
+      if (nativeStatus.connected) {
+        setStep(4);
+        setAccountEmail(`In-App Session (${nextName}) · FB #${nativeStatus.cUser}`);
+        setNotification(`Active In-App account "${nextName}" (FB #${nativeStatus.cUser}).`);
+      } else {
+        setStep(2);
+        setAccountEmail('');
+      }
+    }
   };
 
   const handleOpenSelectedChromeProfile = async () => {
@@ -206,47 +261,71 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
     }
   };
 
+  const handleFbOverlayComplete = (res: InAppFbOverlayResult) => {
+    const target = fbOverlayTarget;
+    setFbOverlayTarget(null);
+    setIsSyncingBrowser(false);
+    if (!target) return;
+    if (res.connected && res.cUser) {
+      setNativeFbByProfile((prev) => ({
+        ...prev,
+        [target.profileKey]: { connected: true, cUser: String(res.cUser || '') },
+      }));
+      setAccountEmail(`In-App Session (${target.profileName}) · FB #${res.cUser}`);
+      setSyncedCookieCount(0);
+      setShowCloudVnc(false);
+      setStep(4);
+      setSyncError('');
+      setNotification(`Facebook connected natively inside Bave for "${target.profileName}" (FB #${res.cUser})!`);
+    } else if (res.error) {
+      setSyncError(res.error);
+      setNotification('');
+    } else {
+      setNotification('');
+    }
+  };
+
   const handleSyncFromBrowserProfile = async () => {
     if (isSyncingBrowser) return;
     setIsSyncingBrowser(true);
     setSyncError('');
-    setNotification(`Syncing cookies from Chrome profile "${activeProfileName}" (${activeProfileKey})...`);
+    setNotification(`Opening native In-App Facebook sign-in for "${activeProfileName}" (${activeProfileKey})...`);
 
     const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
 
+    if (bridge?.isElectron && bridge?.insiteFbOverlayOpen) {
+      setFbOverlayTarget({ profileKey: activeProfileKey, profileName: activeProfileName });
+      return;
+    }
+
     try {
+      // Fallback Child BrowserWindow path when overlay IPC is unavailable
+      if (bridge?.isElectron && bridge?.insiteFbOpenLogin) {
+        const res = await openInAppFacebookLogin(activeProfileKey, activeProfileName);
+        if (res?.connected && res.cUser) {
+          setNativeFbByProfile((prev) => ({
+            ...prev,
+            [activeProfileKey]: { connected: true, cUser: String(res.cUser || '') },
+          }));
+          setAccountEmail(`In-App Session (${activeProfileName}) · FB #${res.cUser}`);
+          setSyncedCookieCount(0);
+          setShowCloudVnc(false);
+          setStep(4);
+          setSyncError('');
+          setNotification(`Facebook connected natively inside Bave for "${activeProfileName}" (FB #${res.cUser})!`);
+        } else if (!(res as any)?.closed) {
+          setSyncError(res?.error || 'Could not complete Facebook login in-app.');
+          setNotification('');
+        } else {
+          setNotification('');
+        }
+        return;
+      }
+
       let syncRes: any = null;
       let fbCookies: any[] = [];
 
-      if (bridge?.isElectron && bridge?.insiteTabsSyncCookies) {
-        syncRes = await bridge.insiteTabsSyncCookies({
-          profileKey: activeProfileKey,
-          profileName: activeProfileName,
-          targetUrl: 'https://www.facebook.com/',
-        });
-        if (!syncRes?.ok) {
-          const errMsg = syncRes?.extensionMissing
-            ? `BoltHaven Chrome extension is missing in "${activeProfileName}" (${activeProfileKey}). Path copied — open chrome://extensions → Developer mode → Load unpacked → Cmd+V, then click Sync again.`
-            : syncRes?.error || 'Could not sync browser cookies from the selected Chrome profile.';
-          setSyncError(errMsg);
-          setNotification('');
-          return;
-        }
-        let allCookies: any[] = Array.isArray(syncRes?.cookies) ? syncRes.cookies : [];
-        if (allCookies.length === 0) {
-          const pcRes = await fetch(
-            `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(activeProfileKey)}&profileName=${encodeURIComponent(activeProfileName)}`
-          );
-          const pcData = await pcRes.json().catch(() => null);
-          if (Array.isArray(pcData?.cookies)) {
-            allCookies = pcData.cookies;
-          }
-        }
-        fbCookies = allCookies.filter((c: any) => {
-          const dom = String(c?.domain || '').toLowerCase();
-          return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
-        });
-      } else if (!isLocalClientHost()) {
+      if (!isLocalClientHost()) {
         // Remote / Mobile path:
         // 1. Check if this profile already has a Mac-synced session saved on the server!
         const switchRes = await fetch(apiUrl('/api/social/facebook/browser/switch-synced'), {
@@ -434,23 +513,36 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
   const handleTestConnection = async () => {
     setIsSubmitting(true);
     setSyncError('');
-    setNotification('Verifying synced Facebook session health...');
+    setNotification('Checking native In-App Facebook session...');
 
     try {
-      const res = await fetch(apiUrl('/api/social/facebook/browser/test'), { method: 'POST' });
+      const nativeStatus = await getInAppFacebookStatus(activeProfileKey);
+      if (nativeStatus?.ok) {
+        setIsSubmitting(false);
+        if (nativeStatus.connected) {
+          setAccountEmail(`In-App Session (${activeProfileName}) · FB #${nativeStatus.cUser}`);
+          setStep(4);
+          setNotification(`Verified! Native In-App Facebook session is active (FB #${nativeStatus.cUser}).`);
+        } else {
+          setStep(2);
+          setNotification('Not signed in yet. Click "Sign In to Facebook In-App" to connect inside Bave.');
+        }
+        return;
+      }
+      const res = await fetch(apiUrl('/api/social/facebook/browser/status'));
       const data = await res.json();
       setIsSubmitting(false);
       if (data.is_connected || step === 4) {
-        setNotification('Handshake verified! Synced Facebook session is active.');
+        setNotification('Facebook session is active.');
       } else {
-        setNotification('Session awaiting Chrome profile sync. Select a profile and click Sync.');
+        setNotification('Open Bave Desktop to sign in natively In-App.');
       }
     } catch {
       setIsSubmitting(false);
       setNotification(
         step === 4
-          ? 'Handshake verified! Synced Facebook session is active.'
-          : 'Could not reach backend session check.'
+          ? 'Facebook session is active.'
+          : 'Could not reach session check.'
       );
     }
   };
@@ -458,21 +550,30 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
   const handleDisconnect = async () => {
     setIsSubmitting(true);
     try {
+      await logoutInAppFacebook(activeProfileKey);
       await fetch(apiUrl('/api/social/facebook/browser/disconnect'), { method: 'POST' });
     } catch {}
+    setNativeFbByProfile((prev) => ({
+      ...prev,
+      [activeProfileKey]: { connected: false, cUser: '' },
+    }));
     setIsSubmitting(false);
     setStep(2);
     setAccountEmail('');
     setSyncedCookieCount(0);
     setSyncError('');
-    setNotification('Facebook session disconnected. Select a Chrome profile to sync again.');
+    setNotification(`Disconnected In-App Facebook session for "${activeProfileName}".`);
   };
 
   const profileOptions = profiles.length > 0
-    ? profiles.map((p) => ({
-        value: p.profile_key,
-        label: formatBrowserProfileOptionLabel(p),
-      }))
+    ? profiles.map((p) => {
+        const st = nativeFbByProfile[p.profile_key];
+        const base = formatBrowserProfileOptionLabel(p);
+        return {
+          value: p.profile_key,
+          label: st?.connected ? `${base} · FB #${st.cUser}` : base,
+        };
+      })
     : [
         {
           value: activeProfileKey,
@@ -508,10 +609,33 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
           </div>
         </div>
 
-        <Badge variant={step === 4 ? 'success' : 'warning'} size="md">
-          {step === 4 ? 'SESSION CONNECTED' : 'AWAITING SYNC'}
+        <Badge variant={isBrowserSyncDisabled ? 'default' : step === 4 ? 'success' : 'warning'} size="md">
+          {isBrowserSyncDisabled ? 'DISABLED ON VPS' : step === 4 ? 'SESSION CONNECTED' : 'AWAITING SYNC'}
         </Badge>
       </div>
+
+      {isBrowserSyncDisabled ? (
+        <div
+          style={{
+            padding: '1.25rem',
+            borderRadius: '0.875rem',
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-color)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.5rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+            <FiFacebook style={{ color: '#1877F2' }} />
+            <span>Disabled on Cloud VPS</span>
+          </div>
+          <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            Facebook Browser Sync and remote Chrome sessions are turned off on this cloud VPS to protect your account. Your local Mac browser profiles and sessions remain untouched.
+          </p>
+        </div>
+      ) : (
+        <>
 
       {notification && (
         <div
@@ -826,7 +950,44 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
                     isDisabled={isSyncingBrowser}
                   />
 
-                  {syncedProfiles.length > 0 && (
+                  {Object.entries(nativeFbByProfile).some(([, v]) => v.connected) ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.25rem' }}>
+                      <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#10B981' }}>
+                        Signed-In In-App Facebook Accounts ({Object.values(nativeFbByProfile).filter((v) => v.connected).length}):
+                      </span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
+                        {profiles
+                          .filter((p) => nativeFbByProfile[p.profile_key]?.connected)
+                          .map((p) => {
+                            const st = nativeFbByProfile[p.profile_key];
+                            const isCur = p.profile_key.toLowerCase() === activeProfileKey.toLowerCase();
+                            return (
+                              <button
+                                key={p.profile_key}
+                                type="button"
+                                onClick={() => void handleSelectProfile(p.profile_key)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.35rem',
+                                  padding: '0.3rem 0.6rem',
+                                  borderRadius: '999px',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  border: isCur ? '1px solid #10B981' : '1px solid rgba(16, 185, 129, 0.35)',
+                                  backgroundColor: isCur ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.07)',
+                                  color: '#34D399',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <FiCheckCircle size={12} />
+                                <span>{p.display_name || p.profile_key} · FB #{st.cUser}</span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  ) : syncedProfiles.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.25rem' }}>
                       <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#10B981' }}>
                         Already Synced on Server (Ready on Phone &amp; Desktop):
@@ -935,8 +1096,8 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
                     }}
                   >
                     {isSyncingBrowser
-                      ? `Syncing Facebook from ${activeProfileName}...`
-                      : `Sync Facebook from ${activeProfileName}`}
+                      ? `Waiting for In-App Sign In (${activeProfileName})...`
+                      : `Sign In to Facebook In-App (${activeProfileName})`}
                   </Button>
 
                   <Button
@@ -1161,6 +1322,17 @@ export const FacebookLoginView: React.FC<FacebookLoginViewProps> = ({
           </div>
         </div>
       </div>
+      </>
+      )}
+
+      {fbOverlayTarget && (
+        <InAppFacebookLoginModal
+          isOpen={true}
+          profileKey={fbOverlayTarget.profileKey}
+          profileName={fbOverlayTarget.profileName}
+          onComplete={handleFbOverlayComplete}
+        />
+      )}
     </div>
   );
 };

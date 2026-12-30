@@ -5,6 +5,7 @@ import type { BrowserProfile } from './types';
 import {
   buildProfileSelectOptions,
   resolveEffectiveNodeProfile,
+  useBrowserSyncDisabled,
   type BrowserProfileSourceMode,
   type SyncedSocialProfileSummary,
 } from '../../services/browserSyncService';
@@ -34,6 +35,7 @@ interface SyncedBrowserProfileControlProps {
   openButtonLabel?: string;
   syncButtonLabel?: string;
   onOpenSettings?: () => void;
+  disabledOnCloud?: boolean;
 }
 
 export const SyncedBrowserProfileControl: React.FC<SyncedBrowserProfileControlProps> = ({
@@ -61,7 +63,11 @@ export const SyncedBrowserProfileControl: React.FC<SyncedBrowserProfileControlPr
   openButtonLabel = 'Open',
   syncButtonLabel = 'Sync',
   onOpenSettings,
+  disabledOnCloud,
 }) => {
+  const hookDisabled = useBrowserSyncDisabled();
+  const isDisabledOnCloud = Boolean(disabledOnCloud ?? hookDisabled);
+
   const resolved = resolveEffectiveNodeProfile({
     sourceMode,
     existingProfileKey,
@@ -135,6 +141,52 @@ export const SyncedBrowserProfileControl: React.FC<SyncedBrowserProfileControlPr
 
   const textMuted = isDark ? '#9BA1A8' : '#64748B';
   const cardBorder = isDark ? 'rgba(255, 255, 255, 0.1)' : '#CBD5E1';
+
+  if (isDisabledOnCloud) {
+    return (
+      <div
+        className="ea-sync-profile-control"
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}
+      >
+        <div
+          className="ea-sync-profile-header"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: textMuted }}>
+              {title}
+            </label>
+            <span
+              style={{
+                fontSize: '0.625rem',
+                fontWeight: 600,
+                padding: '2px 7px',
+                borderRadius: '999px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : '#E2E8F0',
+                color: isDark ? 'rgba(235, 235, 245, 0.78)' : '#475569',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Disabled on Cloud VPS
+            </span>
+          </div>
+        </div>
+        <div
+          style={{
+            padding: '0.65rem 0.75rem',
+            borderRadius: '8px',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+            border: `1px solid ${cardBorder}`,
+            fontSize: '0.72rem',
+            lineHeight: 1.45,
+            color: textMuted,
+          }}
+        >
+          Browser sync and remote browser workers are turned off on this server. Open your local Mac desktop app to use synced Chrome profiles.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

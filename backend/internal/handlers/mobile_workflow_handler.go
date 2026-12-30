@@ -950,6 +950,9 @@ func PublishFromMobileRun(c *fiber.Ctx) error {
 }
 
 func ListMobileBrowserProfiles(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{"success": true, "profiles": []interface{}{}, "browser_sync_disabled": true})
+	}
 	workerURL := strings.TrimRight(utils.GetBrowserWorkerURL(), "/") + "/insite/profiles"
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(workerURL)
@@ -963,6 +966,9 @@ func ListMobileBrowserProfiles(c *fiber.Ctx) error {
 }
 
 func OpenMobileBrowserProfile(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{"success": false, "browser_sync_disabled": true, "error": "Browser sync is disabled on VPS."})
+	}
 	var body map[string]interface{}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "error": "Invalid JSON"})
@@ -975,6 +981,9 @@ func OpenMobileBrowserProfile(c *fiber.Ctx) error {
 }
 
 func ImportMobileBrowserCookies(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{"success": false, "browser_sync_disabled": true, "error": "Browser sync is disabled on VPS."})
+	}
 	var body map[string]interface{}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "error": "Invalid JSON"})
@@ -987,6 +996,9 @@ func ImportMobileBrowserCookies(c *fiber.Ctx) error {
 }
 
 func GetMobileBrowserProfileScreenshot(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"success": false, "browser_sync_disabled": true, "error": "Browser sync is disabled on VPS."})
+	}
 	profileKey := strings.TrimSpace(c.Query("profileKey", "Default"))
 	workerURL := strings.TrimRight(utils.GetBrowserWorkerURL(), "/") + "/insite/profile/screenshot?profileKey=" + url.QueryEscape(profileKey)
 	client := &http.Client{Timeout: 15 * time.Second}
@@ -1006,6 +1018,9 @@ func GetMobileBrowserProfileScreenshot(c *fiber.Ctx) error {
 
 // ProxyInsiteWorkerExec forwards cloudInsiteBridge /insite/* calls safely to browser-worker.
 func ProxyInsiteWorkerExec(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{"ok": false, "success": false, "browser_sync_disabled": true, "error": "Browser worker is disabled on VPS."})
+	}
 	var body struct {
 		Endpoint string                 `json:"endpoint"`
 		Payload  map[string]interface{} `json:"payload"`
@@ -1043,6 +1058,9 @@ var (
 
 // StartAsyncWorkerJob runs long browser-worker calls (Enhance/Hero/Publish) in background to avoid Cloudflare 100s timeouts.
 func StartAsyncWorkerJob(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{"ok": false, "browser_sync_disabled": true, "error": "Browser worker is disabled on VPS."})
+	}
 	var body struct {
 		Endpoint string                 `json:"endpoint"`
 		Payload  map[string]interface{} `json:"payload"`

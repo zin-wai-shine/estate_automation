@@ -536,18 +536,42 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                     }}
                   >
                     {!isCollapsed ? (
-                      <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
-                        <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
-                          Bave
-                        </h1>
-                        <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
-                          AI Automation Studio
-                        </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, overflow: 'hidden' }}>
+                        <img
+                          src="/watermarks/site_logo.png?v=2"
+                          alt="Bave"
+                          style={{
+                            width: '28px',
+                            height: '28px',
+                            borderRadius: '7px',
+                            objectFit: 'cover',
+                            flexShrink: 0,
+                            backgroundColor: '#FFFFFF',
+                            border: '1px solid var(--border-color)',
+                          }}
+                        />
+                        <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
+                          <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
+                            Bave
+                          </h1>
+                          <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
+                            AI Automation Studio
+                          </span>
+                        </div>
                       </div>
                     ) : (
-                      <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                        Bave
-                      </span>
+                      <img
+                        src="/watermarks/site_logo.png?v=2"
+                        alt="Bave"
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '7px',
+                          objectFit: 'cover',
+                          backgroundColor: '#FFFFFF',
+                          border: '1px solid var(--border-color)',
+                        }}
+                      />
                     )}
                   </div>
                 );
@@ -680,18 +704,42 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             }}
           >
             {!isCollapsed ? (
-              <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
-                <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
-                  Bave
-                </h1>
-                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
-                  AI Automation Studio
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, overflow: 'hidden' }}>
+                <img
+                  src="/watermarks/site_logo.png?v=2"
+                  alt="Bave"
+                  style={{
+                    width: '26px',
+                    height: '26px',
+                    borderRadius: '7px',
+                    objectFit: 'cover',
+                    flexShrink: 0,
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid var(--border-color)',
+                  }}
+                />
+                <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
+                  <h1 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, margin: 0, letterSpacing: '-0.01em', textAlign: 'left' }}>
+                    Bave
+                  </h1>
+                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', textAlign: 'left', display: 'block' }}>
+                    AI Automation Studio
+                  </span>
+                </div>
               </div>
             ) : (
-              <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                Bave
-              </span>
+              <img
+                src="/watermarks/site_logo.png?v=2"
+                alt="Bave"
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '7px',
+                  objectFit: 'cover',
+                  backgroundColor: '#FFFFFF',
+                  border: '1px solid var(--border-color)',
+                }}
+              />
             )}
           </div>
         )}
@@ -701,7 +749,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           <div className="ea-mobile-nav-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
               <div className="ea-mobile-nav-brand-icon">
-                <GoWorkflow size={18} />
+                <img
+                  src="/watermarks/site_logo.png?v=2"
+                  alt="Bave"
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '7px',
+                    objectFit: 'cover',
+                    display: 'block',
+                    backgroundColor: '#FFFFFF',
+                  }}
+                />
               </div>
               <div style={{ minWidth: 0 }}>
                 <div

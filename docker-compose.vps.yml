@@ -53,8 +53,7 @@ services:
       - REDIS_ADDR=redis:6379
       - PORT=8085
       - DATA_DIR=/app/data
-      - BROWSER_PROFILES_DIR=/data/browser-profiles
-      - BROWSER_WORKER_HOST=browser-worker
+      - DISABLE_BROWSER_SYNC=true
       - VNC_PASSWORD=${VNC_PASSWORD:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o}
@@ -92,36 +91,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    networks:
-      - bolthaven_net
-
-  browser-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.browser.dev
-    restart: unless-stopped
-    shm_size: '2gb'
-    ports:
-      - "127.0.0.1:6080:6080"
-      - "127.0.0.1:9223:9223"
-    volumes:
-      - browser_profiles:/data/browser-profiles
-      - ./backend/scripts:/app/scripts
-      - ./backend/storage:/app/storage
-      - ./backend/data:/app/data
-    environment:
-      - BROWSER_PROFILES_DIR=/data/browser-profiles
-      - STORAGE_DIR=/app/storage
-      - DISPLAY=:99
-      - VNC_PASSWORD=${VNC_PASSWORD:-}
-      - BROWSER_PROXY_SERVER=${BROWSER_PROXY_SERVER:-}
-      - BROWSER_PROXY_USERNAME=${BROWSER_PROXY_USERNAME:-}
-      - BROWSER_PROXY_PASSWORD=${BROWSER_PROXY_PASSWORD:-}
-    healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9223/health || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
     networks:
       - bolthaven_net
 
@@ -176,5 +145,4 @@ networks:
 volumes:
   pgdata:
   redisdata:
-  browser_profiles:
   vps_certs:

@@ -25,6 +25,10 @@ import (
 
 var currentSessionState = models.SessionLoginRequired
 
+func isBrowserSyncDisabled() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("DISABLE_BROWSER_SYNC")), "true")
+}
+
 var (
 	syncedFBSessionsMu sync.Mutex
 	fbKeyCleanRe       = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
@@ -288,6 +292,14 @@ type FacebookLoginRequest struct {
 
 // ConfirmSocialBrowserLogin authenticates & verifies Facebook credentials before persisting session
 func ConfirmSocialBrowserLogin(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"is_connected":          false,
+			"browser_sync_disabled": true,
+			"message":               "Browser sync and Facebook browser sessions are disabled on VPS.",
+		})
+	}
 	var req FacebookLoginRequest
 	_ = c.BodyParser(&req)
 
@@ -354,6 +366,14 @@ func ConfirmSocialBrowserLogin(c *fiber.Ctx) error {
 
 // ConnectSocialBrowser triggers persistent Playwright Chromium browser profile launch
 func ConnectSocialBrowser(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"is_connected":          false,
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	profileDir := os.Getenv("BROWSER_PROFILES_DIR")
 	if profileDir == "" {
 		profileDir = "/data/browser-profiles"
@@ -423,6 +443,15 @@ func ConnectSocialBrowser(c *fiber.Ctx) error {
 
 // GetSocialBrowserStatus returns browser session status & metadata
 func GetSocialBrowserStatus(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "success",
+			"is_connected":          false,
+			"session_state":         models.SessionDisconnected,
+			"synced_profiles":       []interface{}{},
+			"browser_sync_disabled": true,
+		})
+	}
 	workerHost := getBrowserWorkerHost()
 	statusURL := fmt.Sprintf("http://%s:9223/status", workerHost)
 
@@ -519,6 +548,15 @@ func GetSocialBrowserStatus(c *fiber.Ctx) error {
 
 // TestSocialBrowserConnection verifies persistent browser session health against live Facebook
 func TestSocialBrowserConnection(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "success",
+			"is_connected":          false,
+			"session_state":         models.SessionDisconnected,
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	ensureBrowserWorkerRunning()
 	workerHost := getBrowserWorkerHost()
 	verifyURL := fmt.Sprintf("http://%s:9223/verify-session", workerHost)
@@ -594,6 +632,13 @@ func SwitchSocialBrowserAccount(c *fiber.Ctx) error {
 
 // DisconnectSocialBrowser safely revokes persistent browser session
 func DisconnectSocialBrowser(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "success",
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	workerHost := getBrowserWorkerHost()
 	discURL := fmt.Sprintf("http://%s:9223/disconnect", workerHost)
 
@@ -614,6 +659,9 @@ func DisconnectSocialBrowser(c *fiber.Ctx) error {
 
 // GetLiveSessionStream proxies or redirects to live noVNC Chromium browser stream
 func GetLiveSessionStream(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).SendString("Browser worker & sync are disabled on VPS.")
+	}
 	workerHost := getBrowserWorkerHost()
 
 	// Check if port 6080 VNC stream is active
@@ -664,6 +712,19 @@ func GetLiveSessionStream(c *fiber.Ctx) error {
 
 // GetBrowserWorkerHealth returns health diagnostics for browser worker
 func GetBrowserWorkerHealth(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"browser_worker_running": false,
+			"chromium_health":        "DISABLED_ON_VPS",
+			"chromium_active":        false,
+			"lock_active":            false,
+			"active_session":         false,
+			"live_preview_available": false,
+			"browser_sync_disabled":  true,
+			"facebook_auth_status":   models.SessionDisconnected,
+			"checked_at":             time.Now(),
+		})
+	}
 	workerHost := getBrowserWorkerHost()
 	healthURL := fmt.Sprintf("http://%s:9223/health", workerHost)
 
@@ -705,6 +766,14 @@ func GetBrowserWorkerHealth(c *fiber.Ctx) error {
 
 // ImportSocialBrowserCookies imports authenticated Facebook cookies from a Chrome Sync profile or Electron window into the Playwright browser worker
 func ImportSocialBrowserCookies(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"is_connected":          false,
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	var reqMeta struct {
 		Cookies            []json.RawMessage `json:"cookies"`
 		ProfileKey         string            `json:"profile_key"`
@@ -769,9 +838,6 @@ func ImportSocialBrowserCookies(c *fiber.Ctx) error {
 		saveSyncedFBSessionsLocked(store)
 		syncedSummary = summarizeSyncedFBSessions(store)
 		syncedFBSessionsMu.Unlock()
-
-		// Mirror synced Facebook session to remote VPS when running locally with CLOUD_SYNC_TARGET_URL set
-		mirrorJSONToCloudTarget(c, "/api/social/facebook/browser/import-cookies", c.Body())
 	} else {
 		currentSessionState = models.SessionLoginRequired
 	}
@@ -790,6 +856,14 @@ func ImportSocialBrowserCookies(c *fiber.Ctx) error {
 // SwitchSyncedSocialBrowserAccount activates an already-synced profile session stored on the server
 // so mobile clients can switch or reuse Mac-synced Facebook accounts without re-extracting cookies.
 func SwitchSyncedSocialBrowserAccount(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"is_connected":          false,
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	var body struct {
 		ProfileKey string `json:"profile_key"`
 	}
@@ -841,6 +915,14 @@ func SwitchSyncedSocialBrowserAccount(c *fiber.Ctx) error {
 // ProxyBrowserWorker forwards HTTP calls (live-screenshot, facebook-extract-progress, test-navigation, restart-browser)
 // from remote/mobile browsers to the internal Playwright browser-worker (:9223).
 func ProxyBrowserWorker(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"ok":                    false,
+			"success":               false,
+			"browser_sync_disabled": true,
+			"error":                 "Browser worker & browser sync are disabled on VPS.",
+		})
+	}
 	subPath := strings.TrimPrefix(c.Params("*"), "/")
 	workerHost := getBrowserWorkerHost()
 	targetURL := fmt.Sprintf("http://%s:9223/%s", workerHost, subPath)

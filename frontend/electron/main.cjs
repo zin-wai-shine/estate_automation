@@ -161,6 +161,7 @@ async function createWindow() {
 
   mainWindow.on('close', saveWindowState);
   mainWindow.on('closed', () => {
+    try { ipcMain.emit('insite-fb:internal-cleanup'); } catch (_) { }
     mainWindow = null;
   });
 
@@ -203,7 +204,7 @@ async function createWindow() {
     return { action: 'deny' };
   });
 
-  // Watch the built-in Facebook login window for authenticated cookies and sync to backend
+  // Watch the built-in Facebook login window natively (stays inside Electron persist partition, never forwarded to Docker browser-worker)
   mainWindow.webContents.on('did-create-window', (childWindow, details) => {
     if (details.frameName === 'FacebookExternalLogin' || (details.url && details.url.includes('facebook.com'))) {
       let synced = false;
@@ -215,48 +216,10 @@ async function createWindow() {
           const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
           if (hasCUser && hasXs) {
             synced = true;
-            const payload = JSON.stringify({
-              cookies: cookies.map((c) => ({
-                name: c.name,
-                value: c.value,
-                domain: c.domain,
-                path: c.path || '/',
-                secure: Boolean(c.secure),
-                httpOnly: Boolean(c.httpOnly),
-                sameSite: c.sameSite === 'no_restriction' ? 'None' : c.sameSite === 'strict' ? 'Strict' : 'Lax',
-              })),
-            });
-            const req = http.request(
-              'http://localhost:8085/api/social/facebook/browser/import-cookies',
-              {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Content-Length': Buffer.byteLength(payload),
-                },
-              },
-              (res) => {
-                let resBody = '';
-                res.on('data', (chunk) => { resBody += chunk; });
-                res.on('end', () => {
-                  try {
-                    const data = JSON.parse(resBody || '{}');
-                    if (res.statusCode === 200 && data.is_connected) {
-                      if (!childWindow.isDestroyed()) {
-                        setTimeout(() => {
-                          if (!childWindow.isDestroyed()) childWindow.close();
-                        }, 600);
-                      }
-                      return;
-                    }
-                  } catch (_) { }
-                  synced = false;
-                });
-              }
-            );
-            req.on('error', () => { synced = false; });
-            req.write(payload);
-            req.end();
+            await childWindow.webContents.session.cookies.flushStore().catch(() => { });
+            setTimeout(() => {
+              if (!childWindow.isDestroyed()) childWindow.close();
+            }, 600);
           }
         } catch (_) { }
       };
@@ -281,6 +244,73 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Prune disposable HTTP/JS/GPU caches across Chromium partitions on startup (keeps logins, cookies & storage intact)
+  const pruneBavePartitionCachesSync = () => {
+    try {
+      const partitionsRoot = path.join(app.getPath('userData'), 'Partitions');
+      if (!fs.existsSync(partitionsRoot)) return;
+      const cacheSubdirs = ['Cache', 'Code Cache', 'GPUCache', 'DawnWebGPUCache', 'DawnGraphiteCache'];
+      const entries = fs.readdirSync(partitionsRoot, { withFileTypes: true });
+      const dirSizeQuick = (p) => {
+        let bytes = 0;
+        try {
+          const stack = [p];
+          while (stack.length > 0 && bytes < 64 * 1024 * 1024) {
+            const cur = stack.pop();
+            for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+              const full = path.join(cur, ent.name);
+              if (ent.isDirectory()) stack.push(full);
+              else if (ent.isFile()) {
+                try { bytes += fs.statSync(full).size; } catch (_) { }
+              }
+            }
+          }
+        } catch (_) { }
+        return bytes;
+      };
+      for (const ent of entries) {
+        if (!ent.isDirectory()) continue;
+        const partDir = path.join(partitionsRoot, ent.name);
+        // Reset corrupted Session Storage LevelDB journals (e.g. 0-byte LOG from prior crash; keeps Cookies/Local Storage intact)
+        const ssDir = path.join(partDir, 'Session Storage');
+        if (fs.existsSync(ssDir)) {
+          try {
+            const ssLog = path.join(ssDir, 'LOG');
+            const ssLogOld = path.join(ssDir, 'LOG.old');
+            const ssCur = path.join(ssDir, 'CURRENT');
+            let ssCorrupt =
+              (fs.existsSync(ssLog) && fs.statSync(ssLog).size === 0) ||
+              (fs.existsSync(ssLogOld) && fs.statSync(ssLogOld).size === 0);
+            if (!ssCorrupt && fs.existsSync(ssCur)) {
+              const curName = fs.readFileSync(ssCur, 'utf8').trim();
+              if (curName && !fs.existsSync(path.join(ssDir, curName))) ssCorrupt = true;
+            }
+            if (ssCorrupt) {
+              fs.rmSync(ssDir, { recursive: true, force: true });
+            }
+          } catch (_) { }
+        }
+        let cacheBytes = 0;
+        for (const sub of ['Cache', 'Code Cache']) {
+          const p = path.join(partDir, sub);
+          if (fs.existsSync(p)) cacheBytes += dirSizeQuick(p);
+        }
+        if (cacheBytes < 60 * 1024 * 1024) continue;
+        for (const sub of cacheSubdirs) {
+          const target = path.join(partDir, sub);
+          if (fs.existsSync(target)) {
+            try { fs.rmSync(target, { recursive: true, force: true }); } catch (_) { }
+          }
+        }
+        const swCache = path.join(partDir, 'Service Worker', 'CacheStorage');
+        if (fs.existsSync(swCache)) {
+          try { fs.rmSync(swCache, { recursive: true, force: true }); } catch (_) { }
+        }
+      }
+    } catch (_) { }
+  };
+  pruneBavePartitionCachesSync();
+
   // IPC handlers for Insite External Browser webview partitions
   ipcMain.handle('insite:set-partition-cookies', async (_event, { partition, cookies }) => {
     try {
@@ -327,7 +357,37 @@ app.whenReady().then(async () => {
     }
   });
 
-  // ── Shared Safe WebContentsView Teardown (prevents Electron 45 CrBrowserMain EXC_BREAKPOINT on mid-microtask close) ──
+  // ── Shared Safe WebContentsView / BrowserWindow Teardown & Power Throttling ──
+  const setWebContentsActive = (wc, active) => {
+    try {
+      if (wc && !wc.isDestroyed() && typeof wc.setBackgroundThrottling === 'function') {
+        wc.setBackgroundThrottling(!active);
+      }
+    } catch (_) { }
+  };
+
+  const safeCloseBrowserWindow = (win) => {
+    if (!win) return;
+    try {
+      if (win.isDestroyed()) return;
+      const wc = win.webContents;
+      if (wc && !wc.isDestroyed()) {
+        if (wc.debugger && wc.debugger.isAttached()) {
+          try { wc.debugger.detach(); } catch (_) { }
+        }
+        try { wc.stop(); } catch (_) { }
+        try { wc.removeAllListeners(); } catch (_) { }
+      }
+      try { win.hide(); } catch (_) { }
+      try { win.close(); } catch (_) { }
+      setTimeout(() => {
+        try {
+          if (!win.isDestroyed()) win.destroy();
+        } catch (_) { }
+      }, 250);
+    } catch (_) { }
+  };
+
   const safeCloseWebContentsView = (view) => {
     if (!view) return;
     try {
@@ -977,22 +1037,10 @@ app.whenReady().then(async () => {
       if (!alreadyHasAuth && !hasExistingPartitionTab) {
         let initialCookies = Array.isArray(cookies) && cookies.length > 0 ? cookies : [];
         if (initialCookies.length === 0 && profileKey) {
-          try {
-            const pcRes = await fetch(
-              `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(profileKey)}&profileName=${encodeURIComponent(profileName || profileKey)}`,
-              { signal: AbortSignal.timeout(2500) }
-            );
-            const pcData = await pcRes.json().catch(() => null);
-            if (Array.isArray(pcData?.cookies) && pcData.cookies.length > 0) {
-              initialCookies = pcData.cookies.filter((c) => c && c.name !== 'i_user');
-            }
-          } catch (_) { }
-          if (initialCookies.length === 0) {
-            const insiteSes = session.fromPartition(getInsitePartition(profileKey));
-            const insiteFb = await insiteSes.cookies.get({ domain: 'facebook.com' }).catch(() => []);
-            if (insiteFb.length > 0) {
-              initialCookies = insiteFb.filter((c) => c && c.name !== 'i_user');
-            }
+          const insiteSes = session.fromPartition(getInsitePartition(profileKey));
+          const insiteFb = await insiteSes.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+          if (insiteFb.length > 0) {
+            initialCookies = insiteFb.filter((c) => c && c.name !== 'i_user');
           }
         }
         if (initialCookies.length > 0) {
@@ -1028,12 +1076,11 @@ app.whenReady().then(async () => {
           webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
-            backgroundThrottling: false,
+            backgroundThrottling: true,
             partition,
           },
         });
         try {
-          view.webContents.setBackgroundThrottling(false);
           view.webContents.setUserAgent(getCleanChromeUserAgent(view.webContents.session));
         } catch (_) { }
         view.setBackgroundColor('#0b0f17');
@@ -2351,8 +2398,14 @@ app.whenReady().then(async () => {
     }
   });
 
-  // ── Isolated Group Post Per-Node Facebook Login & Multi-Group Runner ────────
-  const getGroupPartition = (boxId) => `persist:group-post-${String(boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  // ── Isolated Group Post Per-Node / Per-Account Facebook Login & Multi-Group Runner ────────
+  const getGroupPartition = (boxId, profileKey = '') => {
+    const pk = String(profileKey || '').trim();
+    if (pk) {
+      return `persist:insite-profile-${pk.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    }
+    return `persist:group-post-${String(boxId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  };
 
   const applyPartitionCookies = async (ses, cookies) => {
     if (!Array.isArray(cookies) || cookies.length === 0) return 0;
@@ -2636,9 +2689,9 @@ app.whenReady().then(async () => {
     }
   };
 
-  ipcMain.handle('group-post:get-status', async (_event, { boxId }) => {
+  ipcMain.handle('group-post:get-status', async (_event, { boxId, profileKey } = {}) => {
     try {
-      const ses = session.fromPartition(getGroupPartition(boxId));
+      const ses = session.fromPartition(getGroupPartition(boxId, profileKey));
       const cookies = await ses.cookies.get({ domain: 'facebook.com' });
       const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
       const iUser = cookies.find((c) => c.name === 'i_user' && c.value)?.value || '';
@@ -2649,13 +2702,13 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('group-post:get-pages', async (_event, { boxId }) => {
-    return await discoverFacebookAccountAndPages(getGroupPartition(boxId));
+  ipcMain.handle('group-post:get-pages', async (_event, { boxId, profileKey } = {}) => {
+    return await discoverFacebookAccountAndPages(getGroupPartition(boxId, profileKey));
   });
 
-  ipcMain.handle('group-post:get-cookies', async (_event, { boxId }) => {
+  ipcMain.handle('group-post:get-cookies', async (_event, { boxId, profileKey } = {}) => {
     try {
-      const ses = session.fromPartition(getGroupPartition(boxId));
+      const ses = session.fromPartition(getGroupPartition(boxId, profileKey));
       const cookies = await ses.cookies.get({ domain: 'facebook.com' });
       const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
       const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
@@ -2665,9 +2718,9 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('group-post:set-cookies', async (_event, { boxId, cookies }) => {
+  ipcMain.handle('group-post:set-cookies', async (_event, { boxId, cookies, profileKey } = {}) => {
     try {
-      const ses = session.fromPartition(getGroupPartition(boxId));
+      const ses = session.fromPartition(getGroupPartition(boxId, profileKey));
       await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => { });
       // Copy auth cookies without any leftover i_user from another node so each node starts cleanly as the base account or picks its own page
       const filtered = Array.isArray(cookies) ? cookies.filter((c) => c && c.name !== 'i_user') : [];
@@ -2682,18 +2735,18 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('group-post:switch-identity', async (_event, { boxId, postAsType, pageId, pageName }) => {
+  ipcMain.handle('group-post:switch-identity', async (_event, { boxId, profileKey, postAsType, pageId, pageName } = {}) => {
     try {
-      const ses = session.fromPartition(getGroupPartition(boxId));
+      const ses = session.fromPartition(getGroupPartition(boxId, profileKey));
       return await ensurePartitionPostingIdentity(ses, { postAsType, pageId, pageName });
     } catch (err) {
       return { ok: false, error: err.message };
     }
   });
 
-  ipcMain.handle('group-post:logout', async (_event, { boxId }) => {
+  ipcMain.handle('group-post:logout', async (_event, { boxId, profileKey } = {}) => {
     try {
-      const ses = session.fromPartition(getGroupPartition(boxId));
+      const ses = session.fromPartition(getGroupPartition(boxId, profileKey));
       await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] });
       await ses.cookies.flushStore().catch(() => { });
       await fetch('http://127.0.0.1:9224/group-post/logout', {
@@ -2708,8 +2761,8 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('group-post:open-login', async (_event, { boxId }) => {
-    const partition = getGroupPartition(boxId);
+  ipcMain.handle('group-post:open-login', async (_event, { boxId, profileKey } = {}) => {
+    const partition = getGroupPartition(boxId, profileKey);
     const ses = session.fromPartition(partition);
     try {
       ses.setUserAgent(getCleanChromeUserAgent(ses));
@@ -2736,6 +2789,7 @@ app.whenReady().then(async () => {
       const finish = (result) => {
         if (settled) return;
         settled = true;
+        insiteFbStatusCache.delete(partition);
         clearInterval(pollTimer);
         if (!loginWin.isDestroyed()) loginWin.close();
         resolve(result);
@@ -2769,8 +2823,8 @@ app.whenReady().then(async () => {
     });
   });
 
-  ipcMain.handle('group-post:run', async (_event, { boxId, groupUrls, description, imageUrls, autoPublish, postAsType, pageId, pageName }) => {
-    const partition = getGroupPartition(boxId);
+  ipcMain.handle('group-post:run', async (_event, { boxId, profileKey, groupUrls, description, imageUrls, autoPublish, postAsType, pageId, pageName }) => {
+    const partition = getGroupPartition(boxId, profileKey);
     const ses = session.fromPartition(partition);
     const cookies = await ses.cookies.get({ domain: 'facebook.com' });
     const hasAuth = cookies.some((c) => c.name === 'c_user' && c.value) && cookies.some((c) => c.name === 'xs' && c.value);
@@ -3023,15 +3077,12 @@ app.whenReady().then(async () => {
     });
   }
 
-  const getMarketplaceSessionPartition = (boxId, profileKey, postAsType = 'account', pageId = '') => {
+  const getMarketplaceSessionPartition = (boxId, profileKey, _postAsType = 'account', _pageId = '') => {
     const pk = String(profileKey || '').trim();
-    const safePageId = postAsType === 'page' ? String(pageId || '').replace(/[^0-9]/g, '') : '';
     if (pk) {
-      const base = `persist:insite-profile-${pk.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-      return safePageId ? `${base}-page-${safePageId}` : base;
+      return `persist:insite-profile-${pk.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     }
-    const mpBase = getMarketplacePartition(boxId);
-    return safePageId ? `${mpBase}-page-${safePageId}` : mpBase;
+    return getMarketplacePartition(boxId);
   };
 
   ipcMain.handle('marketplace-post:get-status', async (_event, { boxId, profileKey } = {}) => {
@@ -3114,6 +3165,7 @@ app.whenReady().then(async () => {
       const ses = session.fromPartition(getMarketplacePartition(boxId));
       await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] });
       await ses.cookies.flushStore().catch(() => { });
+      insiteFbStatusCache.delete(partition);
       return { ok: true, connected: false };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -3148,6 +3200,7 @@ app.whenReady().then(async () => {
       const finish = (result) => {
         if (settled) return;
         settled = true;
+        insiteFbStatusCache.delete(partition);
         clearInterval(pollTimer);
         if (!loginWin.isDestroyed()) loginWin.close();
         resolve(result);
@@ -3226,7 +3279,7 @@ app.whenReady().then(async () => {
             partition,
             nodeIntegration: false,
             contextIsolation: true,
-            backgroundThrottling: false,
+            backgroundThrottling: true,
           },
         });
         try {
@@ -5304,7 +5357,7 @@ app.whenReady().then(async () => {
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
-        backgroundThrottling: false,
+        backgroundThrottling: true,
         partition: tabPartition,
       },
     });
@@ -5414,30 +5467,16 @@ app.whenReady().then(async () => {
     return next;
   };
 
-  const forwardFacebookCookiesToBackend = (profileKey, profileName, allCookies = []) => {
-    try {
-      const fbCookies = (Array.isArray(allCookies) ? allCookies : []).filter((c) => {
-        const dom = String(c?.domain || '').toLowerCase();
-        return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
-      });
-      const cUser = fbCookies.find((c) => c?.name === 'c_user' && c?.value)?.value;
-      const xs = fbCookies.find((c) => c?.name === 'xs' && c?.value)?.value;
-      if (!cUser || !xs) return;
-      const pKey = String(profileKey || 'Default').trim() || 'Default';
-      const pName = String(profileName || pKey).trim() || pKey;
-      fetch('http://127.0.0.1:8085/api/social/facebook/browser/import-cookies', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cookies: fbCookies,
-          profile_key: pKey,
-          profile_name: pName,
-          account_display_name: `${pName} (${pKey}) · FB #${cUser}`,
-        }),
-        signal: AbortSignal.timeout(12000),
-      }).catch(() => { });
-    } catch (_) { }
+  const isFacebookDomainCookie = (c) => {
+    const dom = String(c?.domain || '').toLowerCase();
+    return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net') || dom.includes('fb.com');
   };
+
+  const filterNonFacebookCookies = (cookies = []) =>
+    (Array.isArray(cookies) ? cookies : []).filter((c) => c && !isFacebookDomainCookie(c));
+
+  // Never forward Facebook cookies to Docker Linux browser-worker (:9223); FB stays natively inside Electron persist partitions
+  const forwardFacebookCookiesToBackend = () => {};
 
   const syncChromeProfileCookiesIfNeeded = async (profileKey, profileName, forceSync = false, targetUrl = '') => {
     const partition = getInsitePartition(profileKey);
@@ -5455,24 +5494,23 @@ app.whenReady().then(async () => {
         (c) =>
           c.value &&
           (String(c.name || '').includes('session-token') ||
-            c.name === 'c_user' ||
+            c.name === 'sessionid' ||
             c.name === 'SID')
       );
       const prevAppliedTs = Number(lastSyncedCookieTsByPartition.get(partition) || 0);
 
-      // Always check persisted companion cookie store so freshly synced Chrome profile cookies update even if partial auth existed
+      // Always check persisted companion cookie store so freshly synced ChatGPT/TikTok workflow cookies update cleanly (FB excluded)
       try {
         const res = await fetch(
           `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(profileKey || '')}&profileName=${encodeURIComponent(profileName || '')}`,
           { signal: AbortSignal.timeout(2500) }
         );
         const data = await res.json().catch(() => null);
-        const cookies = Array.isArray(data?.cookies) ? data.cookies : [];
+        const cookies = filterNonFacebookCookies(data?.cookies);
         const remoteTs = Number(data?.updated_at || 0);
         if (cookies.length > 0 && (!hasSessionAuth || (remoteTs > 0 && remoteTs > prevAppliedTs))) {
           const applied = await applyPartitionCookies(ses, cookies);
           lastSyncedCookieTsByPartition.set(partition, remoteTs || Date.now());
-          forwardFacebookCookiesToBackend(data?.profileKey || profileKey, profileName, cookies);
           return { ok: true, count: applied || cookies.length, originStorage: data?.originStorage || null, reused: false };
         }
       } catch (_) { }
@@ -5480,7 +5518,7 @@ app.whenReady().then(async () => {
       return { ok: false, count: 0 };
     }
 
-    // Explicit 1-click Sync: open external Chrome profile once at a new window, trigger extension sync, and apply cookies back
+    // Explicit 1-click Sync for ChatGPT/TikTok: open external Chrome profile once, sync workflow cookies back (Facebook excluded)
     try {
       const res = await fetch('http://127.0.0.1:9224/sync-profile-cookies', {
         method: 'POST',
@@ -5494,12 +5532,12 @@ app.whenReady().then(async () => {
       });
       const data = await res.json().catch(() => null);
       if (data?.ok && Array.isArray(data.cookies) && data.cookies.length > 0) {
-        const applied = await applyPartitionCookies(ses, data.cookies);
+        const nonFbCookies = filterNonFacebookCookies(data.cookies);
+        const applied = nonFbCookies.length > 0 ? await applyPartitionCookies(ses, nonFbCookies) : 0;
         lastSyncedCookieTsByPartition.set(partition, Number(data.updated_at || Date.now()));
-        forwardFacebookCookiesToBackend(data.profileKey || profileKey, profileName, data.cookies);
         return {
           ok: true,
-          count: applied || data.cookies.length,
+          count: applied || nonFbCookies.length,
           originStorage: data.originStorage || null,
           profileKey: data.profileKey || profileKey,
           reused: false,
@@ -5526,11 +5564,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('group-links:stop-member-sync', async () => {
     groupMemberSyncState.cancelled = true;
-    try {
-      if (groupMemberSyncState.win && !groupMemberSyncState.win.isDestroyed()) {
-        groupMemberSyncState.win.destroy();
-      }
-    } catch (_) { }
+    safeCloseBrowserWindow(groupMemberSyncState.win);
     groupMemberSyncState.win = null;
     return { ok: true };
   });
@@ -5615,7 +5649,7 @@ app.whenReady().then(async () => {
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: false,
-          backgroundThrottling: false,
+          backgroundThrottling: true,
         },
       });
       groupMemberSyncState.win = syncWin;
@@ -5727,11 +5761,7 @@ app.whenReady().then(async () => {
       return { ok: false, updated: updatedCount, error: msg };
     } finally {
       groupMemberSyncState.running = false;
-      try {
-        if (groupMemberSyncState.win && !groupMemberSyncState.win.isDestroyed()) {
-          groupMemberSyncState.win.destroy();
-        }
-      } catch (_) { }
+      safeCloseBrowserWindow(groupMemberSyncState.win);
       groupMemberSyncState.win = null;
     }
   });
@@ -6159,6 +6189,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('insite-tabs:clear-session', async (_event, { profileKey }) => {
     const partition = getInsitePartition(profileKey || insiteSession.profileKey);
+    insiteFbStatusCache.delete(partition);
     const ses = session.fromPartition(partition);
     await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => { });
     for (const tab of insiteSession.tabs) {
@@ -6185,6 +6216,1195 @@ app.whenReady().then(async () => {
       }
     }
     return res;
+  });
+
+  // Fast zero-partition SQLite pre-check + mtime cache so checking 18+ profiles never spawns 20 Chromium StoragePartitions / NetworkConfigWatchers
+  const insiteFbStatusCache = new Map();
+  const hasFbCookiesInSqlite = (cookiesPath) => {
+    try {
+      if (!fs.existsSync(cookiesPath)) return false;
+      const { DatabaseSync } = require('node:sqlite');
+      const db = new DatabaseSync(cookiesPath, { readOnly: true });
+      try {
+        const rows = db
+          .prepare("SELECT DISTINCT name FROM cookies WHERE host_key LIKE '%facebook.com' AND name IN ('c_user', 'xs')")
+          .all();
+        const names = new Set((rows || []).map((r) => r?.name));
+        return names.has('c_user') && names.has('xs');
+      } finally {
+        db.close();
+      }
+    } catch {
+      // If SQLite is locked by an active Chromium partition, fall back to session.fromPartition
+      return true;
+    }
+  };
+
+  const inspectInsiteFbPartitionStatus = async (pk, { forceSession = false } = {}) => {
+    const partition = getInsitePartition(pk);
+    const partitionsRoot = path.join(app.getPath('userData'), 'Partitions');
+    const partDirName = partition.replace(/^persist:/, '');
+    const partDir = path.join(partitionsRoot, partDirName);
+    const cookiesPath = path.join(partDir, 'Cookies');
+
+    if (!forceSession) {
+      if (!fs.existsSync(partDir) || !fs.existsSync(cookiesPath)) {
+        return { ok: true, profileKey: pk, connected: false, cUser: '', iUser: '', partition };
+      }
+      let sig = '';
+      try {
+        const st = fs.statSync(cookiesPath);
+        sig = `${st.size}:${Math.round(st.mtimeMs)}`;
+        const cached = insiteFbStatusCache.get(partition);
+        if (cached && cached.sig === sig) {
+          return { ...cached.status, profileKey: pk };
+        }
+      } catch (_) { }
+
+      if (!hasFbCookiesInSqlite(cookiesPath)) {
+        const status = { ok: true, profileKey: pk, connected: false, cUser: '', iUser: '', partition };
+        if (sig) insiteFbStatusCache.set(partition, { sig, status });
+        return status;
+      }
+    }
+
+    const ses = session.fromPartition(partition);
+    const cookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+    const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+    const iUser = cookies.find((c) => c.name === 'i_user' && c.value)?.value || '';
+    const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+    const status = {
+      ok: true,
+      profileKey: pk,
+      connected: Boolean(cUser && hasXs),
+      cUser,
+      iUser,
+      partition,
+    };
+    try {
+      if (fs.existsSync(cookiesPath)) {
+        const st = fs.statSync(cookiesPath);
+        insiteFbStatusCache.set(partition, { sig: `${st.size}:${Math.round(st.mtimeMs)}`, status });
+      }
+    } catch (_) { }
+    return status;
+  };
+
+  // Native In-App Facebook Session on Electron persist:insite-profile-* (keeps all logins, datr & localStorage inside Bave without Chrome cookie replay)
+  ipcMain.handle('insite-fb:get-status', async (_event, { profileKey } = {}) => {
+    try {
+      const pk = profileKey || insiteSession.profileKey || 'default';
+      return await inspectInsiteFbPartitionStatus(pk, { forceSession: false });
+    } catch (err) {
+      return { ok: false, connected: false, cUser: '', error: err?.message || 'Status check failed' };
+    }
+  });
+
+  ipcMain.handle('insite-fb:get-all-statuses', async (_event, { profileKeys = [] } = {}) => {
+    try {
+      const keys = Array.from(
+        new Set(
+          (Array.isArray(profileKeys) ? profileKeys : [])
+            .map((k) => String(k || '').trim())
+            .filter(Boolean)
+        )
+      );
+      if (keys.length === 0) keys.push('Default');
+
+      const accounts = {};
+      for (const pk of keys) {
+        try {
+          accounts[pk] = await inspectInsiteFbPartitionStatus(pk, { forceSession: false });
+        } catch {
+          accounts[pk] = { ok: false, profileKey: pk, connected: false, cUser: '' };
+        }
+      }
+      return { ok: true, accounts };
+    } catch (err) {
+      return { ok: false, accounts: {}, error: err?.message || 'Multi-status check failed' };
+    }
+  });
+
+  // ── Embedded In-App Facebook Sign-In Overlay (WebContentsView inside mainWindow — prevents macOS Full-Screen black window) ──
+  const fbOverlayState = {
+    view: null,
+    profileKey: '',
+    partition: '',
+    hadAuthBefore: false,
+    pollTimer: null,
+    sessionId: 0,
+  };
+
+  const sendFbOverlayEvent = (payload) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      try {
+        mainWindow.webContents.send('insite-fb:overlay-event', payload);
+      } catch (_) { }
+    }
+  };
+
+  const closeFbOverlayView = () => {
+    if (fbOverlayState.pollTimer) {
+      clearInterval(fbOverlayState.pollTimer);
+      fbOverlayState.pollTimer = null;
+    }
+    if (fbOverlayState.view) {
+      safeCloseWebContentsView(fbOverlayState.view);
+      fbOverlayState.view = null;
+    }
+    fbOverlayState.profileKey = '';
+    fbOverlayState.partition = '';
+    fbOverlayState.hadAuthBefore = false;
+  };
+
+  ipcMain.on('insite-fb:internal-cleanup', () => {
+    closeFbOverlayView();
+    if (fbExtractorState && fbExtractorState.win) {
+      safeCloseBrowserWindow(fbExtractorState.win);
+      fbExtractorState.win = null;
+    }
+  });
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.on('did-finish-load', closeFbOverlayView);
+    mainWindow.webContents.on('render-process-gone', closeFbOverlayView);
+  }
+
+  ipcMain.handle('insite-fb:overlay-open', async (_event, { profileKey, bounds } = {}) => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, error: 'Main window unavailable.' };
+    }
+    closeFbOverlayView();
+
+    const key = String(profileKey || insiteSession.profileKey || 'default').trim() || 'default';
+    const partition = getInsitePartition(key);
+    const ses = session.fromPartition(partition);
+    try {
+      ses.setUserAgent(getCleanChromeUserAgent(ses));
+    } catch (_) { }
+
+    let hadAuthBefore = false;
+    try {
+      const preCookies = await ses.cookies.get({ domain: 'facebook.com' });
+      const preUser = preCookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const preXs = preCookies.some((c) => c.name === 'xs' && c.value);
+      hadAuthBefore = Boolean(preUser && preXs);
+    } catch (_) { }
+
+    const sessionId = ++fbOverlayState.sessionId;
+    const view = new WebContentsView({
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        partition,
+      },
+    });
+    try {
+      if (typeof view.setBackgroundColor === 'function') {
+        view.setBackgroundColor('#ffffff');
+      }
+      view.webContents.setUserAgent(getCleanChromeUserAgent(view.webContents.session));
+    } catch (_) { }
+
+    view.webContents.setWindowOpenHandler(({ url }) => {
+      try {
+        const parsed = new URL(url);
+        if (parsed.hostname.endsWith('facebook.com') || parsed.hostname.endsWith('messenger.com') || parsed.hostname.endsWith('fb.com')) {
+          view.webContents.loadURL(url).catch(() => { });
+          return { action: 'deny' };
+        }
+      } catch (_) { }
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        shell.openExternal(url).catch(() => { });
+      }
+      return { action: 'deny' };
+    });
+
+    const clampBounds = (b) => {
+      const rawX = Number(b?.x);
+      const rawY = Number(b?.y);
+      const rawW = Number(b?.width);
+      const rawH = Number(b?.height);
+      return {
+        x: Math.round(Number.isFinite(rawX) ? Math.max(0, rawX) : 120),
+        y: Math.round(Number.isFinite(rawY) ? Math.max(0, rawY) : 120),
+        width: Math.max(320, Math.round(Number.isFinite(rawW) && rawW > 0 ? rawW : 840)),
+        height: Math.max(240, Math.round(Number.isFinite(rawH) && rawH > 0 ? rawH : 600)),
+      };
+    };
+
+    fbOverlayState.view = view;
+    fbOverlayState.profileKey = key;
+    fbOverlayState.partition = partition;
+    fbOverlayState.hadAuthBefore = hadAuthBefore;
+
+    mainWindow.contentView.addChildView(view);
+    view.__eaAttached = true;
+    view.setBounds(clampBounds(bounds));
+    if (typeof view.setVisible === 'function') view.setVisible(true);
+
+    let notifiedAutoComplete = false;
+    const emitState = async (extra = {}) => {
+      if (fbOverlayState.sessionId !== sessionId || fbOverlayState.view !== view) return;
+      if (view.webContents.isDestroyed()) return;
+      let cUser = '';
+      let hasXs = false;
+      try {
+        const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+        cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+        hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+      } catch (_) { }
+      const connected = Boolean(cUser && hasXs);
+      const currentUrl = (() => {
+        try { return view.webContents.getURL() || ''; } catch (_) { return ''; }
+      })();
+      sendFbOverlayEvent({
+        sessionId,
+        type: 'state',
+        url: currentUrl,
+        connected,
+        cUser,
+        ...extra,
+      });
+      if (connected && !hadAuthBefore && !notifiedAutoComplete) {
+        notifiedAutoComplete = true;
+        await ses.cookies.flushStore().catch(() => { });
+        setTimeout(() => {
+          if (fbOverlayState.sessionId === sessionId) {
+            sendFbOverlayEvent({ sessionId, type: 'connected', cUser, partition });
+          }
+        }, 650);
+      }
+    };
+
+    fbOverlayState.pollTimer = setInterval(() => { emitState(); }, 1200);
+    view.webContents.on('did-start-loading', () => emitState({ loading: true, error: '' }));
+    view.webContents.on('did-finish-load', () => emitState({ loading: false }));
+    view.webContents.on('did-navigate', () => emitState());
+    view.webContents.on('did-navigate-in-page', () => emitState());
+    view.webContents.on('did-fail-load', (_ev, errorCode, errorDescription, validatedURL) => {
+      if (errorCode === -3) return; // ERR_ABORTED
+      const desc = `${errorDescription || 'Load failed'} (${errorCode})`;
+      sendFbOverlayEvent({
+        sessionId,
+        type: 'state',
+        loading: false,
+        url: validatedURL || 'https://www.facebook.com/',
+        error: desc,
+      });
+      const fallbackHtml = `<!doctype html><html><body style="font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#ffffff;color:#111827;"><div style="text-align:center;max-width:380px;padding:24px;"><h2 style="margin:0 0 8px;font-size:18px;">Could not load Facebook</h2><p style="margin:0 0 16px;font-size:13px;color:#6b7280;">${String(desc).replace(/[<>&]/g, '')}</p><button onclick="location.href='https://www.facebook.com/'" style="padding:10px 18px;border:0;border-radius:999px;background:#0a84ff;color:#fff;font-weight:600;cursor:pointer;">Retry Facebook</button></div></body></html>`;
+      view.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`).catch(() => { });
+    });
+
+    view.webContents.loadURL('https://www.facebook.com/').catch(() => { });
+    return { ok: true, sessionId, partition, hadAuthBefore };
+  });
+
+  ipcMain.handle('insite-fb:overlay-set-bounds', async (_event, bounds = {}) => {
+    const view = fbOverlayState.view;
+    if (!view || view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false };
+    }
+    try {
+      if (typeof bounds.visible === 'boolean' && typeof view.setVisible === 'function') {
+        view.setVisible(bounds.visible);
+      }
+      if (Number.isFinite(Number(bounds.width)) && Number.isFinite(Number(bounds.height))) {
+        view.setBounds({
+          x: Math.max(0, Math.round(Number(bounds.x) || 0)),
+          y: Math.max(0, Math.round(Number(bounds.y) || 0)),
+          width: Math.max(320, Math.round(Number(bounds.width))),
+          height: Math.max(240, Math.round(Number(bounds.height))),
+        });
+      }
+      const children = mainWindow.contentView.children || [];
+      if (!children.includes(view) || children[children.length - 1] !== view) {
+        mainWindow.contentView.addChildView(view);
+        view.__eaAttached = true;
+      }
+      return { ok: true };
+    } catch (_) {
+      return { ok: false };
+    }
+  });
+
+  ipcMain.handle('insite-fb:overlay-reload', async () => {
+    const view = fbOverlayState.view;
+    if (!view || view.webContents.isDestroyed()) return { ok: false };
+    try {
+      const url = view.webContents.getURL() || '';
+      if (!url || url.startsWith('data:')) {
+        await view.webContents.loadURL('https://www.facebook.com/');
+      } else {
+        view.webContents.reloadIgnoringCache();
+      }
+      return { ok: true };
+    } catch (_) {
+      return { ok: false };
+    }
+  });
+
+  ipcMain.handle('insite-fb:overlay-close', async () => {
+    const partition = fbOverlayState.partition;
+    if (partition) insiteFbStatusCache.delete(partition);
+    let cUser = '';
+    let connected = false;
+    if (partition) {
+      try {
+        const ses = session.fromPartition(partition);
+        await ses.cookies.flushStore().catch(() => { });
+        const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+        cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+        const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+        connected = Boolean(cUser && hasXs);
+      } catch (_) { }
+    }
+    closeFbOverlayView();
+    if (connected && partition) {
+      for (const tab of insiteSession.tabs) {
+        if (tab.partition === partition && !tab.view.webContents.isDestroyed()) {
+          tab.view.webContents.reload();
+        }
+      }
+    }
+    return { ok: true, connected, cUser, partition };
+  });
+
+  ipcMain.handle('insite-fb:open-login', async (_event, { profileKey, profileName } = {}) => {
+    const key = String(profileKey || insiteSession.profileKey || 'default').trim() || 'default';
+    const label = String(profileName || key).trim() || key;
+    const partition = getInsitePartition(key);
+    const ses = session.fromPartition(partition);
+    try {
+      ses.setUserAgent(getCleanChromeUserAgent(ses));
+    } catch (_) { }
+
+    let hadAuthBefore = false;
+    try {
+      const preCookies = await ses.cookies.get({ domain: 'facebook.com' });
+      const preUser = preCookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const preXs = preCookies.some((c) => c.name === 'xs' && c.value);
+      hadAuthBefore = Boolean(preUser && preXs);
+    } catch (_) { }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      // Do NOT set `parent: mainWindow`: on macOS Full Screen, parented child windows trigger an OS black-screen space transition.
+      const loginWin = new BrowserWindow({
+        width: 1040,
+        height: 800,
+        show: false,
+        fullscreenable: false,
+        title: `Facebook Sign In — ${label} (In-App)`,
+        backgroundColor: '#ffffff',
+        autoHideMenuBar: true,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          partition,
+        },
+      });
+      try {
+        loginWin.webContents.setUserAgent(getCleanChromeUserAgent(loginWin.webContents.session));
+      } catch (_) { }
+
+      const showFallbackTimer = setTimeout(() => {
+        if (!settled && !loginWin.isDestroyed() && !loginWin.isVisible()) {
+          loginWin.show();
+          loginWin.focus();
+        }
+      }, 1200);
+
+      loginWin.once('ready-to-show', () => {
+        clearTimeout(showFallbackTimer);
+        if (!settled && !loginWin.isDestroyed()) {
+          loginWin.show();
+          loginWin.focus();
+        }
+      });
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        insiteFbStatusCache.delete(partition);
+        clearInterval(pollTimer);
+        clearTimeout(showFallbackTimer);
+        if (!loginWin.isDestroyed()) loginWin.close();
+        for (const tab of insiteSession.tabs) {
+          if (tab.partition === partition && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+        }
+        resolve(result);
+      };
+
+      const checkCookies = async () => {
+        if (settled || loginWin.isDestroyed()) return;
+        try {
+          const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+          const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+          const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+          if (cUser && hasXs && !hadAuthBefore) {
+            await ses.cookies.flushStore().catch(() => { });
+            setTimeout(() => finish({ ok: true, connected: true, cUser, partition }), 650);
+          }
+        } catch (_) { }
+      };
+
+      const pollTimer = setInterval(checkCookies, 1200);
+      loginWin.webContents.on('did-navigate', checkCookies);
+      loginWin.webContents.on('did-finish-load', checkCookies);
+      loginWin.webContents.on('did-fail-load', (_ev, errorCode, errorDescription) => {
+        if (errorCode === -3 || settled || loginWin.isDestroyed()) return;
+        if (!loginWin.isVisible()) loginWin.show();
+        const fallbackHtml = `<!doctype html><html><body style="font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#ffffff;color:#111827;"><div style="text-align:center;max-width:380px;padding:24px;"><h2 style="margin:0 0 8px;font-size:18px;">Could not load Facebook</h2><p style="margin:0 0 16px;font-size:13px;color:#6b7280;">${String(errorDescription || errorCode).replace(/[<>&]/g, '')}</p><button onclick="location.href='https://www.facebook.com/'" style="padding:10px 18px;border:0;border-radius:999px;background:#0a84ff;color:#fff;font-weight:600;cursor:pointer;">Retry Facebook</button></div></body></html>`;
+        loginWin.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`).catch(() => { });
+      });
+      loginWin.on('closed', async () => {
+        if (!settled) {
+          settled = true;
+          insiteFbStatusCache.delete(partition);
+          clearInterval(pollTimer);
+          clearTimeout(showFallbackTimer);
+          let cUser = '';
+          let connected = false;
+          try {
+            await ses.cookies.flushStore().catch(() => { });
+            const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+            cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+            const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+            connected = Boolean(cUser && hasXs);
+          } catch (_) { }
+          resolve({ ok: connected, connected, cUser, partition, closed: true });
+        }
+      });
+
+      loginWin.loadURL('https://www.facebook.com/');
+    });
+  });
+
+  ipcMain.handle('insite-fb:logout', async (_event, { profileKey } = {}) => {
+    try {
+      const partition = getInsitePartition(profileKey || insiteSession.profileKey || 'default');
+      const ses = session.fromPartition(partition);
+      const fbDomains = ['https://www.facebook.com', 'https://facebook.com', 'https://m.facebook.com', 'https://web.facebook.com', 'https://business.facebook.com', 'https://www.messenger.com'];
+      for (const origin of fbDomains) {
+        await ses.clearStorageData({ origin, storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] }).catch(() => { });
+      }
+      const fbCookies = await ses.cookies.get({ domain: 'facebook.com' }).catch(() => []);
+      for (const c of fbCookies) {
+        const host = String(c.domain || 'www.facebook.com').replace(/^\./, '');
+        await ses.cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => { });
+      }
+      await ses.cookies.flushStore().catch(() => { });
+      insiteFbStatusCache.delete(partition);
+      return { ok: true, connected: false };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Logout failed' };
+    }
+  });
+
+  // ── Native In-App Electron Facebook Extractor & Live Preview (uses selected persist:insite-profile-<key> partition; zero Docker Linux :9223) ──
+  const fbExtractorState = {
+    win: null,
+    profileKey: '',
+    partition: '',
+    jobId: '',
+    stopped: false,
+    phase: 'idle',
+    url: '',
+    caption: '',
+    author: '',
+    postId: '',
+    estimatedTotalImages: 0,
+    updatedAt: 0,
+  };
+
+  const extDelay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const hasInsiteFbCookies = async (profileKey) => {
+    const partition = getInsitePartition(profileKey || 'default');
+    const ses = session.fromPartition(partition);
+    try {
+      const cookies = await ses.cookies.get({ domain: 'facebook.com' });
+      const cUser = cookies.find((c) => c.name === 'c_user' && c.value)?.value || '';
+      const hasXs = cookies.some((c) => c.name === 'xs' && c.value);
+      return { connected: Boolean(cUser && hasXs), cUser, partition, ses };
+    } catch (_) {
+      return { connected: false, cUser: '', partition, ses };
+    }
+  };
+
+  const ensureExtractorWindow = async (profileKey, { forceRecreate = false } = {}) => {
+    const key = String(profileKey || insiteSession.profileKey || 'default').trim() || 'default';
+    const partition = getInsitePartition(key);
+    const ses = session.fromPartition(partition);
+    try { ses.setUserAgent(getCleanChromeUserAgent(ses)); } catch (_) { }
+
+    if (forceRecreate && fbExtractorState.win && !fbExtractorState.win.isDestroyed()) {
+      safeCloseBrowserWindow(fbExtractorState.win);
+      fbExtractorState.win = null;
+    }
+
+    if (fbExtractorState.win && !fbExtractorState.win.isDestroyed() && fbExtractorState.partition === partition) {
+      return fbExtractorState.win;
+    }
+
+    if (fbExtractorState.win && !fbExtractorState.win.isDestroyed()) {
+      safeCloseBrowserWindow(fbExtractorState.win);
+      fbExtractorState.win = null;
+    }
+
+    const win = new BrowserWindow({
+      width: 1280,
+      height: 900,
+      show: false,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        partition,
+        backgroundThrottling: true,
+      },
+    });
+    try {
+      win.webContents.setUserAgent(getCleanChromeUserAgent(win.webContents.session));
+      win.webContents.setAudioMuted(true);
+    } catch (_) { }
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (url && (url.includes('facebook.com') || url.includes('fb.com'))) {
+        win.webContents.loadURL(url).catch(() => { });
+      }
+      return { action: 'deny' };
+    });
+    win.on('closed', () => {
+      if (fbExtractorState.win === win) {
+        fbExtractorState.win = null;
+      }
+    });
+
+    fbExtractorState.win = win;
+    fbExtractorState.profileKey = key;
+    fbExtractorState.partition = partition;
+    return win;
+  };
+
+  const loadExtractorUrl = async (wc, targetUrl, timeoutMs = 28000) => {
+    if (!wc || wc.isDestroyed()) return;
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        wc.removeListener('did-finish-load', finish);
+        wc.removeListener('did-fail-load', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      wc.once('did-finish-load', finish);
+      wc.once('did-fail-load', finish);
+      wc.loadURL(targetUrl).catch(finish);
+    });
+  };
+
+  const sendExtractorClick = async (wc, x, y) => {
+    if (!wc || wc.isDestroyed()) return;
+    const rx = Math.max(1, Math.round(x));
+    const ry = Math.max(1, Math.round(y));
+    try {
+      wc.sendInputEvent({ type: 'mouseMove', x: rx, y: ry });
+      await extDelay(50);
+      wc.sendInputEvent({ type: 'mouseDown', x: rx, y: ry, button: 'left', clickCount: 1 });
+      await extDelay(40);
+      wc.sendInputEvent({ type: 'mouseUp', x: rx, y: ry, button: 'left', clickCount: 1 });
+    } catch (_) { }
+  };
+
+  const sendExtractorKey = async (wc, keyCode) => {
+    if (!wc || wc.isDestroyed()) return;
+    try {
+      wc.sendInputEvent({ type: 'keyDown', keyCode });
+      await extDelay(40);
+      wc.sendInputEvent({ type: 'keyUp', keyCode });
+    } catch (_) { }
+  };
+
+  ipcMain.handle('insite-fb:extract-post', async (_event, { url: targetUrl, profileKey, jobId, maxImages = 25 } = {}) => {
+    const cleanUrl = String(targetUrl || '').trim();
+    if (!cleanUrl) {
+      return { ok: false, error_code: 'INVALID_URL', error_message: 'No Facebook URL provided.' };
+    }
+    const key = String(profileKey || insiteSession.profileKey || 'default').trim() || 'default';
+    const effJobId = String(jobId || `fb_${Date.now()}`);
+    const maxCap = Math.min(Number(maxImages) || 25, 60);
+
+    const auth = await hasInsiteFbCookies(key);
+    if (!auth.connected) {
+      return {
+        ok: false,
+        error_code: 'LOGIN_REQUIRED',
+        error_message: `Selected profile "${key}" is not signed in to Facebook yet. Sign in via Settings -> Facebook Session.`,
+      };
+    }
+
+    fbExtractorState.jobId = effJobId;
+    fbExtractorState.stopped = false;
+    fbExtractorState.phase = 'navigating';
+    fbExtractorState.url = cleanUrl;
+    fbExtractorState.caption = '';
+    fbExtractorState.author = '';
+    fbExtractorState.postId = '';
+    fbExtractorState.estimatedTotalImages = 0;
+    fbExtractorState.updatedAt = Date.now();
+
+    const isCancelled = () => fbExtractorState.stopped || fbExtractorState.jobId !== effJobId;
+    let activeExtractWc = null;
+
+    try {
+      const win = await ensureExtractorWindow(key);
+      const wc = win.webContents;
+      activeExtractWc = wc;
+      setWebContentsActive(wc, true);
+
+      await loadExtractorUrl(wc, cleanUrl, 28000);
+      if (isCancelled()) return { ok: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' };
+      await extDelay(2600);
+      if (isCancelled()) return { ok: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' };
+
+      let currentUrl = '';
+      try { currentUrl = wc.getURL() || cleanUrl; } catch (_) { currentUrl = cleanUrl; }
+
+      // 1. Check login state inside DOM + cookies
+      const authNow = await hasInsiteFbCookies(key);
+      const domLoggedOut = await wc.executeJavaScript(`(() => {
+        const hasNav = Boolean(document.querySelector('[aria-label="Your profile"], [aria-label="Account"], [aria-label="Messenger"], [aria-label="Notifications"]'));
+        if (hasNav) return false;
+        const hasLoginForm = Boolean(document.querySelector('form[action*="/login"], input[name="email"][type="text"], input[name="pass"][type="password"]'));
+        const topText = (document.body?.innerText || '').slice(0, 600).toLowerCase();
+        return hasLoginForm && (topText.includes('forgot password?') || topText.includes('log into facebook') || topText.includes('see more on facebook'));
+      })()`).catch(() => false);
+
+      if (!authNow.connected || domLoggedOut || currentUrl.includes('/login') || currentUrl.includes('/checkpoint') || currentUrl.includes('/two_factor')) {
+        return {
+          ok: false,
+          error_code: 'LOGIN_REQUIRED',
+          error_message: `Facebook session for "${key}" expired or requires checkpoint verification. Open Settings -> Facebook Session and click Re-Auth.`,
+        };
+      }
+
+      // Wait briefly for post DOM hydration
+      for (let w = 0; w < 10; w++) {
+        if (isCancelled()) return { ok: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' };
+        const hasDom = await wc.executeJavaScript(`Boolean(document.querySelector('div[role="dialog"], [data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"], div[role="article"], div[role="main"]'))`).catch(() => false);
+        if (hasDom) break;
+        await extDelay(450);
+      }
+
+      // 2. Check for unavailable/deleted/private post markers
+      const accessCheck = await wc.executeJavaScript(`((origUrl) => {
+        const markers = [
+          "this content isn't available right now",
+          "this content isn't available at the moment",
+          "sorry, this content isn't available",
+          "this page isn't available",
+          "the link you followed may be broken",
+          "you must be a member to see this group",
+          "content not found",
+          "when this happens, it's usually because the owner only shared it with a small group of people",
+          "เนื้อหานี้ไม่พร้อมใช้งาน",
+          "หน้านี้ไม่พร้อมใช้งาน",
+          "ลิงก์ที่คุณติดตามอาจเสียหาย",
+          "คุณต้องเป็นสมาชิกเพื่อดูเนื้อหานี้",
+          "ขออภัย เนื้อหานี้ไม่พร้อมใช้งาน",
+          "ဤအကြောင်းအရာကို ယခုလောလောဆယ် မရရှိနိုင်ပါ",
+        ];
+        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+          const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+          if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+          const r = d.getBoundingClientRect();
+          return r.width > 300 && r.height > 140;
+        });
+        const mainEl = document.querySelector('div[role="main"]');
+        const scopeText = (dialogs.map((d) => d.innerText || '').join('\\n') + '\\n' + (mainEl ? mainEl.innerText : (document.body ? document.body.innerText : ''))).toLowerCase();
+        for (const m of markers) {
+          if (scopeText.includes(m)) return { restricted: true, reason: 'Post expired or unavailable on Facebook (' + m + ')' };
+        }
+        const href = location.href || '';
+        const requestedPost = /\\/(?:permalink|posts|videos|reel|photo)\\/|fbid=|story_fbid=|\\/share\\/p\\//i.test(origUrl || '');
+        const stillHasPost = /\\/(?:permalink|posts|videos|reel|photo)\\/|fbid=|story_fbid=/i.test(href);
+        if (requestedPost && !stillHasPost && dialogs.length === 0) {
+          const hasMsg = Boolean(mainEl && mainEl.querySelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]'));
+          if (!hasMsg) return { restricted: true, reason: 'Post link redirected to feed or expired on Facebook' };
+        }
+        return { restricted: false };
+      })(${JSON.stringify(cleanUrl)})`).catch(() => ({ restricted: false }));
+
+      if (accessCheck?.restricted) {
+        return { ok: false, error_code: 'POST_UNAVAILABLE', error_message: accessCheck.reason };
+      }
+
+      // 3. Expand "See more" in post scope
+      const clickSeeMoreScript = `(() => {
+        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+          const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+          if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+          const r = d.getBoundingClientRect();
+          return r.width > 360 && r.height > 200;
+        }).sort((a, b) => (a.getBoundingClientRect().width * a.getBoundingClientRect().height) - (b.getBoundingClientRect().width * b.getBoundingClientRect().height));
+        const root = dialogs[0] || document.querySelector('div[role="main"]') || document;
+        root.querySelectorAll('div[role="button"], span[role="button"], a[role="button"], span[dir="auto"], [aria-label*="See more"], [aria-label*="ดูเพิ่มเติม"], [aria-label*="နောက်ထပ်"]').forEach((btn) => {
+          if (btn.closest('[aria-label*="Comment" i], [aria-label*="Reply" i], [aria-label*="ความคิดเห็น"]')) return;
+          const txt = (btn.innerText || btn.getAttribute('aria-label') || '').trim();
+          if (txt === 'See more' || txt === 'ดูเพิ่มเติม' || txt === 'See More' || txt === 'နောက်ထပ်ကြည့်ရန်' || txt.includes('See more') || txt.includes('ดูเพิ่มเติม') || txt.includes('နောက်ထပ်')) {
+            try { btn.scrollIntoView({ block: 'center' }); btn.click(); } catch (_) { }
+          }
+        });
+      })()`;
+      await wc.executeJavaScript(clickSeeMoreScript).catch(() => { });
+      await extDelay(900);
+      await wc.executeJavaScript(clickSeeMoreScript).catch(() => { });
+      await extDelay(450);
+      if (isCancelled()) return { ok: false, error_code: 'CANCELLED', error_message: 'Cancelled by user' };
+
+      // 4. Extract caption, author, postId, and collage anchors cleanly
+      const postInfo = await wc.executeJavaScript(`((urlFromServer) => {
+        const isCommentOrReply = (el) => {
+          if (!el) return true;
+          const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+          if (aria.includes('comment by') || aria.includes('ความคิดเห็นโดย') || aria.includes('reply by') || aria.includes('ตอบกลับโดย')) return true;
+          if (el.closest('[aria-label*="Comments" i], [aria-label*="Comment list" i], [aria-label*="Comment by" i], [aria-label*="Reply by" i], [aria-label*="ความคิดเห็น"], [data-testid*="comment" i], ul[role="group"], form[role="presentation"]')) return true;
+          const nearestArticle = el.closest('div[role="article"], article');
+          if (nearestArticle && nearestArticle.parentElement && nearestArticle.parentElement.closest('div[role="article"], article')) return true;
+          if (el.closest('div[role="complementary"], [role="navigation"]')) return true;
+          return false;
+        };
+
+        const MSG_SEL = '[data-ad-preview="message"], [data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]';
+        const postDialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+          const lbl = (d.getAttribute('aria-label') || '').toLowerCase();
+          if (lbl.includes('notification') || lbl.includes('messenger') || lbl.includes('chat')) return false;
+          const r = d.getBoundingClientRect();
+          return r.width > 360 && r.height > 200;
+        }).sort((a, b) => {
+          const aMsg = Boolean(a.querySelector(MSG_SEL));
+          const bMsg = Boolean(b.querySelector(MSG_SEL));
+          if (aMsg !== bMsg) return aMsg ? -1 : 1;
+          return (a.getBoundingClientRect().width * a.getBoundingClientRect().height) - (b.getBoundingClientRect().width * b.getBoundingClientRect().height);
+        });
+        const mainDialog = postDialogs[0] || null;
+        const mainFeedEl = document.querySelector('div[role="main"]');
+        const urlMatch = (urlFromServer || '').match(/\\/(?:posts|permalink|videos|reel)\\/([0-9a-zA-Z_-]+)/) || (urlFromServer || '').match(/[?&](?:story_fbid|fbid|v)=([0-9a-zA-Z_-]+)/);
+        const targetPostIdFromUrl = urlMatch ? urlMatch[1] : '';
+
+        const articleRoot = mainDialog || mainFeedEl || document;
+        const allArticles = Array.from(articleRoot.querySelectorAll('div[role="article"], article, div[data-pagelet*="FeedUnit"]')).filter((el) => {
+          if (el.parentElement && el.parentElement.closest('div[role="article"], article')) return false;
+          if (isCommentOrReply(el)) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 200 && r.height > 80;
+        });
+
+        let targetScope = null;
+        if (mainDialog) {
+          targetScope = allArticles.find((el) => mainDialog.contains(el) && Boolean(el.querySelector(MSG_SEL))) || mainDialog;
+        } else if (targetPostIdFromUrl) {
+          targetScope = allArticles.find((el) => Boolean(el.querySelector(MSG_SEL)) && Array.from(el.querySelectorAll('a[href]')).some((a) => (a.href || '').includes(targetPostIdFromUrl)))
+            || allArticles.find((el) => Array.from(el.querySelectorAll('a[href]')).some((a) => (a.href || '').includes(targetPostIdFromUrl)))
+            || null;
+        }
+        if (!targetScope) {
+          const firstMsgInMain = mainFeedEl ? Array.from(mainFeedEl.querySelectorAll(MSG_SEL)).find((el) => !isCommentOrReply(el)) : null;
+          targetScope = allArticles.find((el) => Boolean(el.querySelector(MSG_SEL)))
+            || (firstMsgInMain && (firstMsgInMain.closest('div[role="article"], article, div[data-pagelet*="FeedUnit"]') || mainFeedEl))
+            || allArticles[0] || mainFeedEl || document.body;
+        }
+
+        const scoreMsg = (el, txt) => {
+          let score = Math.min(txt.length, 2500);
+          if (targetScope && targetScope.contains(el)) score += 3500;
+          const r = el.getBoundingClientRect();
+          if (r.top >= -150 && r.top < 950) score += 1200;
+          if (/rent|เช่า|ให้เช่า|ขาย|ငှား|ရောင်း/i.test(txt)) score += 1000;
+          if (/bed|bath|br|bedroom|sqm|ตร\\.ม|ห้องนอน|ห้องน้ำ|ขนาด|အခန်း/i.test(txt)) score += 1000;
+          if (/floor|building|ชั้น|ตึก|อาคาร|คอนโด|condo|လွှာ|ကွန်ဒို/i.test(txt)) score += 800;
+          if (/thb|บาท|baht|price|deposit|สัญญา|မီး|သိန်း|ဘတ်/i.test(txt)) score += 800;
+          if (/bts|mrt|station|ใกล้|ဘူတာ/i.test(txt)) score += 800;
+          if (/tel|line|whatsapp|contact|call|โทร|ติดต่อ|co-agent|ဖုန်း|ဆက်သွယ်/i.test(txt)) score += 600;
+          return score;
+        };
+
+        const searchRoot = targetScope || document;
+        let candidateMessages = [];
+        for (const sel of ['[data-ad-preview="message"]', '[data-ad-rendering-role="story_message"]', '[data-ad-comet-preview="message"]', 'div[dir="auto"][style*="-webkit-line-clamp"]']) {
+          Array.from(searchRoot.querySelectorAll(sel)).filter((el) => !isCommentOrReply(el)).forEach((m) => {
+            const txt = (m.innerText || '').trim();
+            if (txt.length > 10) candidateMessages.push({ el: m, text: txt, score: scoreMsg(m, txt) });
+          });
+        }
+        if (candidateMessages.length === 0 && targetScope) {
+          const noise = new Set(['See more', 'ดูเพิ่มเติม', 'See translation', 'ดูคำแปล', 'Like', 'Comment', 'Share', 'Write a comment...', 'Send', 'Follow', 'Join']);
+          Array.from(targetScope.querySelectorAll('div[dir="auto"], span[dir="auto"]')).filter((el) => !isCommentOrReply(el)).forEach((b) => {
+            if (b.closest('h2, h3, h4, [role="heading"], button, [role="button"]')) return;
+            const txt = (b.innerText || '').trim();
+            if (txt.length > 20 && !noise.has(txt)) candidateMessages.push({ el: b, text: txt, score: scoreMsg(b, txt) });
+          });
+        }
+        candidateMessages.sort((a, b) => b.score - a.score);
+        let caption = candidateMessages[0]?.text || '';
+        const container = targetScope || candidateMessages[0]?.el?.closest('div[role="article"], article, div[role="main"]') || null;
+        if (!container) return { found: false };
+
+        if (!caption || caption.trim().length < 8) {
+          const fbRoot = mainDialog || mainFeedEl || document.body;
+          const noise = new Set(['Like', 'Comment', 'Share', 'See more', 'ดูเพิ่มเติม', 'See translation', 'ดูคำแปล', 'Write a comment...', 'Sponsored', 'Follow', 'Join', 'Send']);
+          const fbCands = Array.from(fbRoot.querySelectorAll(MSG_SEL + ', div[dir="auto"]'))
+            .filter((el) => !isCommentOrReply(el) && !el.closest('h1, h2, h3, h4, [role="heading"], button, [role="button"], nav'))
+            .map((el) => ({ el, txt: (el.innerText || '').trim() }))
+            .filter(({ txt }) => txt.length > 20 && !noise.has(txt))
+            .sort((a, b) => scoreMsg(b.el, b.txt) - scoreMsg(a.el, a.txt));
+          if (fbCands[0]) caption = fbCands[0].txt;
+        }
+
+        let author = '';
+        for (const a of Array.from(container.querySelectorAll('h2 a[role="link"], h3 a[role="link"], h4 a[role="link"], h2 a, h3 a, h4 a, [role="heading"] a, strong a'))) {
+          const txt = (a.innerText || '').trim();
+          if (txt && txt.length > 1 && txt.length < 80 && !['See more', 'ดูเพิ่มเติม', 'Follow', 'Like', 'Share', 'Comment'].includes(txt)) {
+            author = txt.split('\\n')[0];
+            break;
+          }
+        }
+
+        let detectedPostId = targetPostIdFromUrl || '';
+        if (!detectedPostId) {
+          for (const l of Array.from(container.querySelectorAll('a[href]'))) {
+            const href = l.href || '';
+            const m = href.match(/\\/posts\\/([0-9a-zA-Z_-]+)/) || href.match(/fbid=([0-9]+)/) || href.match(/\\/permalink\\/([0-9a-zA-Z_-]+)/);
+            if (m && m[1]) { detectedPostId = m[1]; break; }
+          }
+        }
+
+        const rejectAnchor = (a) => {
+          const href = a.href || '';
+          if (href.includes('/user/') || href.includes('/profile.php') || href.includes('/groups/members') || href.includes('profile_id')) return true;
+          const aria = (a.getAttribute('aria-label') || '').toLowerCase();
+          if (aria.includes('profile') || aria.includes('avatar')) return true;
+          const img = a.querySelector('img');
+          if (img) {
+            const cs = window.getComputedStyle(img);
+            if (cs.borderRadius === '50%' || cs.borderRadius.includes('9999px')) return true;
+            const src = img.src || '';
+            if (/[_\\/](p|s)(32|40|50|60|80|100|120|130|160)x\\d+[_\\/.]/i.test(src)) return true;
+          }
+          return false;
+        };
+
+        const PHOTO_SEL = 'a[href*="/photo"], a[href*="fbid="], a[href*="/photos/"], a[href*="photo.php"], a[href*="/commerce/listing/"], a[href*="media_id="], a[href*="/marketplace/item/"], a[href*="/marketplace/listing/"]';
+        const scopes = [container, container.parentElement, container.parentElement?.parentElement, mainDialog].filter(Boolean);
+        let photoAnchors = [];
+        for (const sc of scopes) {
+          const found = Array.from(sc.querySelectorAll(PHOTO_SEL)).filter((a) => !rejectAnchor(a) && a.getBoundingClientRect().width >= 50 && a.getBoundingClientRect().height >= 50);
+          if (found.length > 0) { photoAnchors = found; break; }
+        }
+        if (photoAnchors.length === 0) {
+          for (const sc of scopes) {
+            const found = Array.from(sc.querySelectorAll('a')).filter((a) => {
+              if (rejectAnchor(a)) return false;
+              const img = a.querySelector('img[src*="scontent"], img[src*="fbcdn"]');
+              return img && (a.offsetWidth >= 60 || img.offsetWidth >= 60);
+            });
+            if (found.length > 0) { photoAnchors = found; break; }
+          }
+        }
+        photoAnchors.sort((a, b) => {
+          const ra = a.getBoundingClientRect();
+          const rb = b.getBoundingClientRect();
+          return Math.abs(ra.top - rb.top) > 30 ? ra.top - rb.top : ra.left - rb.left;
+        });
+
+        let additional = 0;
+        const lastA = photoAnchors[photoAnchors.length - 1];
+        if (lastA) {
+          const m1 = (lastA.innerText || '').trim().match(/\\+([0-9]+)/);
+          const m2 = (lastA.getAttribute('aria-label') || '').match(/([0-9]+)\\s+remaining/i);
+          if (m1) additional = parseInt(m1[1], 10);
+          else if (m2) additional = parseInt(m2[1], 10);
+        }
+
+        if (photoAnchors[0]) photoAnchors[0].scrollIntoView({ block: 'center', behavior: 'instant' });
+
+        const anchors = photoAnchors.map((a, idx) => {
+          let bestSrc = '';
+          const img = a.querySelector('img');
+          if (img) {
+            bestSrc = img.currentSrc || img.src || '';
+            if (img.srcset) {
+              let maxW = 0;
+              for (const part of img.srcset.split(',')) {
+                const [u, d] = part.trim().split(/\\s+/);
+                const w = d ? parseInt(d.replace('w', ''), 10) : 0;
+                if (w > maxW) { maxW = w; bestSrc = u; }
+              }
+            }
+          }
+          const r = a.getBoundingClientRect();
+          return { index: idx, href: a.href || '', click_x: Math.round(r.left + r.width / 2), click_y: Math.round(r.top + r.height / 2), width: Math.round(r.width), height: Math.round(r.height), src: bestSrc };
+        });
+
+        return {
+          found: true,
+          caption,
+          author,
+          detectedPostId,
+          anchors,
+          estimatedTotal: photoAnchors.length + additional,
+        };
+      })(${JSON.stringify(currentUrl)})`).catch(() => ({ found: false }));
+
+      if (!postInfo || !postInfo.found) {
+        return { ok: false, error_code: 'TARGET_POST_NOT_FOUND', error_message: 'Could not identify the target post container on Facebook.' };
+      }
+
+      fbExtractorState.phase = 'caption_ready';
+      fbExtractorState.url = currentUrl;
+      fbExtractorState.caption = postInfo.caption || '';
+      fbExtractorState.author = postInfo.author || '';
+      fbExtractorState.postId = postInfo.detectedPostId || '';
+      fbExtractorState.estimatedTotalImages = postInfo.estimatedTotal || (postInfo.anchors || []).length;
+      fbExtractorState.updatedAt = Date.now();
+
+      // 5. Gallery Extraction via Viewer
+      const extractedImages = [];
+      const seenIds = new Set();
+      const seenBases = new Set();
+      const getPhotoId = (urlStr, fbidVal) => {
+        if (fbidVal && String(fbidVal).length > 3) return `fbid_${fbidVal}`;
+        if (!urlStr) return '';
+        const m = urlStr.match(/fbid=([0-9]+)/);
+        if (m) return `fbid_${m[1]}`;
+        const cleanPath = urlStr.split('?')[0];
+        return cleanPath.split('/').pop() || cleanPath;
+      };
+
+      const anchors = Array.isArray(postInfo.anchors) ? postInfo.anchors : [];
+      if (anchors.length > 0 && !isCancelled()) {
+        const firstAnchor = anchors[0];
+        let viewerOpen = false;
+        for (let attempt = 0; attempt < 2 && !viewerOpen && !isCancelled(); attempt++) {
+          await wc.executeJavaScript(`(() => {
+            const el = document.querySelector(${JSON.stringify(`a[href="${firstAnchor.href}"]`)}) || document.querySelector('a[href*="/commerce/listing/"], a[href*="media_id="], a[href*="/photo"]');
+            if (el) el.click();
+          })()`).catch(() => { });
+          await sendExtractorClick(wc, firstAnchor.click_x, firstAnchor.click_y);
+          await extDelay(1800);
+          viewerOpen = await wc.executeJavaScript(`(() => {
+            const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+            const hasBig = dialogs.some((d) => Array.from(d.querySelectorAll('img')).some((i) => ((i.src || '').includes('scontent') || (i.src || '').includes('fbcdn')) && i.offsetWidth > 220));
+            return hasBig || location.href.includes('/photo') || location.href.includes('fbid=') || location.href.includes('/commerce/listing/') || location.href.includes('media_id=');
+          })()`).catch(() => false);
+        }
+
+        if (viewerOpen) {
+          const readViewerImg = async (tries = 12) => {
+            for (let t = 0; t < tries; t++) {
+              const r = await wc.executeJavaScript(`(() => {
+                const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-pagelet*="MediaViewer"]'));
+                let viewer = null;
+                for (let i = dialogs.length - 1; i >= 0; i--) {
+                  const hasBig = Array.from(dialogs[i].querySelectorAll('img')).some((img) => {
+                    const src = img.currentSrc || img.src || '';
+                    const rect = img.getBoundingClientRect();
+                    return (src.includes('scontent') || src.includes('fbcdn')) && rect.width >= 200 && rect.height >= 200;
+                  });
+                  if (hasBig) { viewer = dialogs[i]; break; }
+                }
+                if (!viewer) viewer = dialogs[dialogs.length - 1] || document;
+                const imgs = Array.from(viewer.querySelectorAll('img')).filter((img) => {
+                  const src = img.currentSrc || img.src || '';
+                  if (!src || src.includes('/static.xx/') || src.includes('/rsrc.php/') || src.includes('/emoji/')) return false;
+                  if (/[_\\/](p|s)(32|40|50|60|80|100|120|130|160)x(32|40|50|60|80|100|120|130|160)[_\\/.]/.test(src)) return false;
+                  if (!src.includes('scontent') && !src.includes('fbcdn')) return false;
+                  const rect = img.getBoundingClientRect();
+                  const cs = window.getComputedStyle(img);
+                  return rect.width >= 150 && rect.height >= 150 && cs.borderRadius !== '50%' && !cs.borderRadius.includes('9999px');
+                }).sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height));
+                const best = imgs[0];
+                if (!best) return null;
+                let bestUrl = best.currentSrc || best.src;
+                if (best.srcset) {
+                  let maxW = 0;
+                  for (const p of best.srcset.split(',')) {
+                    const [u, d] = p.trim().split(/\\s+/);
+                    const w = d ? parseInt(d.replace('w', ''), 10) : 0;
+                    if (w > maxW) { maxW = w; bestUrl = u; }
+                  }
+                }
+                const fm = location.href.match(/fbid=([0-9]+)/) || location.href.match(/media_id=([0-9]+)/);
+                return { source_url: bestUrl, fbid: fm ? fm[1] : '', width: best.naturalWidth || Math.round(best.getBoundingClientRect().width), height: best.naturalHeight || Math.round(best.getBoundingClientRect().height) };
+              })()`).catch(() => null);
+              if (r && r.source_url && r.width > 0) return r;
+              await extDelay(220);
+            }
+            return null;
+          };
+
+          let firstId = null;
+          let firstBase = null;
+          let dupTries = 0;
+          while (extractedImages.length < maxCap && !isCancelled()) {
+            const cur = await readViewerImg(10);
+            if (!cur || !cur.source_url) break;
+            const curBase = cur.source_url.split('?')[0];
+            const curId = getPhotoId(cur.source_url, cur.fbid);
+            if (extractedImages.length > 0 && ((firstId && curId === firstId) || (firstBase && curBase === firstBase))) {
+              break;
+            }
+            if (seenIds.has(curId) || seenBases.has(curBase)) {
+              dupTries++;
+              if (dupTries >= 3) break;
+            } else {
+              dupTries = 0;
+              seenIds.add(curId);
+              seenBases.add(curBase);
+              if (extractedImages.length === 0) {
+                firstId = curId;
+                firstBase = curBase;
+              }
+              extractedImages.push({
+                index: extractedImages.length + 1,
+                facebook_photo_id: curId,
+                source_url: cur.source_url,
+                width: cur.width || 1200,
+                height: cur.height || 900,
+              });
+            }
+            if (extractedImages.length >= maxCap || (anchors.length === 1 && fbExtractorState.estimatedTotalImages <= 1)) break;
+
+            const nextBtn = await wc.executeJavaScript(`(() => {
+              const sels = ['[aria-label="Next photo"]', '[aria-label="Next image"]', '[aria-label*="Next" i]', '[aria-label="ถัดไป"]', '[aria-label*="ถัดไป"]', '[data-testid*="next" i]'];
+              for (const s of sels) {
+                for (const b of Array.from(document.querySelectorAll(s))) {
+                  if (b.getAttribute('aria-disabled') === 'true') continue;
+                  const r = b.getBoundingClientRect();
+                  if (r.width > 0 && r.height > 0 && r.left > window.innerWidth * 0.45) {
+                    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+                  }
+                }
+              }
+              return null;
+            })()`).catch(() => null);
+
+            if (nextBtn) {
+              await sendExtractorClick(wc, nextBtn.x, nextBtn.y);
+            } else {
+              await sendExtractorKey(wc, 'Right');
+            }
+            await extDelay(700);
+          }
+        }
+
+        // Fill any remaining anchor sources if viewer missed collage items
+        for (const anc of anchors) {
+          if (!anc.src || extractedImages.length >= maxCap) continue;
+          const b = anc.src.split('?')[0];
+          const id = getPhotoId(anc.src, '');
+          if (!seenBases.has(b) && !seenIds.has(id)) {
+            seenBases.add(b);
+            seenIds.add(id);
+            extractedImages.push({
+              index: extractedImages.length + 1,
+              facebook_photo_id: id,
+              source_url: anc.src,
+              width: anc.width || 1080,
+              height: anc.height || 1080,
+            });
+          }
+        }
+      }
+
+      fbExtractorState.phase = 'completed';
+      fbExtractorState.updatedAt = Date.now();
+      return {
+        ok: true,
+        canonical_url: currentUrl,
+        caption: postInfo.caption || '',
+        author: postInfo.author || '',
+        post_id: postInfo.detectedPostId || '',
+        images: extractedImages,
+      };
+    } catch (err) {
+      fbExtractorState.phase = 'error';
+      fbExtractorState.updatedAt = Date.now();
+      return { ok: false, error_code: 'EXTRACT_FAILED', error_message: err?.message || 'Extraction failed inside In-App Electron browser.' };
+    } finally {
+      if (activeExtractWc) setWebContentsActive(activeExtractWc, false);
+    }
+  });
+
+  ipcMain.handle('insite-fb:extract-progress', async () => {
+    return {
+      ok: true,
+      jobId: fbExtractorState.jobId,
+      phase: fbExtractorState.phase,
+      url: fbExtractorState.url,
+      caption: fbExtractorState.caption,
+      author: fbExtractorState.author,
+      postId: fbExtractorState.postId,
+      estimatedTotalImages: fbExtractorState.estimatedTotalImages,
+      updatedAt: fbExtractorState.updatedAt,
+    };
+  });
+
+  ipcMain.handle('insite-fb:extract-live-screenshot', async (_event, { profileKey } = {}) => {
+    try {
+      const key = String(profileKey || fbExtractorState.profileKey || insiteSession.profileKey || 'default').trim() || 'default';
+      const win = await ensureExtractorWindow(key);
+      const wc = win.webContents;
+      const curUrl = (() => { try { return wc.getURL() || ''; } catch (_) { return ''; } })();
+      if (!curUrl || curUrl === 'about:blank') {
+        await wc.loadURL('https://www.facebook.com/').catch(() => { });
+        await extDelay(900);
+      }
+      const img = await wc.capturePage();
+      const dataUrl = img && !img.isEmpty() ? img.toDataURL() : '';
+      return {
+        ok: true,
+        success: Boolean(dataUrl),
+        screenshot: dataUrl,
+        current_url: (() => { try { return wc.getURL() || 'https://www.facebook.com/'; } catch (_) { return 'https://www.facebook.com/'; } })(),
+        phase: fbExtractorState.phase || 'idle',
+      };
+    } catch (err) {
+      return { ok: false, success: false, error: err?.message || 'Could not capture In-App screenshot' };
+    }
+  });
+
+  ipcMain.handle('insite-fb:extract-navigate', async (_event, { url: nextUrl, profileKey } = {}) => {
+    try {
+      const key = String(profileKey || fbExtractorState.profileKey || insiteSession.profileKey || 'default').trim() || 'default';
+      const win = await ensureExtractorWindow(key);
+      const clean = String(nextUrl || '').trim();
+      if (clean) {
+        await win.webContents.loadURL(clean).catch(() => { });
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Navigate failed' };
+    }
+  });
+
+  ipcMain.handle('insite-fb:extract-restart', async (_event, { profileKey } = {}) => {
+    try {
+      const key = String(profileKey || fbExtractorState.profileKey || insiteSession.profileKey || 'default').trim() || 'default';
+      const win = await ensureExtractorWindow(key, { forceRecreate: true });
+      await win.webContents.loadURL('https://www.facebook.com/').catch(() => { });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Restart failed' };
+    }
+  });
+
+  ipcMain.handle('insite-fb:extract-stop', async () => {
+    fbExtractorState.stopped = true;
+    fbExtractorState.phase = 'idle';
+    fbExtractorState.updatedAt = Date.now();
+    return { ok: true };
   });
 
   ipcMain.handle('insite-tabs:show-settings-menu', async (_event, payload) => {
@@ -6569,6 +7789,49 @@ app.whenReady().then(async () => {
     return true;
   };
 
+  // Global semaphore capping concurrent active ChatGPT Insite tabs so parallel profiles/tab-groups/batches never overload RAM/CPU
+  const MAX_GLOBAL_INSITE_AI_TABS = 3;
+  let activeInsiteAiSlots = 0;
+  const insiteAiSlotWaiters = [];
+  const acquireGlobalInsiteAiSlot = (isCancelledFn) => {
+    if (typeof isCancelledFn === 'function' && isCancelledFn()) return Promise.resolve(false);
+    if (activeInsiteAiSlots < MAX_GLOBAL_INSITE_AI_TABS) {
+      activeInsiteAiSlots += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let cancelCheck = null;
+      const tryAcquire = () => {
+        if (settled) return;
+        if (typeof isCancelledFn === 'function' && isCancelledFn()) {
+          settled = true;
+          if (cancelCheck) clearInterval(cancelCheck);
+          const idx = insiteAiSlotWaiters.indexOf(waiter);
+          if (idx !== -1) insiteAiSlotWaiters.splice(idx, 1);
+          resolve(false);
+          return;
+        }
+        if (activeInsiteAiSlots < MAX_GLOBAL_INSITE_AI_TABS) {
+          settled = true;
+          if (cancelCheck) clearInterval(cancelCheck);
+          activeInsiteAiSlots += 1;
+          resolve(true);
+        }
+      };
+      const waiter = { tryAcquire };
+      insiteAiSlotWaiters.push(waiter);
+      cancelCheck = setInterval(tryAcquire, 300);
+    });
+  };
+  const releaseGlobalInsiteAiSlot = () => {
+    activeInsiteAiSlots = Math.max(0, activeInsiteAiSlots - 1);
+    while (activeInsiteAiSlots < MAX_GLOBAL_INSITE_AI_TABS && insiteAiSlotWaiters.length > 0) {
+      const next = insiteAiSlotWaiters.shift();
+      try { next?.tryAcquire?.(); } catch (_) { }
+    }
+  };
+
   const runChatGptPromptInInsiteTab = async (
     tabObj,
     { filePaths = [], prompt = '', expectImage = true, runToken, isRunCancelled, timeoutMs = 360000, filenameHint = '', listingCode = '', condoName = '', reuseSessionTabs = true, forceFreshChat = false, autoDeleteChat = false, groupName = '', nodeId = '' }
@@ -6581,6 +7844,13 @@ app.whenReady().then(async () => {
     const ses = session.fromPartition(tabObj.partition || insiteSession.partition);
     attachInsiteDownloadHandler(ses);
     let attached = false;
+    let slotAcquired = false;
+
+    slotAcquired = await acquireGlobalInsiteAiSlot(isCancelled);
+    if (!slotAcquired) {
+      return { ok: false, cancelled: true, retryable: false, error: 'Stopped by user' };
+    }
+    setWebContentsActive(wc, true);
 
     const triggerNativeSiteDownload = async (hintName, targetSrc) => {
       if (!wc || wc.isDestroyed()) return null;
@@ -8350,6 +9620,8 @@ app.whenReady().then(async () => {
           : err.message,
       };
     } finally {
+      setWebContentsActive(wc, false);
+      if (slotAcquired) releaseGlobalInsiteAiSlot();
       if (attached && !wc.isDestroyed() && wc.debugger.isAttached()) {
         try { wc.debugger.detach(); } catch (_) { }
       }
@@ -8433,7 +9705,7 @@ app.whenReady().then(async () => {
         }))
         .filter((t) => Boolean(t.localPath));
 
-      const desiredWorkers = Math.min(Math.max(1, Number(workerCount) || 4), Math.max(1, taskQueue.length || 1));
+      const desiredWorkers = Math.min(Math.max(1, Number(workerCount) || 2), 3, Math.max(1, taskQueue.length || 1));
       const allPoolTabs = await ensureInsiteTabsPool({
         profileKey,
         profileName,

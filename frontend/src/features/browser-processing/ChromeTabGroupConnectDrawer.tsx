@@ -626,6 +626,8 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
 
   return (
     <aside
+      className="workflow-sidebar"
+      data-subpane-open={showSettingsSidebox ? 'true' : 'false'}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={{
@@ -650,6 +652,8 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
     >
       {/* ── LEFT SETTINGS SIDEBOX (440px, TOGGLED BY <FiSidebar />) ── */}
       <div
+        className="workflow-sidebar-subpane"
+        data-open={showSettingsSidebox ? 'true' : 'false'}
         style={{
           width: showSettingsSidebox ? '440px' : '0px',
           minWidth: showSettingsSidebox ? '440px' : '0px',
@@ -1997,6 +2001,7 @@ export const ChromeTabGroupConnectDrawer: React.FC<ChromeTabGroupConnectDrawerPr
 
       {/* ── RIGHT MAIN INSPECTOR PANE (440px, ALWAYS VISIBLE) ── */}
       <div
+        className="workflow-sidebar-main-pane"
         style={{
           width: '440px',
           minWidth: '440px',

@@ -28,6 +28,7 @@ import {
   BROWSER_SYNC_CONFIG_EVENT,
   fetchGlobalBrowserSyncConfig,
   resolveEffectiveNodeProfile,
+  useBrowserSyncDisabled,
   type GlobalBrowserSyncConfig,
 } from '../../services/browserSyncService';
 import {
@@ -708,42 +709,24 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
   }, [box.id, activeProfileKey]);
 
   const handleSyncBrowserSession = async () => {
-    if (!bridge?.insiteTabsSyncCookies) {
+    if (!bridge?.insiteFbOpenLogin && !bridge?.marketplaceOpenLogin) {
       setSyncStatus({
         ok: false,
         msg: bridge?.isElectron
-          ? 'Please restart Electron Desktop app to load Sync bridge'
+          ? 'Please restart Electron Desktop app to load In-App Facebook bridge'
           : 'Electron Desktop required',
       });
       return;
     }
     setIsSyncing(true);
-    setSyncStatus({ ok: true, msg: 'Syncing cookies from Chrome...' });
+    setSyncStatus({ ok: true, msg: 'Opening native In-App Facebook sign-in...' });
     try {
-      const res = await bridge.insiteTabsSyncCookies({
-        profileKey: activeProfileKey,
-        profileName: activeProfileName,
-        targetUrl,
-      });
-      if (res?.ok) {
-        let fbUserId = '';
-        try {
-          const pcRes = await fetch(
-            `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(activeProfileKey)}&profileName=${encodeURIComponent(activeProfileName)}`
-          );
-          const pcData = await pcRes.json().catch(() => null);
-          const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
-          if (syncedCookies.length > 0) {
-            const cUserCookie = syncedCookies.find(
-              (c: any) => c?.name === 'c_user' && String(c?.domain || '').includes('facebook') && c?.value
-            );
-            if (cUserCookie?.value) fbUserId = String(cUserCookie.value);
-            await bridge.setPartitionCookies?.(`persist:marketplace-${box.id}`, syncedCookies).catch?.(() => {});
-            await bridge.marketplaceSetCookies?.(box.id, syncedCookies).catch?.(() => {});
-          }
-        } catch (_) {}
-
-        const msg = `Synced ${res.count || 0} cookies (${activeProfileName}) ✓`;
+      const res = bridge.insiteFbOpenLogin
+        ? await bridge.insiteFbOpenLogin({ profileKey: activeProfileKey, profileName: activeProfileName })
+        : await bridge.marketplaceOpenLogin(box.id);
+      if (res?.connected) {
+        const fbUserId = String(res.cUser || '');
+        const msg = `Signed in natively (${activeProfileName}${fbUserId ? ` · FB #${fbUserId}` : ''}) ✓`;
         setSyncStatus({ ok: true, msg });
         onUpdateBox({
           marketplaceProfileKey: activeProfileKey,
@@ -754,11 +737,13 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
           ...(fbUserId ? { marketplaceFbUserId: fbUserId } : {}),
         });
         await checkSyncedFbAuth(activeProfileKey, activeProfileName);
+      } else if (res?.closed) {
+        setSyncStatus({ ok: false, msg: 'Sign-in window closed before completing Facebook login.' });
       } else {
-        setSyncStatus({ ok: false, msg: res?.error || 'Could not sync cookies from Chrome' });
+        setSyncStatus({ ok: false, msg: res?.error || 'Could not complete Facebook login in-app.' });
       }
     } catch (err: any) {
-      setSyncStatus({ ok: false, msg: err?.message || 'Sync error' });
+      setSyncStatus({ ok: false, msg: err?.message || 'In-App Facebook login error' });
     } finally {
       setIsSyncing(false);
     }
@@ -920,6 +905,7 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
       <div className="ea-mps-card ea-mps-profile-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
         <SyncedBrowserProfileControl
           title="Browser Profile"
+          disabledOnCloud={Boolean(globalSyncConfig.browserSyncDisabled)}
           sourceMode={box.marketplaceProfileSource}
           existingProfileKey={box.marketplaceExistingProfileKey}
           existingProfileName={box.marketplaceExistingProfileName}
@@ -1521,25 +1507,27 @@ export const MarketplaceSettingsSidebox: React.FC<MarketplaceSharedProps> = ({
       </div>
 
       {/* Mobile-Only Floating Blur Footer for Marketplace Settings */}
-      <div className="ea-mobile-only ea-mps-mobile-footer">
-        <button
-          type="button"
-          className="ea-mps-footer-secondary"
-          disabled={isSyncing}
-          onClick={handleSyncBrowserSession}
-        >
-          <FiRefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} />
-          <span>{isSyncing ? 'Syncing...' : 'Sync Session'}</span>
-        </button>
-        <button
-          type="button"
-          className="ea-mps-footer-primary"
-          onClick={() => onRunMarketplace?.(false)}
-        >
-          <FiExternalLink size={15} />
-          <span>Open Browser</span>
-        </button>
-      </div>
+      {!globalSyncConfig.browserSyncDisabled && (
+        <div className="ea-mobile-only ea-mps-mobile-footer">
+          <button
+            type="button"
+            className="ea-mps-footer-secondary"
+            disabled={isSyncing}
+            onClick={handleSyncBrowserSession}
+          >
+            <FiRefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} />
+            <span>{isSyncing ? 'Syncing...' : 'Sync Session'}</span>
+          </button>
+          <button
+            type="button"
+            className="ea-mps-footer-primary"
+            onClick={() => onRunMarketplace?.(false)}
+          >
+            <FiExternalLink size={15} />
+            <span>Open Browser</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -1567,6 +1555,7 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
   } = resolveMarketplacePayload(box, joinedSources, fallbackCondo);
 
   const isExtAutoRun = box.autoRun !== false && box.marketplaceAutoRunOnWorkflow !== false;
+  const isCloudSyncDisabled = useBrowserSyncDisabled();
   const borderCol = isDark ? 'rgba(255,255,255,0.1)' : '#CBD5E1';
   const cardBg = isDark ? '#25282B' : '#F1F5F9';
   const textPrimary = isDark ? '#F0F6FC' : '#0F172A';
@@ -1612,16 +1601,18 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
             <span className="ea-desktop-only">Listing Details Preview</span>
             <span className="ea-mobile-only">Listing Details</span>
           </span>
-          <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: (box.marketplaceProfileKey || box.marketplaceFbConnected) ? '#38BDF8' : '#F59E0B' }}>
-            {/facebook\.com\/groups\//i.test(String(box.marketplaceUrl || '')) && box.marketplacePostAsType === 'page' && box.marketplacePageName
-              ? `Page · ${box.marketplacePageName}`
-              : box.marketplaceProfileName
-                ? `Chrome · ${box.marketplaceProfileName}`
-                : box.marketplaceProfileKey
-                  ? `Chrome · ${box.marketplaceProfileKey}`
-                  : box.marketplaceFbConnected
-                    ? `FB · ${box.marketplaceFbAccountName || box.marketplaceFbUserId || 'Connected'}`
-                    : 'Select & Sync Profile'}
+          <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: isCloudSyncDisabled ? textMuted : (box.marketplaceProfileKey || box.marketplaceFbConnected) ? '#38BDF8' : '#F59E0B' }}>
+            {isCloudSyncDisabled
+              ? 'Disabled on Cloud VPS'
+              : /facebook\.com\/groups\//i.test(String(box.marketplaceUrl || '')) && box.marketplacePostAsType === 'page' && box.marketplacePageName
+                ? `Page · ${box.marketplacePageName}`
+                : box.marketplaceProfileName
+                  ? `Chrome · ${box.marketplaceProfileName}`
+                  : box.marketplaceProfileKey
+                    ? `Chrome · ${box.marketplaceProfileKey}`
+                    : box.marketplaceFbConnected
+                      ? `FB · ${box.marketplaceFbAccountName || box.marketplaceFbUserId || 'Connected'}`
+                      : 'Select & Sync Profile'}
           </span>
         </div>
         {[
@@ -1760,53 +1751,69 @@ export const MarketplacePayloadPanel: React.FC<MarketplaceSharedProps> = ({
       />
 
       {/* Action Buttons (Desktop inline; mobile uses pinned footer) */}
-      <div className="ea-desktop-only" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={() => onRunMarketplace?.(false)}
+      {isCloudSyncDisabled ? (
+        <div
           style={{
-            height: '38px',
-            padding: '0 14px',
+            padding: '0.65rem 0.75rem',
             borderRadius: '8px',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
             border: `1px solid ${borderCol}`,
-            backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-            color: textPrimary,
-            fontSize: '0.8125rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
+            fontSize: '0.72rem',
+            color: textMuted,
+            lineHeight: 1.45,
           }}
         >
-          <FiExternalLink size={13} />
-          <span>Open Marketplace URL</span>
-        </button>
+          Browser sync and remote browser automation are disabled on Cloud VPS. Use your local Mac desktop app to Open &amp; Fill Marketplace.
+        </div>
+      ) : (
+        <div className="ea-desktop-only" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => onRunMarketplace?.(false)}
+            style={{
+              height: '38px',
+              padding: '0 14px',
+              borderRadius: '8px',
+              border: `1px solid ${borderCol}`,
+              backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+              color: textPrimary,
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <FiExternalLink size={13} />
+            <span>Open Marketplace URL</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onRunMarketplace?.(true)}
-          style={{
-            flex: 1,
-            height: '38px',
-            padding: '0 16px',
-            borderRadius: '8px',
-            border: 'none',
-            backgroundColor: '#1877F2',
-            color: '#FFFFFF',
-            fontSize: '0.8125rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '6px',
-          }}
-        >
-          <FiPlay size={13} />
-          <span>Open &amp; Fill Marketplace</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => onRunMarketplace?.(true)}
+            style={{
+              flex: 1,
+              height: '38px',
+              padding: '0 16px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: '#1877F2',
+              color: '#FFFFFF',
+              fontSize: '0.8125rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+            }}
+          >
+            <FiPlay size={13} />
+            <span>Open &amp; Fill Marketplace</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

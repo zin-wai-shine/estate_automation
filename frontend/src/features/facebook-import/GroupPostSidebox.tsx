@@ -411,7 +411,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   const refreshLoginStatus = async () => {
     try {
       const res = bridge?.groupPostGetStatus
-        ? await bridge.groupPostGetStatus(box.id)
+        ? await bridge.groupPostGetStatus(box.id, activeProfileKey)
         : await fetch(`http://127.0.0.1:9224/group-post/status?boxId=${encodeURIComponent(box.id)}`).then((r) => r.json());
       const next = { connected: Boolean(res?.connected), cUser: String(res?.cUser || '') };
       setFbStatus(next);
@@ -422,7 +422,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   useEffect(() => {
     loadProfiles();
     refreshLoginStatus();
-  }, [box.id]);
+  }, [box.id, activeProfileKey]);
 
   const handleFetchManagedPages = async (silent = false) => {
     if (isLoadingPages) return;
@@ -432,7 +432,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       let res: any = null;
       if (bridge?.groupPostGetPages) {
         try {
-          res = await bridge.groupPostGetPages(box.id);
+          res = await bridge.groupPostGetPages(box.id, activeProfileKey);
         } catch (_) {
           res = null;
         }
@@ -478,6 +478,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       if (bridge?.groupPostSwitchIdentity) {
         await bridge.groupPostSwitchIdentity({
           boxId: box.id,
+          profileKey: activeProfileKey,
           postAsType: nextType,
           pageId: nextType === 'page' ? selectedPageId : '',
           pageName: nextType === 'page' ? selectedPageName : '',
@@ -503,6 +504,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       if (bridge?.groupPostSwitchIdentity) {
         await bridge.groupPostSwitchIdentity({
           boxId: box.id,
+          profileKey: activeProfileKey,
           postAsType: 'page',
           pageId: found.id || '',
           pageName: found.name,
@@ -547,6 +549,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
       if (bridge?.groupPostSwitchIdentity && /^\d{6,22}$/.test(newPage.id)) {
         await bridge.groupPostSwitchIdentity({
           boxId: box.id,
+          profileKey: activeProfileKey,
           postAsType: 'page',
           pageId: newPage.id,
           pageName: newPage.name,
@@ -636,73 +639,45 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   };
 
   const handleSyncBrowserSession = async () => {
-    if (!bridge?.insiteTabsSyncCookies) {
+    if (!bridge?.insiteFbOpenLogin && !bridge?.groupPostOpenLogin) {
       setSyncStatus({
         ok: false,
         msg: bridge?.isElectron
-          ? 'Please restart Electron Desktop app to load Sync bridge'
+          ? 'Please restart Electron Desktop app to load In-App Facebook bridge'
           : 'Electron Desktop required',
       });
       return;
     }
     setIsSyncing(true);
-    setSyncStatus({ ok: true, msg: 'Syncing cookies from Chrome...' });
+    setSyncStatus({ ok: true, msg: 'Opening native In-App Facebook sign-in...' });
     setLoginMsg('');
     try {
-      const res = await bridge.insiteTabsSyncCookies({
-        profileKey: activeProfileKey,
-        profileName: activeProfileName,
-        targetUrl: 'https://www.facebook.com',
-      });
-      if (res?.ok) {
-        let fbUserId = '';
-        let connectedNow = false;
-        try {
-          const pcRes = await fetch(
-            `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(activeProfileKey)}&profileName=${encodeURIComponent(activeProfileName)}`
-          );
-          const pcData = await pcRes.json().catch(() => null);
-          const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
-          if (syncedCookies.length > 0) {
-            const cUserCookie = syncedCookies.find(
-              (c: any) => c?.name === 'c_user' && String(c?.domain || '').includes('facebook') && c?.value
-            );
-            if (cUserCookie?.value) fbUserId = String(cUserCookie.value);
-            if (bridge.groupPostSetCookies) {
-              const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
-              if (setRes?.connected) {
-                connectedNow = true;
-                if (setRes.cUser) fbUserId = String(setRes.cUser);
-              }
-            } else {
-              await bridge.setPartitionCookies?.(`persist:fb-box-${box.id}`, syncedCookies).catch?.(() => {});
-              connectedNow = Boolean(fbUserId);
-            }
-          }
-        } catch (_) {}
-
-        const msg = `Synced ${res.count || 0} cookies (${activeProfileName}) ✓`;
+      const res = bridge.insiteFbOpenLogin
+        ? await bridge.insiteFbOpenLogin({ profileKey: activeProfileKey, profileName: activeProfileName })
+        : await bridge.groupPostOpenLogin(box.id);
+      const connectedNow = Boolean(res?.connected);
+      const fbUserId = String(res?.cUser || '');
+      if (connectedNow) {
+        const msg = `Signed in natively (${activeProfileName}${fbUserId ? ` · FB #${fbUserId}` : ''}) ✓`;
         setSyncStatus({ ok: true, msg });
-        if (connectedNow || fbUserId) {
-          setFbStatus({ connected: true, cUser: fbUserId });
-        }
+        setFbStatus({ connected: true, cUser: fbUserId });
         onUpdateBox({
           groupProfileKey: activeProfileKey,
           groupProfileName: activeProfileName,
           groupSyncMessage: msg,
           groupFbAccountName: activeProfileName,
-          groupFbConnected: Boolean(connectedNow || fbUserId),
+          groupFbConnected: true,
           ...(fbUserId ? { groupFbUserId: fbUserId } : {}),
         });
         await refreshLoginStatus();
-        if (connectedNow || fbUserId) {
-          setTimeout(() => handleFetchManagedPages(true), 250);
-        }
+        setTimeout(() => handleFetchManagedPages(true), 250);
+      } else if (res?.closed) {
+        setSyncStatus({ ok: false, msg: 'Sign-in window closed before completing Facebook login.' });
       } else {
-        setSyncStatus({ ok: false, msg: res?.error || 'Could not sync cookies from Chrome' });
+        setSyncStatus({ ok: false, msg: res?.error || 'Could not complete Facebook login in-app.' });
       }
     } catch (err: any) {
-      setSyncStatus({ ok: false, msg: err?.message || 'Sync error' });
+      setSyncStatus({ ok: false, msg: err?.message || 'In-App login error' });
     } finally {
       setIsSyncing(false);
     }
@@ -738,7 +713,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
   const handleLogoutIsolated = async () => {
     try {
       if (bridge?.groupPostLogout) {
-        await bridge.groupPostLogout(box.id);
+        await bridge.groupPostLogout(box.id, activeProfileKey);
       } else {
         await fetch('http://127.0.0.1:9224/group-post/logout', {
           method: 'POST',
@@ -1130,29 +1105,24 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                   groupExistingProfileName: targetName,
                 });
                 try {
-                  const pcRes = await fetch(
-                    `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(targetKey)}&profileName=${encodeURIComponent(targetName)}`,
-                    { signal: AbortSignal.timeout(2500) }
-                  ).catch(() => null);
-                  const pcData = await pcRes?.json().catch(() => null);
-                  const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
-                  if (syncedCookies.length > 0 && bridge?.groupPostSetCookies) {
-                    const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
-                    if (setRes?.connected) {
-                      const cUser = String(setRes.cUser || '');
-                      setFbStatus({ connected: true, cUser });
-                      setSyncStatus({ ok: true, msg: `Using ${targetName} (${syncedCookies.length} cookies)` });
-                      onUpdateBox({
-                        groupProfileSource: 'existing',
-                        groupExistingProfileKey: val,
-                        groupExistingProfileName: targetName,
-                        groupSyncMessage: `Loaded ${targetName} session`,
-                        groupFbAccountName: targetName,
-                        groupFbConnected: true,
-                        ...(cUser ? { groupFbUserId: cUser } : {}),
-                      });
-                      setTimeout(() => handleFetchManagedPages(true), 250);
-                    }
+                  const st = await bridge?.insiteFbGetStatus?.(targetKey);
+                  if (st?.connected) {
+                    const cUser = String(st.cUser || '');
+                    setFbStatus({ connected: true, cUser });
+                    setSyncStatus({ ok: true, msg: `Using ${targetName} (FB #${cUser})` });
+                    onUpdateBox({
+                      groupProfileSource: 'existing',
+                      groupExistingProfileKey: val,
+                      groupExistingProfileName: targetName,
+                      groupSyncMessage: `Connected natively (${targetName})`,
+                      groupFbAccountName: targetName,
+                      groupFbConnected: true,
+                      ...(cUser ? { groupFbUserId: cUser } : {}),
+                    });
+                    setTimeout(() => handleFetchManagedPages(true), 250);
+                  } else {
+                    setFbStatus({ connected: false, cUser: '' });
+                    setSyncStatus({ ok: false, msg: `Sign in In-App for "${targetName}" to connect Facebook` });
                   }
                 } catch (_) {}
               }}
@@ -1163,35 +1133,27 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                   groupProfileName: name,
                 });
                 try {
-                  const pcRes = await fetch(
-                    `http://127.0.0.1:9224/profile-cookies?profileKey=${encodeURIComponent(val)}&profileName=${encodeURIComponent(name)}`,
-                    { signal: AbortSignal.timeout(2500) }
-                  ).catch(() => null);
-                  const pcData = await pcRes?.json().catch(() => null);
-                  const syncedCookies = Array.isArray(pcData?.cookies) ? pcData.cookies : [];
-                  if (syncedCookies.length > 0 && bridge?.groupPostSetCookies) {
-                    const setRes = await bridge.groupPostSetCookies(box.id, syncedCookies).catch(() => null);
-                    if (setRes?.connected) {
-                      const cUser = String(setRes.cUser || '');
-                      setFbStatus({ connected: true, cUser });
-                      setSyncStatus({ ok: true, msg: `Switched to ${name} (${syncedCookies.length} cookies)` });
-                      onUpdateBox({
-                        groupProfileSource: 'current',
-                        groupProfileKey: val,
-                        groupProfileName: name,
-                        groupSyncMessage: `Loaded ${name} session`,
-                        groupFbAccountName: name,
-                        groupFbConnected: true,
-                        ...(cUser ? { groupFbUserId: cUser } : {}),
-                        groupFbPostAsType: 'account',
-                        groupFbPageId: '',
-                        groupFbPageName: '',
-                        groupFbPageUrl: '',
-                        groupFbPages: [],
-                      });
-                      setTimeout(() => handleFetchManagedPages(true), 250);
-                      return;
-                    }
+                  const st = await bridge?.insiteFbGetStatus?.(val);
+                  if (st?.connected) {
+                    const cUser = String(st.cUser || '');
+                    setFbStatus({ connected: true, cUser });
+                    setSyncStatus({ ok: true, msg: `Switched to ${name} (FB #${cUser})` });
+                    onUpdateBox({
+                      groupProfileSource: 'current',
+                      groupProfileKey: val,
+                      groupProfileName: name,
+                      groupSyncMessage: `Connected natively (${name})`,
+                      groupFbAccountName: name,
+                      groupFbConnected: true,
+                      ...(cUser ? { groupFbUserId: cUser } : {}),
+                      groupFbPostAsType: 'account',
+                      groupFbPageId: '',
+                      groupFbPageName: '',
+                      groupFbPageUrl: '',
+                      groupFbPages: [],
+                    });
+                    setTimeout(() => handleFetchManagedPages(true), 250);
+                    return;
                   }
                 } catch (_) {}
                 if (bridge?.groupPostLogout) {

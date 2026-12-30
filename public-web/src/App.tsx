@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Sparkles, LayoutGrid, Bookmark, Sun, Moon, Building2 } from 'lucide-react';
+import { Sparkles, LayoutGrid, Bookmark, Sun, Moon } from 'lucide-react';
 import type { ChatTurn, PublicProperty, PublicSearchFilters } from './types';
 import { fetchPublicPropertyBySlug } from './api';
 import { ChatModeView } from './components/ChatModeView';
@@ -160,7 +160,17 @@ export function App() {
             color: 'var(--text-primary)',
           }}
         >
-          <Building2 size={17} strokeWidth={1.8} style={{ color: 'var(--text-secondary)' }} />
+          <img
+            src="/site_logo.png"
+            alt="BoltHaven"
+            style={{
+              width: '22px',
+              height: '22px',
+              borderRadius: '6px',
+              objectFit: 'cover',
+              backgroundColor: '#FFFFFF',
+            }}
+          />
           <span style={{ fontSize: '15px', fontWeight: 600, letterSpacing: '-0.015em' }}>BoltHaven</span>
         </button>
 

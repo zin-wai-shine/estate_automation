@@ -1348,7 +1348,20 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                     </div>
                   ) : (
                     <>
-                      <span className="ea-pcs-format-name" style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <span
+                        className="ea-pcs-format-name"
+                        title={currentFormat.name}
+                        style={{
+                          fontSize: '0.8125rem',
+                          fontWeight: 600,
+                          color: 'var(--text-primary)',
+                          minWidth: 0,
+                          flex: 1,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
                         {currentFormat.name}
                       </span>
                       <button
@@ -1362,13 +1375,14 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          width: '18px',
-                          height: '18px',
-                          borderRadius: '3px',
+                          width: '20px',
+                          height: '20px',
+                          borderRadius: '4px',
                           border: 'none',
                           backgroundColor: 'transparent',
                           color: 'var(--text-muted)',
                           cursor: 'pointer',
+                          flexShrink: 0,
                         }}
                         title="Rename format"
                       >
@@ -1376,16 +1390,6 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                       </button>
                     </>
                   )}
-                  <span
-                    className="ea-desktop-only ea-pcs-format-dims"
-                    style={{
-                      fontSize: '0.6875rem',
-                      color: 'var(--text-muted)',
-                      fontWeight: 500,
-                    }}
-                  >
-                    {currentFormat.targetWidth} × {currentFormat.targetHeight} px
-                  </span>
                 </div>
 
                 {(currentFormat.description || (currentFormat.targetWidth && currentFormat.targetHeight)) && (
@@ -1400,8 +1404,10 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    <span className="ea-mobile-only">{currentFormat.targetWidth}×{currentFormat.targetHeight} px{currentFormat.description ? ' · ' : ''}</span>
-                    {currentFormat.description ? (currentFormat.description.split('•')[1]?.trim() || currentFormat.description) : ''}
+                    <span className="ea-pcs-format-dims" style={{ fontWeight: 500 }}>
+                      {currentFormat.targetWidth} × {currentFormat.targetHeight} px
+                    </span>
+                    {currentFormat.description ? ` · ${(currentFormat.description.split('•')[1]?.trim() || currentFormat.description)}` : ''}
                   </span>
                 )}
               </div>
@@ -1409,39 +1415,42 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
           )}
 
           {/* Node Label input */}
-          <div
-            className="ea-pcs-label-row"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '8px 12px',
-              borderRadius: '6px',
-              backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <FiEdit2 size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500, flexShrink: 0 }}>
-              Node Label:
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <span style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              Node Label
             </span>
-            <input
-              type="text"
-              className="ea-pcs-label-input"
-              value={nodeTitle}
-              onChange={(e) => handleTitleChange(e.target.value)}
-              placeholder="e.g. FB Hero Cut, Instagram Portrait"
+            <div
+              className="ea-pcs-label-row"
               style={{
-                flex: 1,
-                border: 'none',
-                background: 'transparent',
-                fontSize: '0.75rem',
-                color: 'var(--text-primary)',
-                outline: 'none',
-                padding: 0,
-                fontWeight: 500,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                border: '1px solid var(--border-color)',
               }}
-            />
+            >
+              <FiEdit2 size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+              <input
+                type="text"
+                className="ea-pcs-label-input"
+                value={nodeTitle}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                placeholder="e.g. FB Hero Cut, Instagram Portrait"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  border: 'none',
+                  background: 'transparent',
+                  fontSize: '0.75rem',
+                  color: 'var(--text-primary)',
+                  outline: 'none',
+                  padding: 0,
+                  fontWeight: 500,
+                }}
+              />
+            </div>
           </div>
         </div>
 
@@ -1508,10 +1517,10 @@ export const PhotoCropSettingsSidebox: React.FC<PhotoCropSettingsSideboxProps> =
             >
               <span className="ea-desktop-only">
                 {box.enabled === false
-                  ? `⏸️ 0 of ${currentSourceList.length} (Bypassed)`
+                  ? `Bypassed (0/${currentSourceList.length})`
                   : currentSourceList.length === 0
-                    ? '0 Photos (Waiting for source)'
-                    : `✓ ${activePhotosToFormat.length} of ${currentSourceList.length} Selected`}
+                    ? '0 Photos · Waiting'
+                    : `${activePhotosToFormat.length}/${currentSourceList.length} Selected`}
               </span>
               <span className="ea-mobile-only">
                 {box.enabled === false

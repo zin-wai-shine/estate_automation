@@ -151,6 +151,7 @@ func main() {
 	fbImport := app.Group("/api/facebook-import")
 	fbImport.Post("/resolve", handlers.ResolveFacebookURL)
 	fbImport.Post("/extract", handlers.ExtractFacebookPost)
+	fbImport.Post("/ingest-client", handlers.IngestClientExtractedPost)
 	fbImport.Get("/progress", handlers.GetFacebookExtractProgress)
 	fbImport.Post("/browser/start", handlers.StartFacebookBrowser)
 	fbImport.Get("/browser/status", handlers.GetFacebookBrowserStatus)

@@ -67,6 +67,9 @@ func GetBrowserProfileService() *BrowserProfileService {
 
 // seedDefaultProfiles ensures the user's primary profiles from macOS Local State are available.
 func (s *BrowserProfileService) seedDefaultProfiles() {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("DISABLE_BROWSER_SYNC")), "true") {
+		return
+	}
 	if database.DB == nil {
 		return
 	}

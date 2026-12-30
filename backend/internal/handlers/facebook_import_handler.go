@@ -339,6 +339,118 @@ func ExtractFacebookPost(c *fiber.Ctx) error {
 	})
 }
 
+type clientExtractedImageReq struct {
+	Index           int    `json:"index"`
+	FacebookPhotoID string `json:"facebook_photo_id"`
+	SourceURL       string `json:"source_url"`
+	Width           int    `json:"width"`
+	Height          int    `json:"height"`
+}
+
+type clientIngestExtractRequest struct {
+	URL          string                    `json:"url"`
+	CanonicalURL string                    `json:"canonical_url"`
+	Caption      string                    `json:"caption"`
+	Author       string                    `json:"author"`
+	PostID       string                    `json:"post_id"`
+	Images       []clientExtractedImageReq `json:"images"`
+}
+
+// IngestClientExtractedPost downloads media & runs AI property structuring for posts extracted natively inside Desktop Electron.
+func IngestClientExtractedPost(c *fiber.Ctx) error {
+	var req clientIngestExtractRequest
+	if err := c.BodyParser(&req); err != nil || strings.TrimSpace(req.URL) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success":       false,
+			"error_code":    models.ErrCodeInvalidURL,
+			"error_message": "Invalid extracted payload",
+		})
+	}
+
+	rawURL := strings.TrimSpace(req.URL)
+	canonicalURL := strings.TrimSpace(req.CanonicalURL)
+	if canonicalURL == "" {
+		canonicalURL, _ = urlResolver.ResolveCanonicalURL(rawURL)
+		if canonicalURL == "" {
+			canonicalURL = rawURL
+		}
+	}
+
+	sourceType, sourceName := sourceDetector.DetectSource(canonicalURL)
+	if strings.TrimSpace(req.Author) != "" {
+		sourceName = strings.TrimSpace(req.Author)
+	}
+	postID := strings.TrimSpace(req.PostID)
+	if postID == "" {
+		postID = urlResolver.ExtractPostID(canonicalURL)
+	}
+
+	job := importRepo.CreateJob(rawURL, canonicalURL, models.ExtractionMethodOpenClawBrowser, sourceType)
+	jobID := job.JobID
+
+	src := models.SourceDetails{
+		Platform:         "facebook",
+		OriginalURL:      rawURL,
+		CanonicalURL:     canonicalURL,
+		SourceType:       sourceType,
+		SourceName:       sourceName,
+		PostID:           postID,
+		ExtractionMethod: models.ExtractionMethodOpenClawBrowser,
+	}
+
+	rawImages := make([]models.ExtractedImage, 0, len(req.Images))
+	for i, img := range req.Images {
+		u := strings.TrimSpace(img.SourceURL)
+		if u == "" {
+			continue
+		}
+		idx := img.Index
+		if idx <= 0 {
+			idx = i + 1
+		}
+		rawImages = append(rawImages, models.ExtractedImage{
+			Index:           idx,
+			FacebookPhotoID: strings.TrimSpace(img.FacebookPhotoID),
+			SourceURL:       u,
+			Width:           img.Width,
+			Height:          img.Height,
+			Status:          "pending",
+		})
+	}
+
+	importRepo.UpdateJobStatus(jobID, models.JobStateDownloadingMedia)
+	downloadedImages, dlErr := mediaDownloader.DownloadPostImages(jobID, rawImages)
+	if dlErr == nil && len(downloadedImages) > 0 {
+		rawImages = downloadedImages
+		importRepo.AddJobLog(jobID, "success", fmt.Sprintf("%d photos downloaded & stored locally", len(downloadedImages)))
+	}
+
+	importRepo.UpdateJobStatus(jobID, models.JobStateAnalyzing)
+	finalResult, aiErr := aiExtractor.ExtractPropertyDetails(req.Caption, rawImages, &src)
+	if aiErr != nil || finalResult == nil {
+		finalResult = &models.FacebookImportResult{
+			Source: src,
+			Caption: models.CaptionDetails{
+				Original: req.Caption,
+				Cleaned:  strings.TrimSpace(req.Caption),
+			},
+			Images: rawImages,
+		}
+	} else {
+		finalResult.Source.ExtractionMethod = models.ExtractionMethodOpenClawBrowser
+	}
+
+	importRepo.SetJobResult(jobID, finalResult)
+	importRepo.AddJobLog(jobID, "success", "Ready for review (In-App Electron)")
+
+	updatedJob, _ := importRepo.GetJob(jobID)
+	return c.JSON(fiber.Map{
+		"success": true,
+		"job":     updatedJob,
+		"result":  finalResult,
+	})
+}
+
 // StartFacebookBrowser launches or focuses the persistent browser worker
 func StartFacebookBrowser(c *fiber.Ctx) error {
 	if err := openClawClient.LaunchBrowser(); err != nil {

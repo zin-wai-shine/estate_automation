@@ -475,13 +475,15 @@ export const fetchEnhancedDownloadedImages = async (propertyId?: string, listing
   if (propertyId) params.append('property_id', propertyId);
   if (listingCode) params.append('listing_code', listingCode);
   const q = params.toString() ? `?${params.toString()}` : '';
-  try {
-    const res = await fetch(`http://127.0.0.1:9224/enhanced-images${q}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.images)) return data.images;
-    }
-  } catch {}
+  if (isLocalClientHost()) {
+    try {
+      const res = await fetch(`http://127.0.0.1:9224/enhanced-images${q}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.images)) return data.images;
+      }
+    } catch {}
+  }
 
   // Fallback via Go backend
   try {
@@ -516,6 +518,16 @@ export const checkBrowserReadiness = async (params: {
   const groupName = params.groupName || 'Enhance IMG';
   const expectedUrls = params.expectedUrls || [];
 
+  if (!isLocalClientHost()) {
+    return {
+      verified: false,
+      chromeRunning: false,
+      windowCount: 0,
+      matchedCount: 0,
+      totalExpected: expectedUrls.length,
+      message: 'Local Mac browser companion is unavailable on remote VPS.',
+    };
+  }
   try {
     const res = await fetch('http://127.0.0.1:9224/verify-tab-group', {
       method: 'POST',
@@ -632,6 +644,7 @@ export interface MemorizedTabItem {
 }
 
 export const fetchMemorizedTabs = async (groupName: string, profileKey?: string): Promise<MemorizedTabItem[]> => {
+  if (!isLocalClientHost()) return [];
   try {
     const q = new URLSearchParams({ group_name: groupName || 'Enhance IMG' });
     if (profileKey) q.set('profile_key', profileKey);
@@ -645,6 +658,7 @@ export const fetchMemorizedTabs = async (groupName: string, profileKey?: string)
 };
 
 export const clearMemorizedTabs = async (groupName: string, profileKey?: string): Promise<boolean> => {
+  if (!isLocalClientHost()) return false;
   try {
     const res = await fetch('http://127.0.0.1:9224/clear-memorized-tabs', {
       method: 'POST',

@@ -4105,10 +4105,17 @@ input[type="range"]::-moz-range-thumb {
 
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-account-select {
     width: 100% !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-account-select .ea-select__control {
+    width: 100% !important;
     height: 44px !important;
     min-height: 44px !important;
     border-radius: 12px !important;
-    padding: 0 14px !important;
+    padding: 0 6px !important;
     font-size: 0.9375rem !important;
     font-weight: 500 !important;
     background-color: rgba(118, 118, 128, 0.24) !important;
@@ -4116,7 +4123,7 @@ input[type="range"]::-moz-range-thumb {
     color: #FFFFFF !important;
   }
 
-  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-account-select {
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-account-select .ea-select__control {
     background-color: rgba(118, 118, 128, 0.12) !important;
     color: #1C1C1E !important;
   }
@@ -15709,4 +15716,962 @@ button.ea-set-row.is-clickable:hover {
   box-sizing: border-box;
   border-radius: 6px;
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+
+/* ============================================================================
+   DESKTOP APPLE macOS INSPECTOR DESIGN SYSTEM FOR CANVAS SIDEBOXES (>= 769px)
+   Leaves mobile (<= 768px) layout and rules completely untouched.
+   ============================================================================ */
+@media (min-width: 769px) {
+  /* 1. Sidebox Drawer Shells & Surfaces */
+  .workflow-sidebar {
+    background-color: #1C1C1E !important;
+    border-left: 1px solid rgba(255, 255, 255, 0.09) !important;
+    box-shadow: -14px 0 40px rgba(0, 0, 0, 0.45) !important;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif !important;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  [data-theme='light'] .workflow-sidebar {
+    background-color: #F5F5F7 !important;
+    border-left: 1px solid rgba(60, 60, 67, 0.12) !important;
+    box-shadow: -10px 0 32px rgba(0, 0, 0, 0.08) !important;
+  }
+
+  .workflow-sidebar *:not([style*="monospace"]):not(code):not(pre) {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+  }
+
+  .workflow-sidebar-main-pane,
+  .workflow-sidebar:not([data-subpane-open]):not(.ea-photo-crop-settings) > div:first-child:has(> svg) {
+    background-color: #1C1C1E !important;
+  }
+
+  .workflow-sidebar-main-pane {
+    background-color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar-main-pane {
+    background-color: #F5F5F7 !important;
+  }
+
+  .workflow-sidebar-subpane,
+  .workflow-sidebar-subpane > div {
+    background-color: #171719 !important;
+    border-right-color: rgba(255, 255, 255, 0.08) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar-subpane,
+  [data-theme='light'] .workflow-sidebar-subpane > div {
+    background-color: #EFEFF4 !important;
+    border-right-color: rgba(60, 60, 67, 0.12) !important;
+  }
+
+  /* 2. Unified Desktop Sidebox Header Bar */
+  .workflow-sidebar-main-pane > div:first-child,
+  .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child,
+  .workflow-sidebar-subpane[data-open='true'] > div > div:first-child,
+  .ea-prompt-preview-drawer > div:first-child {
+    height: 58px !important;
+    min-height: 58px !important;
+    max-height: 58px !important;
+    padding: 0 16px !important;
+    background-color: rgba(28, 28, 30, 0.92) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    backdrop-filter: blur(18px) saturate(180%);
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+  }
+
+  .workflow-sidebar-subpane[data-open='true'] > div > div:first-child {
+    background-color: rgba(23, 23, 25, 0.92) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar-main-pane > div:first-child,
+  [data-theme='light'] .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child,
+  [data-theme='light'] .workflow-sidebar-subpane[data-open='true'] > div > div:first-child,
+  [data-theme='light'] .ea-prompt-preview-drawer > div:first-child {
+    background-color: rgba(255, 255, 255, 0.92) !important;
+    border-bottom: 1px solid rgba(60, 60, 67, 0.1) !important;
+  }
+
+  /* Clean monochrome header icon tile (remove soft pastel/rainbow box fills) */
+  .workflow-sidebar-main-pane > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)),
+  .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)),
+  .workflow-sidebar-subpane[data-open='true'] > div > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)),
+  .ea-prompt-preview-drawer > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)) {
+    width: 30px !important;
+    height: 30px !important;
+    min-width: 30px !important;
+    border-radius: 9px !important;
+    background-color: rgba(120, 120, 128, 0.16) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    color: #F5F5F7 !important;
+    box-shadow: none !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar-main-pane > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)),
+  [data-theme='light'] .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)),
+  [data-theme='light'] .workflow-sidebar-subpane[data-open='true'] > div > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)),
+  [data-theme='light'] .ea-prompt-preview-drawer > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)) {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+    color: #1C1C1E !important;
+  }
+
+  .workflow-sidebar-main-pane > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)) svg,
+  .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)) svg,
+  .workflow-sidebar-subpane[data-open='true'] > div > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)) svg,
+  .ea-prompt-preview-drawer > div:first-child div:has(> svg):not(button):not(:has(> button)):not(:has(> div)) svg {
+    width: 15px !important;
+    height: 15px !important;
+    color: currentColor !important;
+  }
+
+  /* Header Circular Apple Action Buttons (Expand/Collapse & Close [X]) */
+  .workflow-sidebar-main-pane > div:first-child button,
+  .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child button,
+  .workflow-sidebar-subpane[data-open='true'] > div > div:first-child button,
+  .workflow-sidebar .workflow-inspector-close-btn,
+  .ea-prompt-preview-drawer .ea-prompt-preview-close-btn {
+    width: 30px !important;
+    height: 30px !important;
+    min-width: 30px !important;
+    min-height: 30px !important;
+    border-radius: 9999px !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: rgba(235, 235, 245, 0.86) !important;
+    box-shadow: none !important;
+    outline: none !important;
+    transition: background-color 0.15s ease, transform 0.12s ease !important;
+  }
+
+  .workflow-sidebar-main-pane > div:first-child button:focus,
+  .workflow-sidebar-main-pane > div:first-child button:focus-visible,
+  .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child button:focus,
+  .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child button:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+
+  .workflow-sidebar-main-pane > div:first-child button:hover,
+  .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child button:hover,
+  .workflow-sidebar-subpane[data-open='true'] > div > div:first-child button:hover,
+  .workflow-sidebar .workflow-inspector-close-btn:hover,
+  .ea-prompt-preview-drawer .ea-prompt-preview-close-btn:hover {
+    background-color: rgba(120, 120, 128, 0.34) !important;
+    color: #FFFFFF !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar-main-pane > div:first-child button,
+  [data-theme='light'] .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child button,
+  [data-theme='light'] .workflow-sidebar-subpane[data-open='true'] > div > div:first-child button,
+  [data-theme='light'] .workflow-sidebar .workflow-inspector-close-btn,
+  [data-theme='light'] .ea-prompt-preview-drawer .ea-prompt-preview-close-btn {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+    color: rgba(60, 60, 67, 0.82) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar-main-pane > div:first-child button:hover,
+  [data-theme='light'] .workflow-sidebar:not([data-subpane-open]):not(.sheet-viewer-mobile) > div:first-child button:hover,
+  [data-theme='light'] .workflow-sidebar-subpane[data-open='true'] > div > div:first-child button:hover,
+  [data-theme='light'] .workflow-sidebar .workflow-inspector-close-btn:hover,
+  [data-theme='light'] .ea-prompt-preview-drawer .ea-prompt-preview-close-btn:hover {
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    color: #1C1C1E !important;
+  }
+
+  /* 3. Scroll Body Spacing & Crisp Monochrome Body Icon Tiles */
+  .workflow-sidebar-main-pane > div:nth-child(2),
+  .workflow-sidebar-subpane[data-open='true'] > div > div:nth-child(2) {
+    padding: 16px !important;
+    gap: 12px !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="height: "]:has(> svg):not(:has(> div)):not(:has(> span)):not(button):not(.ea-apple-switch-knob):not(.ea-get-images-corner-btn):is([style*="width: 24px"], [style*="width: 26px"], [style*="width: 28px"], [style*="width: 30px"], [style*="width: 32px"], [style*="width: 34px"], [style*="width: 36px"]),
+  .workflow-sidebar:not(.sheet-viewer-mobile) span[style*="height: "]:has(> svg):not(button):not(.ea-apple-switch-knob):not(.ea-get-images-corner-btn):not(.ea-ui-badge):not(.ea-crop-aspect-badge):is([style*="width: 24px"], [style*="width: 26px"], [style*="width: 28px"], [style*="width: 30px"], [style*="width: 32px"], [style*="width: 34px"], [style*="width: 36px"]),
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-node-hero-icon {
+    border-radius: 9px !important;
+    background: rgba(120, 120, 128, 0.16) !important;
+    background-image: none !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    color: rgba(245, 245, 247, 0.9) !important;
+    box-shadow: none !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="height: "]:has(> svg):not(:has(> div)):not(:has(> span)):not(button):not(.ea-apple-switch-knob):not(.ea-get-images-corner-btn):is([style*="width: 24px"], [style*="width: 26px"], [style*="width: 28px"], [style*="width: 30px"], [style*="width: 32px"], [style*="width: 34px"], [style*="width: 36px"]),
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) span[style*="height: "]:has(> svg):not(button):not(.ea-apple-switch-knob):not(.ea-get-images-corner-btn):not(.ea-ui-badge):not(.ea-crop-aspect-badge):is([style*="width: 24px"], [style*="width: 26px"], [style*="width: 28px"], [style*="width: 30px"], [style*="width: 32px"], [style*="width: 34px"], [style*="width: 36px"]),
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-node-hero-icon {
+    background: rgba(120, 120, 128, 0.1) !important;
+    background-image: none !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+    color: #1C1C1E !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="height: "]:has(> svg):not(:has(> div)):not(:has(> span)):not(button):not(.ea-apple-switch-knob):not(.ea-get-images-corner-btn):is([style*="width: 24px"], [style*="width: 26px"], [style*="width: 28px"], [style*="width: 30px"], [style*="width: 32px"], [style*="width: 34px"], [style*="width: 36px"]) svg,
+  .workflow-sidebar:not(.sheet-viewer-mobile) span[style*="height: "]:has(> svg):not(button):not(.ea-apple-switch-knob):not(.ea-get-images-corner-btn):not(.ea-ui-badge):not(.ea-crop-aspect-badge):is([style*="width: 24px"], [style*="width: 26px"], [style*="width: 28px"], [style*="width: 30px"], [style*="width: 32px"], [style*="width: 34px"], [style*="width: 36px"]) svg {
+    color: currentColor !important;
+  }
+
+  /* 4. Calm Apple Inset-Grouped Cards & Dividers */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-section-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-prompt-preview-section-card {
+    padding: 12px 14px !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-source-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-condo-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-section-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroup-item,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-discovered-tg-item,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-generated-hero-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-cs-received-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-root,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-summary-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-empty-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-prompt-preview-section-card {
+    background-color: #252528 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 14px !important;
+    box-shadow: none !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-filepath-box,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-filepath-value {
+    border-radius: 10px !important;
+    background-color: rgba(118, 118, 128, 0.14) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    color: rgba(235, 235, 245, 0.85) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-filepath-value {
+    padding: 6px 8px !important;
+    background-color: rgba(118, 118, 128, 0.12) !important;
+    border: none !important;
+  }
+
+  .workflow-sidebar-main-pane > div:nth-child(2) div:is([style*="border-radius: 8px"], [style*="border-radius: 10px"]):is([style*="background-color: rgb(37, 40, 43)"], [style*="background-color: rgba(255, 255, 255, 0.02"], [style*="background-color: rgba(255, 255, 255, 0.03"], [style*="background-color: var(--bg-surface)"]):not(button):not(span):not(input):not(select):not(.ea-attach-group):not(.ea-attach-subbox):not(.ea-ext-photo-tile):not(.ea-cs-thumb-tile):not(.ea-crop-tile-card):not(.ea-content-mode-tabs):not(.ea-fbs-seg-track):not(.ea-ext-mode-seg) {
+    background-color: #252528 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 14px !important;
+    box-shadow: none !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-source-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-condo-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-section-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroup-item,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-discovered-tg-item,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-generated-hero-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-cs-received-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-root,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-summary-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-empty-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-prompt-preview-section-card,
+  [data-theme='light'] .workflow-sidebar-main-pane > div:nth-child(2) div:is([style*="border-radius: 8px"], [style*="border-radius: 10px"]):is([style*="background-color: rgb(248, 250, 252)"], [style*="background-color: rgb(255, 255, 255)"], [style*="background-color: rgb(37, 40, 43)"], [style*="background-color: rgba(255, 255, 255, 0.02"], [style*="background-color: rgba(255, 255, 255, 0.03"], [style*="background-color: var(--bg-surface)"]):not(button):not(span):not(input):not(select):not(.ea-attach-group):not(.ea-attach-subbox):not(.ea-ext-photo-tile):not(.ea-cs-thumb-tile):not(.ea-crop-tile-card):not(.ea-content-mode-tabs):not(.ea-fbs-seg-track):not(.ea-ext-mode-seg) {
+    background-color: #FFFFFF !important;
+    border: 1px solid rgba(60, 60, 67, 0.09) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-filepath-box,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-filepath-value {
+    background-color: #F5F5F7 !important;
+    border-color: rgba(60, 60, 67, 0.1) !important;
+    color: #1C1C1E !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="border-top:"] {
+    border-top-color: rgba(255, 255, 255, 0.08) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="border-bottom:"] {
+    border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="border-top:"],
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="border-bottom:"] {
+    border-top-color: rgba(60, 60, 67, 0.09) !important;
+    border-bottom-color: rgba(60, 60, 67, 0.09) !important;
+  }
+
+  /* 5. Apple Pill Segmented Controls (Link Extraction | Manual Input, Existing Synced | Current Process, Local Folder | Google Drive, etc.) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-mode-tabs,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-mode-tabs,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-seg-track,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-mode-seg,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-tabs,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-source-track,
+  .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="padding: 3px"][style*="border-radius:"]:not(.ea-ext-images-grid) {
+    background-color: rgba(118, 118, 128, 0.2) !important;
+    border: none !important;
+    border-radius: 9999px !important;
+    padding: 3px !important;
+    gap: 3px !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-mode-tabs,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-mode-tabs,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-seg-track,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-mode-seg,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-tabs,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-source-track,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) div[style*="padding: 3px"][style*="border-radius:"]:not(.ea-ext-images-grid) {
+    background-color: rgba(118, 118, 128, 0.12) !important;
+  }
+
+  /* Segmented option buttons (inactive -> full pill radius) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-mode-tabs > button,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-mode-tabs > button,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-seg-track > button,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-mode-seg > button,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-tabs > button,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-source-track > button.ea-attach-source-btn {
+    border-radius: 9999px !important;
+    border: none !important;
+    min-height: 30px !important;
+    height: 30px !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    color: rgba(235, 235, 245, 0.65) !important;
+    font-size: 0.75rem !important;
+    font-weight: 500 !important;
+    box-shadow: none !important;
+    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-source-track > button.ea-attach-source-btn:not(.is-active) {
+    color: rgba(60, 60, 67, 0.7) !important;
+  }
+
+  /* Segmented option buttons (active -> elevated Apple neutral, no neon blue) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-mode-tabs > button[style*="background-color: rgb(50, 110, 230)"],
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-mode-tabs > button[style*="background-color: rgb(15, 23, 42)"],
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-mode-tabs > button[style*="background-color: rgb(50, 110, 230)"],
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-seg-btn.is-active,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-mode-seg > button.is-active,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-tabs > button.is-active,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-source-track > button.ea-attach-source-btn.is-active,
+  .workflow-sidebar:not(.sheet-viewer-mobile) button[style*="background-color: rgb(50, 110, 230)"]:not(#workflow-sidebar-pinned-footer button) {
+    background: #3A3A3C !important;
+    background-color: #3A3A3C !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+    border: none !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.34) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-mode-tabs > button[style*="background-color: rgb(50, 110, 230)"],
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-mode-tabs > button[style*="background-color: rgb(15, 23, 42)"],
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-mode-tabs > button[style*="background-color: rgb(50, 110, 230)"],
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-seg-btn.is-active,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-mode-seg > button.is-active,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-tabs > button.is-active,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-attach-source-track > button.ea-attach-source-btn.is-active,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button[style*="background-color: rgb(50, 110, 230)"]:not(#workflow-sidebar-pinned-footer button) {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    color: #1C1C1E !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-seg-btn:not(.is-active) {
+    background: transparent !important;
+    background-color: transparent !important;
+    color: rgba(235, 235, 245, 0.65) !important;
+    border-color: transparent !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-fbs-seg-btn:not(.is-active) {
+    color: rgba(60, 60, 67, 0.68) !important;
+  }
+
+  /* Also soften standalone toggle pill pairs outside .ea-fbs-seg-track (e.g. Prompt Source Canvas AI / Custom) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) button[style*="background-color: rgb(37, 99, 235)"]:not(#workflow-sidebar-pinned-footer button) {
+    background-color: #0A84FF !important;
+    border-color: #0A84FF !important;
+    color: #FFFFFF !important;
+  }
+
+  /* 6. Source Preset Pills & Quiet Apple Capsule Badges */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-source-pill {
+    border-radius: 9999px !important;
+    padding: 3px 10px !important;
+    border: none !important;
+    font-size: 0.71875rem !important;
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    color: rgba(235, 235, 245, 0.75) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-source-pill[data-selected='true'] {
+    background-color: #3A3A3C !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-source-pill {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    color: rgba(60, 60, 67, 0.75) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-source-pill[data-selected='true'] {
+    background-color: #1C1C1E !important;
+    color: #FFFFFF !important;
+  }
+
+  /* Quiet status capsules (strip loud solid green #059669 and blue-bordered badges) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-status-pill,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-condo-badge,
+  .workflow-sidebar:not(.sheet-viewer-mobile) span:not(.ea-crop-aspect-badge):not([style*="position: absolute"]):is([style*="padding: 1px 5px"], [style*="padding: 1px 6px"], [style*="padding: 2px 6px"], [style*="padding: 2px 7px"], [style*="padding: 2px 8px"]) {
+    border-radius: 9999px !important;
+    padding: 3px 9px !important;
+    font-size: 0.6875rem !important;
+    font-weight: 600 !important;
+    border: none !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    color: rgba(235, 235, 245, 0.85) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-status-pill.is-green {
+    background-color: rgba(48, 209, 88, 0.14) !important;
+    color: #30D158 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-status-pill.is-amber {
+    background-color: rgba(255, 159, 10, 0.16) !important;
+    color: #FF9F0A !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-status-pill,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-condo-badge,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) span:not(.ea-crop-aspect-badge):not([style*="position: absolute"]):is([style*="padding: 1px 5px"], [style*="padding: 1px 6px"], [style*="padding: 2px 6px"], [style*="padding: 2px 7px"], [style*="padding: 2px 8px"]) {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    color: rgba(60, 60, 67, 0.82) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-status-pill.is-green {
+    background-color: rgba(52, 199, 89, 0.14) !important;
+    color: #1F9D45 !important;
+  }
+
+  /* 7. Clean Apple Rounded Inputs, Selects, Worker Rows & Auto-Run Pills inside Sideboxes */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-label-row {
+    border-radius: 9999px !important;
+    padding: 8px 14px !important;
+    min-height: 36px !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-label-row {
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-label-input {
+    border: none !important;
+    background: transparent !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not(.ea-select__input):not(.ea-stepper-input):not(.ea-pcs-label-input):not(.ea-attach-path-input):not([style*="background: transparent"]):not([style*="background-color: transparent"]),
+  .workflow-sidebar:not(.sheet-viewer-mobile) select {
+    border-radius: 9999px !important;
+    min-height: 36px !important;
+    height: 36px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: none !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) select {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    padding-right: 36px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23EBEBF5' stroke-opacity='0.65' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important;
+    background-position: right 13px center !important;
+    background-size: 15px 15px !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not(.ea-select__input):not(.ea-stepper-input):not(.ea-pcs-label-input):not(.ea-attach-path-input):not([style*="background: transparent"]):not([style*="background-color: transparent"]),
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) select {
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%233C3C43' stroke-opacity='0.65' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) textarea {
+    border-radius: 16px !important;
+    padding: 10px 14px !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) textarea {
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-select__control {
+    border-radius: 9999px !important;
+    padding-left: 6px !important;
+    padding-right: 4px !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: none !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-select__control {
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-condo-value,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-hero-prompt-box,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-folder-trigger-btn {
+    border-radius: 9999px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-condo-value,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-hero-prompt-box,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-folder-trigger-btn {
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+  }
+
+  /* Single-line Worker rows & Auto-Run pill bars */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-worker-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-prompt-autorun,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-autorun-card,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-mp-autorun-card {
+    border-radius: 9999px !important;
+    padding: 7px 10px 7px 14px !important;
+    min-height: 36px !important;
+    background: rgba(118, 118, 128, 0.15) !important;
+    background-color: rgba(118, 118, 128, 0.15) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.09) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-worker-card {
+    padding: 7px 14px !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-worker-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-prompt-autorun,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-autorun-card,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-mp-autorun-card {
+    background: #F5F5F7 !important;
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.11) !important;
+  }
+
+  /* 8. Unified Apple Pill Buttons, Rounded Chips & Pinned Footer CTA */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-node-view-btn {
+    border-radius: 9999px !important;
+    padding: 3px 9px !important;
+    background: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: rgba(235, 235, 245, 0.88) !important;
+    font-weight: 600 !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-node-view-btn {
+    background: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    color: #1C1C1E !important;
+  }
+
+  /* Soften Joined Inputs chips, 4:5 aspect badges, and flow badges into clean Apple capsules */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-joined-card span[style*="border-radius: 7px"],
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-flow-pill,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-aspect-badge,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-aspect-badge {
+    border-radius: 9999px !important;
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    color: rgba(235, 235, 245, 0.88) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-joined-card span[style*="border-radius: 7px"],
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-flow-pill,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-aspect-badge,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-aspect-badge {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+    color: #1C1C1E !important;
+  }
+
+  /* Clean rounded source pills & order controls in Extension Autofill Settings */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-source-pills > button {
+    border-radius: 9999px !important;
+    padding: 6px 13px !important;
+    font-size: 0.75rem !important;
+    background-color: rgba(120, 120, 128, 0.16) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    color: rgba(235, 235, 245, 0.78) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-source-pills > button.is-active {
+    background-color: #3A3A3C !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-source-pills > button {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border-color: rgba(60, 60, 67, 0.1) !important;
+    color: rgba(60, 60, 67, 0.8) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-source-pills > button.is-active {
+    background-color: #1C1C1E !important;
+    color: #FFFFFF !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-order-row {
+    border-radius: 12px !important;
+    background-color: rgba(118, 118, 128, 0.12) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-order-idx {
+    border-radius: 9999px !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-order-arrows > button {
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 9999px !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    border: none !important;
+  }
+
+  /* Universal rounded Apple pill treatment for sidebox buttons (.ea-ui-btn, Connect as Box, Browse, Drop, Upload, Manual Choose, Settings) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) button.ea-ui-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-browse-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-drop-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
+  .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+    border-radius: 9999px !important;
+    min-height: 32px !important;
+    padding-left: 13px !important;
+    padding-right: 13px !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: #F5F5F7 !important;
+    font-weight: 600 !important;
+    box-shadow: none !important;
+    transition: background-color 0.15s ease, transform 0.12s ease !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-browse-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn {
+    padding: 4px 11px !important;
+  }
+
+  /* Restrained Apple systemBlue for real Primary CTA buttons (Open Profile in Insite, Open & Fill) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-profile-actions > button:nth-child(2),
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ui-btn[style*="background-color: var(--accent-primary)"],
+  .workflow-sidebar:not(.sheet-viewer-mobile) button[style*="background-color: rgb(37, 99, 235)"]:not(#workflow-sidebar-pinned-footer button) {
+    background-color: #0A84FF !important;
+    border-color: transparent !important;
+    color: #FFFFFF !important;
+  }
+
+  /* Connect as Box in Discovered Chrome Tab Groups -> clean neutral Apple pill instead of screaming blue stack */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-discovered-tg-item button.ea-ui-btn {
+    background-color: rgba(120, 120, 128, 0.24) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
+    color: #F5F5F7 !important;
+    min-height: 30px !important;
+    height: 30px !important;
+    padding: 0 12px !important;
+  }
+
+  /* Subtle Apple destructive pill (Remove / Delete) */
+  .workflow-sidebar:not(.sheet-viewer-mobile) button[style*="rgb(239, 68, 68)"],
+  .workflow-sidebar:not(.sheet-viewer-mobile) button[style*="rgba(239, 68, 68"] {
+    border-radius: 9999px !important;
+    min-height: 28px !important;
+    padding: 4px 11px !important;
+    background-color: rgba(255, 69, 58, 0.15) !important;
+    border: none !important;
+    color: #FF6961 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) button.ea-ui-btn:hover,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-browse-btn:hover,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-drop-btn:hover,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn:hover,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button:hover,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn:hover {
+    background-color: rgba(120, 120, 128, 0.32) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button.ea-ui-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-browse-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-crop-drop-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-profile-actions > button:nth-child(2) {
+    background-color: #007AFF !important;
+    border-color: transparent !important;
+    color: #FFFFFF !important;
+  }
+
+  /* Desktop PhotoCrop summary clean inline rows */
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-format-summary {
+    border-radius: 12px !important;
+    background-color: rgba(118, 118, 128, 0.14) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-pcs-format-summary {
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-prompt-preview-footer .ea-prompt-preview-run-btn {
+    background-color: #0A84FF !important;
+    border-color: transparent !important;
+    color: #FFFFFF !important;
+    border-radius: 9999px !important;
+    box-shadow: 0 1px 4px rgba(10, 132, 255, 0.25) !important;
+  }
+
+  /* Pinned Footer Container & Apple systemBlue Primary Action Pill */
+  #workflow-sidebar-pinned-footer {
+    background-color: rgba(28, 28, 30, 0.94) !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+    height: 60px !important;
+    min-height: 60px !important;
+    padding: 0 16px !important;
+    backdrop-filter: blur(18px) saturate(180%);
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+  }
+
+  [data-theme='light'] #workflow-sidebar-pinned-footer {
+    background-color: rgba(255, 255, 255, 0.94) !important;
+    border-top: 1px solid rgba(60, 60, 67, 0.1) !important;
+  }
+
+  #workflow-sidebar-pinned-footer button:not(:last-child) {
+    border-radius: 9999px !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: rgba(235, 235, 245, 0.88) !important;
+  }
+
+  [data-theme='light'] #workflow-sidebar-pinned-footer button:not(:last-child) {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    color: #1C1C1E !important;
+  }
+
+  #workflow-sidebar-pinned-footer button:last-child,
+  #workflow-sidebar-pinned-footer button[style*="background-color: rgb(50, 110, 230)"],
+  #workflow-sidebar-pinned-footer button[style*="background-color: rgb(41, 94, 201)"] {
+    border-radius: 9999px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 22px !important;
+    background-color: #0A84FF !important;
+    border: none !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+    box-shadow: 0 1px 4px rgba(10, 132, 255, 0.25) !important;
+  }
+
+  #workflow-sidebar-pinned-footer button:last-child:disabled {
+    background-color: rgba(120, 120, 128, 0.28) !important;
+    color: rgba(235, 235, 245, 0.55) !important;
+    box-shadow: none !important;
+  }
+
+  #workflow-sidebar-pinned-footer button:last-child:hover:not(:disabled) {
+    background-color: #0077ED !important;
+  }
+
+  [data-theme='light'] #workflow-sidebar-pinned-footer button:last-child,
+  [data-theme='light'] #workflow-sidebar-pinned-footer button[style*="background-color: rgb(50, 110, 230)"],
+  [data-theme='light'] #workflow-sidebar-pinned-footer button[style*="background-color: rgb(15, 23, 42)"] {
+    background-color: #007AFF !important;
+    color: #FFFFFF !important;
+  }
+
+  /* 9. Trigger / Content Manual Input Desktop Polish & Remove Focus Ring Clutter */
+  .workflow-sidebar:not(.sheet-viewer-mobile) button:focus:not(:focus-visible) {
+    outline: none !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-manual-banner {
+    background-color: #252528 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 14px !important;
+    padding: 12px 14px !important;
+    box-shadow: none !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-manual-banner span[style*="rgb(59, 130, 246)"]:first-child {
+    color: #F5F5F7 !important;
+    font-weight: 600 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-manual-banner span[style*="rgba(59, 130, 246"] {
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    color: rgba(235, 235, 245, 0.85) !important;
+    border-radius: 9999px !important;
+    padding: 3px 9px !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-manual-banner {
+    background-color: #FFFFFF !important;
+    border: 1px solid rgba(60, 60, 67, 0.09) !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-manual-banner span[style*="rgb(59, 130, 246)"]:first-child {
+    color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-manual-banner span[style*="rgba(59, 130, 246"] {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    color: rgba(60, 60, 67, 0.82) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-section-icon,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-dropzone-icon {
+    color: rgba(235, 235, 245, 0.78) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-section-icon,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-dropzone-icon {
+    color: rgba(60, 60, 67, 0.75) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-text-pill,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-photo-actions {
+    border-radius: 9999px !important;
+    min-height: 26px !important;
+    padding: 3px 10px !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: #F5F5F7 !important;
+    font-weight: 600 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-text-pill:hover,
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-photo-actions:hover {
+    background-color: rgba(120, 120, 128, 0.32) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-text-pill-danger {
+    background-color: rgba(255, 69, 58, 0.15) !important;
+    border-color: transparent !important;
+    color: #FF6961 !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-text-pill,
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-photo-actions {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border-color: rgba(60, 60, 67, 0.12) !important;
+    color: #1C1C1E !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-count-pill {
+    border-radius: 9999px !important;
+    padding: 3px 9px !important;
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    color: rgba(235, 235, 245, 0.8) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-count-pill.has-items {
+    background-color: rgba(48, 209, 88, 0.14) !important;
+    color: #30D158 !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-count-pill {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    color: rgba(60, 60, 67, 0.82) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-count-pill.has-items {
+    background-color: rgba(52, 199, 89, 0.14) !important;
+    color: #1F9D45 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-textarea {
+    border-radius: 14px !important;
+    padding: 12px 14px !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-textarea {
+    background-color: #F5F5F7 !important;
+    border-color: rgba(60, 60, 67, 0.12) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-dropzone {
+    border-radius: 14px !important;
+    padding: 20px 16px !important;
+    border: 1.5px dashed rgba(255, 255, 255, 0.16) !important;
+    background-color: rgba(118, 118, 128, 0.08) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-dropzone:hover {
+    background-color: rgba(118, 118, 128, 0.14) !important;
+    border-color: rgba(255, 255, 255, 0.24) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-dropzone {
+    border: 1.5px dashed rgba(60, 60, 67, 0.18) !important;
+    background-color: #F5F5F7 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-photo-tile {
+    border-radius: 12px !important;
+  }
 }

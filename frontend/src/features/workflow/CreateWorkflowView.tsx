@@ -61,6 +61,10 @@ import {
   type WorkflowGroup,
 } from './workflowFormats';
 import { isWatermarkAIBox, isCropStudioBox, isEnhanceAIBox, isCollectImagesBox, isTextFormatAIBox, isTextAIBox, findConnectedParentModelOverrideBox, resolveBoxModelSelection, isN8NAIBox, isExtensionAutofillBox, isLineSendBox, isLineQuickShareBox, isFolderImagesBox, isGroupPostBox, isMarketplaceBox, isPropertyListBox, isExternalBrowserAIBox, isInsiteExternalBrowserMainBox, isInsiteProfileBox, isInsiteTabGroupBox, isChromeProfileAIBox, isChromeTabGroupAIBox, isGoogleSheetBox, getActiveDefaultCopywriterModel, isRunwareTextModelId } from '../facebook-import/aiModelUtils';
+import {
+  fetchGlobalBrowserSyncConfig,
+  getAllInAppFacebookStatuses,
+} from '../../services/browserSyncService';
 import type { GroupPostSourceOption } from '../facebook-import/GroupPostSidebox';
 import {
   extractMarketplaceFieldsWithAI,
@@ -1696,6 +1700,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
       // Targeted Electron Insite Browser tab stop for THIS workflow's nodes
       try {
         const bridge = (window as any).electronInsiteBridge;
+        if (bridge?.insiteFbExtractStop && otherRunningCountRef.current === 0) {
+          bridge.insiteFbExtractStop().catch?.(() => {});
+        }
         if (bridge?.insiteTabsStop) {
           if (otherRunningCountRef.current === 0) {
             bridge.insiteTabsStop({ canvasId: editingFormatRef.current?.id || format.id }).catch?.(() => {});
@@ -1950,6 +1957,12 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
       }
+      try {
+        const bridge = (window as any).electronInsiteBridge;
+        if (bridge?.insiteFbExtractStop && otherRunningCountRef.current === 0) {
+          bridge.insiteFbExtractStop().catch?.(() => {});
+        }
+      } catch {}
     };
   }, []);
 
@@ -3448,23 +3461,123 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
       let primaryCopy = '';
       let branchFatalError = false;
       const clientJobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const electronBridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+      const isFacebookExtractUrl =
+        !/tiktok\.com/i.test(targetUrl) &&
+        /(?:facebook\.com|fb\.com|fb\.watch|m\.facebook\.com)/i.test(targetUrl);
+      const useInAppElectronExtract = Boolean(
+        isFacebookExtractUrl && electronBridge?.insiteFbExtractPost
+      );
 
-      // Start full extraction request in background (isolated per-job tab on browser worker)
+      const resolveInAppTriggerProfileKey = async (): Promise<string> => {
+        const explicitKey = String((cfg.trigger as any)?.triggerProfileKey || '').trim();
+        try {
+          const syncBundle = await fetchGlobalBrowserSyncConfig().catch(() => null);
+          const defaultKey = String(syncBundle?.config?.defaultProfileKey || '').trim();
+          const candidateKeys = Array.from(
+            new Set(
+              [
+                explicitKey,
+                defaultKey,
+                ...((syncBundle?.profiles || []).map((p) => p.profile_key)),
+                'default',
+              ].filter(Boolean)
+            )
+          );
+          if (candidateKeys.length > 0) {
+            const statusMap = await getAllInAppFacebookStatuses(candidateKeys).catch(() => null);
+            if (statusMap) {
+              if (explicitKey && statusMap[explicitKey]?.connected && statusMap[explicitKey]?.cUser) {
+                return explicitKey;
+              }
+              if (explicitKey && statusMap[explicitKey]?.connected) {
+                return explicitKey;
+              }
+              if (defaultKey && statusMap[defaultKey]?.connected && statusMap[defaultKey]?.cUser) {
+                return defaultKey;
+              }
+              const firstSignedIn = candidateKeys.find((k) => statusMap[k]?.connected && statusMap[k]?.cUser);
+              if (firstSignedIn) return firstSignedIn;
+            }
+          }
+          if (explicitKey) return explicitKey;
+          if (defaultKey) return defaultKey;
+          if (syncBundle?.profiles?.[0]?.profile_key) return syncBundle.profiles[0].profile_key;
+        } catch {}
+        return explicitKey || 'default';
+      };
+
+      // Start full extraction request in background (native In-App Electron session for Facebook, backend worker otherwise)
       const extractFetchPromise = (isManualTrigger || isFromStep)
         ? Promise.resolve(null)
         : (async () => {
         try {
-          const extractResp = await fetch('/api/facebook-import/extract', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          let extractResp: Response;
+          if (useInAppElectronExtract) {
+            const profileKey = await resolveInAppTriggerProfileKey();
+            if (isRunStopped(myRunId)) return null;
+            const nativeRes = await electronBridge.insiteFbExtractPost({
               url: targetUrl,
-              job_id: clientJobId,
-              preferred_method: 'browser',
-              max_images: 25,
-            }),
-            signal,
-          });
+              profileKey,
+              jobId: clientJobId,
+              maxImages: 25,
+            });
+            if (isRunStopped(myRunId)) return null;
+            if (!nativeRes?.ok) {
+              const errCode = String(nativeRes?.error_code || '').toUpperCase();
+              const errMsg = String(nativeRes?.error_message || 'In-App Facebook extraction failed');
+              if (errCode === 'LOGIN_REQUIRED') {
+                extractFailed = true;
+                branchFatalError = true;
+                scopedSetExecutionState((prev) => ({
+                  ...prev!,
+                  isRunning: false,
+                  hasError: true,
+                  activeNodeIds: [],
+                  failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), 'trigger'])),
+                  nodeErrors: { ...(prev?.nodeErrors || {}), trigger: errMsg },
+                  currentStepMessage: `🔒 ${errMsg}`,
+                }));
+                return null;
+              }
+              if (
+                ['POST_UNAVAILABLE', 'ACCESS_RESTRICTED', 'POST_NOT_FOUND', 'POST_REMOVED', 'TARGET_POST_NOT_FOUND'].includes(errCode) ||
+                /expired|not available|broken|removed|not found/i.test(errMsg)
+              ) {
+                extractUnavailableReason = errMsg || 'Post expired or unavailable on Facebook (ignored)';
+                return null;
+              }
+              extractFailed = true;
+              return null;
+            }
+
+            extractResp = await fetch('/api/facebook-import/ingest-client', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                url: targetUrl,
+                canonical_url: nativeRes.canonical_url || targetUrl,
+                caption: nativeRes.caption || '',
+                author: nativeRes.author || '',
+                post_id: nativeRes.post_id || '',
+                images: Array.isArray(nativeRes.images) ? nativeRes.images : [],
+                job_id: clientJobId,
+              }),
+              signal,
+            });
+          } else {
+            extractResp = await fetch('/api/facebook-import/extract', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                url: targetUrl,
+                job_id: clientJobId,
+                preferred_method: 'browser',
+                max_images: 25,
+              }),
+              signal,
+            });
+          }
 
           if (isRunStopped(myRunId)) return null;
 
@@ -3512,9 +3625,23 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           }
           extractFailed = true;
           return null;
-        } catch (err) {
+        } catch (err: any) {
           if (!isRunStopped(myRunId)) {
             console.warn('Backend live extract call threw:', err);
+            const rawMsg = String(err?.message || err || '');
+            if (rawMsg.includes('No handler registered')) {
+              const restartMsg = 'Bave Desktop needs a full Quit (Cmd+Q) and reopen once so the updated In-App Facebook extractor loads.';
+              branchFatalError = true;
+              scopedSetExecutionState((prev) => ({
+                ...prev!,
+                isRunning: false,
+                hasError: true,
+                activeNodeIds: [],
+                failedNodeIds: Array.from(new Set([...(prev?.failedNodeIds || []), 'trigger'])),
+                nodeErrors: { ...(prev?.nodeErrors || {}), trigger: restartMsg },
+                currentStepMessage: `🔄 ${restartMsg}`,
+              }));
+            }
           }
           extractFailed = true;
           return null;
@@ -3551,37 +3678,42 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         }));
       }
 
-      // Helper to resolve caption as soon as browser_server.js extracts postInfo.caption (before image gallery finishes)
+      // Helper to resolve caption as soon as browser_server.js or Electron In-App extractor captures post caption
       const waitForCaptionReady = async (): Promise<string> => {
         if (isManualTrigger || isFromStep) {
           return rawCaption;
         }
         while (!extractFinished && !isRunStopped(myRunId)) {
           try {
-            let progResp = await fetch(
-              `/api/facebook-import/progress?job_id=${encodeURIComponent(clientJobId)}`,
-              { signal }
-            ).catch(() => null);
-            if (!progResp || !progResp.ok) {
-              progResp = await fetch(
-                `http://localhost:9223/facebook-extract-progress?job_id=${encodeURIComponent(clientJobId)}`,
+            let prog: any = null;
+            if (useInAppElectronExtract && electronBridge?.insiteFbExtractProgress) {
+              prog = await electronBridge.insiteFbExtractProgress({ jobId: clientJobId }).catch(() => null);
+            } else {
+              let progResp = await fetch(
+                `/api/facebook-import/progress?job_id=${encodeURIComponent(clientJobId)}`,
                 { signal }
               ).catch(() => null);
-            }
-            if (progResp && progResp.ok) {
-              const prog = await progResp.json();
-              if (
-                prog &&
-                (prog.phase === 'caption_ready' || prog.phase === 'completed') &&
-                prog.updatedAt >= extractStartTime - 2000 &&
-                prog.caption &&
-                prog.caption.trim().length > 0
-              ) {
-                rawCaption = prog.caption;
-                localCtx.rawCaption = rawCaption;
-                syncLocalCtxToGlobal();
-                return rawCaption;
+              if (!progResp || !progResp.ok) {
+                progResp = await fetch(
+                  `http://localhost:9223/facebook-extract-progress?job_id=${encodeURIComponent(clientJobId)}`,
+                  { signal }
+                ).catch(() => null);
               }
+              if (progResp && progResp.ok) {
+                prog = await progResp.json();
+              }
+            }
+            if (
+              prog &&
+              (prog.phase === 'caption_ready' || prog.phase === 'completed') &&
+              prog.updatedAt >= extractStartTime - 2000 &&
+              prog.caption &&
+              prog.caption.trim().length > 0
+            ) {
+              rawCaption = prog.caption;
+              localCtx.rawCaption = rawCaption;
+              syncLocalCtxToGlobal();
+              return rawCaption;
             }
           } catch {}
           await delay(450);
@@ -5420,27 +5552,45 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             return true;
           };
 
-          const insiteResults = await Promise.all(
-            enabledInsiteProfiles.map(async (profileBox: any) => {
-              const targets = (cfg.aiBoxes || []).filter(
-                (b: any) =>
-                  areBoxesConnected(profileBox.id, b.id) &&
-                  (isInsiteTabGroupBox(b) || isChromeTabGroupAIBox(b) || (b as any).processType === 'insite_tab_group' || (b as any).processType === 'chrome_tab_group') &&
-                  b.enabled !== false
-              );
-              const targetResults = await Promise.all(
-                targets.map((tg) => {
-                  if (isRunStopped(myRunId) || branchFatalError) return Promise.resolve(false);
-                  return runInsiteTarget(profileBox, tg);
-                })
-              );
-              const allTargetsOk = targetResults.every(Boolean);
-              if (allTargetsOk) {
-                updateBranchNodes([profileBox.id], [], [profileBox.id]);
+          // Cap concurrent profile/tab-group Insite Browser initializations to avoid spawning dozens of heavy WebContentsViews simultaneously
+          const flatInsitePairs: Array<{ prof: any; tg: any }> = [];
+          for (const profileBox of enabledInsiteProfiles) {
+            const targets = (cfg.aiBoxes || []).filter(
+              (b: any) =>
+                areBoxesConnected(profileBox.id, b.id) &&
+                (isInsiteTabGroupBox(b) || isChromeTabGroupAIBox(b) || (b as any).processType === 'insite_tab_group' || (b as any).processType === 'chrome_tab_group') &&
+                b.enabled !== false
+            );
+            targets.forEach((tg: any) => flatInsitePairs.push({ prof: profileBox, tg }));
+          }
+          const insitePairConcurrency = Math.min(2, Math.max(1, flatInsitePairs.length));
+          let insiteCursor = 0;
+          const profileAllOk = new Map<string, boolean>();
+          enabledInsiteProfiles.forEach((p: any) => profileAllOk.set(p.id, true));
+          const runInsitePairWorker = async () => {
+            while (insiteCursor < flatInsitePairs.length) {
+              if (isRunStopped(myRunId) || branchFatalError) {
+                return false;
               }
-              return allTargetsOk;
-            })
+              const idx = insiteCursor++;
+              const pair = flatInsitePairs[idx];
+              if (!pair) break;
+              const ok = await runInsiteTarget(pair.prof, pair.tg);
+              if (!ok) {
+                profileAllOk.set(pair.prof.id, false);
+                return false;
+              }
+            }
+            return true;
+          };
+          const insiteResults = await Promise.all(
+            Array.from({ length: insitePairConcurrency }, () => runInsitePairWorker())
           );
+          enabledInsiteProfiles.forEach((profileBox: any) => {
+            if (profileAllOk.get(profileBox.id)) {
+              updateBranchNodes([profileBox.id], [], [profileBox.id]);
+            }
+          });
           if (insiteResults.every(Boolean)) {
             updateBranchNodes([box.id], [], [box.id]);
           }
@@ -5738,6 +5888,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         if (batchItemId && !itemMirror.terminalFailed) {
           markItemFailed(isRunStopped(myRunId) ? 'Stopped by user' : 'Workflow step failed');
         }
+        if (!keepRunAlive) {
+          setIsRunningWorkflow(false);
+          (window as any).__isWorkflowProcessing = false;
+        }
         return false;
       }
 
@@ -5764,6 +5918,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
       if (isRunStopped(myRunId) || branchFatalError) {
         if (batchItemId && !itemMirror.terminalFailed) {
           markItemFailed(isRunStopped(myRunId) ? 'Stopped by user' : 'Workflow step failed');
+        }
+        if (!keepRunAlive) {
+          setIsRunningWorkflow(false);
+          (window as any).__isWorkflowProcessing = false;
         }
         return false;
       }
@@ -5919,7 +6077,9 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
       .map(({ idx }) => idx);
 
     let cursor = 0;
-    const MAX_CONCURRENCY = Math.min(10, queueIndices.length);
+    // Keep desktop Electron workflow concurrency bounded so parallel Insite/extractor Chromium sessions don't exhaust 16GB RAM
+    const isElectronDesktop = typeof window !== 'undefined' && Boolean((window as any).electronInsiteBridge?.isElectron);
+    const MAX_CONCURRENCY = Math.min(isElectronDesktop ? 2 : 5, queueIndices.length);
 
     try {
       const runWorker = async (workerSlot: number) => {
@@ -7768,9 +7928,19 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             ...(prev || { completedNodeIds: [], failedNodeIds: [], hasError: false }),
             isRunning: true,
             activeNodeIds: Array.from(new Set([...(prev?.activeNodeIds || []), targetBox.id])),
-            currentStepMessage: `🚀 Running ${childPairs.length} Insite Tab Group(s) in parallel...`,
+            currentStepMessage: `🚀 Running ${childPairs.length} Insite Tab Group(s) (max 2 concurrent)...`,
           }));
-          await Promise.all(childPairs.map(({ tg, prof }) => executeSingleInsiteTabGroup(tg, prof)));
+          const childPoolLimit = Math.min(2, childPairs.length);
+          let childCursor = 0;
+          await Promise.all(
+            Array.from({ length: childPoolLimit }, async () => {
+              while (childCursor < childPairs.length) {
+                const pair = childPairs[childCursor++];
+                if (!pair) break;
+                await executeSingleInsiteTabGroup(pair.tg, pair.prof);
+              }
+            })
+          );
           setExecutionState((prev) => {
             const rem = (prev?.activeNodeIds || []).filter((x) => x !== targetBox.id);
             return {

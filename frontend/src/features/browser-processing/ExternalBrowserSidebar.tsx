@@ -82,7 +82,8 @@ import {
   type EnhancedDownloadedImage,
   type AutomationStatusResponse,
 } from './browserAutomationService';
-import { fetchGlobalBrowserSyncConfig } from '../../services/browserSyncService';
+import { fetchGlobalBrowserSyncConfig, useBrowserSyncDisabled } from '../../services/browserSyncService';
+import { isLocalClientHost } from '../../services/apiClient';
 import {
   STANDARD_BROWSER_PROMPTS,
   resolvePromptForBrowserNode,
@@ -436,6 +437,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
     return isHeroNode ? 'FB Hero' : (isTabGroupNode ? 'Tab Group' : 'Enhance IMG');
   }, [isHeroNode, isTabGroupNode, boxConfig.title, boxConfig.browserGroupName]);
 
+  const isCloudSyncDisabled = useBrowserSyncDisabled();
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<number>(() => boxConfig.browserProfileId || 0);
   const [tabGroups, setTabGroups] = useState<BrowserGroupItem[]>([]);
@@ -1617,7 +1619,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
   // Auto-fetch latest downloaded Hero image on mount or when sidebar is opened
   useEffect(() => {
-    if (!isHeroNode) return;
+    if (!isHeroNode || !isLocalClientHost()) return;
     let isCancelled = false;
     const fetchLatestStatus = async () => {
       try {
@@ -4556,6 +4558,41 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
         </>
       ) : isProfileNode ? (
+        isCloudSyncDisabled ? (
+          <div
+            className="ea-ext-profile-card"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.45rem',
+              padding: '0.875rem',
+              borderRadius: '8px',
+              backgroundColor: isDark ? 'var(--bg-surface)' : '#F8FAFC',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                Chrome Profile
+              </span>
+              <span
+                style={{
+                  fontSize: '0.625rem',
+                  fontWeight: 600,
+                  padding: '2px 7px',
+                  borderRadius: '999px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : '#E2E8F0',
+                  color: isDark ? 'rgba(235, 235, 245, 0.78)' : '#475569',
+                }}
+              >
+                Disabled on Cloud VPS
+              </span>
+            </div>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+              Browser sync and remote Chrome profiles are disabled on this cloud VPS. Open your local Mac desktop app to manage synced Chrome profiles and tab groups.
+            </div>
+          </div>
+        ) : (
         <>
           {/* PROFILE BROWSER BOX SIDEBAR: Render profile manager, tab groups, worker tabs, relative prompts & pipelines */}
           {/* SECTION B — CHROME PROFILE MANAGER */}
@@ -5358,12 +5395,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               gap: '0.75rem',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <FiMonitor style={{ color: 'var(--text-muted)' }} /> Discovered Chrome Tab Groups
+                  <FiMonitor style={{ color: 'var(--text-muted)', flexShrink: 0 }} /> Discovered Chrome Tab Groups
                 </label>
-                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                <div className="ea-mobile-hide-hint" style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
                   Attach any discovered tab group as an independent worker box below this profile
                 </div>
               </div>
@@ -5379,7 +5416,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     fetchTabGroups(profId, profKey, profName).then((g) => setTabGroups(g));
                   }
                 }}
-                style={{ fontSize: '0.625rem', padding: '2px 6px', height: 'auto' }}
+                style={{ fontSize: '0.625rem', padding: '2px 8px', height: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}
               >
                 <FiRefreshCw size={10} style={{ marginRight: '3px' }} /> Refresh
               </Button>
@@ -5442,7 +5479,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             fontWeight: 600,
                           }}
                         >
-                          {tabs.length || group.tabs_count || 0} Tabs
+                          {(() => {
+                            const count = tabs.length || group.tabs_count || 0;
+                            return `${count} ${count === 1 ? 'Tab' : 'Tabs'}`;
+                          })()}
                         </span>
                       </div>
 
@@ -5472,6 +5512,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
             </div>
           </div>
         </>
+        )
       ) : (
         <>
 
@@ -5932,6 +5973,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   return condoMatched && codeMatched;
                 })() && (
                     <div
+                      className="ea-ext-generated-hero-card"
                       style={{
                         borderRadius: '12px',
                         backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
@@ -6037,13 +6079,15 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
 
                       {/* Hero Image Thumbnail with Click-to-Open */}
                       <div
+                        className="ea-ext-generated-hero-thumb"
                         style={{
                           position: 'relative',
-                          borderRadius: '8px',
+                          borderRadius: '10px',
                           overflow: 'hidden',
                           border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #E2E8F0',
-                          backgroundColor: '#0a0a0a',
+                          backgroundColor: isDark ? '#18181A' : '#F2F2F7',
                           cursor: 'pointer',
+                          minHeight: '96px',
                           maxHeight: '190px',
                           display: 'flex',
                           alignItems: 'center',
@@ -6067,7 +6111,10 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       >
                         <img
                           src={latestHeroImage.url}
-                          alt="Generated Facebook Hero"
+                          alt=""
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
                           style={{
                             width: '100%',
                             height: 'auto',
@@ -6082,12 +6129,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                             bottom: 0,
                             left: 0,
                             right: 0,
-                            padding: '4px 8px',
-                            background: 'linear-gradient(to top, rgba(0,0,0,0.8), rgba(0,0,0,0.3) 70%, transparent)',
+                            padding: '6px 10px',
+                            background: 'linear-gradient(to top, rgba(0,0,0,0.82), rgba(0,0,0,0.35) 70%, transparent)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            fontSize: '0.5625rem',
+                            gap: '8px',
+                            fontSize: '0.625rem',
                             color: '#FFFFFF',
                           }}
                         >
@@ -6118,6 +6166,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                         if (!resolvedHeroFilePath) return null;
                         return (
                           <div
+                            className="ea-ext-filepath-box"
                             style={{
                               display: 'flex',
                               flexDirection: 'column',
@@ -6168,6 +6217,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               </button>
                             </div>
                             <div
+                              className="ea-ext-filepath-value"
                               title={`Click to reveal file in Finder: ${resolvedHeroFilePath}`}
                               onClick={() => {
                                 fetch(`http://127.0.0.1:9224/reveal-file?file=${encodeURIComponent(latestHeroImage.fileName || '')}`).catch(() => { });
@@ -8149,16 +8199,17 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
               position: 'fixed',
               top: 0,
               bottom: 0,
-              right: '380px', // sits smoothly right alongside the 380px main sidebar inspector
-              width: '460px',
-              maxWidth: 'calc(100vw - 420px)',
+              right: '440px', // sits edge-to-edge alongside the 440px main sidebar inspector
+              width: '440px',
+              maxWidth: 'calc(100vw - 440px)',
               backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
               borderLeft: '1px solid var(--border-color)',
               borderRight: '1px solid var(--border-color)',
               boxShadow: isDark ? '-12px 0 35px rgba(0, 0, 0, 0.75)' : '-6px 0 24px rgba(0, 0, 0, 0.08)',
-              zIndex: 169,
+              zIndex: 171,
               display: 'flex',
               flexDirection: 'column',
+              overflow: 'hidden',
               animation: 'sidebarSlideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
             }}
           >
@@ -8426,19 +8477,22 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: '8px',
+                flexShrink: 0,
               }}
             >
               <Button
                 size="sm"
                 variant="outline"
+                className="ea-prompt-preview-footer-close-btn"
                 onClick={() => setShowPromptViewSidebox(false)}
-                style={{ fontSize: '0.75rem', height: '34px', borderRadius: '6px' }}
+                style={{ fontSize: '0.75rem', height: '34px', borderRadius: '9999px' }}
               >
                 Close
               </Button>
 
               <button
                 type="button"
+                className="ea-prompt-preview-run-btn"
                 disabled={isAutomating || isRunningTwoStage}
                 onClick={() => {
                   setShowPromptViewSidebox(false);
@@ -8451,12 +8505,12 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                 }}
                 style={{
                   height: '34px',
-                  padding: '0 16px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--accent-primary, #2563EB)',
+                  padding: '0 18px',
+                  borderRadius: '9999px',
+                  border: 'none',
                   backgroundColor: (isAutomating || isRunningTwoStage)
-                    ? 'rgba(37, 99, 235, 0.6)'
-                    : 'var(--accent-primary, #2563EB)',
+                    ? 'rgba(10, 132, 255, 0.6)'
+                    : '#0A84FF',
                   color: '#FFFFFF',
                   fontSize: '0.75rem',
                   fontWeight: 600,
@@ -8466,6 +8520,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                   gap: '6px',
                   cursor: (isAutomating || isRunningTwoStage) ? 'not-allowed' : 'pointer',
                   transition: 'all 0.15s ease',
+                  flexShrink: 0,
                 }}
               >
                 <FiPlay size={12} style={{ fill: 'currentColor' }} />

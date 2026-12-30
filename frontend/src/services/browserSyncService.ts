@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { apiUrl, isLocalClientHost } from './apiClient';
 import {
   fetchBrowserProfiles,
@@ -23,16 +24,78 @@ export interface GlobalBrowserSyncConfig {
   defaultProfileName: string;
   activeFbProfileKey: string;
   syncedProfiles: SyncedSocialProfileSummary[];
+  browserSyncDisabled?: boolean;
 }
 
 export const BROWSER_SYNC_CONFIG_EVENT = 'ea_browser_sync_config_changed';
+export const BROWSER_SYNC_DISABLED_EVENT = 'ea_browser_sync_disabled_changed';
 const CACHE_STORAGE_KEY = 'ea_default_browser_profile_v1';
+
+let cachedBrowserSyncDisabled: boolean | null = null;
+let pendingDisabledProbe: Promise<boolean> | null = null;
+
+export function getCachedBrowserSyncDisabled(): boolean {
+  return cachedBrowserSyncDisabled === true;
+}
+
+export function setCachedBrowserSyncDisabled(disabled: boolean): void {
+  if (cachedBrowserSyncDisabled === disabled) return;
+  cachedBrowserSyncDisabled = disabled;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(BROWSER_SYNC_DISABLED_EVENT, { detail: disabled }));
+  }
+}
+
+export async function probeBrowserSyncDisabled(): Promise<boolean> {
+  if (cachedBrowserSyncDisabled !== null) return cachedBrowserSyncDisabled;
+  if (!pendingDisabledProbe) {
+    pendingDisabledProbe = fetch(apiUrl('/api/browser/sync-config'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const disabled = Boolean(d?.browser_sync_disabled);
+        setCachedBrowserSyncDisabled(disabled);
+        return disabled;
+      })
+      .catch(() => false)
+      .finally(() => {
+        pendingDisabledProbe = null;
+      });
+  }
+  return pendingDisabledProbe;
+}
+
+export function useBrowserSyncDisabled(): boolean {
+  const [disabled, setDisabled] = useState<boolean>(() => getCachedBrowserSyncDisabled());
+
+  useEffect(() => {
+    let active = true;
+    const onChanged = (e: Event) => {
+      const val = Boolean((e as CustomEvent<boolean>).detail);
+      if (active) setDisabled(val);
+    };
+    window.addEventListener(BROWSER_SYNC_DISABLED_EVENT, onChanged);
+    if (cachedBrowserSyncDisabled === null) {
+      void probeBrowserSyncDisabled().then((val) => {
+        if (active) setDisabled(val);
+      });
+    } else {
+      setDisabled(cachedBrowserSyncDisabled);
+    }
+    return () => {
+      active = false;
+      window.removeEventListener(BROWSER_SYNC_DISABLED_EVENT, onChanged);
+    };
+  }, []);
+
+  return disabled;
+}
 
 const EMPTY_CONFIG: GlobalBrowserSyncConfig = {
   defaultProfileKey: '',
   defaultProfileName: '',
   activeFbProfileKey: '',
   syncedProfiles: [],
+  browserSyncDisabled: false,
 };
 
 export function getCachedDefaultBrowserProfile(): { profileKey: string; profileName: string } {
@@ -80,6 +143,21 @@ export async function fetchGlobalBrowserSyncConfig(): Promise<{
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
   ]);
+
+  if (syncCfgRes?.browser_sync_disabled) {
+    setCachedBrowserSyncDisabled(true);
+    return {
+      config: {
+        defaultProfileKey: '',
+        defaultProfileName: '',
+        activeFbProfileKey: '',
+        syncedProfiles: [],
+        browserSyncDisabled: true,
+      },
+      profiles: [],
+    };
+  }
+  setCachedBrowserSyncDisabled(false);
 
   const cached = getCachedDefaultBrowserProfile();
   let defaultProfileKey = String(syncCfgRes?.default_profile_key || cached.profileKey || '').trim();
@@ -193,16 +271,78 @@ export interface SyncSessionResult {
   needsLoginInBrowser?: boolean;
 }
 
+export interface InAppFacebookStatus {
+  ok: boolean;
+  connected: boolean;
+  cUser: string;
+  iUser?: string;
+  partition?: string;
+  error?: string;
+}
+
+export async function getInAppFacebookStatus(profileKey?: string): Promise<InAppFacebookStatus | null> {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+  if (!bridge?.insiteFbGetStatus) return null;
+  try {
+    return await bridge.insiteFbGetStatus(profileKey || getCachedDefaultBrowserProfile().profileKey || 'default');
+  } catch {
+    return null;
+  }
+}
+
+export async function getAllInAppFacebookStatuses(
+  profileKeys: string[]
+): Promise<Record<string, InAppFacebookStatus> | null> {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+  if (!bridge) return null;
+  try {
+    if (bridge.insiteFbGetAllStatuses) {
+      const res = await bridge.insiteFbGetAllStatuses(profileKeys);
+      if (res?.ok && res.accounts) return res.accounts;
+    }
+    if (bridge.insiteFbGetStatus) {
+      const out: Record<string, InAppFacebookStatus> = {};
+      for (const pk of profileKeys) {
+        const st = await bridge.insiteFbGetStatus(pk).catch(() => null);
+        if (st) out[pk] = st;
+      }
+      return out;
+    }
+  } catch {}
+  return null;
+}
+
+export async function openInAppFacebookLogin(
+  profileKey: string,
+  profileName?: string
+): Promise<InAppFacebookStatus> {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+  if (!bridge?.insiteFbOpenLogin) {
+    return { ok: false, connected: false, cUser: '', error: 'Bave Desktop app required for native In-App Facebook login.' };
+  }
+  return await bridge.insiteFbOpenLogin({
+    profileKey: profileKey || 'default',
+    profileName: profileName || profileKey || 'default',
+  });
+}
+
+export async function logoutInAppFacebook(profileKey?: string): Promise<{ ok: boolean }> {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+  if (!bridge?.insiteFbLogout) return { ok: false };
+  return await bridge.insiteFbLogout(profileKey || getCachedDefaultBrowserProfile().profileKey || 'default');
+}
+
 /**
- * Syncs browser cookies & Facebook session for a single profile across Electron Insite,
- * local Mac Companion (:9224), and the VPS Playwright/Social session store.
+ * Syncs workflow browser cookies (ChatGPT, TikTok, etc.) across Electron Insite & local Mac Companion (:9224).
+ * Facebook cookies are excluded so Facebook stays natively signed in inside Electron's own persistent partition.
  */
 export async function syncProfileSessionUnified(
   params: SyncSessionParams
 ): Promise<SyncSessionResult> {
   const profileKey = String(params.profileKey || '').trim() || 'Default';
   const profileName = String(params.profileName || profileKey).trim();
-  const targetUrl = String(params.targetUrl || 'https://www.facebook.com/').trim();
+  const rawTarget = String(params.targetUrl || 'https://chatgpt.com/').trim();
+  const targetUrl = /facebook\.com/i.test(rawTarget) ? 'https://chatgpt.com/' : rawTarget;
   const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
 
   try {
@@ -251,98 +391,26 @@ export async function syncProfileSessionUnified(
           allCookies = pcData.cookies;
         }
       }
-    } else if (!isLocalClientHost() && allCookies.length === 0) {
-      // Remote/mobile: try reusing server-synced cookies first, then VPS Playwright worker
-      const switchRes = await fetch(apiUrl('/api/social/facebook/browser/switch-synced'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile_key: profileKey }),
-      }).catch(() => null);
-      const switchData = await switchRes?.json().catch(() => null);
-      if (switchRes?.ok && switchData?.is_connected) {
-        return {
-          ok: true,
-          msg: `Synced "${profileName}" from server session`,
-          cookieCount: Number(switchData.imported_count || 0),
-          cUser: String(switchData.c_user || ''),
-          accountName: switchData.session?.account_display_name || profileName,
-          syncedProfiles: Array.isArray(switchData.synced_profiles) ? switchData.synced_profiles : undefined,
-        };
-      }
-
-      const vpsRes = await fetch(apiUrl('/api/mobile/worker/exec'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          endpoint: '/insite/profile/export-fb-cookies',
-          payload: { profileKey },
-        }),
-      }).catch(() => null);
-      const vpsData = await vpsRes?.json().catch(() => null);
-      if (vpsRes?.ok && vpsData?.is_connected && Array.isArray(vpsData?.cookies)) {
-        allCookies = vpsData.cookies;
-      }
     }
 
-    const fbCookies = allCookies.filter((c: any) => {
+    const workflowCookies = allCookies.filter((c: any) => {
       const dom = String(c?.domain || '').toLowerCase();
-      return dom.includes('facebook.com') || dom.includes('messenger.com') || dom.includes('fbcdn.net');
+      return !dom.includes('facebook.com') && !dom.includes('messenger.com') && !dom.includes('fbcdn.net');
     });
 
-    const cUser = String(fbCookies.find((c: any) => c?.name === 'c_user' && c?.value)?.value || '');
-    const hasXs = Boolean(fbCookies.find((c: any) => c?.name === 'xs' && c?.value));
-
-    if (!cUser || !hasXs) {
-      if (allCookies.length > 0) {
-        return {
-          ok: true,
-          msg: `Synced ${allCookies.length} cookies (${profileName})`,
-          cookieCount: allCookies.length,
-        };
-      }
+    if (workflowCookies.length > 0) {
+      const { config } = await fetchGlobalBrowserSyncConfig();
+      dispatchBrowserSyncChanged(config);
       return {
-        ok: false,
-        needsLoginInBrowser: true,
-        msg: `No active Facebook login found in "${profileName}" (${profileKey}). Open the profile, sign in, and click Sync again.`,
+        ok: true,
+        msg: `Synced ${workflowCookies.length} ChatGPT/TikTok workflow cookies (${profileName}) ✓`,
+        cookieCount: workflowCookies.length,
       };
     }
-
-    const displayLabel = `${profileName} (${profileKey}) · FB #${cUser}`;
-    if (bridge?.setPartitionCookies) {
-      const safePartition = `persist:insite-${profileKey.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
-      await bridge.setPartitionCookies(safePartition, fbCookies).catch(() => { });
-    }
-
-    const importRes = await fetch(apiUrl('/api/social/facebook/browser/import-cookies'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cookies: fbCookies,
-        profile_key: profileKey,
-        profile_name: profileName,
-        email: params.email || '',
-        account_display_name: displayLabel,
-      }),
-    }).catch(() => null);
-    const importData = await importRes?.json().catch(() => null);
-
-    if (!importRes?.ok || !importData?.is_connected) {
-      return {
-        ok: false,
-        msg: importData?.message || 'Could not import Facebook session to server.',
-      };
-    }
-
-    const { config } = await fetchGlobalBrowserSyncConfig();
-    dispatchBrowserSyncChanged(config);
 
     return {
-      ok: true,
-      msg: `Synced ${fbCookies.length} cookies (${profileName}) ✓`,
-      cookieCount: fbCookies.length,
-      cUser,
-      accountName: importData?.session?.account_display_name || displayLabel,
-      syncedProfiles: Array.isArray(importData?.synced_profiles) ? importData.synced_profiles : undefined,
+      ok: false,
+      msg: `No ChatGPT or TikTok cookies found in "${profileName}" (${profileKey}).`,
     };
   } catch (err: any) {
     return {

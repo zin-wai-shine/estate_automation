@@ -7,10 +7,36 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { RouteSkeleton } from './components/ui/Skeleton';
 import type { Property } from './types';
 
+const isChunkLoadError = (err: unknown): boolean => {
+  const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err || '');
+  return /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk|ChunkLoadError|Unable to preload CSS/i.test(msg);
+};
+
 const lazyNamed = <T extends Record<string, React.ComponentType<any>>, K extends keyof T>(
   loader: () => Promise<T>,
   exportName: K
-) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
+) =>
+  lazy(async () => {
+    try {
+      const m = await loader();
+      return { default: m[exportName] };
+    } catch (err) {
+      if (typeof window !== 'undefined' && isChunkLoadError(err)) {
+        try {
+          const now = Date.now();
+          const last = Number(sessionStorage.getItem('ea_chunk_reload_ts') || '0');
+          if (!last || now - last > 15000) {
+            sessionStorage.setItem('ea_chunk_reload_ts', String(now));
+            const url = new URL(window.location.href);
+            url.searchParams.set('_cb', String(now));
+            window.location.replace(url.toString());
+            return new Promise<never>(() => {});
+          }
+        } catch {}
+      }
+      throw err;
+    }
+  });
 
 const LoginPage = lazyNamed(() => import('./features/auth/LoginPage'), 'LoginPage');
 const PublicHomePage = lazyNamed(() => import('./features/public/PublicHomePage'), 'PublicHomePage');
@@ -300,13 +326,15 @@ import { MacNotificationHost } from './components/ui/MacNotification';
 export function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <BrowserRouter useTransitions={false}>
-          <MainApp />
-          <GlobalTooltip />
-          <MacNotificationHost />
-        </BrowserRouter>
-      </AuthProvider>
+      <ErrorBoundary fallbackTitle="Application Error">
+        <AuthProvider>
+          <BrowserRouter useTransitions={false}>
+            <MainApp />
+            <GlobalTooltip />
+            <MacNotificationHost />
+          </BrowserRouter>
+        </AuthProvider>
+      </ErrorBoundary>
     </ThemeProvider>
   );
 }

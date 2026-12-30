@@ -15,6 +15,13 @@ import (
 
 // ListBrowserProfiles handles GET /api/browser/profiles
 func ListBrowserProfiles(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{
+			"status":                "success",
+			"profiles":              []interface{}{},
+			"browser_sync_disabled": true,
+		})
+	}
 	svc := services.GetBrowserProfileService()
 	profiles, err := svc.ListProfiles()
 	if err != nil {
@@ -31,6 +38,13 @@ func ListBrowserProfiles(c *fiber.Ctx) error {
 
 // RegisterBrowserProfile handles POST /api/browser/profiles/register
 func RegisterBrowserProfile(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	var body struct {
 		ProfileKey  string `json:"profile_key"`
 		DisplayName string `json:"display_name"`
@@ -59,6 +73,14 @@ func RegisterBrowserProfile(c *fiber.Ctx) error {
 
 // SyncBrowserProfiles handles POST /api/browser/profiles/sync
 func SyncBrowserProfiles(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{
+			"status":                "success",
+			"added_count":           0,
+			"profiles":              []interface{}{},
+			"browser_sync_disabled": true,
+		})
+	}
 	svc := services.GetBrowserProfileService()
 	profiles, addedCount, err := svc.SyncDiscoveredProfiles()
 	if err != nil {
@@ -76,6 +98,13 @@ func SyncBrowserProfiles(c *fiber.Ctx) error {
 
 // OpenBrowserProfile handles POST /api/browser/profiles/:id/open
 func OpenBrowserProfile(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	idStr := c.Params("id")
 	id, err := strconv.ParseUint(idStr, 10, 32)
 	if err != nil {
@@ -129,6 +158,13 @@ func OpenBrowserProfile(c *fiber.Ctx) error {
 // OpenBrowserProfileURL handles POST /api/browser/profiles/:id/open-url
 // Opens a specific URL in the correct external Chrome profile (not the web app browser).
 func OpenBrowserProfileURL(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	idStr := c.Params("id")
 	id, err := strconv.ParseUint(idStr, 10, 32)
 	if err != nil {
@@ -188,6 +224,13 @@ func OpenBrowserProfileURL(c *fiber.Ctx) error {
 // FocusBrowserTabGroup handles POST /api/browser/profiles/focus-group
 // Focuses the chosen Chrome profile and activates its tab group.
 func FocusBrowserTabGroup(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	var body struct {
 		ProfileID        uint     `json:"profile_id"`
 		ProfileKey       string   `json:"profile_key"`
@@ -249,6 +292,13 @@ func FocusBrowserTabGroup(c *fiber.Ctx) error {
 
 // GetBrowserTabGroups handles GET /api/browser/profiles/:id/groups
 func GetBrowserTabGroups(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{
+			"status":                "success",
+			"groups":                []interface{}{},
+			"browser_sync_disabled": true,
+		})
+	}
 	idStr := c.Params("id")
 	id, err := strconv.ParseUint(idStr, 10, 32)
 	if err != nil {
@@ -832,6 +882,16 @@ const (
 // GetBrowserSyncConfig handles GET /api/browser/sync-config
 // Returns the global default browser profile preference and synced session summaries.
 func GetBrowserSyncConfig(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.JSON(fiber.Map{
+			"status":                "success",
+			"default_profile_key":   "",
+			"default_profile_name":  "",
+			"active_fb_profile_key": "",
+			"synced_profiles":       []interface{}{},
+			"browser_sync_disabled": true,
+		})
+	}
 	defaultKey := strings.TrimSpace(services.GetSystemSetting(settingDefaultBrowserProfileKey))
 	defaultName := strings.TrimSpace(services.GetSystemSetting(settingDefaultBrowserProfileName))
 
@@ -857,6 +917,13 @@ func GetBrowserSyncConfig(c *fiber.Ctx) error {
 // UpdateBrowserSyncConfig handles PUT /api/browser/sync-config
 // Persists the global default synced browser profile selected in Settings.
 func UpdateBrowserSyncConfig(c *fiber.Ctx) error {
+	if isBrowserSyncDisabled() {
+		return c.Status(http.StatusOK).JSON(fiber.Map{
+			"status":                "error",
+			"browser_sync_disabled": true,
+			"message":               "Browser sync is disabled on VPS.",
+		})
+	}
 	var body struct {
 		DefaultProfileKey  string `json:"default_profile_key"`
 		DefaultProfileName string `json:"default_profile_name"`

@@ -72,23 +72,20 @@ export const LoginPage: React.FC = () => {
         }}
       >
         <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-          <div
+          <img
+            src="/watermarks/site_logo.png?v=2"
+            alt="Bave"
             style={{
-              width: '44px',
-              height: '44px',
-              borderRadius: '0.75rem',
-              backgroundColor: 'var(--accent-primary)',
-              color: '#FFF',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 700,
-              fontSize: '1.5rem',
+              width: '48px',
+              height: '48px',
+              borderRadius: '12px',
+              objectFit: 'cover',
+              display: 'inline-block',
               marginBottom: '0.75rem',
+              backgroundColor: '#FFFFFF',
+              border: '1px solid var(--border-color)',
             }}
-          >
-            E
-          </div>
+          />
           <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>
             Real Estate Platform
           </h2>

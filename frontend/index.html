@@ -2,9 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/watermarks/site_logo.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/watermarks/site_logo.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192-v3.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512-v3.png" />
+    <link rel="manifest" href="/manifest.webmanifest?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-v3.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon-v3.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="BoltHaven" />
@@ -20,12 +22,45 @@
             resolved = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
           }
           document.documentElement.setAttribute('data-theme', resolved);
+          var bg = resolved === 'light' ? '#ffffff' : (resolved === 'charcoal' ? '#17181b' : '#0d1117');
+          document.documentElement.style.backgroundColor = bg;
           var accent = localStorage.getItem('estate_accent_color') || 'blue';
           document.documentElement.setAttribute('data-color', accent);
         } catch (e) {}
+
+        // Recover automatically when an iOS PWA or cached tab requests an old Vite asset hash after redeploy
+        var tryRecoverStaleAsset = function() {
+          try {
+            var now = Date.now();
+            var last = Number(sessionStorage.getItem('ea_asset_reload_ts') || '0');
+            if (!last || now - last > 15000) {
+              sessionStorage.setItem('ea_asset_reload_ts', String(now));
+              var url = new URL(window.location.href);
+              url.searchParams.set('_cb', String(now));
+              window.location.replace(url.toString());
+            }
+          } catch (e) {
+            window.location.reload();
+          }
+        };
+
+        window.addEventListener('error', function(ev) {
+          var target = ev && ev.target;
+          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+            var src = target.src || target.href || '';
+            if (src.indexOf('/assets/') !== -1) {
+              tryRecoverStaleAsset();
+            }
+          }
+        }, true);
       })();
     </script>
-    <script src="https://js.puter.com/v2/"></script>
+    <style>
+      html, body, #root { margin: 0; padding: 0; min-height: 100%; background-color: #0d1117; }
+      html[data-theme='charcoal'], html[data-theme='charcoal'] body, html[data-theme='charcoal'] #root { background-color: #17181b; }
+      html[data-theme='light'], html[data-theme='light'] body, html[data-theme='light'] #root { background-color: #ffffff; }
+    </style>
+    <script defer src="https://js.puter.com/v2/"></script>
   </head>
   <body>
     <div id="root"></div>

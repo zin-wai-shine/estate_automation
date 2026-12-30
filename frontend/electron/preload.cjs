@@ -1,25 +1,48 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Multiplex one ipcRenderer listener per channel so frequent React mounts/unmounts never leak listeners (MaxListenersExceededWarning)
+const channelSubscribers = new Map();
+const createChannelListener = (channel) => (cb) => {
+  if (typeof cb !== 'function') return () => {};
+  let subs = channelSubscribers.get(channel);
+  if (!subs) {
+    subs = new Set();
+    channelSubscribers.set(channel, subs);
+    ipcRenderer.on(channel, (_e, data) => {
+      const active = channelSubscribers.get(channel);
+      if (!active) return;
+      for (const fn of Array.from(active)) {
+        try { fn(data); } catch (_) { }
+      }
+    });
+  }
+  subs.add(cb);
+  return () => {
+    const active = channelSubscribers.get(channel);
+    if (active) active.delete(cb);
+  };
+};
+
 contextBridge.exposeInMainWorld('electronInsiteBridge', {
   isElectron: true,
   setPartitionCookies: (partition, cookies) =>
     ipcRenderer.invoke('insite:set-partition-cookies', { partition, cookies }),
   clearPartitionCookies: (partition) =>
     ipcRenderer.invoke('insite:clear-partition-cookies', { partition }),
-  groupPostOpenLogin: (boxId) =>
-    ipcRenderer.invoke('group-post:open-login', { boxId }),
-  groupPostGetStatus: (boxId) =>
-    ipcRenderer.invoke('group-post:get-status', { boxId }),
-  groupPostGetPages: (boxId) =>
-    ipcRenderer.invoke('group-post:get-pages', { boxId }),
-  groupPostGetCookies: (boxId) =>
-    ipcRenderer.invoke('group-post:get-cookies', { boxId }),
-  groupPostSetCookies: (boxId, cookies) =>
-    ipcRenderer.invoke('group-post:set-cookies', { boxId, cookies }),
+  groupPostOpenLogin: (boxId, profileKey) =>
+    ipcRenderer.invoke('group-post:open-login', { boxId, ...(profileKey ? { profileKey } : {}) }),
+  groupPostGetStatus: (boxId, profileKey) =>
+    ipcRenderer.invoke('group-post:get-status', { boxId, ...(profileKey ? { profileKey } : {}) }),
+  groupPostGetPages: (boxId, profileKey) =>
+    ipcRenderer.invoke('group-post:get-pages', { boxId, ...(profileKey ? { profileKey } : {}) }),
+  groupPostGetCookies: (boxId, profileKey) =>
+    ipcRenderer.invoke('group-post:get-cookies', { boxId, ...(profileKey ? { profileKey } : {}) }),
+  groupPostSetCookies: (boxId, cookies, profileKey) =>
+    ipcRenderer.invoke('group-post:set-cookies', { boxId, cookies, ...(profileKey ? { profileKey } : {}) }),
   groupPostSwitchIdentity: (payload) =>
     ipcRenderer.invoke('group-post:switch-identity', payload),
-  groupPostLogout: (boxId) =>
-    ipcRenderer.invoke('group-post:logout', { boxId }),
+  groupPostLogout: (boxId, profileKey) =>
+    ipcRenderer.invoke('group-post:logout', { boxId, ...(profileKey ? { profileKey } : {}) }),
   groupPostRun: (payload) =>
     ipcRenderer.invoke('group-post:run', payload),
   groupViewOpen: (payload) =>
@@ -50,35 +73,15 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('group-view:check-all-dialogs', payload || {}),
   groupViewClickPost: (payload) =>
     ipcRenderer.invoke('group-view:click-post', payload || {}),
-  onGroupViewUrlChanged: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('group-view:url-changed', handler);
-    return () => ipcRenderer.removeListener('group-view:url-changed', handler);
-  },
-  onGroupViewState: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('group-view:state', handler);
-    return () => ipcRenderer.removeListener('group-view:state', handler);
-  },
-  onGroupViewWindowFocused: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('group-view:window-focused', handler);
-    return () => ipcRenderer.removeListener('group-view:window-focused', handler);
-  },
+  onGroupViewUrlChanged: createChannelListener('group-view:url-changed'),
+  onGroupViewState: createChannelListener('group-view:state'),
+  onGroupViewWindowFocused: createChannelListener('group-view:window-focused'),
   syncGroupMemberCounts: (payload) =>
     ipcRenderer.invoke('group-links:sync-member-counts', payload),
   stopGroupMemberSync: () =>
     ipcRenderer.invoke('group-links:stop-member-sync'),
-  onGroupMemberSyncProgress: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('group-links:member-sync-progress', handler);
-    return () => ipcRenderer.removeListener('group-links:member-sync-progress', handler);
-  },
-  onGroupMemberCountUpdated: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('group-links:member-count-updated', handler);
-    return () => ipcRenderer.removeListener('group-links:member-count-updated', handler);
-  },
+  onGroupMemberSyncProgress: createChannelListener('group-links:member-sync-progress'),
+  onGroupMemberCountUpdated: createChannelListener('group-links:member-count-updated'),
 
   // ── Isolated Facebook Marketplace Per-Node Login & Step-by-Step Browser Runner ──
   marketplaceOpenLogin: (boxId) =>
@@ -113,21 +116,9 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('marketplace-view:fill-current', payload),
   marketplaceViewClickPublish: (boxId) =>
     ipcRenderer.invoke('marketplace-view:click-publish', boxId ? { boxId } : {}),
-  onMarketplaceViewUrlChanged: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('marketplace-view:url-changed', handler);
-    return () => ipcRenderer.removeListener('marketplace-view:url-changed', handler);
-  },
-  onMarketplaceViewProgress: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('marketplace-view:progress', handler);
-    return () => ipcRenderer.removeListener('marketplace-view:progress', handler);
-  },
-  onMarketplaceViewStateChanged: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('marketplace-view:state-changed', handler);
-    return () => ipcRenderer.removeListener('marketplace-view:state-changed', handler);
-  },
+  onMarketplaceViewUrlChanged: createChannelListener('marketplace-view:url-changed'),
+  onMarketplaceViewProgress: createChannelListener('marketplace-view:progress'),
+  onMarketplaceViewStateChanged: createChannelListener('marketplace-view:state-changed'),
 
   // ── In-App Multi-Tab Insite Browser & Smart Tab Automation ──────────────
   insiteTabsOpen: (payload) =>
@@ -157,6 +148,35 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-tabs:clear-session', { profileKey }),
   insiteTabsSyncCookies: (payload) =>
     ipcRenderer.invoke('insite-tabs:sync-cookies', payload),
+  insiteFbGetStatus: (profileKey) =>
+    ipcRenderer.invoke('insite-fb:get-status', { profileKey }),
+  insiteFbGetAllStatuses: (profileKeys) =>
+    ipcRenderer.invoke('insite-fb:get-all-statuses', { profileKeys }),
+  insiteFbOpenLogin: (payload) =>
+    ipcRenderer.invoke('insite-fb:open-login', payload || {}),
+  insiteFbLogout: (profileKey) =>
+    ipcRenderer.invoke('insite-fb:logout', { profileKey }),
+  insiteFbOverlayOpen: (payload) =>
+    ipcRenderer.invoke('insite-fb:overlay-open', payload || {}),
+  insiteFbOverlaySetBounds: (bounds) =>
+    ipcRenderer.invoke('insite-fb:overlay-set-bounds', bounds || {}),
+  insiteFbOverlayReload: () =>
+    ipcRenderer.invoke('insite-fb:overlay-reload'),
+  insiteFbOverlayClose: () =>
+    ipcRenderer.invoke('insite-fb:overlay-close'),
+  onInsiteFbOverlayEvent: createChannelListener('insite-fb:overlay-event'),
+  insiteFbExtractPost: (payload) =>
+    ipcRenderer.invoke('insite-fb:extract-post', payload || {}),
+  insiteFbExtractProgress: (payload) =>
+    ipcRenderer.invoke('insite-fb:extract-progress', payload || {}),
+  insiteFbExtractLiveScreenshot: (payload) =>
+    ipcRenderer.invoke('insite-fb:extract-live-screenshot', payload || {}),
+  insiteFbExtractNavigate: (payload) =>
+    ipcRenderer.invoke('insite-fb:extract-navigate', payload || {}),
+  insiteFbExtractRestart: (payload) =>
+    ipcRenderer.invoke('insite-fb:extract-restart', payload || {}),
+  insiteFbExtractStop: (payload) =>
+    ipcRenderer.invoke('insite-fb:extract-stop', payload || {}),
   insiteTabsShowSettingsMenu: (payload) =>
     ipcRenderer.invoke('insite-tabs:show-settings-menu', payload),
   insiteTabsRunEnhance: (payload) =>
@@ -177,14 +197,6 @@ contextBridge.exposeInMainWorld('electronInsiteBridge', {
     ipcRenderer.invoke('insite-tabs:clear-outputs'),
   insiteTabsReadOutputFile: (filename) =>
     ipcRenderer.invoke('insite-tabs:read-output-file', filename),
-  onInsiteTabsStateChanged: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('insite-tabs:state-changed', handler);
-    return () => ipcRenderer.removeListener('insite-tabs:state-changed', handler);
-  },
-  onInsiteTabsProgress: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on('insite-tabs:progress', handler);
-    return () => ipcRenderer.removeListener('insite-tabs:progress', handler);
-  },
+  onInsiteTabsStateChanged: createChannelListener('insite-tabs:state-changed'),
+  onInsiteTabsProgress: createChannelListener('insite-tabs:progress'),
 });

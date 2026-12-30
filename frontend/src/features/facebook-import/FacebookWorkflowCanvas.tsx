@@ -153,6 +153,8 @@ import { SyncedBrowserProfileControl } from '../browser-processing/SyncedBrowser
 import {
     BROWSER_SYNC_CONFIG_EVENT,
     fetchGlobalBrowserSyncConfig,
+    getAllInAppFacebookStatuses,
+    getInAppFacebookStatus,
     resolveEffectiveNodeProfile,
     type GlobalBrowserSyncConfig,
 } from '../../services/browserSyncService';
@@ -4426,8 +4428,9 @@ export const FacebookWorkflowCanvas = forwardRef<
 
     // Poll companion when any browser node is locally running (even if sidebar is closed)
     useEffect(() => {
-        if (locallyRunningNodeIds.length === 0) return;
+        if (locallyRunningNodeIds.length === 0 || !isLocalClientHost()) return;
         const poll = async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             for (const nid of locallyRunningNodeIds) {
                 try {
                     const box = config.aiBoxes.find((b) => b.id === nid);
@@ -4778,6 +4781,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     useEffect(() => {
         let isCancelled = false;
         const fetchHeroFromCompanion = async () => {
+            if (!isLocalClientHost()) return;
             if (typeof document !== 'undefined' && document.hidden) return;
             try {
                 const activeCondoName = (
@@ -4824,13 +4828,15 @@ export const FacebookWorkflowCanvas = forwardRef<
         };
 
         fetchHeroFromCompanion();
-        const pollMs = executionState?.isRunning ? 2500 : 6000;
-        const interval = setInterval(fetchHeroFromCompanion, pollMs);
+        const isHeroFlowActive = Boolean(executionState?.isRunning || locallyRunningNodeIds.length > 0);
+        const interval = isHeroFlowActive
+            ? setInterval(fetchHeroFromCompanion, 3000)
+            : null;
         return () => {
             isCancelled = true;
-            clearInterval(interval);
+            if (interval) clearInterval(interval);
         };
-    }, [_projectName, config.aiBoxes, executionState?.isRunning]);
+    }, [_projectName, config.aiBoxes, executionState?.isRunning, locallyRunningNodeIds.length]);
 
     useEffect(() => {
         if (locallyRunningNodeIds.length === 0 && !executionState?.isRunning) {
@@ -7411,8 +7417,23 @@ export const FacebookWorkflowCanvas = forwardRef<
     }, []);
 
     const handleVerifyTriggerFbSession = async () => {
+        const selectedKey = (config.trigger as any)?.triggerProfileKey || globalSyncConfig.defaultProfileKey || undefined;
         setTriggerFbStatus((prev) => ({ ...prev, testing: true, feedback: 'Verifying live Facebook login...' }));
         try {
+            const nativeStatus = await getInAppFacebookStatus(selectedKey);
+            if (nativeStatus?.ok) {
+                setTriggerFbStatus((prev) => ({
+                    ...prev,
+                    testing: false,
+                    isConnected: Boolean(nativeStatus.connected),
+                    cUser: String(nativeStatus.cUser || ''),
+                    sessionLabel: nativeStatus.connected ? `In-App Session · FB #${nativeStatus.cUser}` : prev.sessionLabel,
+                    feedback: nativeStatus.connected
+                        ? `Live In-App Facebook session verified (FB #${nativeStatus.cUser}).`
+                        : 'Not signed in on this profile yet — sign in via Settings -> Facebook Session.',
+                }));
+                return;
+            }
             const r = await fetch(apiUrl('/api/social/facebook/browser/test'), { method: 'POST' });
             const d = await r.json().catch(() => null);
             setTriggerFbStatus((prev) => ({
@@ -9859,6 +9880,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     const [triggerFbStatus, setTriggerFbStatus] = useState<{
         loading: boolean;
         isConnected: boolean;
+        browserSyncDisabled: boolean;
         sessionLabel: string;
         cUser: string;
         syncedProfiles: Array<{ profile_key: string; profile_name?: string; account_display_name?: string; c_user?: string }>;
@@ -9868,6 +9890,7 @@ export const FacebookWorkflowCanvas = forwardRef<
     }>({
         loading: false,
         isConnected: false,
+        browserSyncDisabled: false,
         sessionLabel: '',
         cUser: '',
         syncedProfiles: [],
@@ -9879,16 +9902,108 @@ export const FacebookWorkflowCanvas = forwardRef<
     const refreshTriggerFbStatus = async () => {
         setTriggerFbStatus((prev) => ({ ...prev, loading: true }));
         try {
-            const r = await fetch(apiUrl('/api/social/facebook/browser/status'));
-            const d = await r.json().catch(() => null);
-            if (d) {
+            const preferredKey =
+                String((config.trigger as any)?.triggerProfileKey || globalSyncConfig.defaultProfileKey || '').trim() || undefined;
+            const [syncBundle, statusData] = await Promise.all([
+                fetchGlobalBrowserSyncConfig().catch(() => null),
+                fetch(apiUrl('/api/social/facebook/browser/status'))
+                    .then((r) => r.json().catch(() => null))
+                    .catch(() => null),
+            ]);
+
+            const syncDisabled = Boolean(
+                statusData?.browser_sync_disabled || syncBundle?.config?.browserSyncDisabled
+            );
+            const fallbackDefaultKey =
+                preferredKey ||
+                String(syncBundle?.config?.defaultProfileKey || '').trim() ||
+                syncBundle?.profiles?.[0]?.profile_key ||
+                undefined;
+
+            const bundleProfiles = Array.isArray(syncBundle?.profiles) ? syncBundle!.profiles : [];
+            const apiSyncedProfiles: Array<{ profile_key: string; profile_name?: string; account_display_name?: string; c_user?: string }> =
+                Array.isArray(statusData?.synced_profiles) ? statusData.synced_profiles : [];
+
+            const mergedKeys = Array.from(
+                new Set(
+                    [
+                        fallbackDefaultKey,
+                        ...bundleProfiles.map((p) => p.profile_key),
+                        ...apiSyncedProfiles.map((sp) => sp.profile_key),
+                    ].filter(Boolean) as string[]
+                )
+            );
+
+            const nativeMap = !syncDisabled && mergedKeys.length > 0
+                ? await getAllInAppFacebookStatuses(mergedKeys).catch(() => null)
+                : null;
+            const nativeStatus = !syncDisabled
+                ? ((fallbackDefaultKey && nativeMap?.[fallbackDefaultKey]
+                    ? { ok: true, connected: nativeMap[fallbackDefaultKey].connected, cUser: nativeMap[fallbackDefaultKey].cUser }
+                    : null) || await getInAppFacebookStatus(fallbackDefaultKey))
+                : null;
+
+            const builtLoggedInProfiles = mergedKeys
+                .map((pk) => {
+                    const bp = bundleProfiles.find((p) => p.profile_key === pk);
+                    const sp = apiSyncedProfiles.find((s) => s.profile_key === pk);
+                    const nat = nativeMap?.[pk];
+                    const isLoggedIn = nativeMap
+                        ? Boolean(nat?.connected && nat?.cUser)
+                        : Boolean(sp && (sp.c_user || sp.account_display_name));
+                    if (!isLoggedIn) return null;
+                    const displayName =
+                        bp?.display_name ||
+                        sp?.account_display_name ||
+                        sp?.profile_name ||
+                        pk;
+                    const cUser = String((nativeMap ? nat?.cUser : sp?.c_user) || '');
+                    const label = cUser
+                        ? `${displayName} (${pk}) · FB #${cUser}`
+                        : `${displayName}${displayName !== pk ? ` (${pk})` : ''}`;
+                    return {
+                        profile_key: pk,
+                        profile_name: bp?.display_name || sp?.profile_name || pk,
+                        account_display_name: label,
+                        c_user: cUser,
+                    };
+                })
+                .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+            const finalSyncedList = builtLoggedInProfiles;
+
+            if ((nativeStatus?.ok || nativeMap) && !syncDisabled) {
+                const activeProf =
+                    finalSyncedList.find((p) => p.profile_key === fallbackDefaultKey) ||
+                    finalSyncedList[0] ||
+                    null;
+                const resolvedConnected = Boolean(activeProf?.c_user);
+                const resolvedCUser = String(activeProf?.c_user || '');
                 setTriggerFbStatus((prev) => ({
                     ...prev,
                     loading: false,
-                    isConnected: Boolean(d.is_connected),
-                    sessionLabel: d.session?.account_display_name || (d.c_user ? `FB #${d.c_user}` : ''),
-                    cUser: String(d.c_user || ''),
-                    syncedProfiles: Array.isArray(d.synced_profiles) ? d.synced_profiles : prev.syncedProfiles,
+                    isConnected: resolvedConnected,
+                    browserSyncDisabled: false,
+                    sessionLabel: resolvedConnected && activeProf
+                        ? `${activeProf.profile_name} (${activeProf.profile_key}) · FB #${resolvedCUser}`
+                        : '',
+                    cUser: resolvedCUser,
+                    syncedProfiles: finalSyncedList,
+                }));
+                return;
+            }
+
+            if (statusData || finalSyncedList.length > 0) {
+                setTriggerFbStatus((prev) => ({
+                    ...prev,
+                    loading: false,
+                    isConnected: Boolean(statusData?.is_connected && (finalSyncedList.length > 0 || statusData?.c_user)),
+                    browserSyncDisabled: syncDisabled,
+                    sessionLabel:
+                        statusData?.session?.account_display_name ||
+                        (statusData?.c_user ? `FB #${statusData.c_user}` : ''),
+                    cUser: String(statusData?.c_user || ''),
+                    syncedProfiles: finalSyncedList,
                 }));
                 return;
             }
@@ -9900,7 +10015,12 @@ export const FacebookWorkflowCanvas = forwardRef<
         if (activeModalNode?.type === 'trigger') {
             refreshTriggerFbStatus();
         }
-    }, [activeModalNode?.type]);
+    }, [
+        activeModalNode?.type,
+        globalSyncConfig.defaultProfileKey,
+        (config.trigger as any)?.triggerProfileKey,
+        (config.trigger as any)?.triggerProfileSource,
+    ]);
     const [isLiveBrowserPaused, setIsLiveBrowserPaused] = useState(false);
     const [liveBrowserUrlInput, setLiveBrowserUrlInput] = useState('');
     const [isEditingLiveUrl, setIsEditingLiveUrl] = useState(false);
@@ -9913,8 +10033,58 @@ export const FacebookWorkflowCanvas = forwardRef<
         error?: string;
     } | null>(null);
 
+    const resolveActiveLiveProfileKey = () =>
+        String(
+            (config.trigger as any)?.triggerProfileKey ||
+            globalSyncConfig.defaultProfileKey ||
+            triggerFbStatus.syncedProfiles?.[0]?.profile_key ||
+            'default'
+        ).trim() || 'default';
+
     const fetchLiveBrowserSnapshot = async (signal?: AbortSignal) => {
         try {
+            const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+            if (bridge?.insiteFbExtractLiveScreenshot) {
+                const profileKey = resolveActiveLiveProfileKey();
+                const [shotData, prog] = await Promise.all([
+                    bridge.insiteFbExtractLiveScreenshot({ profileKey }).catch((err: any) => {
+                        const rawMsg = String(err?.message || err || '');
+                        return {
+                            ok: false,
+                            success: false,
+                            error: rawMsg.includes('No handler registered')
+                                ? 'Please Quit Bave Desktop completely (Cmd+Q) and reopen it once so the updated In-App extractor loads.'
+                                : (rawMsg || 'In-App browser preview error'),
+                        };
+                    }),
+                    bridge.insiteFbExtractProgress?.({}).catch(() => null),
+                ]);
+
+                const screenshot = shotData?.success && shotData?.screenshot ? String(shotData.screenshot) : '';
+                const currentUrl = String(shotData?.current_url || '');
+                const error = !screenshot
+                    ? (shotData?.error ? String(shotData.error) : 'Connecting to In-App browser session...')
+                    : undefined;
+                const phase = String(prog?.phase || shotData?.phase || 'idle');
+                const message = String(prog?.caption || prog?.phase || '');
+
+                setLiveBrowserSnap((prev) => {
+                    const nextUrl = currentUrl || prev?.currentUrl || '';
+                    if (!isEditingLiveUrl && nextUrl) {
+                        setLiveBrowserUrlInput(nextUrl);
+                    }
+                    return {
+                        screenshot: screenshot || prev?.screenshot || '',
+                        currentUrl: nextUrl,
+                        title: prev?.title || '',
+                        phase,
+                        message,
+                        error,
+                    };
+                });
+                return;
+            }
+
             const fetchSig =
                 signal && typeof (AbortSignal as any).any === 'function'
                     ? (AbortSignal as any).any([signal, AbortSignal.timeout(4500)])
@@ -9975,15 +10145,31 @@ export const FacebookWorkflowCanvas = forwardRef<
     useEffect(() => {
         if (!showLiveBrowserBox || isLiveBrowserPaused) return;
         const controller = new AbortController();
-        fetchLiveBrowserSnapshot(controller.signal);
-        const interval = window.setInterval(() => {
-            fetchLiveBrowserSnapshot(controller.signal);
-        }, 1100);
+        let inFlight = false;
+        const runPoll = async () => {
+            if (inFlight) return;
+            if (typeof document !== 'undefined' && document.hidden) return;
+            inFlight = true;
+            try {
+                await fetchLiveBrowserSnapshot(controller.signal);
+            } finally {
+                inFlight = false;
+            }
+        };
+        runPoll();
+        const pollIntervalMs = executionState?.isRunning ? 1500 : 2500;
+        const interval = window.setInterval(runPoll, pollIntervalMs);
         return () => {
             controller.abort();
             window.clearInterval(interval);
         };
-    }, [showLiveBrowserBox, isLiveBrowserPaused]);
+    }, [
+        showLiveBrowserBox,
+        isLiveBrowserPaused,
+        executionState?.isRunning,
+        (config.trigger as any)?.triggerProfileKey,
+        globalSyncConfig.defaultProfileKey,
+    ]);
 
     const getPointerXY = (e: React.MouseEvent | React.TouchEvent | MouseEvent | TouchEvent) => {
         if ('touches' in e) {
@@ -21108,45 +21294,57 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
                                                                 Image Source
                                                             </label>
-                                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                                                            <div
+                                                                className="ea-ext-mode-seg"
+                                                                style={{
+                                                                    display: 'grid',
+                                                                    gridTemplateColumns: '1fr 1fr',
+                                                                    gap: '3px',
+                                                                    padding: '3px',
+                                                                    borderRadius: '9999px',
+                                                                    backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : '#E2E8F0',
+                                                                }}
+                                                            >
                                                                 <button
                                                                     type="button"
+                                                                    className={`ea-seg-btn${(fBox.folderSourceType || 'local') === 'local' ? ' is-active' : ''}`}
                                                                     onClick={() => handleUpdateAIBox(currentModalAIBox.id, { folderSourceType: 'local' } as any)}
                                                                     style={{
-                                                                        height: '34px',
-                                                                        borderRadius: '8px',
+                                                                        height: '30px',
+                                                                        borderRadius: '9999px',
                                                                         fontSize: '0.75rem',
                                                                         fontWeight: 600,
                                                                         cursor: 'pointer',
                                                                         outline: 'none',
-                                                                        border: (fBox.folderSourceType || 'local') === 'local'
-                                                                            ? '1px solid #326EE6'
-                                                                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                                                                        border: 'none',
                                                                         backgroundColor: (fBox.folderSourceType || 'local') === 'local'
-                                                                            ? (isDark ? '#326EE6' : '#0F172A')
-                                                                            : (isDark ? '#1D1F22' : '#FFFFFF'),
-                                                                        color: (fBox.folderSourceType || 'local') === 'local' ? '#FFFFFF' : 'var(--text-secondary)',
+                                                                            ? (isDark ? '#3A3A3C' : '#FFFFFF')
+                                                                            : 'transparent',
+                                                                        color: (fBox.folderSourceType || 'local') === 'local'
+                                                                            ? (isDark ? '#FFFFFF' : '#0F172A')
+                                                                            : (isDark ? 'rgba(235, 235, 245, 0.65)' : 'var(--text-secondary)'),
                                                                     }}
                                                                 >
                                                                     Local Folder
                                                                 </button>
                                                                 <button
                                                                     type="button"
+                                                                    className={`ea-seg-btn${fBox.folderSourceType === 'gdrive' ? ' is-active' : ''}`}
                                                                     onClick={() => handleUpdateAIBox(currentModalAIBox.id, { folderSourceType: 'gdrive' } as any)}
                                                                     style={{
-                                                                        height: '34px',
-                                                                        borderRadius: '8px',
+                                                                        height: '30px',
+                                                                        borderRadius: '9999px',
                                                                         fontSize: '0.75rem',
                                                                         fontWeight: 600,
                                                                         cursor: 'pointer',
                                                                         outline: 'none',
-                                                                        border: fBox.folderSourceType === 'gdrive'
-                                                                            ? '1px solid #326EE6'
-                                                                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                                                                        border: 'none',
                                                                         backgroundColor: fBox.folderSourceType === 'gdrive'
-                                                                            ? (isDark ? '#326EE6' : '#0F172A')
-                                                                            : (isDark ? '#1D1F22' : '#FFFFFF'),
-                                                                        color: fBox.folderSourceType === 'gdrive' ? '#FFFFFF' : 'var(--text-secondary)',
+                                                                            ? (isDark ? '#3A3A3C' : '#FFFFFF')
+                                                                            : 'transparent',
+                                                                        color: fBox.folderSourceType === 'gdrive'
+                                                                            ? (isDark ? '#FFFFFF' : '#0F172A')
+                                                                            : (isDark ? 'rgba(235, 235, 245, 0.65)' : 'var(--text-secondary)'),
                                                                     }}
                                                                 >
                                                                     Google Drive Link
@@ -21250,45 +21448,57 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                             <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
                                                                 Folder Name Source
                                                             </label>
-                                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                                                            <div
+                                                                className="ea-ext-mode-seg"
+                                                                style={{
+                                                                    display: 'grid',
+                                                                    gridTemplateColumns: '1fr 1fr',
+                                                                    gap: '3px',
+                                                                    padding: '3px',
+                                                                    borderRadius: '9999px',
+                                                                    backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : '#E2E8F0',
+                                                                }}
+                                                            >
                                                                 <button
                                                                     type="button"
+                                                                    className={`ea-seg-btn${nameMode === 'connected' ? ' is-active' : ''}`}
                                                                     onClick={() => handleUpdateAIBox(currentModalAIBox.id, { folderNameSourceMode: 'connected' } as any)}
                                                                     style={{
-                                                                        height: '34px',
-                                                                        borderRadius: '8px',
+                                                                        height: '30px',
+                                                                        borderRadius: '9999px',
                                                                         fontSize: '0.75rem',
                                                                         fontWeight: 600,
                                                                         cursor: 'pointer',
                                                                         outline: 'none',
-                                                                        border: nameMode === 'connected'
-                                                                            ? '1px solid #326EE6'
-                                                                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                                                                        border: 'none',
                                                                         backgroundColor: nameMode === 'connected'
-                                                                            ? (isDark ? '#326EE6' : '#0F172A')
-                                                                            : (isDark ? '#1D1F22' : '#FFFFFF'),
-                                                                        color: nameMode === 'connected' ? '#FFFFFF' : 'var(--text-secondary)',
+                                                                            ? (isDark ? '#3A3A3C' : '#FFFFFF')
+                                                                            : 'transparent',
+                                                                        color: nameMode === 'connected'
+                                                                            ? (isDark ? '#FFFFFF' : '#0F172A')
+                                                                            : (isDark ? 'rgba(235, 235, 245, 0.65)' : 'var(--text-secondary)'),
                                                                     }}
                                                                 >
                                                                     Connected Box
                                                                 </button>
                                                                 <button
                                                                     type="button"
+                                                                    className={`ea-seg-btn${nameMode === 'manual' ? ' is-active' : ''}`}
                                                                     onClick={() => handleUpdateAIBox(currentModalAIBox.id, { folderNameSourceMode: 'manual' } as any)}
                                                                     style={{
-                                                                        height: '34px',
-                                                                        borderRadius: '8px',
+                                                                        height: '30px',
+                                                                        borderRadius: '9999px',
                                                                         fontSize: '0.75rem',
                                                                         fontWeight: 600,
                                                                         cursor: 'pointer',
                                                                         outline: 'none',
-                                                                        border: nameMode === 'manual'
-                                                                            ? '1px solid #326EE6'
-                                                                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
+                                                                        border: 'none',
                                                                         backgroundColor: nameMode === 'manual'
-                                                                            ? (isDark ? '#326EE6' : '#0F172A')
-                                                                            : (isDark ? '#1D1F22' : '#FFFFFF'),
-                                                                        color: nameMode === 'manual' ? '#FFFFFF' : 'var(--text-secondary)',
+                                                                            ? (isDark ? '#3A3A3C' : '#FFFFFF')
+                                                                            : 'transparent',
+                                                                        color: nameMode === 'manual'
+                                                                            ? (isDark ? '#FFFFFF' : '#0F172A')
+                                                                            : (isDark ? 'rgba(235, 235, 245, 0.65)' : 'var(--text-secondary)'),
                                                                     }}
                                                                 >
                                                                     Manual Name
@@ -22229,7 +22439,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                 : (isDark ? '#9BA1A8' : '#475569'),
                                                                     }}
                                                                 >
-                                                                    {(currentModalAIBox as any).extensionBrowserMode === 'internal' ? 'In-App Insite' : 'Chrome Extension'}
+                                                                    {(currentModalAIBox as any).extensionBrowserMode === 'internal'
+                                                                        ? (globalSyncConfig.browserSyncDisabled ? 'Disabled on VPS' : 'In-App Insite')
+                                                                        : 'Chrome Extension'}
                                                                 </span>
                                                             </div>
 
@@ -22251,12 +22463,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 ] as const).map((opt) => {
                                                                     const currentMode = (currentModalAIBox as any).extensionBrowserMode === 'internal' ? 'internal' : 'external';
                                                                     const isSel = currentMode === opt.val;
+                                                                    const isOptDisabled = Boolean(globalSyncConfig.browserSyncDisabled && opt.val === 'internal');
                                                                     return (
                                                                         <button
                                                                             key={opt.val}
                                                                             type="button"
+                                                                            disabled={isOptDisabled}
+                                                                            title={isOptDisabled ? 'Internal Browser is disabled on Cloud VPS' : undefined}
                                                                             className={`ea-seg-btn${isSel ? ' is-active' : ''}`}
                                                                             onClick={() => {
+                                                                                if (isOptDisabled) return;
                                                                                 if (opt.val === 'internal') {
                                                                                     fetchBrowserProfiles().then((res) => {
                                                                                         if (res && res.length > 0) setBrowserProfilesList(res);
@@ -22278,9 +22494,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                 outline: 'none',
                                                                                 backgroundColor: isSel ? (isDark ? '#26292E' : '#FFFFFF') : 'transparent',
                                                                                 color: isSel ? (isDark ? '#F8FAFC' : '#0F172A') : (isDark ? '#8B929A' : '#64748B'),
+                                                                                opacity: isOptDisabled ? 0.45 : 1,
                                                                                 fontSize: '0.75rem',
                                                                                 fontWeight: 600,
-                                                                                cursor: 'pointer',
+                                                                                cursor: isOptDisabled ? 'not-allowed' : 'pointer',
                                                                                 transition: 'background-color 0.15s ease, color 0.15s ease',
                                                                                 boxShadow: isSel ? (isDark ? '0 1px 3px rgba(0, 0, 0, 0.35)' : '0 1px 2px rgba(0, 0, 0, 0.08)') : 'none',
                                                                             }}
@@ -22299,6 +22516,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 {/* Internal Browser Profile: Existing Synced vs Current Process */}
                                                                 <SyncedBrowserProfileControl
                                                                     title="Browser Profile"
+                                                                    disabledOnCloud={Boolean(globalSyncConfig.browserSyncDisabled)}
                                                                     sourceMode={(currentModalAIBox as any).extensionInternalProfileSource}
                                                                     existingProfileKey={(currentModalAIBox as any).extensionInternalExistingProfileKey}
                                                                     existingProfileName={(currentModalAIBox as any).extensionInternalExistingProfileName}
@@ -22542,7 +22760,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         )}
 
                                                 </div>
-                                                {isInternalExtMode && (
+                                                {isInternalExtMode && !globalSyncConfig.browserSyncDisabled && (
                                                     <div className="ea-mobile-only ea-ext-settings-footer">
                                                         {(currentModalAIBox as any).extensionInternalProfileSource === 'current' ? (
                                                             <button
@@ -24908,16 +25126,75 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                                                         {/* Synced Facebook Profile Status & Switcher (Existing Synced vs Current Process) */}
                                                         {(() => {
+                                                            const isCloudFbDisabled = Boolean(globalSyncConfig.browserSyncDisabled || triggerFbStatus.browserSyncDisabled);
+                                                            if (isCloudFbDisabled) {
+                                                                return (
+                                                                    <div
+                                                                        className="ea-trigger-card"
+                                                                        style={{
+                                                                            display: 'flex',
+                                                                            flexDirection: 'column',
+                                                                            gap: '0.4rem',
+                                                                            padding: '0.75rem 0.875rem',
+                                                                            borderRadius: '8px',
+                                                                            backgroundColor: isDark ? 'var(--bg-surface)' : 'var(--bg-main)',
+                                                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                                                                        }}
+                                                                    >
+                                                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                                                                            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                                                                Synced Facebook Account
+                                                                            </span>
+                                                                            <span
+                                                                                style={{
+                                                                                    fontSize: '0.625rem',
+                                                                                    fontWeight: 600,
+                                                                                    padding: '2px 7px',
+                                                                                    borderRadius: '999px',
+                                                                                    backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : '#E2E8F0',
+                                                                                    color: isDark ? 'rgba(235, 235, 245, 0.78)' : '#475569',
+                                                                                }}
+                                                                            >
+                                                                                Disabled on Cloud VPS
+                                                                            </span>
+                                                                        </div>
+                                                                        <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                                                                            Facebook browser login and Chrome profile syncing are disabled on this cloud VPS. Local Mac data stays untouched.
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            }
                                                             const trigSource: 'existing' | 'current' =
                                                                 (config.trigger as any)?.triggerProfileSource === 'current' ? 'current' : 'existing';
+                                                            const savedTrigKey = String((config.trigger as any)?.triggerProfileKey || '').trim();
                                                             const activeSyncedKey =
+                                                                (savedTrigKey && triggerFbStatus.syncedProfiles.some((sp) => sp.profile_key === savedTrigKey) ? savedTrigKey : '') ||
                                                                 triggerFbStatus.syncedProfiles.find((sp) => sp.c_user && sp.c_user === triggerFbStatus.cUser)?.profile_key ||
+                                                                (globalSyncConfig.defaultProfileKey && triggerFbStatus.syncedProfiles.some((sp) => sp.profile_key === globalSyncConfig.defaultProfileKey) ? globalSyncConfig.defaultProfileKey : '') ||
                                                                 triggerFbStatus.syncedProfiles[0]?.profile_key ||
                                                                 '';
                                                             const switchSyncedAccount = async (pk: string) => {
                                                                 if (!pk) return;
                                                                 setTriggerFbStatus((prev) => ({ ...prev, switching: true, feedback: '' }));
                                                                 try {
+                                                                    const nativeStatus = await getInAppFacebookStatus(pk);
+                                                                    if (nativeStatus?.ok) {
+                                                                        const matchedProf = triggerFbStatus.syncedProfiles.find((sp) => sp.profile_key === pk);
+                                                                        const profLabel = matchedProf?.profile_name || pk;
+                                                                        setTriggerFbStatus((prev) => ({
+                                                                            ...prev,
+                                                                            switching: false,
+                                                                            isConnected: Boolean(nativeStatus.connected),
+                                                                            cUser: String(nativeStatus.cUser || ''),
+                                                                            sessionLabel: nativeStatus.connected
+                                                                                ? `${profLabel} (${pk}) · FB #${nativeStatus.cUser}`
+                                                                                : `${profLabel} (${pk}) · Not signed in`,
+                                                                            feedback: nativeStatus.connected
+                                                                                ? `Switched to ${profLabel} (FB #${nativeStatus.cUser})`
+                                                                                : `Profile "${profLabel}" is not signed in yet — sign in via Settings.`,
+                                                                        }));
+                                                                        return;
+                                                                    }
                                                                     const r = await fetch(apiUrl('/api/social/facebook/browser/switch-synced'), {
                                                                         method: 'POST',
                                                                         headers: { 'Content-Type': 'application/json' },
@@ -25022,23 +25299,32 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         })}
                                                                     </div>
 
-                                                                    <div
-                                                                        className={triggerFbStatus.syncedProfiles.length > 0 ? 'ea-mobile-hide-hint' : undefined}
-                                                                        style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', wordBreak: 'break-word' }}
-                                                                    >
-                                                                        {trigSource === 'existing' && globalSyncConfig.defaultProfileName
-                                                                            ? `${triggerFbStatus.sessionLabel || `${globalSyncConfig.defaultProfileName} (${globalSyncConfig.defaultProfileKey})`}`
-                                                                            : (triggerFbStatus.sessionLabel || 'No active synced Facebook account')}
-                                                                    </div>
+                                                                    {triggerFbStatus.syncedProfiles.length === 0 && (
+                                                                        <div
+                                                                            style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', wordBreak: 'break-word' }}
+                                                                        >
+                                                                            {trigSource === 'existing' && globalSyncConfig.defaultProfileName
+                                                                                ? `${triggerFbStatus.sessionLabel || `${globalSyncConfig.defaultProfileName} (${globalSyncConfig.defaultProfileKey})`}`
+                                                                                : (triggerFbStatus.sessionLabel || 'No active synced Facebook account')}
+                                                                        </div>
+                                                                    )}
 
                                                                     {triggerFbStatus.syncedProfiles.length > 0 && (
-                                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                            <select
+                                                                        <div className="ea-trigger-account-select-wrap" style={{ width: '100%', minWidth: 0 }}>
+                                                                            <Select
                                                                                 className="ea-trigger-account-select"
+                                                                                height="36px"
+                                                                                isDisabled={triggerFbStatus.switching}
                                                                                 value={activeSyncedKey}
-                                                                                disabled={triggerFbStatus.switching}
-                                                                                onChange={(e) => {
-                                                                                    const pk = e.target.value;
+                                                                                placeholder="Select synced Facebook account"
+                                                                                options={triggerFbStatus.syncedProfiles.map((sp) => ({
+                                                                                    value: sp.profile_key,
+                                                                                    label: `${sp.profile_name || sp.profile_key} (${sp.profile_key})`,
+                                                                                    subLabel: sp.c_user ? `FB #${sp.c_user}` : undefined,
+                                                                                    badge: globalSyncConfig.defaultProfileKey === sp.profile_key ? 'Default' : undefined,
+                                                                                    badgeTone: 'blue' as const,
+                                                                                }))}
+                                                                                onChange={(pk) => {
                                                                                     if (!pk) return;
                                                                                     updateConfig({
                                                                                         ...config,
@@ -25049,25 +25335,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                     });
                                                                                     switchSyncedAccount(pk);
                                                                                 }}
-                                                                                style={{
-                                                                                    flex: 1,
-                                                                                    minWidth: 0,
-                                                                                    height: '30px',
-                                                                                    padding: '0 8px',
-                                                                                    borderRadius: '6px',
-                                                                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-                                                                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
-                                                                                    color: 'var(--text-primary)',
-                                                                                    fontSize: '0.72rem',
-                                                                                    outline: 'none',
-                                                                                }}
-                                                                            >
-                                                                                {triggerFbStatus.syncedProfiles.map((sp) => (
-                                                                                    <option key={sp.profile_key} value={sp.profile_key}>
-                                                                                        {sp.account_display_name || sp.profile_name || sp.profile_key}
-                                                                                    </option>
-                                                                                ))}
-                                                                            </select>
+                                                                            />
                                                                         </div>
                                                                     )}
 
@@ -29308,10 +29576,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                     >
                                                                                         <img
                                                                                             src={img.url}
-                                                                                            alt={`Attached ${i + 1}`}
+                                                                                            alt=""
                                                                                             onError={(e) => {
-                                                                                                const tile = e.currentTarget.parentElement;
-                                                                                                if (tile) tile.style.display = 'none';
+                                                                                                e.currentTarget.style.display = 'none';
                                                                                             }}
                                                                                             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                                                                                         />
@@ -29400,54 +29667,70 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                                                 size="sm"
                                                                                             />
                                                                                         </div>
-                                                                                        <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                                                                            <button
-                                                                                                type="button"
-                                                                                                disabled={extInternalBusyId === currentModalAIBox.id}
-                                                                                                onClick={() => launchInternalAutofill(isAutoFillEnabled)}
+                                                                                        {globalSyncConfig.browserSyncDisabled ? (
+                                                                                            <div
+                                                                                                className="ea-desktop-only"
                                                                                                 style={{
-                                                                                                    height: '38px',
-                                                                                                    padding: '0 14px',
+                                                                                                    padding: '0.65rem 0.75rem',
                                                                                                     borderRadius: '8px',
-                                                                                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid #CBD5E1',
-                                                                                                    backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                                                                                                    color: isDark ? '#ECEEF0' : '#0F172A',
-                                                                                                    fontSize: '0.8125rem',
-                                                                                                    fontWeight: 600,
-                                                                                                    cursor: extInternalBusyId === currentModalAIBox.id ? 'wait' : 'pointer',
-                                                                                                    display: 'inline-flex',
-                                                                                                    alignItems: 'center',
-                                                                                                    gap: '6px',
+                                                                                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
+                                                                                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                                                                                    fontSize: '0.75rem',
+                                                                                                    color: isDark ? '#9BA1A8' : '#64748B',
                                                                                                 }}
                                                                                             >
-                                                                                                <FiExternalLink size={13} />
-                                                                                                <span>Open URL</span>
-                                                                                            </button>
+                                                                                                Internal Browser and Browser Sync are disabled on Cloud VPS. Use your local Mac desktop app to run Open &amp; Fill.
+                                                                                            </div>
+                                                                                        ) : (
+                                                                                            <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    disabled={extInternalBusyId === currentModalAIBox.id}
+                                                                                                    onClick={() => launchInternalAutofill(isAutoFillEnabled)}
+                                                                                                    style={{
+                                                                                                        height: '38px',
+                                                                                                        padding: '0 14px',
+                                                                                                        borderRadius: '8px',
+                                                                                                        border: isDark ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid #CBD5E1',
+                                                                                                        backgroundColor: isDark ? '#25282B' : '#FFFFFF',
+                                                                                                        color: isDark ? '#ECEEF0' : '#0F172A',
+                                                                                                        fontSize: '0.8125rem',
+                                                                                                        fontWeight: 600,
+                                                                                                        cursor: extInternalBusyId === currentModalAIBox.id ? 'wait' : 'pointer',
+                                                                                                        display: 'inline-flex',
+                                                                                                        alignItems: 'center',
+                                                                                                        gap: '6px',
+                                                                                                    }}
+                                                                                                >
+                                                                                                    <FiExternalLink size={13} />
+                                                                                                    <span>Open URL</span>
+                                                                                                </button>
 
-                                                                                            <button
-                                                                                                type="button"
-                                                                                                disabled={extInternalBusyId === currentModalAIBox.id}
-                                                                                                onClick={() => launchInternalAutofill(true)}
-                                                                                                style={{
-                                                                                                    height: '38px',
-                                                                                                    padding: '0 18px',
-                                                                                                    borderRadius: '8px',
-                                                                                                    border: 'none',
-                                                                                                    backgroundColor: extInternalBusyId === currentModalAIBox.id ? '#1D4ED8' : (isDark ? '#326EE6' : '#0F172A'),
-                                                                                                    color: '#FFFFFF',
-                                                                                                    fontSize: '0.84375rem',
-                                                                                                    fontWeight: 600,
-                                                                                                    cursor: extInternalBusyId === currentModalAIBox.id ? 'wait' : 'pointer',
-                                                                                                    display: 'inline-flex',
-                                                                                                    alignItems: 'center',
-                                                                                                    justifyContent: 'center',
-                                                                                                    gap: '7px',
-                                                                                                }}
-                                                                                            >
-                                                                                                <FiSend size={13} />
-                                                                                                <span>{extInternalBusyId === currentModalAIBox.id ? 'Filling...' : 'Open & Fill in Internal Browser'}</span>
-                                                                                            </button>
-                                                                                        </div>
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    disabled={extInternalBusyId === currentModalAIBox.id}
+                                                                                                    onClick={() => launchInternalAutofill(true)}
+                                                                                                    style={{
+                                                                                                        height: '38px',
+                                                                                                        padding: '0 18px',
+                                                                                                        borderRadius: '8px',
+                                                                                                        border: 'none',
+                                                                                                        backgroundColor: extInternalBusyId === currentModalAIBox.id ? '#1D4ED8' : (isDark ? '#326EE6' : '#0F172A'),
+                                                                                                        color: '#FFFFFF',
+                                                                                                        fontSize: '0.84375rem',
+                                                                                                        fontWeight: 600,
+                                                                                                        cursor: extInternalBusyId === currentModalAIBox.id ? 'wait' : 'pointer',
+                                                                                                        display: 'inline-flex',
+                                                                                                        alignItems: 'center',
+                                                                                                        justifyContent: 'center',
+                                                                                                        gap: '7px',
+                                                                                                    }}
+                                                                                                >
+                                                                                                    <FiSend size={13} />
+                                                                                                    <span>{extInternalBusyId === currentModalAIBox.id ? 'Filling...' : 'Open & Fill in Internal Browser'}</span>
+                                                                                                </button>
+                                                                                            </div>
+                                                                                        )}
                                                                                     </div>
                                                                                 );
                                                                             })()}
@@ -32478,7 +32761,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     >
                                         {isTrigger && (() => {
                                             const isTrigManual = config.trigger?.sourceMode === 'manual';
+                                            const isCloudFbDisabled = Boolean(globalSyncConfig.browserSyncDisabled || triggerFbStatus.browserSyncDisabled);
                                             if (!isTrigManual) {
+                                                if (isCloudFbDisabled) return null;
                                                 return (
                                                     <>
                                                         <button
@@ -32742,6 +33027,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             const isBusy = extInternalBusyId === currentModalAIBox.id;
                                             const isAutoFill = (currentModalAIBox as any).extensionInternalFillMode === 'auto';
                                             if (isInternal) {
+                                                if (globalSyncConfig.browserSyncDisabled) {
+                                                    return (
+                                                        <span className="ea-mobile-only" style={{ fontSize: '0.72rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#64748B' }}>
+                                                            Disabled on Cloud VPS
+                                                        </span>
+                                                    );
+                                                }
                                                 return (
                                                     <>
                                                         <button
@@ -32779,24 +33071,30 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             );
                                         })()}
                                         {isAIBox && currentModalAIBox && isMarketplaceBox(currentModalAIBox) && (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    className="ea-mobile-only ea-footer-media-btn"
-                                                    onClick={() => handleStartMarketplaceRun(currentModalAIBox, false)}
-                                                >
-                                                    <FiExternalLink size={15} />
-                                                    <span>Open URL</span>
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="ea-mobile-only ea-footer-media-btn ea-mp-footer-primary"
-                                                    onClick={() => handleStartMarketplaceRun(currentModalAIBox, true)}
-                                                >
-                                                    <FiPlay size={14} />
-                                                    <span>Open &amp; Fill</span>
-                                                </button>
-                                            </>
+                                            globalSyncConfig.browserSyncDisabled ? (
+                                                <span className="ea-mobile-only" style={{ fontSize: '0.72rem', fontWeight: 600, color: isDark ? '#9BA1A8' : '#64748B' }}>
+                                                    Disabled on Cloud VPS
+                                                </span>
+                                            ) : (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn"
+                                                        onClick={() => handleStartMarketplaceRun(currentModalAIBox, false)}
+                                                    >
+                                                        <FiExternalLink size={15} />
+                                                        <span>Open URL</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="ea-mobile-only ea-footer-media-btn ea-mp-footer-primary"
+                                                        onClick={() => handleStartMarketplaceRun(currentModalAIBox, true)}
+                                                    >
+                                                        <FiPlay size={14} />
+                                                        <span>Open &amp; Fill</span>
+                                                    </button>
+                                                </>
+                                            )
                                         )}
                                         {(!isAIBox || (currentModalAIBox && !isGoogleSheetBox(currentModalAIBox) && !isPropertyListBox(currentModalAIBox) && !isExtensionAutofillBox(currentModalAIBox) && !isMarketplaceBox(currentModalAIBox) && !isInsiteExternalBrowserBox(currentModalAIBox) && !isExternalBrowserAIBox(currentModalAIBox) && currentModalAIBox.processType !== 'chrome_profile' && !isChromeTabGroupAIBox(currentModalAIBox) && !isCollectImagesBox(currentModalAIBox))) && (isContent || isImages || (isAIBox && currentModalAIBox)) && (
                                             <button
@@ -41827,11 +42125,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         : `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
                                 setIsEditingLiveUrl(false);
                                 try {
-                                    await fetch('http://127.0.0.1:9223/test-navigation', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ url: targetUrl }),
-                                    });
+                                    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+                                    if (bridge?.insiteFbExtractNavigate) {
+                                        await bridge.insiteFbExtractNavigate({
+                                            url: targetUrl,
+                                            profileKey: resolveActiveLiveProfileKey(),
+                                        });
+                                    } else {
+                                        await fetch('http://127.0.0.1:9223/test-navigation', {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ url: targetUrl }),
+                                        });
+                                    }
                                     fetchLiveBrowserSnapshot();
                                 } catch (_) { }
                             }}
@@ -41931,12 +42237,24 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     gap: '0.625rem',
                                 }}
                             >
-                                <span>{liveBrowserSnap?.error || 'Connecting to live browser (:9223)...'}</span>
+                                <span>
+                                    {liveBrowserSnap?.error ||
+                                        ((typeof window !== 'undefined' && (window as any).electronInsiteBridge?.insiteFbExtractLiveScreenshot)
+                                            ? 'Connecting to In-App browser session...'
+                                            : 'Connecting to live browser (:9223)...')}
+                                </span>
                                 <button
                                     type="button"
                                     onClick={async () => {
                                         try {
-                                            await fetch('http://127.0.0.1:9223/restart-browser', { method: 'POST' });
+                                            const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+                                            if (bridge?.insiteFbExtractRestart) {
+                                                await bridge.insiteFbExtractRestart({
+                                                    profileKey: resolveActiveLiveProfileKey(),
+                                                });
+                                            } else {
+                                                await fetch('http://127.0.0.1:9223/restart-browser', { method: 'POST' });
+                                            }
                                             fetchLiveBrowserSnapshot();
                                         } catch (_) { }
                                     }}
@@ -41952,7 +42270,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         cursor: 'pointer',
                                     }}
                                 >
-                                    Restart Browser (:9223)
+                                    {(typeof window !== 'undefined' && (window as any).electronInsiteBridge?.insiteFbExtractRestart)
+                                        ? 'Restart In-App Browser'
+                                        : 'Restart Browser (:9223)'}
                                 </button>
                             </div>
                         )}

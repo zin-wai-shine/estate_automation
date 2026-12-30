@@ -1867,65 +1867,86 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                               {stepFolderErr}
                             </div>
                           )}
-                          <div className="ea-attach-status-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                              {isStepLoading ? (
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: isDark ? '#60A5FA' : '#2563EB' }}>
-                                  <FiLoader size={12} style={{ animation: 'spin 0.75s linear infinite', flexShrink: 0 }} />
-                                  <span style={{ fontSize: '0.625rem', fontWeight: 600 }}>
-                                    {effectiveFolderImages.length > 0
-                                      ? `Refreshing photos in ${step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive' : (condoName || 'folder'))}...`
-                                      : `Loading photos from ${step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive' : (condoName || 'folder'))}...`}
-                                  </span>
-                                </div>
-                              ) : (
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0, overflow: 'hidden' }}>
-                                  {effectiveFolderImages.length > 0 && (
-                                    <span
-                                      style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                        fontSize: '0.625rem',
-                                        fontWeight: 600,
-                                        color: isDark ? '#9BA1A8' : '#475569',
-                                        flexShrink: 0,
-                                      }}
-                                      title="Folder photos loaded and ready"
-                                    >
-                                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }} />
-                                      Ready
+                          <div className="ea-attach-status-bar" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                                {isStepLoading ? (
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: isDark ? '#60A5FA' : '#2563EB' }}>
+                                    <FiLoader size={12} style={{ animation: 'spin 0.75s linear infinite', flexShrink: 0 }} />
+                                    <span style={{ fontSize: '0.6875rem', fontWeight: 600 }}>
+                                      {effectiveFolderImages.length > 0
+                                        ? `Refreshing ${effectiveFolderImages.length} photos...`
+                                        : 'Loading folder photos...'}
                                     </span>
-                                  )}
-                                  <span style={{ fontSize: '0.625rem', color: isDark ? '#7D828A' : '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {`${effectiveFolderImages.length} photos in ${step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive' : (condoName || 'folder'))}`}
+                                  </div>
+                                ) : (
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                                    {effectiveFolderImages.length > 0 && (
+                                      <span
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                          fontSize: '0.6875rem',
+                                          fontWeight: 600,
+                                          color: '#30D158',
+                                          flexShrink: 0,
+                                        }}
+                                        title="Folder photos loaded and ready"
+                                      >
+                                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#30D158' }} />
+                                        Ready
+                                      </span>
+                                    )}
+                                    <span style={{ fontSize: '0.6875rem', color: isDark ? '#AEAEB2' : '#64748B', whiteSpace: 'nowrap' }}>
+                                      {effectiveFolderImages.length} {effectiveFolderImages.length === 1 ? 'photo' : 'photos'}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                              {renderCountStepper(step)}
+                            </div>
+
+                            {!isStepLoading && effectiveFolderImages.length > 0 && (() => {
+                              const validChosen = Array.from(
+                                new Set((step.selectedIndices || []).filter((idx) => typeof idx === 'number' && idx >= 0 && idx < effectiveFolderImages.length))
+                              );
+                              const isManuallyChosen = validChosen.length > 0;
+                              const folderLabel = step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive' : (condoName || 'folder'));
+                              return (
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                  <span
+                                    style={{
+                                      fontSize: '0.65625rem',
+                                      color: isDark ? '#8E8E93' : '#64748B',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                      minWidth: 0,
+                                      flex: 1,
+                                    }}
+                                    title={folderLabel}
+                                  >
+                                    Folder: {folderLabel}
                                   </span>
-                                </div>
-                              )}
-                              {!isStepLoading && effectiveFolderImages.length > 0 && (() => {
-                                const validChosen = Array.from(
-                                  new Set((step.selectedIndices || []).filter((idx) => typeof idx === 'number' && idx >= 0 && idx < effectiveFolderImages.length))
-                                );
-                                const isManuallyChosen = validChosen.length > 0;
-                                return (
                                   <button
                                     type="button"
                                     onClick={() => setManualChooseModalStepId(step.id)}
                                     style={{
-                                      height: '26px',
-                                      padding: '0 10px',
-                                      borderRadius: '6px',
+                                      height: '28px',
+                                      padding: '0 11px',
+                                      borderRadius: '9999px',
                                       fontSize: '0.6875rem',
-                                      fontWeight: 500,
+                                      fontWeight: 600,
                                       border: isManuallyChosen
-                                        ? (isDark ? '1px solid rgba(255, 255, 255, 0.18)' : '1px solid #94A3B8')
+                                        ? (isDark ? '1px solid rgba(10, 132, 255, 0.35)' : '1px solid #93C5FD')
                                         : (isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(0, 0, 0, 0.08)'),
                                       backgroundColor: isManuallyChosen
-                                        ? (isDark ? '#2A2D32' : '#E2E8F0')
-                                        : (isDark ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9'),
+                                        ? (isDark ? 'rgba(10, 132, 255, 0.16)' : '#EFF6FF')
+                                        : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9'),
                                       color: isManuallyChosen
-                                        ? (isDark ? '#ECEEF0' : '#0F172A')
-                                        : (isDark ? '#9BA1A8' : 'var(--text-secondary)'),
+                                        ? (isDark ? '#64D2FF' : '#007AFF')
+                                        : (isDark ? '#E5E5EA' : 'var(--text-secondary)'),
                                       boxShadow: 'none',
                                       cursor: 'pointer',
                                       display: 'inline-flex',
@@ -1935,22 +1956,14 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                       transition: 'all 0.15s ease',
                                     }}
                                   >
-                                    <FiCheckSquare size={13} color={isManuallyChosen ? (isDark ? '#93C5FD' : '#1D4ED8') : 'var(--text-secondary)'} style={{ flexShrink: 0 }} />
+                                    <FiCheckSquare size={12} style={{ flexShrink: 0 }} />
                                     <span style={{ whiteSpace: 'nowrap' }}>
-                                      {isManuallyChosen ? (
-                                        <>
-                                          <span className="ea-desktop-only">{`Manual: ${validChosen.length} Chosen`}</span>
-                                          <span className="ea-mobile-only">{`Manual (${validChosen.length})`}</span>
-                                        </>
-                                      ) : (
-                                        'Manual Choose'
-                                      )}
+                                      {isManuallyChosen ? `Manual: ${validChosen.length} Chosen` : 'Manual Choose'}
                                     </span>
                                   </button>
-                                );
-                              })()}
-                            </div>
-                            {renderCountStepper(step)}
+                                </div>
+                              );
+                            })()}
                           </div>
 
                           {isStepLoading && effectiveFolderImages.length === 0 && (

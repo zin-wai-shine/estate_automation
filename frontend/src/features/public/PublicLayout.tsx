@@ -68,21 +68,19 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
               color: 'var(--text-primary)',
             }}
           >
-            <span
+            <img
+              src="/watermarks/site_logo.png?v=2"
+              alt="BoltHaven"
               style={{
                 width: '32px',
                 height: '32px',
-                borderRadius: '0.5rem',
-                backgroundColor: 'var(--accent-primary)',
-                color: '#FFFFFF',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
+                borderRadius: '8px',
+                objectFit: 'cover',
                 flexShrink: 0,
+                backgroundColor: '#FFFFFF',
+                border: '1px solid var(--border-color)',
               }}
-            >
-              <FiLayers size={17} />
-            </span>
+            />
             <span style={{ fontSize: '0.95rem', fontWeight: 700, letterSpacing: '-0.01em' }}>
               BoltHaven Property
             </span>

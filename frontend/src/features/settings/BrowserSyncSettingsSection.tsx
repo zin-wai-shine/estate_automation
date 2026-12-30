@@ -235,6 +235,52 @@ export const BrowserSyncSettingsSection: React.FC<BrowserSyncSettingsSectionProp
 
   const isInitialLoading = loading && mergedRows.length === 0;
 
+  if (!loading && syncConfig.browserSyncDisabled) {
+    return (
+      <div className="ea-bsync-root">
+        <div className="ea-bsync-section">
+          <div className="ea-bsync-section-label">Browser Sync</div>
+          <div
+            className="ea-bsync-group-card"
+            style={{
+              backgroundColor: groupBg,
+              border: isDark ? '0.5px solid rgba(255, 255, 255, 0.08)' : '0.5px solid rgba(60, 60, 67, 0.12)',
+            }}
+          >
+            <div className="ea-bsync-default-row">
+              <div
+                className="ea-bsync-avatar is-primary"
+                style={{
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.24)' : 'rgba(118, 118, 128, 0.12)',
+                  color: isDark ? 'rgba(235, 235, 245, 0.8)' : '#3C3C43',
+                }}
+              >
+                <FiGlobe size={18} />
+              </div>
+              <div className="ea-bsync-row-main">
+                <div className="ea-bsync-row-title-line">
+                  <strong>Disabled on Cloud VPS</strong>
+                  <span
+                    className="ea-bsync-tag"
+                    style={{
+                      backgroundColor: subtlePillBg,
+                      color: isDark ? 'rgba(235, 235, 245, 0.78)' : '#3C3C43',
+                    }}
+                  >
+                    Removed
+                  </span>
+                </div>
+                <div className="ea-bsync-row-sub" style={{ whiteSpace: 'normal', lineHeight: 1.45, marginTop: '2px' }}>
+                  Browser sync and remote browser workers are removed on this cloud VPS to keep your Facebook account safe. Your local Mac browser profiles and sessions remain untouched.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="ea-bsync-root">
       {/* Section 1: Default Profile + Quick Actions */}

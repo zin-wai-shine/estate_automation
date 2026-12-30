@@ -2,10 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { apiUrl } from '../../services/apiClient';
+import {
+  fetchGlobalBrowserSyncConfig,
+  getAllInAppFacebookStatuses,
+  getInAppFacebookStatus,
+  logoutInAppFacebook,
+  openInAppFacebookLogin,
+  saveGlobalDefaultBrowserProfile,
+} from '../../services/browserSyncService';
+import { registerBrowserProfile } from '../browser-processing/browserAutomationService';
 import { useTheme } from '../../context/ThemeContext';
 import type { ThemeMode, AccentColor } from '../../context/ThemeContext';
 import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { BrowserPreviewModal } from '../../components/ui/BrowserPreviewModal';
+import { InAppFacebookLoginModal, type InAppFbOverlayResult } from '../auth/InAppFacebookLoginModal';
 import { AIModelsSettingsSection } from './AIModelsSettingsSection';
 import { BrowserSyncSettingsSection } from './BrowserSyncSettingsSection';
 import { CanvasShortcutsManager } from '../workflow/CanvasShortcutsManager';
@@ -23,6 +33,8 @@ import {
   FiTrash2,
   FiUser,
   FiChevronRight,
+  FiPlus,
+  FiStar,
 } from 'react-icons/fi';
 
 interface SettingsViewProps {
@@ -90,8 +102,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [importStrategy, setImportStrategy] = useState('AUTO_WITH_MANUAL_FALLBACK');
   const [isBrowserModalOpen, setIsBrowserModalOpen] = useState(false);
   const [isFbConnected, setIsFbConnected] = useState<boolean>(false);
+  const [isBrowserSyncDisabled, setIsBrowserSyncDisabled] = useState<boolean>(false);
   const [fbSessionLabel, setFbSessionLabel] = useState<string>('');
   const [isFbStatusLoading, setIsFbStatusLoading] = useState<boolean>(true);
+  const [fbAccountRows, setFbAccountRows] = useState<
+    Array<{
+      profileKey: string;
+      profileName: string;
+      email?: string;
+      connected: boolean;
+      cUser: string;
+      isDefault: boolean;
+    }>
+  >([]);
+  const [busyFbKey, setBusyFbKey] = useState<string | null>(null);
+  const [disconnectTargetKey, setDisconnectTargetKey] = useState<string | null>(null);
+  const [showAddFbAccount, setShowAddFbAccount] = useState<boolean>(false);
+  const [newFbAccountName, setNewFbAccountName] = useState<string>('');
+  const [isSavingNewFb, setIsSavingNewFb] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [statusType, setStatusType] = useState<'success' | 'warning' | 'info'>('info');
   const [isLoading, setIsLoading] = useState(false);
@@ -99,32 +127,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Confirmation modal states
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [fbOverlayTarget, setFbOverlayTarget] = useState<{ profileKey: string; profileName: string } | null>(null);
+
+  useEffect(() => {
+    if (activeSection !== 'facebook' && fbOverlayTarget) {
+      setFbOverlayTarget(null);
+      setBusyFbKey(null);
+    }
+  }, [activeSection, fbOverlayTarget]);
+
+  const refreshAllFbAccounts = async (activeCheck?: () => boolean) => {
+    try {
+      const [res, syncBundle] = await Promise.all([
+        fetch(apiUrl('/api/social/facebook/browser/status')),
+        fetchGlobalBrowserSyncConfig().catch(() => null),
+      ]);
+      const data = await res.json().catch(() => ({}));
+      if (activeCheck && !activeCheck()) return;
+      const syncDisabled = Boolean(data.browser_sync_disabled || syncBundle?.config?.browserSyncDisabled);
+      setIsBrowserSyncDisabled(syncDisabled);
+      if (syncDisabled) {
+        setIsFbConnected(false);
+        setFbSessionLabel('');
+        setFbAccountRows([]);
+        return;
+      }
+
+      const profiles = syncBundle?.profiles || [];
+      const defaultKey = syncBundle?.config?.defaultProfileKey || profiles[0]?.profile_key || 'Default';
+      const keys = Array.from(
+        new Set([defaultKey, ...profiles.map((p) => p.profile_key)].filter(Boolean))
+      );
+      const nativeMap = await getAllInAppFacebookStatuses(keys);
+      if (activeCheck && !activeCheck()) return;
+
+      if (nativeMap) {
+        const rows = keys.map((pk) => {
+          const matched = profiles.find((p) => p.profile_key === pk);
+          const st = nativeMap[pk];
+          return {
+            profileKey: pk,
+            profileName: matched?.display_name || pk,
+            email: matched?.email || '',
+            connected: Boolean(st?.connected),
+            cUser: String(st?.cUser || ''),
+            isDefault: pk.toLowerCase() === defaultKey.toLowerCase(),
+          };
+        });
+        setFbAccountRows(rows);
+        const connectedRows = rows.filter((r) => r.connected);
+        setIsFbConnected(connectedRows.length > 0);
+        if (connectedRows.length === 1) {
+          setFbSessionLabel(`${connectedRows[0].profileName} · FB #${connectedRows[0].cUser}`);
+        } else if (connectedRows.length > 1) {
+          setFbSessionLabel(`${connectedRows.length} Accounts Connected`);
+        } else {
+          setFbSessionLabel('');
+        }
+      } else {
+        const nativeStatus = await getInAppFacebookStatus();
+        if (nativeStatus?.ok) {
+          setIsFbConnected(Boolean(nativeStatus.connected));
+          setFbSessionLabel(nativeStatus.connected ? `In-App Session · FB #${nativeStatus.cUser}` : '');
+        } else {
+          if (data.is_connected !== undefined) {
+            setIsFbConnected(Boolean(data.is_connected));
+          }
+          const label =
+            data.session?.account_display_name ||
+            (data.c_user ? `Facebook #${data.c_user}` : '');
+          if (label) {
+            setFbSessionLabel(label);
+          }
+        }
+      }
+    } catch {
+      // Fallback
+    } finally {
+      if (!activeCheck || activeCheck()) {
+        setIsFbStatusLoading(false);
+      }
+    }
+  };
 
   useEffect(() => {
     let active = true;
-    const checkFbStatus = async () => {
-      try {
-        const res = await fetch(apiUrl('/api/social/facebook/browser/status'));
-        const data = await res.json();
-        if (!active) return;
-        if (data.is_connected !== undefined) {
-          setIsFbConnected(Boolean(data.is_connected));
-        }
-        const label =
-          data.session?.account_display_name ||
-          (data.c_user ? `Facebook #${data.c_user}` : '');
-        if (label) {
-          setFbSessionLabel(label);
-        }
-      } catch (e) {
-        // Fallback
-      } finally {
-        if (active) {
-          setIsFbStatusLoading(false);
-        }
-      }
-    };
-    checkFbStatus();
+    void refreshAllFbAccounts(() => active);
     return () => {
       active = false;
     };
@@ -153,38 +241,144 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleTestConnection = async () => {
     setIsLoading(true);
-    setStatusMessage('Verifying synced Facebook session...');
+    setStatusMessage('Checking native In-App Facebook session...');
     try {
-      const res = await fetch(apiUrl('/api/social/facebook/browser/test'), { method: 'POST' });
+      const nativeStatus = await getInAppFacebookStatus();
+      if (nativeStatus?.ok) {
+        setIsFbConnected(Boolean(nativeStatus.connected));
+        setIsLoading(false);
+        if (nativeStatus.connected) {
+          setFbSessionLabel(`In-App Session · FB #${nativeStatus.cUser}`);
+          setStatusMessage(`Connection Healthy! Native In-App Facebook session active (FB #${nativeStatus.cUser}).`);
+          setStatusType('success');
+        } else {
+          setFbSessionLabel('');
+          setStatusMessage('No native In-App Facebook login yet. Click "Sign In In-App" to connect safely.');
+          setStatusType('warning');
+        }
+        return;
+      }
+      const res = await fetch(apiUrl('/api/social/facebook/browser/status'));
       const data = await res.json().catch(() => null);
       const connectedNow = Boolean(data?.is_connected ?? isFbConnected);
       setIsFbConnected(connectedNow);
       setIsLoading(false);
       if (connectedNow) {
-        setStatusMessage('Connection Healthy! Synced Facebook Chrome session is active.');
+        setStatusMessage('Facebook session is active.');
         setStatusType('success');
       } else {
-        setStatusMessage('No active Facebook session. Click "Sync Facebook from Chrome" to connect a Chrome profile.');
+        setStatusMessage('No active Facebook session. Open Bave Desktop to sign in natively.');
         setStatusType('warning');
       }
     } catch (e) {
       setIsLoading(false);
-      setStatusMessage('Could not verify backend Facebook session.');
+      setStatusMessage('Could not verify Facebook session.');
       setStatusType('warning');
     }
   };
 
   const handleConfirmDisconnect = async () => {
+    const targetKey = disconnectTargetKey || undefined;
     setShowDisconnectConfirm(false);
+    setDisconnectTargetKey(null);
     setIsLoading(true);
     try {
-      await fetch(apiUrl('/api/social/facebook/browser/disconnect'), { method: 'POST' }).catch(() => {});
+      await logoutInAppFacebook(targetKey);
+      if (!targetKey) {
+        await fetch(apiUrl('/api/social/facebook/browser/disconnect'), { method: 'POST' }).catch(() => {});
+      }
     } catch (e) {}
-    setIsFbConnected(false);
-    setFbSessionLabel('');
+    await refreshAllFbAccounts();
     setIsLoading(false);
-    setStatusMessage('Facebook account session disconnected.');
+    setStatusMessage(
+      targetKey
+        ? `Disconnected Facebook session for "${targetKey}".`
+        : 'Facebook account session disconnected.'
+    );
     setStatusType('warning');
+  };
+
+  const handleSignInAccountRow = async (profileKey: string, profileName: string) => {
+    const bridge = typeof window !== 'undefined' ? (window as any).electronInsiteBridge : null;
+    if (bridge?.isElectron && bridge?.insiteFbOverlayOpen) {
+      setBusyFbKey(profileKey);
+      setStatusMessage(`Opening native In-App Facebook sign-in for "${profileName}"...`);
+      setStatusType('info');
+      setFbOverlayTarget({ profileKey, profileName });
+      return;
+    }
+
+    setBusyFbKey(profileKey);
+    setStatusMessage(`Opening native In-App Facebook sign-in for "${profileName}"...`);
+    setStatusType('info');
+    try {
+      const res = await openInAppFacebookLogin(profileKey, profileName);
+      if (res?.connected) {
+        await refreshAllFbAccounts();
+        setStatusMessage(`Connected "${profileName}" natively inside Bave (FB #${res.cUser}).`);
+        setStatusType('success');
+      } else if (!(res as any)?.closed) {
+        setStatusMessage(res?.error || `Could not sign in "${profileName}" in-app.`);
+        setStatusType('warning');
+      } else {
+        setStatusMessage('');
+      }
+    } finally {
+      setBusyFbKey(null);
+    }
+  };
+
+  const handleFbOverlayComplete = async (res: InAppFbOverlayResult) => {
+    const target = fbOverlayTarget;
+    setFbOverlayTarget(null);
+    setBusyFbKey(null);
+    if (!target) return;
+    if (res.connected) {
+      await refreshAllFbAccounts();
+      setStatusMessage(`Connected "${target.profileName}" natively inside Bave (FB #${res.cUser}).`);
+      setStatusType('success');
+    } else if (res.error) {
+      setStatusMessage(res.error);
+      setStatusType('warning');
+    } else {
+      await refreshAllFbAccounts();
+      setStatusMessage('');
+    }
+  };
+
+  const handleSetDefaultFbAccount = async (profileKey: string, profileName: string) => {
+    setBusyFbKey(profileKey);
+    try {
+      await saveGlobalDefaultBrowserProfile(profileKey, profileName);
+      await refreshAllFbAccounts();
+      setStatusMessage(`"${profileName}" set as default Facebook account.`);
+      setStatusType('success');
+    } finally {
+      setBusyFbKey(null);
+    }
+  };
+
+  const handleCreateFbAccountSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newFbAccountName.trim();
+    if (!name || isSavingNewFb) return;
+    setIsSavingNewFb(true);
+    try {
+      const key = `fb_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || Date.now()}`;
+      const created = await registerBrowserProfile(key, name);
+      if (created) {
+        setNewFbAccountName('');
+        setShowAddFbAccount(false);
+        await refreshAllFbAccounts();
+        setStatusMessage(`Added Facebook slot "${name}". Click Sign In to connect this account.`);
+        setStatusType('success');
+      } else {
+        setStatusMessage('Could not create Facebook account slot.');
+        setStatusType('warning');
+      }
+    } finally {
+      setIsSavingNewFb(false);
+    }
   };
 
   const handleConfirmLogout = () => {
@@ -423,8 +617,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         style={{ display: 'inline-block', width: '62px', height: '14px', borderRadius: '9999px', verticalAlign: 'middle' }}
                         aria-hidden="true"
                       />
+                    ) : isBrowserSyncDisabled ? (
+                      'Disabled'
                     ) : (
-                      isFbConnected ? 'Connected' : 'Not Synced'
+                      fbAccountRows.filter((r) => r.connected).length > 1
+                        ? `${fbAccountRows.filter((r) => r.connected).length} Connected`
+                        : isFbConnected
+                          ? 'Connected'
+                          : 'Not Signed In'
                     )}
                   </span>
                   <FiChevronRight className="ea-mob-chevron" />
@@ -589,97 +789,265 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                 </div>
-              ) : (
-                <>
-                  <div className="ea-set-card">
-                    <div className="ea-set-row">
-                      <div className="ea-set-avatar is-accent">
-                        <FiFacebook />
-                        {isFbConnected && (
-                          <span
-                            className="ea-set-dot"
-                            style={{ backgroundColor: isDark ? '#30D158' : '#34C759' }}
-                          />
-                        )}
-                      </div>
-
-                      <div className="ea-set-row-main">
-                        <div className="ea-set-row-title">
-                          <span>{isFbConnected ? (fbSessionLabel || 'Chrome Synced Account') : 'No Active Session'}</span>
-                          <span className={`ea-set-tag${isFbConnected ? ' is-ok' : ''}`}>
-                            {isFbConnected ? 'Connected' : 'Not Synced'}
-                          </span>
-                        </div>
-                        <span className="ea-set-row-sub">
-                          {isFbConnected ? 'Persistent Chrome Sync' : 'Sync a Chrome profile to connect Facebook'}
-                        </span>
-                      </div>
+              ) : isBrowserSyncDisabled ? (
+                <div className="ea-set-card">
+                  <div className="ea-set-row">
+                    <div className="ea-set-avatar is-accent">
+                      <FiFacebook />
                     </div>
-
-                    <div className="ea-set-actions-grid ea-set-divider">
-                      {isFbConnected ? (
-                        <>
-                          <button
-                            type="button"
-                            className="ea-set-pill-btn is-primary"
-                            onClick={handleFacebookLogin}
-                            disabled={isLoading}
-                          >
-                            <FiRefreshCw size={12} />
-                            <span>Re-Sync</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ea-set-pill-btn"
-                            onClick={handleSwitchAccount}
-                            disabled={isLoading}
-                          >
-                            <span>Switch Profile</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ea-set-pill-btn"
-                            onClick={handleTestConnection}
-                            disabled={isLoading}
-                          >
-                            <span>Test</span>
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="ea-set-pill-btn is-primary"
-                            onClick={handleFacebookLogin}
-                            disabled={isLoading}
-                          >
-                            <FiRefreshCw size={12} />
-                            <span>Sync Chrome Profile</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ea-set-pill-btn"
-                            onClick={() => isMobile ? handleOpenMobileSection('browser_sync') : setActiveSection('browser_sync')}
-                          >
-                            <FiGlobe size={12} />
-                            <span>Browser Sync</span>
-                          </button>
-                        </>
-                      )}
+                    <div className="ea-set-row-main">
+                      <div className="ea-set-row-title">
+                        <span>Disabled on Cloud VPS</span>
+                        <span className="ea-set-tag">Removed</span>
+                      </div>
+                      <span className="ea-set-row-sub">
+                        Browser sync and remote Facebook sessions are turned off on this server. Local Mac data stays untouched on your desktop.
+                      </span>
                     </div>
                   </div>
+                </div>
+              ) : (
+                <>
+                  {fbAccountRows.length > 0 ? (
+                    <>
+                      <div className="ea-set-card">
+                        <div className="ea-set-row">
+                          <div className="ea-set-avatar is-accent">
+                            <FiFacebook />
+                            {isFbConnected && (
+                              <span
+                                className="ea-set-dot"
+                                style={{ backgroundColor: isDark ? '#30D158' : '#34C759' }}
+                              />
+                            )}
+                          </div>
+                          <div className="ea-set-row-main">
+                            <div className="ea-set-row-title">
+                              <span>
+                                {fbAccountRows.filter((r) => r.connected).length > 0
+                                  ? `${fbAccountRows.filter((r) => r.connected).length} of ${fbAccountRows.length} Connected`
+                                  : 'Multi-Account In-App Sessions'}
+                              </span>
+                              <span className={`ea-set-tag${isFbConnected ? ' is-ok' : ''}`}>
+                                {isFbConnected ? 'Active' : 'Ready'}
+                              </span>
+                            </div>
+                            <span className="ea-set-row-sub">
+                              Each profile keeps its own isolated In-App Facebook login simultaneously on your Mac.
+                            </span>
+                          </div>
+                        </div>
 
-                  {isFbConnected && (
-                    <div className="ea-set-card" style={{ marginTop: '0.75rem' }}>
-                      <button
-                        type="button"
-                        className="ea-set-danger-row"
-                        onClick={() => setShowDisconnectConfirm(true)}
-                      >
-                        <FiTrash2 size={14} />
-                        <span>Disconnect Session</span>
-                      </button>
-                    </div>
+                        <div className="ea-set-actions-grid ea-set-divider">
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn is-primary"
+                            onClick={() => setShowAddFbAccount((v) => !v)}
+                          >
+                            <FiPlus size={12} />
+                            <span>{showAddFbAccount ? 'Close' : 'Add Account'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn"
+                            onClick={() => refreshAllFbAccounts()}
+                            disabled={isLoading}
+                          >
+                            <FiRefreshCw size={12} />
+                            <span>Refresh</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ea-set-pill-btn"
+                            onClick={handleFacebookLogin}
+                          >
+                            <span>Full View</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {showAddFbAccount && (
+                        <form className="ea-set-card" style={{ marginTop: '0.75rem', padding: '0.85rem 1rem', display: 'flex', gap: '8px', alignItems: 'center' }} onSubmit={handleCreateFbAccountSlot}>
+                          <input
+                            type="text"
+                            placeholder="New account label (e.g. Listing Agent 2)"
+                            value={newFbAccountName}
+                            onChange={(e) => setNewFbAccountName(e.target.value)}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              height: '36px',
+                              padding: '0 10px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--border-color)',
+                              backgroundColor: 'var(--bg-main)',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.8125rem',
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            className="ea-set-pill-btn is-primary"
+                            disabled={isSavingNewFb || !newFbAccountName.trim()}
+                            style={{ height: '36px' }}
+                          >
+                            <span>{isSavingNewFb ? 'Adding...' : 'Create'}</span>
+                          </button>
+                        </form>
+                      )}
+
+                      <div className="ea-set-section-head" style={{ marginTop: '0.9rem' }}>
+                        <span className="ea-set-label">Accounts ({fbAccountRows.length})</span>
+                      </div>
+                      <div className="ea-set-card">
+                        {fbAccountRows.map((acc) => {
+                          const isBusy = busyFbKey === acc.profileKey;
+                          return (
+                            <div key={acc.profileKey} className="ea-set-row" style={{ flexWrap: 'wrap', gap: '0.65rem' }}>
+                              <div className="ea-set-row-main" style={{ minWidth: '170px' }}>
+                                <div className="ea-set-row-title" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                                  <span>{acc.profileName}</span>
+                                  <span className={`ea-set-tag${acc.connected ? ' is-ok' : ''}`}>
+                                    {acc.connected ? `FB #${acc.cUser}` : 'Not Signed In'}
+                                  </span>
+                                  {acc.isDefault && (
+                                    <span className="ea-set-tag" style={{ color: isDark ? '#60A5FA' : '#007AFF' }}>
+                                      Default
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="ea-set-row-sub">
+                                  {acc.email ? `${acc.profileKey} · ${acc.email}` : acc.profileKey}
+                                </span>
+                              </div>
+
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                {!acc.isDefault && (
+                                  <button
+                                    type="button"
+                                    className="ea-set-pill-btn"
+                                    disabled={isBusy}
+                                    onClick={() => handleSetDefaultFbAccount(acc.profileKey, acc.profileName)}
+                                    title="Use as Settings Default account"
+                                  >
+                                    <FiStar size={11} />
+                                    <span>Default</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`ea-set-pill-btn${acc.connected ? '' : ' is-primary'}`}
+                                  disabled={isBusy}
+                                  onClick={() => handleSignInAccountRow(acc.profileKey, acc.profileName)}
+                                >
+                                  <FiRefreshCw size={11} className={isBusy ? 'animate-spin' : ''} />
+                                  <span>{isBusy ? 'Opening...' : acc.connected ? 'Re-Auth' : 'Sign In'}</span>
+                                </button>
+                                {acc.connected && (
+                                  <button
+                                    type="button"
+                                    className="ea-set-pill-btn"
+                                    disabled={isBusy}
+                                    style={{ color: '#EF4444' }}
+                                    onClick={() => {
+                                      setDisconnectTargetKey(acc.profileKey);
+                                      setShowDisconnectConfirm(true);
+                                    }}
+                                  >
+                                    <FiTrash2 size={11} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="ea-set-card">
+                        <div className="ea-set-row">
+                          <div className="ea-set-avatar is-accent">
+                            <FiFacebook />
+                            {isFbConnected && (
+                              <span
+                                className="ea-set-dot"
+                                style={{ backgroundColor: isDark ? '#30D158' : '#34C759' }}
+                              />
+                            )}
+                          </div>
+
+                          <div className="ea-set-row-main">
+                            <div className="ea-set-row-title">
+                              <span>{isFbConnected ? (fbSessionLabel || 'In-App Session') : 'No Active Session'}</span>
+                              <span className={`ea-set-tag${isFbConnected ? ' is-ok' : ''}`}>
+                                {isFbConnected ? 'Connected' : 'Not Signed In'}
+                              </span>
+                            </div>
+                            <span className="ea-set-row-sub">
+                              {isFbConnected ? 'Native In-App Session (Trusted Mac Partition)' : 'Sign in once directly inside Bave In-App'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="ea-set-actions-grid ea-set-divider">
+                          {isFbConnected ? (
+                            <>
+                              <button
+                                type="button"
+                                className="ea-set-pill-btn is-primary"
+                                onClick={handleFacebookLogin}
+                                disabled={isLoading}
+                              >
+                                <FiRefreshCw size={12} />
+                                <span>Manage Accounts</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="ea-set-pill-btn"
+                                onClick={handleTestConnection}
+                                disabled={isLoading}
+                              >
+                                <span>Test</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="ea-set-pill-btn is-primary"
+                                onClick={handleFacebookLogin}
+                                disabled={isLoading}
+                              >
+                                <FiRefreshCw size={12} />
+                                <span>Sign In In-App</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="ea-set-pill-btn"
+                                onClick={() => isMobile ? handleOpenMobileSection('browser_sync') : setActiveSection('browser_sync')}
+                              >
+                                <FiGlobe size={12} />
+                                <span>Browser Sync</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {isFbConnected && (
+                        <div className="ea-set-card" style={{ marginTop: '0.75rem' }}>
+                          <button
+                            type="button"
+                            className="ea-set-danger-row"
+                            onClick={() => setShowDisconnectConfirm(true)}
+                          >
+                            <FiTrash2 size={14} />
+                            <span>Disconnect Session</span>
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -976,6 +1344,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           setStatusType('success');
         }}
       />
+
+      {/* Embedded In-App Facebook Sign-In Overlay Modal */}
+      {fbOverlayTarget && activeSection === 'facebook' && (
+        <InAppFacebookLoginModal
+          isOpen={true}
+          profileKey={fbOverlayTarget.profileKey}
+          profileName={fbOverlayTarget.profileName}
+          onComplete={handleFbOverlayComplete}
+        />
+      )}
     </div>
   );
 };
