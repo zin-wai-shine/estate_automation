@@ -1205,18 +1205,21 @@ export const PropertiesListView: React.FC = () => {
 
   const renderSegmentedTabs = (inHeader = false) => (
     <div
+      className="ea-prop-seg-track"
+      role="tablist"
+      aria-label="Property views"
       style={{
         display: 'inline-flex',
         alignItems: 'center',
         gap: '2px',
         padding: '3px',
-        borderRadius: '0.55rem',
-        backgroundColor: inHeader ? (isDark ? 'rgba(255,255,255,0.04)' : '#F1F5F9') : subBg,
-        border: `1px solid ${borderCol}`,
+        borderRadius: '9999px',
+        backgroundColor: inHeader ? (isDark ? 'rgba(118, 118, 128, 0.2)' : 'rgba(118, 118, 128, 0.12)') : subBg,
+        border: 'none',
       }}
     >
       {[
-        { id: 'properties' as const, label: `Inventory (${stats.total})`, icon: <LuBuilding2 size={12} /> },
+        { id: 'properties' as const, label: `Inventory (${stats.total})`, icon: <LuBuilding2 size={13} /> },
         { id: 'raw' as const, label: `Raw Data (${stats.raw_total ?? rawProperties.length})`, icon: <FiDatabase size={12} /> },
         { id: 'inquiries' as const, label: `Inquiries (${inquiries.length})`, icon: <FiMessageSquare size={12} /> },
       ].map((t) => {
@@ -1225,22 +1228,28 @@ export const PropertiesListView: React.FC = () => {
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={active}
+            className={`ea-prop-seg-btn${active ? ' is-active' : ''}`}
             onClick={() => setActiveTab(t.id)}
             style={{
               height: '28px',
-              padding: '0 0.75rem',
-              borderRadius: '0.4rem',
+              padding: '0 0.875rem',
+              borderRadius: '9999px',
               border: 'none',
-              backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
-              color: active ? '#FFFFFF' : 'var(--text-secondary)',
-              fontSize: '0.73rem',
-              fontWeight: 600,
+              backgroundColor: active ? (isDark ? '#3A3A3C' : '#FFFFFF') : 'transparent',
+              color: active ? (isDark ? '#FFFFFF' : '#1C1C1E') : 'var(--text-secondary)',
+              boxShadow: active ? (isDark ? '0 1px 4px rgba(0, 0, 0, 0.36)' : '0 1px 3px rgba(0, 0, 0, 0.12)') : 'none',
+              fontSize: '0.75rem',
+              fontWeight: active ? 600 : 500,
+              letterSpacing: '-0.01em',
+              fontVariantNumeric: 'tabular-nums',
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.35rem',
+              gap: '0.4rem',
               whiteSpace: 'nowrap',
-              transition: 'background-color 0.15s ease, color 0.15s ease',
+              transition: 'background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease',
             }}
           >
             {t.icon}
@@ -1273,23 +1282,32 @@ export const PropertiesListView: React.FC = () => {
         </button>
       </div>
     ) : (
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           leftIcon={<FiExternalLink size={13} />}
           onClick={() => window.open(getPublicWebUrl(), '_blank')}
           title="Open Public Site"
-          style={{ height: '30px', padding: '0 0.75rem' }}
+          style={{
+            height: '32px',
+            padding: '0 0.9rem',
+            backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : 'rgba(120, 120, 128, 0.1)',
+            border: '0.5px solid var(--border-color)',
+          }}
         >
           Public Site
         </Button>
         <Button
           variant="primary"
           size="sm"
-          leftIcon={<FiPlus size={13} />}
+          leftIcon={<FiPlus size={14} />}
           onClick={() => (activeTab === 'raw' ? openEditRawModal() : openEditModal())}
-          style={{ height: '30px', padding: '0 0.75rem' }}
+          style={{
+            height: '32px',
+            padding: '0 1rem',
+            boxShadow: '0 1px 4px rgba(10, 132, 255, 0.28)',
+          }}
         >
           {activeTab === 'raw' ? 'Add Raw Row' : 'Add Property'}
         </Button>
@@ -1354,7 +1372,7 @@ export const PropertiesListView: React.FC = () => {
             st === 'published'
               ? isDark ? '#30D158' : '#34C759'
               : st === 'rented'
-                ? '#0A84FF'
+                ? 'var(--accent-primary)'
                 : st === 'sold'
                   ? '#FF9F0A'
                   : isDark ? 'rgba(235,235,245,0.4)' : 'rgba(60,60,67,0.36)';
@@ -1825,15 +1843,22 @@ export const PropertiesListView: React.FC = () => {
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '0.4rem',
+                        height: '36px',
+                        paddingLeft: '12px',
+                        paddingRight: '4px',
+                        borderRadius: '9999px',
+                        backgroundColor: 'rgba(118, 118, 128, 0.14)',
+                        border: '0.5px solid var(--border-color)',
                       }}
                     >
-                      <HiSparkles size={13} color={isSavingAiModel ? '#3B82F6' : '#A855F7'} style={{ flexShrink: 0 }} />
-                      <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      <HiSparkles size={13} color={isSavingAiModel ? 'var(--accent-primary)' : 'var(--text-secondary)'} style={{ flexShrink: 0 }} />
+                      <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                         AI Search
                       </span>
                       <Select
-                        width="195px"
-                        height="34px"
+                        className="ea-prop-pill-select is-embedded"
+                        width="172px"
+                        height="28px"
                         options={modelGroups.map((g) => ({
                           label: g.label,
                           options: g.options.map((o) => ({ value: o.value, label: o.label })),
@@ -1843,16 +1868,18 @@ export const PropertiesListView: React.FC = () => {
                       />
                     </div>
                     <Select
-                      width="126px"
-                      height="34px"
+                      className="ea-prop-pill-select"
+                      width="130px"
+                      height="36px"
                       isSearchable={false}
                       options={STATUS_FILTER_OPTIONS}
                       value={statusFilter}
                       onChange={setStatusFilter}
                     />
                     <Select
-                      width="126px"
-                      height="34px"
+                      className="ea-prop-pill-select"
+                      width="130px"
+                      height="36px"
                       isSearchable={false}
                       options={TYPE_FILTER_OPTIONS}
                       value={typeFilter}
@@ -1861,14 +1888,39 @@ export const PropertiesListView: React.FC = () => {
                   </div>
                 }
                 emptyContent={
-                  <div style={{ padding: '2.5rem 1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
-                    <LuBuilding2 size={24} style={{ color: 'var(--text-muted)' }} />
-                    <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      No saved properties yet
+                  <div style={{ padding: '1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+                    <div
+                      style={{
+                        width: '52px',
+                        height: '52px',
+                        borderRadius: '16px',
+                        backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                        border: '0.5px solid var(--border-color)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <LuBuilding2 size={24} />
                     </div>
-                    <div style={{ fontSize: '0.78125rem', color: 'var(--text-muted)', maxWidth: '420px' }}>
-                      Add a <strong>Properties List</strong> receiver box to any workflow canvas to extract text with AI and store images here, or click <strong>Add Property</strong>.
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', alignItems: 'center' }}>
+                      <div style={{ fontSize: '0.96875rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)' }}>
+                        No saved properties yet
+                      </div>
+                      <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', maxWidth: '400px', lineHeight: 1.5 }}>
+                        Add a <strong style={{ color: 'var(--text-secondary)' }}>Properties List</strong> receiver box to any workflow canvas to extract listings with AI, or add one manually.
+                      </div>
                     </div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<FiPlus size={14} />}
+                      onClick={() => openEditModal()}
+                      style={{ marginTop: '0.2rem', height: '34px', padding: '0 1.125rem' }}
+                    >
+                      Add Property
+                    </Button>
                   </div>
                 }
               />
@@ -1910,16 +1962,18 @@ export const PropertiesListView: React.FC = () => {
                 toolbarRight={
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <Select
-                      width="145px"
-                      height="34px"
+                      className="ea-prop-pill-select"
+                      width="150px"
+                      height="36px"
                       isSearchable={false}
                       options={OWNER_FILTER_OPTIONS}
                       value={ownerFilter}
                       onChange={setOwnerFilter}
                     />
                     <Select
-                      width="150px"
-                      height="34px"
+                      className="ea-prop-pill-select"
+                      width="154px"
+                      height="36px"
                       isSearchable={false}
                       options={PET_FILTER_OPTIONS}
                       value={petFilter}
@@ -1928,14 +1982,39 @@ export const PropertiesListView: React.FC = () => {
                   </div>
                 }
                 emptyContent={
-                  <div style={{ padding: '2.5rem 1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
-                    <FiDatabase size={24} style={{ color: 'var(--text-muted)' }} />
-                    <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      No raw data rows yet
+                  <div style={{ padding: '1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+                    <div
+                      style={{
+                        width: '52px',
+                        height: '52px',
+                        borderRadius: '16px',
+                        backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                        border: '0.5px solid var(--border-color)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <FiDatabase size={22} />
                     </div>
-                    <div style={{ fontSize: '0.78125rem', color: 'var(--text-muted)', maxWidth: '440px' }}>
-                      In your workflow's <strong>Properties List</strong> box, set <strong>Save Destination</strong> to <strong>Raw Data Table (12 Columns)</strong> or <strong>Both Lists</strong>, or click <strong>Add Raw Row</strong>.
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', alignItems: 'center' }}>
+                      <div style={{ fontSize: '0.96875rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)' }}>
+                        No raw data rows yet
+                      </div>
+                      <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', maxWidth: '420px', lineHeight: 1.5 }}>
+                        In your workflow's <strong style={{ color: 'var(--text-secondary)' }}>Properties List</strong> box, set Save Destination to <strong style={{ color: 'var(--text-secondary)' }}>Raw Data Table</strong> or add a row manually.
+                      </div>
                     </div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<FiPlus size={14} />}
+                      onClick={() => openEditRawModal()}
+                      style={{ marginTop: '0.2rem', height: '34px', padding: '0 1.125rem' }}
+                    >
+                      Add Raw Row
+                    </Button>
                   </div>
                 }
               />
@@ -1960,8 +2039,30 @@ export const PropertiesListView: React.FC = () => {
                 ) : undefined
               }
               emptyContent={
-                <div style={{ padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8125rem' }}>
-                  No customer inquiries yet from the public site.
+                <div style={{ padding: '1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+                  <div
+                    style={{
+                      width: '52px',
+                      height: '52px',
+                      borderRadius: '16px',
+                      backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                      border: '0.5px solid var(--border-color)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <FiMessageSquare size={22} />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'center' }}>
+                    <div style={{ fontSize: '0.96875rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)' }}>
+                      No inquiries yet
+                    </div>
+                    <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
+                      Customer inquiries submitted from the public site will appear here.
+                    </div>
+                  </div>
                 </div>
               }
             />

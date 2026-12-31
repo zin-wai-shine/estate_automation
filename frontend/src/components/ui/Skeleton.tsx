@@ -199,28 +199,23 @@ export const PageSelectionListSkeleton: React.FC<{ count?: number }> = ({ count 
 const WorkflowCardSkeleton: React.FC = () => (
   <div
     style={{
-      backgroundColor: 'var(--bg-secondary)',
-      border: '1px solid var(--border-color)',
-      borderRadius: '10px',
-      padding: '1rem 1.125rem',
+      backgroundColor: 'var(--bg-surface)',
+      border: '0.5px solid var(--border-color)',
+      borderRadius: '16px',
+      padding: '14px 16px',
+      minHeight: '112px',
       display: 'flex',
       flexDirection: 'column',
-      gap: '0.85rem',
+      justifyContent: 'space-between',
+      boxShadow: 'var(--shadow-sm)',
     }}
   >
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: 0 }}>
-        <Skeleton width="32px" height="32px" borderRadius="7px" />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
-          <Skeleton width="66%" height="14px" />
-          <Skeleton width="42%" height="10px" muted />
-        </div>
-      </div>
-      <Skeleton width="26px" height="26px" borderRadius="6px" muted />
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+      <Skeleton width="62%" height="14px" borderRadius="9999px" />
+      <Skeleton width="28px" height="28px" borderRadius="9999px" muted />
     </div>
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', height: '38px', justifyContent: 'center' }}>
-      <Skeleton width="92%" height="11px" muted />
-      <Skeleton width="74%" height="11px" muted />
+    <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', paddingTop: '6px' }}>
+      <Skeleton width="44px" height="44px" borderRadius="14px" muted />
     </div>
   </div>
 );
@@ -236,21 +231,28 @@ export const WorkflowListSkeleton: React.FC = () => (
     <div className="ea-wf-list-skeleton-desktop" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
       {/* Workflow Formats Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.25rem' }}>
-        <Skeleton width="34px" height="34px" borderRadius="8px" />
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Skeleton width="150px" height="18px" />
-          <Skeleton width="68px" height="20px" borderRadius="999px" muted />
+        <Skeleton width="36px" height="36px" borderRadius="11px" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+          <Skeleton width="154px" height="18px" borderRadius="9999px" />
+          <Skeleton width="78px" height="24px" borderRadius="9999px" muted />
         </div>
       </div>
 
-      {/* Pinned Section */}
+      {/* Pinned / Short Group Section */}
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-          <Skeleton width="14px" height="14px" borderRadius="4px" muted />
-          <Skeleton width="56px" height="13px" />
-          <Skeleton width="24px" height="18px" borderRadius="999px" muted />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Skeleton width="14px" height="14px" borderRadius="4px" muted />
+            <Skeleton width="92px" height="13px" borderRadius="9999px" />
+            <Skeleton width="24px" height="19px" borderRadius="9999px" muted />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Skeleton width="84px" height="28px" borderRadius="9999px" muted />
+            <Skeleton width="28px" height="28px" borderRadius="9999px" muted />
+            <Skeleton width="28px" height="28px" borderRadius="9999px" muted />
+          </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.75rem' }}>
           <WorkflowCardSkeleton />
           <WorkflowCardSkeleton />
         </div>
@@ -261,15 +263,16 @@ export const WorkflowListSkeleton: React.FC = () => (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Skeleton width="14px" height="14px" borderRadius="4px" muted />
-            <Skeleton width="110px" height="13px" />
-            <Skeleton width="24px" height="18px" borderRadius="999px" muted />
+            <Skeleton width="108px" height="13px" borderRadius="9999px" />
+            <Skeleton width="24px" height="19px" borderRadius="9999px" muted />
           </div>
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <Skeleton width="26px" height="26px" borderRadius="6px" muted />
-            <Skeleton width="26px" height="26px" borderRadius="6px" muted />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Skeleton width="84px" height="28px" borderRadius="9999px" muted />
+            <Skeleton width="28px" height="28px" borderRadius="9999px" muted />
+            <Skeleton width="28px" height="28px" borderRadius="9999px" muted />
           </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.75rem' }}>
           <WorkflowCardSkeleton />
           <WorkflowCardSkeleton />
         </div>
@@ -279,10 +282,10 @@ export const WorkflowListSkeleton: React.FC = () => (
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
           <Skeleton width="14px" height="14px" borderRadius="4px" muted />
-          <Skeleton width="118px" height="13px" />
-          <Skeleton width="24px" height="18px" borderRadius="999px" muted />
+          <Skeleton width="118px" height="13px" borderRadius="9999px" />
+          <Skeleton width="24px" height="19px" borderRadius="9999px" muted />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.75rem' }}>
           <WorkflowCardSkeleton />
           <WorkflowCardSkeleton />
           <WorkflowCardSkeleton />

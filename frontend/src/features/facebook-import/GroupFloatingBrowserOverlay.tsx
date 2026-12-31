@@ -22,6 +22,7 @@ import {
   clipNativeBoundsAroundCanvasesDrawer,
 } from '../workflow/WorkflowCanvasListDrawer';
 import { CloudInteractiveViewport } from '../../components/ui/CloudInteractiveViewport';
+import { Select } from '../../components/ui/Select';
 
 export interface GroupPostRunQueue {
   urls: string[];
@@ -1957,10 +1958,13 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               }}
             >
               <FiZap size={11} style={{ color: isDark ? '#A1A1AA' : '#64748B', flexShrink: 0 }} />
-              <select
-                value={parallelTabs}
-                onChange={(e) => {
-                  const val = Number(e.target.value) || 3;
+              <Select
+                width="82px"
+                height="24px"
+                isSearchable={false}
+                value={String(parallelTabs)}
+                onChange={(rawVal) => {
+                  const val = Number(rawVal) || 3;
                   setParallelTabs(val);
                   parallelTabsRef.current = val;
                   try {
@@ -1985,22 +1989,11 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                     }
                   }
                 }}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'inherit',
-                  fontSize: '0.6875rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  outline: 'none',
-                }}
-              >
-                {[1, 2, 3, 4, 5, 6].map((n) => (
-                  <option key={n} value={n} style={{ backgroundColor: '#1F2328', color: '#F8FAFC' }}>
-                    {n}x Tabs
-                  </option>
-                ))}
-              </select>
+                options={[1, 2, 3, 4, 5, 6].map((n) => ({
+                  value: String(n),
+                  label: `${n}x Tabs`,
+                }))}
+              />
             </label>
 
             {/* Manual / Auto Post Switch */}

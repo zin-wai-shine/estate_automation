@@ -279,6 +279,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
   // Floating auto-hiding top navbar in canvas mode with smooth animation & professional backdrop/shadow
   const [isCanvasNavHovered, setIsCanvasNavHovered] = useState<boolean>(false);
+  const [isDesktopScrolled, setIsDesktopScrolled] = useState<boolean>(false);
   const navHoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const handleNavMouseEnter = () => {
@@ -327,8 +328,49 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       mainRef.current.scrollTop = 0;
     }
     const rafId = requestAnimationFrame(resetOuterScroll);
+    setIsDesktopScrolled(false);
     return () => cancelAnimationFrame(rafId);
   }, [location.pathname, location.search, isCurrentlyInCanvas, isMobile]);
+
+  // Track desktop scroll state to reveal subtle frosted glass blur behind the floating top header
+  useEffect(() => {
+    if (isMobile || isCurrentlyInCanvas || typeof window === 'undefined') {
+      setIsDesktopScrolled(false);
+      return;
+    }
+    const updateScrolled = () => {
+      const winY = window.scrollY || document.documentElement.scrollTop || 0;
+      const mainY = mainRef.current?.scrollTop || 0;
+      const wrapY = contentWrapRef.current?.scrollTop || 0;
+      setIsDesktopScrolled(winY > 8 || mainY > 8 || wrapY > 8);
+    };
+    const handleScrollEvent = (e: Event) => {
+      const target = e.target as HTMLElement | Document | Window | null;
+      if (
+        !target ||
+        target === window ||
+        target === document ||
+        target === document.documentElement ||
+        target === document.body ||
+        target === mainRef.current ||
+        target === contentWrapRef.current
+      ) {
+        updateScrolled();
+      } else if (
+        target instanceof HTMLElement &&
+        mainRef.current?.contains(target) &&
+        target.scrollHeight > target.clientHeight + 24 &&
+        target.clientHeight > 240
+      ) {
+        setIsDesktopScrolled(target.scrollTop > 8 || (window.scrollY || 0) > 8);
+      }
+    };
+    updateScrolled();
+    window.addEventListener('scroll', handleScrollEvent, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('scroll', handleScrollEvent, true);
+    };
+  }, [isMobile, isCurrentlyInCanvas, location.pathname]);
 
   // Snap iOS PWA viewport back after keyboard dismiss / accidental window scroll while in full-screen canvas
   useEffect(() => {
@@ -408,11 +450,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       <header
         className={isMobile ? 'ea-mobile-app-header' : undefined}
         style={{
-          height: isMobile ? 'calc(84px + env(safe-area-inset-top, 0px))' : '56px',
+          height: isMobile ? 'calc(84px + env(safe-area-inset-top, 0px))' : '68px',
           width: '100%',
           flexShrink: 0,
-          backgroundColor: isMobile ? 'transparent' : 'var(--bg-secondary)',
-          borderBottom: isMobile ? 'none' : '1px solid var(--border-color)',
+          backgroundColor: 'transparent',
+          borderBottom: 'none',
           display: (isMobile && isCurrentlyInCanvas) || isContractWorkspaceView ? 'none' : 'flex',
           alignItems: 'center',
           position: 'fixed',
@@ -527,7 +569,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: isCollapsed ? 'center' : 'flex-start',
-                      borderRight: '1px solid var(--border-color)',
+                      backgroundColor: 'var(--bg-secondary)',
+                      borderRight: 'none',
                       borderBottom: 'none',
                       pointerEvents: 'auto',
                       boxSizing: 'border-box',
@@ -547,7 +590,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                             objectFit: 'cover',
                             flexShrink: 0,
                             backgroundColor: '#FFFFFF',
-                            border: '1px solid var(--border-color)',
+                            border: 'none',
                           }}
                         />
                         <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
@@ -569,7 +612,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                           borderRadius: '7px',
                           objectFit: 'cover',
                           backgroundColor: '#FFFFFF',
-                          border: '1px solid var(--border-color)',
+                          border: 'none',
                         }}
                       />
                     )}
@@ -577,53 +620,68 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                 );
               })()}
 
-              {/* Top-Right Header Content */}
+              {/* Top-Right Header Content (Frameless at top, subtle frosted blur when scrolled) */}
               <div
+                className={`ea-desktop-header-bar${isDesktopScrolled ? ' is-scrolled' : ''}`}
                 style={{
                   flex: 1,
                   height: '100%',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '0 1.25rem',
-                  gap: '1rem',
+                  justifyContent: 'center',
                   position: 'relative',
                   borderBottom: 'none',
                   boxSizing: 'border-box',
                   pointerEvents: 'none',
                 }}
               >
-                <div id="header-title-portal" style={{ display: 'flex', alignItems: 'center', minWidth: 0, zIndex: 5, pointerEvents: 'auto' }}>
-                  {activeTab !== 'testing' && activeTab !== 'watermark' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <h2 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0 }}>
-                          {currentNav.label}
-                        </h2>
-                      </div>
-                      <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                        Workflow Engine · Real Estate SaaS
-                      </span>
-                    </div>
-                  )}
-                </div>
                 <div
-                  id="header-center-portal"
                   style={{
-                    position: 'absolute',
-                    left: '50%',
-                    top: '50%',
-                    transform: 'translate(-50%, -50%)',
+                    width: '100%',
+                    maxWidth: isCurrentlyInCanvas || isContractStudio ? '100%' : '1400px',
+                    height: '100%',
+                    margin: '0 auto',
+                    padding: '0 1.25rem',
                     display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    pointerEvents: 'auto',
-                    zIndex: 10,
+                    justifyContent: 'space-between',
+                    gap: '1rem',
+                    position: 'relative',
+                    boxSizing: 'border-box',
                   }}
-                />
+                >
+                  <div id="header-title-portal" style={{ display: 'flex', alignItems: 'center', minWidth: 0, zIndex: 5, pointerEvents: 'auto' }}>
+                    {activeTab !== 'testing' && activeTab !== 'watermark' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <h2 style={{ fontSize: '1.125rem', fontWeight: 700, letterSpacing: '-0.024em', lineHeight: 1.15, color: 'var(--text-primary)', margin: 0 }}>
+                            {currentNav.label}
+                          </h2>
+                        </div>
+                        <span style={{ fontSize: '0.71875rem', letterSpacing: '-0.005em', color: 'var(--text-muted)' }}>
+                          Workflow Engine · Real Estate SaaS
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    id="header-center-portal"
+                    style={{
+                      position: 'absolute',
+                      left: '50%',
+                      top: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'auto',
+                      zIndex: 10,
+                    }}
+                  />
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexShrink: 0, zIndex: 5, pointerEvents: 'auto' }}>
-                  <div id="header-action-portal" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0, pointerEvents: 'auto' }} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flexShrink: 0, zIndex: 5, pointerEvents: 'auto' }}>
+                    <div id="header-action-portal" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0, pointerEvents: 'auto' }} />
+                  </div>
                 </div>
               </div>
             </>
@@ -654,7 +712,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         style={{
           width: isMobile ? '100%' : (isCanvasSidebarVisible ? '56px' : (isCollapsed ? '56px' : '250px')),
           backgroundColor: isMobile ? (isDark ? '#1C1C1E' : '#F2F2F7') : 'var(--bg-secondary)',
-          borderRight: isMobile ? 'none' : ((isCurrentlyInCanvas && !isCanvasSidebarVisible) ? 'none' : '1px solid var(--border-color)'),
+          borderRight: 'none',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
@@ -663,7 +721,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             ? 0
             : (isCurrentlyInCanvas
               ? (isCanvasSidebarVisible ? 0 : 'calc(84px + env(safe-area-inset-top, 0px))')
-              : (isContractWorkspaceView ? 0 : '56px')),
+              : (isContractWorkspaceView ? 0 : '68px')),
           bottom: 0,
           left: 0,
           right: isMobile ? 0 : 'auto',
@@ -698,7 +756,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: isCollapsed ? 'center' : 'flex-start',
-              borderBottom: '1px solid var(--border-color)',
+              borderBottom: 'none',
               boxSizing: 'border-box',
               flexShrink: 0,
             }}
@@ -715,7 +773,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                     objectFit: 'cover',
                     flexShrink: 0,
                     backgroundColor: '#FFFFFF',
-                    border: '1px solid var(--border-color)',
+                    border: 'none',
                   }}
                 />
                 <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', textAlign: 'left' }}>
@@ -737,7 +795,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                   borderRadius: '7px',
                   objectFit: 'cover',
                   backgroundColor: '#FFFFFF',
-                  border: '1px solid var(--border-color)',
+                  border: 'none',
                 }}
               />
             )}
@@ -799,7 +857,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                 : (isCollapsed ? '0.625rem 0.25rem' : '0.875rem 0.625rem'),
               display: 'flex',
               flexDirection: 'column',
-              gap: isMobile ? '20px' : '0.75rem',
+              gap: isMobile ? '20px' : (isCollapsed ? '1.75rem' : '0.875rem'),
             }}
           >
             {navSections.map((section, sIdx) => (
@@ -821,31 +879,27 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                   >
                     {section.title}
                   </span>
-                ) : (
-                  sIdx > 0 && (
-                    <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '0.375rem 0.5rem' }} />
-                  )
-                )}
+                ) : null}
 
                 {/* Section Items (Grouped iOS card on mobile, flat list on desktop) */}
                 <div className={isMobile ? 'ea-mobile-nav-group' : undefined} style={!isMobile ? { display: 'flex', flexDirection: 'column', gap: '0.25rem' } : undefined}>
                   {section.items.map((item, itemIdx) => {
                     const isActive = activeTab === item.id;
 
-                    // Colors cleanly adapted for both light and dark mode with ZERO glow
+                    // Colors adapt dynamically to Theme (Slate/Charcoal/Light) AND Accent (Blue/Orange)
                     const activeBg = isDark
-                      ? (isMobile ? 'rgba(10, 132, 255, 0.16)' : '#326EE6')
-                      : (isMobile ? 'rgba(0, 122, 255, 0.1)' : 'rgba(37, 99, 235, 0.1)');
+                      ? (isMobile ? 'var(--accent-primary-alpha)' : 'var(--accent-primary)')
+                      : 'var(--accent-primary-alpha)';
                     const activeBorder = isMobile
                       ? 'none'
-                      : (isDark ? '1px solid #326EE6' : '1px solid rgba(37, 99, 235, 0.25)');
+                      : (isDark ? '1px solid var(--accent-primary)' : '1px solid rgba(var(--accent-rgb), 0.25)');
                     const activeTextColor = isMobile
-                      ? (isDark ? '#FFFFFF' : '#007AFF')
-                      : (isDark ? '#FFFFFF' : '#1D4ED8');
+                      ? (isDark ? '#FFFFFF' : 'var(--accent-primary)')
+                      : (isDark ? '#FFFFFF' : 'var(--accent-primary)');
 
                     const iconColor = isMobile
                       ? (isActive ? '#FFFFFF' : (isDark ? 'rgba(235, 235, 245, 0.9)' : '#1C1C1E'))
-                      : (isActive ? (isDark ? '#FFFFFF' : '#1D4ED8') : 'var(--text-secondary)');
+                      : (isActive ? (isDark ? '#FFFFFF' : 'var(--accent-primary)') : 'var(--text-secondary)');
 
                     return (
                       <a
@@ -915,7 +969,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                               borderRadius: isMobile ? '9px' : undefined,
                               backgroundColor: isMobile
                                 ? (isActive
-                                  ? '#0A84FF'
+                                  ? 'var(--accent-primary)'
                                   : (isDark ? 'rgba(120, 120, 128, 0.24)' : 'rgba(120, 120, 128, 0.12)'))
                                 : undefined,
                               display: 'flex',
@@ -948,10 +1002,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                                   fontSize: '0.75rem',
                                   fontWeight: 700,
                                   backgroundColor: isActive
-                                    ? (isDark ? 'rgba(10, 132, 255, 0.28)' : 'rgba(0, 122, 255, 0.15)')
+                                    ? 'rgba(var(--accent-rgb), 0.24)'
                                     : (isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)'),
                                   color: isActive
-                                    ? (isDark ? '#64D2FF' : '#007AFF')
+                                    ? (isDark ? '#FFFFFF' : 'var(--accent-primary)')
                                     : 'var(--text-secondary)',
                                 }}
                               >
@@ -963,8 +1017,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                                 style={{
                                   fontSize: isMobile ? '1rem' : '0.75rem',
                                   color: isMobile
-                                    ? (isActive ? (isDark ? '#64D2FF' : '#007AFF') : (isDark ? 'rgba(235, 235, 245, 0.35)' : 'rgba(60, 60, 67, 0.35)'))
-                                    : (isDark ? '#60A5FA' : '#2563EB'),
+                                    ? (isActive ? 'var(--accent-primary)' : (isDark ? 'rgba(235, 235, 245, 0.35)' : 'rgba(60, 60, 67, 0.35)'))
+                                    : (isDark ? '#FFFFFF' : 'var(--accent-primary)'),
                                 }}
                               />
                             )}
@@ -981,7 +1035,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
         {/* Sidebar Footer Section (Collapse Button) */}
         {!isMobile && (
-          <div style={{ borderTop: '1px solid var(--border-color)', backgroundColor: 'var(--bg-secondary)', padding: '0.375rem 0.625rem' }}>
+          <div style={{ borderTop: 'none', backgroundColor: 'var(--bg-secondary)', padding: '0.375rem 0.625rem' }}>
             <button
               type="button"
               onClick={() => {
@@ -1003,21 +1057,19 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                 color: isDark ? '#E5E7EB' : 'var(--text-muted)',
                 fontSize: '0.75rem',
                 fontWeight: 500,
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                background: isDark ? '#1D1F22' : '#F8FAFC',
+                border: 'none',
+                background: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(60, 60, 67, 0.06)',
                 cursor: 'pointer',
                 borderRadius: '8px',
                 transition: 'all 0.15s ease',
               }}
               onMouseEnter={(e) => {
                 e.currentTarget.style.color = isDark ? '#FFFFFF' : 'var(--text-primary)';
-                e.currentTarget.style.borderColor = '#326EE6';
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(50, 110, 230, 0.18)' : '#EFF6FF';
+                e.currentTarget.style.backgroundColor = 'var(--accent-primary-alpha)';
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.color = isDark ? '#E5E7EB' : 'var(--text-muted)';
-                e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
-                e.currentTarget.style.backgroundColor = isDark ? '#1D1F22' : '#F8FAFC';
+                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(60, 60, 67, 0.06)';
               }}
               title={isCanvasMode ? 'Hide sidebar' : (isCollapsed ? 'Expand sidebar' : 'Collapse sidebar')}
             >
@@ -1034,8 +1086,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         style={{
           flex: 1,
           marginLeft: isMobile ? 0 : currentSidebarWidth,
-          marginTop: isMobile ? 0 : (isCurrentlyInCanvas || isContractWorkspaceView ? 0 : '56px'),
-          height: isCurrentlyInCanvas || isContractWorkspaceView ? (isMobile ? '100%' : '100vh') : (isContractStudio && !isMobile ? 'calc(100vh - 56px)' : 'auto'),
+          marginTop: isMobile ? 0 : (isCurrentlyInCanvas || isContractWorkspaceView ? 0 : '68px'),
+          height: isCurrentlyInCanvas || isContractWorkspaceView ? (isMobile ? '100%' : '100vh') : (isContractStudio && !isMobile ? 'calc(100vh - 68px)' : 'auto'),
           minHeight: isMobile && isCurrentlyInCanvas ? 0 : undefined,
           display: 'flex',
           flexDirection: 'column',
@@ -1052,7 +1104,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
               ? 0
               : isContractStudio
                 ? (isMobile ? 'calc(76px + env(safe-area-inset-top, 0px))' : 0)
-                : (isMobile ? 'calc(92px + env(safe-area-inset-top, 0px))' : '1.25rem'),
+                : (isMobile ? 'calc(92px + env(safe-area-inset-top, 0px))' : '0.75rem'),
             paddingRight: isCurrentlyInCanvas || isContractStudio
               ? 0
               : (isMobile ? 'max(0.75rem, env(safe-area-inset-right, 0px))' : '1.25rem'),

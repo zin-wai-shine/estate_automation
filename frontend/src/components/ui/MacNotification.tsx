@@ -81,6 +81,7 @@ export const MacNotificationHost: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
+      className="ea-mac-notification"
       style={{
         position: 'fixed',
         top: '22px',
@@ -88,11 +89,11 @@ export const MacNotificationHost: React.FC = () => {
         zIndex: 9999999,
         width: '350px',
         maxWidth: 'calc(100vw - 40px)',
-        backgroundColor: isDark ? 'rgba(28, 33, 40, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+        backgroundColor: isDark ? 'rgba(28, 28, 30, 0.86)' : 'rgba(255, 255, 255, 0.9)',
         backdropFilter: 'blur(28px) saturate(190%)',
         WebkitBackdropFilter: 'blur(28px) saturate(190%)',
-        border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid rgba(0, 0, 0, 0.1)',
-        borderRadius: '16px',
+        border: isDark ? '0.5px solid rgba(255, 255, 255, 0.14)' : '0.5px solid rgba(60, 60, 67, 0.14)',
+        borderRadius: '18px',
         boxShadow: isDark
           ? '0 20px 45px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
           : '0 20px 45px rgba(0, 0, 0, 0.14), 0 4px 14px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7)',

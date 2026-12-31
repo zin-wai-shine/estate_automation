@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import type { PromptTemplate } from '../../types';
 import { Button } from '../../components/ui/Button';
@@ -8,6 +9,8 @@ import { ConfirmSafetyCheckbox } from '../../components/ui/ConfirmSafetyCheckbox
 import { Input } from '../../components/ui/Input';
 import { CustomDropdown } from '../../components/ui/CustomDropdown';
 import type { DropdownOption } from '../../components/ui/CustomDropdown';
+import { Select } from '../../components/ui/Select';
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch';
 import { showMacNotification } from '../../components/ui/MacNotification';
 import {
   FiFileText,
@@ -25,6 +28,8 @@ import {
   FiCheck,
   FiChevronLeft,
   FiChevronRight,
+  FiSliders,
+  FiX,
 } from 'react-icons/fi';
 
 const INITIAL_DEFAULT_TEMPLATES: PromptTemplate[] = [
@@ -548,6 +553,21 @@ export const PromptTemplatesView: React.FC = () => {
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [isMobile, setIsMobile] = useState<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsMobile(window.innerWidth <= 768);
+      setHeaderActionEl(document.getElementById('header-action-portal'));
+    };
+    setHeaderActionEl(document.getElementById('header-action-portal'));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const filteredPrompts = prompts.filter((p) => {
     const matchesSearch =
@@ -573,210 +593,563 @@ export const PromptTemplatesView: React.FC = () => {
   }, [currentPage, totalPages]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%', maxWidth: '1280px', margin: '0 auto', boxSizing: 'border-box' }}>
-      {/* Clean Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <div
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '8px',
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-color)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--text-secondary)',
-              flexShrink: 0,
-            }}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '0.75rem' : '1.5rem', width: '100%', maxWidth: '1280px', margin: '0 auto', boxSizing: 'border-box', minWidth: 0, paddingBottom: isMobile && totalPages > 1 ? '92px' : undefined }}>
+      {/* Hidden File Input for Excel Import (shared by desktop toolbar & mobile bottom sheet) */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleImportFileChange}
+        accept=".xlsx,.xls,.csv"
+        style={{ display: 'none' }}
+      />
+
+      {/* Mobile Header Actions Portaled into Top Navbar (matches Properties List) */}
+      {isMobile && headerActionEl && createPortal(
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          <button
+            type="button"
+            className={`ea-prop-mob-header-icon${categoryFilter !== 'ALL' ? ' is-active' : ''}`}
+            onClick={() => setIsMobileSheetOpen(true)}
+            aria-label="Filters & Options"
+            style={{ position: 'relative' }}
           >
-            <FiFileText size={17} />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <h2 style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.01em' }}>
-                Prompt Templates
-              </h2>
+            <FiSliders size={16} />
+            {categoryFilter !== 'ALL' && (
               <span
                 style={{
-                  fontSize: '0.6875rem',
-                  fontWeight: 500,
-                  padding: '2px 8px',
+                  position: 'absolute',
+                  top: '7px',
+                  right: '7px',
+                  width: '7px',
+                  height: '7px',
                   borderRadius: '9999px',
-                  backgroundColor: 'var(--bg-surface)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-secondary)',
+                  backgroundColor: 'var(--accent-primary)',
                 }}
-              >
-                {prompts.length} Templates
-              </span>
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            className="ea-prop-mob-header-add"
+            onClick={() => setIsCreating(true)}
+          >
+            <FiPlus size={16} />
+            <span>New</span>
+          </button>
+        </div>,
+        headerActionEl
+      )}
+
+      {/* Desktop Header */}
+      {!isMobile && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <div
+              style={{
+                width: '36px',
+                height: '36px',
+                borderRadius: '8px',
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-color)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--text-secondary)',
+                flexShrink: 0,
+              }}
+            >
+              <FiFileText size={17} />
             </div>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
-              Manage structured AI copy prompts and dynamic variables for listings and marketing copy.
-            </p>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <h2 style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.01em' }}>
+                  Prompt Templates
+                </h2>
+                <span
+                  style={{
+                    fontSize: '0.6875rem',
+                    fontWeight: 500,
+                    padding: '2px 8px',
+                    borderRadius: '9999px',
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border-color)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {prompts.length} Templates
+                </span>
+              </div>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
+                Manage structured AI copy prompts and dynamic variables for listings and marketing copy.
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="ea-url-pill-action"
+              onClick={() => fileInputRef.current?.click()}
+              style={{
+                height: '32px',
+                padding: '0 0.875rem',
+                borderRadius: '9999px',
+                backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                border: '0.5px solid var(--border-color)',
+                color: 'var(--text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.375rem',
+                cursor: 'pointer',
+                flexShrink: 0,
+                transition: 'background-color 0.15s ease',
+              }}
+            >
+              <FiUpload size={13} />
+              <span>Import Excel</span>
+            </button>
+
+            <button
+              type="button"
+              className="ea-url-pill-action"
+              onClick={handleExportExcel}
+              style={{
+                height: '32px',
+                padding: '0 0.875rem',
+                borderRadius: '9999px',
+                backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                border: '0.5px solid var(--border-color)',
+                color: 'var(--text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.375rem',
+                cursor: 'pointer',
+                flexShrink: 0,
+                transition: 'background-color 0.15s ease',
+              }}
+            >
+              <FiDownload size={13} />
+              <span>Export Excel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsCreating(true)}
+              style={{
+                height: '32px',
+                padding: '0 1rem',
+                borderRadius: '9999px',
+                backgroundColor: 'var(--accent-primary)',
+                border: 'none',
+                color: '#FFFFFF',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                boxShadow: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.375rem',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                transition: 'background-color 0.15s ease, transform 0.12s ease',
+              }}
+            >
+              <FiPlus size={14} />
+              <span>New Template</span>
+            </button>
           </div>
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {/* Hidden File Input for Excel Import */}
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleImportFileChange}
-            accept=".xlsx,.xls,.csv"
-            style={{ display: 'none' }}
-          />
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            style={{
-              height: '32px',
-              padding: '0 0.75rem',
-              borderRadius: '6px',
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-color)',
-              color: 'var(--text-primary)',
-              fontSize: '0.75rem',
-              fontWeight: 500,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.375rem',
-              cursor: 'pointer',
-              transition: 'background-color 0.15s ease',
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
-            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
-          >
-            <FiUpload size={13} />
-            <span>Import Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            style={{
-              height: '32px',
-              padding: '0 0.75rem',
-              borderRadius: '6px',
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-color)',
-              color: 'var(--text-primary)',
-              fontSize: '0.75rem',
-              fontWeight: 500,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.375rem',
-              cursor: 'pointer',
-              transition: 'background-color 0.15s ease',
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
-            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
-          >
-            <FiDownload size={13} />
-            <span>Export Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsCreating(true)}
-            style={{
-              height: '32px',
-              padding: '0 0.875rem',
-              borderRadius: '6px',
-              backgroundColor: 'var(--bg-surface-hover)',
-              border: '1px solid var(--border-color)',
-              color: 'var(--text-primary)',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.375rem',
-              cursor: 'pointer',
-              transition: 'background-color 0.15s ease',
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--border-color)')}
-            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
-          >
-            <FiPlus size={14} />
-            <span>New Template</span>
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Filter Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: 'min(280px, 100%)', flexWrap: 'wrap' }}>
-          {/* Search Bar */}
-          <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
-            <FiSearch style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)', fontSize: '0.875rem' }} />
-            <input
-              type="text"
-              placeholder="Search templates or variables..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                width: '100%',
-                height: '34px',
-                padding: '0 0.75rem 0 2.125rem',
-                backgroundColor: 'var(--bg-secondary)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '6px',
-                outline: 'none',
-                fontSize: '0.75rem',
-                boxSizing: 'border-box',
-              }}
-            />
+      {isMobile ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div className="ea-mob-search-pill" style={{ flex: 1 }}>
+              <FiSearch style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '0.9rem', pointerEvents: 'none' }} />
+              <input
+                type="text"
+                placeholder="Search templates or variables..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery('')}
+                  style={{
+                    position: 'absolute',
+                    right: '8px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    width: '26px',
+                    height: '26px',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: 'rgba(120, 120, 128, 0.2)',
+                    color: 'var(--text-secondary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <FiX size={13} />
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Clean Custom React Dropdown */}
-          <div style={{ width: '190px' }}>
-            <CustomDropdown
-              options={categoryOptions}
-              value={categoryFilter}
-              onChange={(val) => setCategoryFilter(val)}
-            />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '0 2px' }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+              Showing {filteredPrompts.length} of {prompts.length} Templates
+            </span>
+            {categoryFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('ALL')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '2px 9px',
+                  borderRadius: '9999px',
+                  border: '0.5px solid rgba(var(--accent-rgb), 0.35)',
+                  backgroundColor: 'rgba(var(--accent-rgb), 0.14)',
+                  color: 'var(--accent-primary)',
+                  fontSize: '0.71875rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <span>{formatCategoryLabel(categoryFilter)}</span>
+                <FiX size={11} />
+              </button>
+            )}
           </div>
         </div>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: 0, flexWrap: 'wrap' }}>
+            {/* Search Bar */}
+            <div style={{ position: 'relative', width: '100%', maxWidth: '340px' }}>
+              <FiSearch style={{ position: 'absolute', left: '0.875rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '0.9rem', pointerEvents: 'none' }} />
+              <input
+                type="text"
+                className="ea-ui-input"
+                placeholder="Search templates or variables..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{
+                  width: '100%',
+                  height: '36px',
+                  padding: '0 0.875rem 0 2.35rem',
+                  backgroundColor: 'rgba(118, 118, 128, 0.14)',
+                  color: 'var(--text-primary)',
+                  border: '0.5px solid var(--border-color)',
+                  borderRadius: '9999px',
+                  outline: 'none',
+                  fontSize: '0.8125rem',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </div>
 
-        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-          Showing {filteredPrompts.length} of {prompts.length} Templates
-        </span>
-      </div>
+            {/* Clean Custom React Dropdown */}
+            <div className="ea-pt-category-wrap" style={{ width: '190px' }}>
+              <CustomDropdown
+                options={categoryOptions}
+                value={categoryFilter}
+                onChange={(val) => setCategoryFilter(val)}
+              />
+            </div>
+          </div>
 
-      {/* Data Table Container */}
-      <div
-        style={{
-          width: '100%',
-          backgroundColor: 'var(--bg-secondary)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '8px',
-          overflow: 'hidden',
-        }}
-      >
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+            Showing {filteredPrompts.length} of {prompts.length} Templates
+          </span>
+        </div>
+      )}
+
+      {/* Mobile Apple Cards vs Desktop Data Table */}
+      {isMobile ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
+          {filteredPrompts.length === 0 ? (
+            <div className="ea-mob-card" style={{ padding: '2.25rem 1rem', alignItems: 'center', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+              No prompt templates found matching your search.
+            </div>
+          ) : (
+            paginatedPrompts.map((prompt) => {
+              const isCopied = copiedRowId === prompt.id;
+              return (
+                <div
+                  key={prompt.id}
+                  className="ea-mob-card"
+                  onClick={() => setActivePrompt(prompt)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <div className="ea-mob-card-body">
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            width: '36px',
+                            height: '36px',
+                            borderRadius: '11px',
+                            backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                            border: '0.5px solid var(--border-color)',
+                            color: 'var(--text-secondary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '0.95rem',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <FiFileText />
+                        </div>
+                        <div style={{ fontSize: '0.9rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', lineHeight: 1.3, minWidth: 0, wordBreak: 'break-word' }}>
+                          {prompt.name}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => toggleActive(prompt.id, e)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '3px 9px',
+                          borderRadius: '9999px',
+                          border: '0.5px solid var(--border-color)',
+                          backgroundColor: prompt.active ? 'var(--status-success-bg)' : 'rgba(120, 120, 128, 0.14)',
+                          color: prompt.active ? 'var(--status-success)' : 'var(--text-muted)',
+                          fontSize: '0.71875rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: '6px',
+                            height: '6px',
+                            borderRadius: '50%',
+                            backgroundColor: prompt.active ? 'var(--status-success)' : 'var(--text-muted)',
+                          }}
+                        />
+                        {prompt.active ? 'Active' : 'Off'}
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', paddingLeft: '46px' }}>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          padding: '2px 9px',
+                          borderRadius: '9999px',
+                          fontSize: '0.71875rem',
+                          fontWeight: 600,
+                          backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {formatCategoryLabel(prompt.category)}
+                      </span>
+                      <span style={{ fontSize: '0.71875rem', fontWeight: 500, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {prompt.version}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="ea-mob-card-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className={`ea-mob-card-btn${isCopied ? ' is-success' : ''}`}
+                      onClick={() => handleCopyPromptText(prompt.templateText || '', prompt.id)}
+                    >
+                      {isCopied ? <FiCheck size={14} /> : <FiCopy size={14} />}
+                      <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ea-mob-card-btn"
+                      onClick={() => setActivePrompt({ ...prompt })}
+                    >
+                      <FiEdit2 size={13} />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ea-mob-card-icon-btn"
+                      onClick={(e) => handleDeletePrompt(prompt.id, e)}
+                      aria-label="Delete template"
+                    >
+                      <FiTrash2 size={15} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+
+          {totalPages > 1 && (
+            <div className="ea-prop-mob-pager-dock">
+              <div className="ea-prop-mob-pager">
+                <span className="ea-prop-mob-pager-info">
+                  <strong>{pageStartIndex + 1}–{Math.min(pageStartIndex + pageSize, filteredPrompts.length)}</strong> of <strong>{filteredPrompts.length}</strong>
+                </span>
+                <div className="ea-prop-mob-pager-controls">
+                  <button
+                    type="button"
+                    className="ea-prop-mob-pager-btn"
+                    disabled={safeCurrentPage <= 1}
+                    onClick={() => {
+                      setCurrentPage((p) => Math.max(1, p - 1));
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    aria-label="Previous page"
+                  >
+                    <FiChevronLeft size={16} />
+                  </button>
+                  <span className="ea-prop-mob-pager-page">
+                    {safeCurrentPage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="ea-prop-mob-pager-btn"
+                    disabled={safeCurrentPage >= totalPages}
+                    onClick={() => {
+                      setCurrentPage((p) => Math.min(totalPages, p + 1));
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    aria-label="Next page"
+                  >
+                    <FiChevronRight size={16} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Mobile Filters & Excel Options Bottom Sheet */}
+          <Modal
+            isOpen={isMobileSheetOpen}
+            onClose={() => setIsMobileSheetOpen(false)}
+            title="Filters & Options"
+            maxWidth="460px"
+            bodyPadding="0.9rem 1rem 1rem"
+            footer={
+              <div className="ea-prop-sheet-footer">
+                <button
+                  type="button"
+                  className="ea-prop-sheet-btn is-secondary"
+                  onClick={() => {
+                    setCategoryFilter('ALL');
+                    setPageSize(10);
+                  }}
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  className="ea-prop-sheet-btn is-primary"
+                  onClick={() => setIsMobileSheetOpen(false)}
+                >
+                  Done
+                </button>
+              </div>
+            }
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  Category
+                </label>
+                <Select
+                  options={categoryOptions}
+                  value={categoryFilter}
+                  onChange={(val) => setCategoryFilter(val)}
+                  width="100%"
+                  height="42px"
+                  placeholder="All Categories"
+                />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  Excel Tools
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="ea-mob-card-btn"
+                    style={{ height: '42px', minHeight: '42px', flexShrink: 0 }}
+                    onClick={() => {
+                      setIsMobileSheetOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <FiUpload size={15} />
+                    <span>Import Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ea-mob-card-btn"
+                    style={{ height: '42px', minHeight: '42px', flexShrink: 0 }}
+                    onClick={() => {
+                      setIsMobileSheetOpen(false);
+                      handleExportExcel();
+                    }}
+                  >
+                    <FiDownload size={15} />
+                    <span>Export Excel</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Modal>
+        </div>
+      ) : (
+        <div
+          className="ea-dt-table-card"
+          style={{
+            width: '100%',
+            backgroundColor: 'var(--bg-surface)',
+            border: '0.5px solid var(--border-color)',
+            borderRadius: '16px',
+            boxShadow: 'var(--shadow-sm)',
+            overflow: 'hidden',
+          }}
+        >
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
           <thead>
             <tr
               style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderBottom: '1px solid var(--border-color)',
+                backgroundColor: 'rgba(118, 118, 128, 0.08)',
+                borderBottom: '0.5px solid var(--border-color)',
               }}
             >
-              <th style={{ padding: '0.625rem 1rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '48%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.78rem 1.05rem', fontSize: '0.71875rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.005em', width: '48%', whiteSpace: 'nowrap' }}>
                 Template
               </th>
-              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '18%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.78rem 0.9rem', fontSize: '0.71875rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.005em', width: '18%', whiteSpace: 'nowrap' }}>
                 Category
               </th>
-              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '10%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.78rem 0.9rem', fontSize: '0.71875rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.005em', width: '10%', whiteSpace: 'nowrap' }}>
                 Version
               </th>
-              <th style={{ padding: '0.625rem 0.875rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', width: '10%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.78rem 0.9rem', fontSize: '0.71875rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.005em', width: '10%', whiteSpace: 'nowrap' }}>
                 Status
               </th>
-              <th style={{ padding: '0.625rem 1rem', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', width: '14%', whiteSpace: 'nowrap' }}>
+              <th style={{ padding: '0.78rem 1.05rem', fontSize: '0.71875rem', fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '-0.005em', textAlign: 'right', width: '14%', whiteSpace: 'nowrap' }}>
                 Actions
               </th>
             </tr>
@@ -785,7 +1158,7 @@ export const PromptTemplatesView: React.FC = () => {
           <tbody>
             {filteredPrompts.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ padding: '3rem 1rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8125rem' }}>
+                <td colSpan={5} style={{ padding: '3.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84375rem' }}>
                   No prompt templates found matching your search.
                 </td>
               </tr>
@@ -793,37 +1166,36 @@ export const PromptTemplatesView: React.FC = () => {
               paginatedPrompts.map((prompt, idx) => (
                 <tr
                   key={prompt.id}
+                  className="ea-dt-row"
                   onClick={() => setActivePrompt(prompt)}
                   style={{
-                    borderBottom: idx === paginatedPrompts.length - 1 ? 'none' : '1px solid var(--border-color)',
+                    borderBottom: idx === paginatedPrompts.length - 1 ? 'none' : '0.5px solid var(--border-color)',
                     cursor: 'pointer',
-                    transition: 'background-color 0.12s ease',
+                    transition: 'background-color 0.14s ease',
                   }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                   {/* Template Name */}
-                  <td style={{ padding: '0.75rem 1rem' }}>
+                  <td style={{ padding: '0.78rem 1.05rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                       <div
                         style={{
                           width: '32px',
                           height: '32px',
-                          borderRadius: '6px',
-                          backgroundColor: 'var(--bg-surface)',
-                          border: '1px solid var(--border-color)',
+                          borderRadius: '10px',
+                          backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                          border: '0.5px solid var(--border-color)',
                           color: 'var(--text-secondary)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          fontSize: '0.9375rem',
+                          fontSize: '0.9rem',
                           flexShrink: 0,
                         }}
                       >
                         <FiFileText />
                       </div>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, letterSpacing: '-0.01em', color: 'var(--text-primary)' }}>
                           {prompt.name}
                         </div>
                       </div>
@@ -831,17 +1203,16 @@ export const PromptTemplatesView: React.FC = () => {
                   </td>
 
                   {/* Category */}
-                  <td style={{ padding: '0.75rem 0.875rem', whiteSpace: 'nowrap' }}>
+                  <td style={{ padding: '0.78rem 0.9rem', whiteSpace: 'nowrap' }}>
                     <span
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        padding: '2px 8px',
-                        borderRadius: '4px',
+                        padding: '0.18rem 0.6rem',
+                        borderRadius: '9999px',
                         fontSize: '0.6875rem',
-                        fontWeight: 500,
-                        backgroundColor: 'var(--bg-surface)',
-                        border: '1px solid var(--border-color)',
+                        fontWeight: 600,
+                        backgroundColor: 'rgba(120, 120, 128, 0.14)',
                         color: 'var(--text-secondary)',
                       }}
                     >
@@ -850,16 +1221,16 @@ export const PromptTemplatesView: React.FC = () => {
                   </td>
 
                   {/* Version */}
-                  <td style={{ padding: '0.75rem 0.875rem', whiteSpace: 'nowrap' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
+                  <td style={{ padding: '0.78rem 0.9rem', whiteSpace: 'nowrap' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
                       {prompt.version}
                     </span>
                   </td>
 
                   {/* Status */}
-                  <td style={{ padding: '0.75rem 0.875rem', whiteSpace: 'nowrap' }}>
+                  <td style={{ padding: '0.78rem 0.9rem', whiteSpace: 'nowrap' }}>
                     <div
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.75rem', whiteSpace: 'nowrap', cursor: 'pointer' }}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.75rem', whiteSpace: 'nowrap', cursor: 'pointer' }}
                       onClick={(e) => toggleActive(prompt.id, e)}
                       title="Click to toggle Active / Inactive"
                     >
@@ -880,31 +1251,26 @@ export const PromptTemplatesView: React.FC = () => {
                   </td>
 
                   {/* Actions */}
-                  <td style={{ padding: '0.75rem 1rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  <td style={{ padding: '0.78rem 1.05rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
+                        className="ea-url-pill-action"
                         onClick={() => handleCopyPromptText(prompt.templateText || '', prompt.id)}
                         style={{
                           height: '28px',
-                          padding: '0 0.625rem',
-                          borderRadius: '6px',
-                          backgroundColor: copiedRowId === prompt.id ? 'var(--status-success-bg)' : 'var(--bg-surface)',
-                          border: `1px solid ${copiedRowId === prompt.id ? 'var(--status-success)' : 'var(--border-color)'}`,
+                          padding: '0 0.72rem',
+                          borderRadius: '9999px',
+                          backgroundColor: copiedRowId === prompt.id ? 'var(--status-success-bg)' : 'rgba(120, 120, 128, 0.14)',
+                          border: `0.5px solid ${copiedRowId === prompt.id ? 'rgba(48, 209, 88, 0.32)' : 'var(--border-color)'}`,
                           color: copiedRowId === prompt.id ? 'var(--status-success)' : 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
+                          fontSize: '0.71875rem',
+                          fontWeight: 600,
                           display: 'inline-flex',
                           alignItems: 'center',
-                          gap: '0.375rem',
+                          gap: '0.32rem',
                           cursor: 'pointer',
-                          transition: 'background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease',
-                        }}
-                        onMouseEnter={(e) => {
-                          if (copiedRowId !== prompt.id) e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)';
-                        }}
-                        onMouseLeave={(e) => {
-                          if (copiedRowId !== prompt.id) e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
+                          transition: 'background-color 0.14s ease, color 0.14s ease',
                         }}
                         title="Copy Prompt Text"
                       >
@@ -913,24 +1279,23 @@ export const PromptTemplatesView: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        className="ea-url-pill-action"
                         onClick={() => setActivePrompt({ ...prompt })}
                         style={{
                           height: '28px',
-                          padding: '0 0.625rem',
-                          borderRadius: '6px',
-                          backgroundColor: 'var(--bg-surface)',
-                          border: '1px solid var(--border-color)',
+                          padding: '0 0.72rem',
+                          borderRadius: '9999px',
+                          backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                          border: '0.5px solid var(--border-color)',
                           color: 'var(--text-primary)',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
+                          fontSize: '0.71875rem',
+                          fontWeight: 600,
                           display: 'inline-flex',
                           alignItems: 'center',
-                          gap: '0.375rem',
+                          gap: '0.32rem',
                           cursor: 'pointer',
-                          transition: 'background-color 0.12s ease',
+                          transition: 'background-color 0.14s ease, color 0.14s ease',
                         }}
-                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
-                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
                         title="View & Edit Template"
                       >
                         <FiEdit2 size={12} />
@@ -938,31 +1303,8 @@ export const PromptTemplatesView: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        className="ea-url-icon-btn is-danger"
                         onClick={(e) => handleDeletePrompt(prompt.id, e)}
-                        style={{
-                          width: '28px',
-                          height: '28px',
-                          padding: 0,
-                          borderRadius: '6px',
-                          backgroundColor: 'var(--bg-surface)',
-                          border: '1px solid var(--border-color)',
-                          color: 'var(--text-secondary)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          transition: 'background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease',
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.backgroundColor = 'var(--status-danger-bg)';
-                          e.currentTarget.style.borderColor = 'var(--status-danger)';
-                          e.currentTarget.style.color = 'var(--status-danger)';
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
-                          e.currentTarget.style.borderColor = 'var(--border-color)';
-                          e.currentTarget.style.color = 'var(--text-secondary)';
-                        }}
                         title="Delete Template"
                       >
                         <FiTrash2 size={13} />
@@ -984,9 +1326,10 @@ export const PromptTemplatesView: React.FC = () => {
               justifyContent: 'space-between',
               flexWrap: 'wrap',
               gap: '0.75rem',
-              padding: '0.625rem 1rem',
-              backgroundColor: 'var(--bg-surface)',
-              borderTop: '1px solid var(--border-color)',
+              padding: '0.72rem 1.05rem',
+              backgroundColor: 'rgba(118, 118, 128, 0.06)',
+              borderTop: '0.5px solid var(--border-color)',
+              fontVariantNumeric: 'tabular-nums',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -998,8 +1341,8 @@ export const PromptTemplatesView: React.FC = () => {
                 of <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{filteredPrompts.length}</strong>
               </span>
 
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginRight: '0.25rem' }}>Rows:</span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginRight: '0.2rem' }}>Rows</span>
                 {[10, 20, 50].map((size) => (
                   <button
                     key={size}
@@ -1007,12 +1350,12 @@ export const PromptTemplatesView: React.FC = () => {
                     onClick={() => setPageSize(size)}
                     style={{
                       height: '26px',
-                      padding: '0 0.5rem',
-                      borderRadius: '6px',
-                      border: `1px solid ${pageSize === size ? 'var(--border-color-hover)' : 'var(--border-color)'}`,
-                      backgroundColor: pageSize === size ? 'var(--bg-surface-hover)' : 'var(--bg-secondary)',
+                      padding: '0 0.62rem',
+                      borderRadius: '9999px',
+                      border: `0.5px solid ${pageSize === size ? 'var(--border-color-hover)' : 'var(--border-color)'}`,
+                      backgroundColor: pageSize === size ? 'rgba(120, 120, 128, 0.28)' : 'rgba(120, 120, 128, 0.1)',
                       color: pageSize === size ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      fontSize: '0.75rem',
+                      fontSize: '0.71875rem',
                       fontWeight: pageSize === size ? 600 : 500,
                       cursor: 'pointer',
                       transition: 'background-color 0.12s ease, color 0.12s ease',
@@ -1024,25 +1367,26 @@ export const PromptTemplatesView: React.FC = () => {
               </div>
             </div>
 
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
               <button
                 type="button"
+                className="ea-url-pill-action"
                 disabled={safeCurrentPage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 style={{
                   height: '28px',
-                  padding: '0 0.5rem',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-secondary)',
+                  padding: '0 0.68rem',
+                  borderRadius: '9999px',
+                  border: '0.5px solid var(--border-color)',
+                  backgroundColor: 'rgba(120, 120, 128, 0.12)',
                   color: safeCurrentPage <= 1 ? 'var(--text-muted)' : 'var(--text-primary)',
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
+                  fontSize: '0.71875rem',
+                  fontWeight: 600,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.25rem',
+                  gap: '0.2rem',
                   cursor: safeCurrentPage <= 1 ? 'not-allowed' : 'pointer',
-                  opacity: safeCurrentPage <= 1 ? 0.6 : 1,
+                  opacity: safeCurrentPage <= 1 ? 0.4 : 1,
                 }}
               >
                 <FiChevronLeft size={13} />
@@ -1060,11 +1404,11 @@ export const PromptTemplatesView: React.FC = () => {
                       minWidth: '28px',
                       height: '28px',
                       padding: '0 0.5rem',
-                      borderRadius: '6px',
-                      border: `1px solid ${isActive ? 'var(--border-color-hover)' : 'var(--border-color)'}`,
-                      backgroundColor: isActive ? 'var(--bg-surface-hover)' : 'var(--bg-secondary)',
-                      color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      fontSize: '0.75rem',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: isActive ? 'var(--accent-primary)' : 'rgba(120, 120, 128, 0.12)',
+                      color: isActive ? '#FFFFFF' : 'var(--text-secondary)',
+                      fontSize: '0.71875rem',
                       fontWeight: isActive ? 600 : 500,
                       cursor: 'pointer',
                       transition: 'background-color 0.12s ease, color 0.12s ease',
@@ -1077,22 +1421,23 @@ export const PromptTemplatesView: React.FC = () => {
 
               <button
                 type="button"
+                className="ea-url-pill-action"
                 disabled={safeCurrentPage >= totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 style={{
                   height: '28px',
-                  padding: '0 0.5rem',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-secondary)',
+                  padding: '0 0.68rem',
+                  borderRadius: '9999px',
+                  border: '0.5px solid var(--border-color)',
+                  backgroundColor: 'rgba(120, 120, 128, 0.12)',
                   color: safeCurrentPage >= totalPages ? 'var(--text-muted)' : 'var(--text-primary)',
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
+                  fontSize: '0.71875rem',
+                  fontWeight: 600,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.25rem',
+                  gap: '0.2rem',
                   cursor: safeCurrentPage >= totalPages ? 'not-allowed' : 'pointer',
-                  opacity: safeCurrentPage >= totalPages ? 0.6 : 1,
+                  opacity: safeCurrentPage >= totalPages ? 0.4 : 1,
                 }}
               >
                 <span>Next</span>
@@ -1101,33 +1446,80 @@ export const PromptTemplatesView: React.FC = () => {
             </div>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       {/* Prompt Detail & Editor Modal */}
       {activePrompt && (
-        <Modal isOpen={!!activePrompt} onClose={() => setActivePrompt(null)} title={`Prompt Template Detail: ${activePrompt.name}`} maxWidth="600px">
+        <Modal
+          isOpen={!!activePrompt}
+          onClose={() => setActivePrompt(null)}
+          title={activePrompt.name}
+          maxWidth="600px"
+          bodyPadding={isMobile ? '0.9rem 1rem 1rem' : undefined}
+          footer={
+            <div className="ea-prop-sheet-footer">
+              <button
+                type="button"
+                className="ea-prop-sheet-btn is-secondary"
+                onClick={() => setActivePrompt(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="ea-prop-sheet-btn is-primary"
+                onClick={() => {
+                  if (!activePrompt.name.trim() || !activePrompt.templateText.trim()) {
+                    showMacNotification({
+                      title: 'Missing Required Fields',
+                      message: 'Please enter both a template name and prompt text.',
+                      type: 'danger',
+                    });
+                    return;
+                  }
+                  const savedItem: PromptTemplate = {
+                    ...activePrompt,
+                    name: activePrompt.name.trim(),
+                    templateText: activePrompt.templateText.trim(),
+                  };
+                  const updatedList = prompts.map((p) => (String(p.id) === String(savedItem.id) ? savedItem : p));
+                  persistPromptTemplates(updatedList);
+                  setPrompts(updatedList);
+                  setActivePrompt(null);
+                  showMacNotification({
+                    title: 'Template Saved',
+                    message: `Changes to "${savedItem.name}" were saved.`,
+                    type: 'success',
+                  });
+                }}
+              >
+                Save Changes
+              </button>
+            </div>
+          }
+        >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* Header info bar */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.625rem 0.875rem', borderRadius: '8px', backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.625rem 0.875rem', borderRadius: '12px', backgroundColor: 'rgba(118, 118, 128, 0.12)', border: '0.5px solid var(--border-color)', flexWrap: 'wrap', gap: '0.5rem' }}>
               <span
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  padding: '2px 8px',
-                  borderRadius: '4px',
-                  fontSize: '0.6875rem',
-                  fontWeight: 500,
-                  backgroundColor: 'var(--bg-secondary)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-secondary)',
+                  padding: '3px 10px',
+                  borderRadius: '9999px',
+                  fontSize: '0.71875rem',
+                  fontWeight: 600,
+                  backgroundColor: 'rgba(120, 120, 128, 0.18)',
+                  color: 'var(--text-primary)',
                 }}
               >
                 {formatCategoryLabel(activePrompt.category)}
               </span>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{activePrompt.version}</span>
-                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: activePrompt.active ? 'var(--text-primary)' : 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '0.375rem' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>{activePrompt.version}</span>
+                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: activePrompt.active ? 'var(--status-success)' : 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                   <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: activePrompt.active ? 'var(--status-success)' : 'var(--text-muted)' }} />
                   {activePrompt.active ? 'Active' : 'Inactive'}
                 </span>
@@ -1135,7 +1527,7 @@ export const PromptTemplatesView: React.FC = () => {
             </div>
 
             <div>
-              <label style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.375rem' }}>
+              <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.375rem' }}>
                 Template Name
               </label>
               <input
@@ -1144,57 +1536,54 @@ export const PromptTemplatesView: React.FC = () => {
                 onChange={(e) => setActivePrompt({ ...activePrompt, name: e.target.value })}
                 style={{
                   width: '100%',
-                  height: '36px',
-                  padding: '0 0.75rem',
-                  backgroundColor: 'var(--bg-secondary)',
+                  height: '42px',
+                  padding: '0 0.875rem',
+                  backgroundColor: 'rgba(118, 118, 128, 0.14)',
                   color: 'var(--text-primary)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '6px',
+                  border: '0.5px solid var(--border-color)',
+                  borderRadius: '12px',
                   outline: 'none',
-                  fontSize: '0.8125rem',
+                  fontSize: '0.875rem',
                   boxSizing: 'border-box',
                 }}
               />
             </div>
 
-            <div>
-              <CustomDropdown
-                label="Category"
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
+              <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Category
+              </label>
+              <Select
                 options={categoryFormOptions}
                 value={activePrompt.category}
                 onChange={(val) => setActivePrompt({ ...activePrompt, category: val as PromptTemplate['category'] })}
+                width="100%"
+                height="42px"
               />
             </div>
 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.375rem', gap: '0.5rem' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-                  Prompt Structure & Dynamic Variables ({'{title}'}, {'{price}'}, {'{location}'})
+                <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  Prompt Content
                 </label>
                 <button
                   type="button"
                   onClick={() => handleCopyPromptText(activePrompt.templateText)}
                   style={{
-                    height: '26px',
-                    padding: '0 0.625rem',
-                    borderRadius: '6px',
-                    backgroundColor: copiedPrompt ? 'var(--status-success-bg)' : 'var(--bg-surface)',
-                    border: `1px solid ${copiedPrompt ? 'var(--status-success)' : 'var(--border-color)'}`,
+                    height: '28px',
+                    padding: '0 0.75rem',
+                    borderRadius: '9999px',
+                    backgroundColor: copiedPrompt ? 'var(--status-success-bg)' : 'rgba(120, 120, 128, 0.16)',
+                    border: `0.5px solid ${copiedPrompt ? 'rgba(48, 209, 88, 0.35)' : 'var(--border-color)'}`,
                     color: copiedPrompt ? 'var(--status-success)' : 'var(--text-primary)',
                     fontSize: '0.75rem',
-                    fontWeight: 500,
+                    fontWeight: 600,
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '0.375rem',
+                    gap: '0.35rem',
                     cursor: 'pointer',
-                    transition: 'background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease',
                     flexShrink: 0,
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!copiedPrompt) e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = copiedPrompt ? 'var(--status-success-bg)' : 'var(--bg-surface)';
                   }}
                   title="Copy prompt text to clipboard"
                 >
@@ -1203,19 +1592,19 @@ export const PromptTemplatesView: React.FC = () => {
                 </button>
               </div>
               <textarea
-                rows={7}
+                rows={isMobile ? 6 : 7}
                 value={activePrompt.templateText}
                 onChange={(e) => setActivePrompt({ ...activePrompt, templateText: e.target.value })}
                 style={{
                   width: '100%',
-                  padding: '0.75rem',
-                  backgroundColor: 'var(--bg-main)',
+                  padding: '0.75rem 0.875rem',
+                  backgroundColor: 'rgba(118, 118, 128, 0.12)',
                   color: 'var(--text-primary)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '6px',
+                  border: '0.5px solid var(--border-color)',
+                  borderRadius: '12px',
                   outline: 'none',
-                  fontSize: '0.75rem',
-                  fontFamily: 'monospace',
+                  fontSize: '0.8125rem',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                   lineHeight: 1.55,
                   boxSizing: 'border-box',
                   resize: 'vertical',
@@ -1223,174 +1612,51 @@ export const PromptTemplatesView: React.FC = () => {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.75rem', borderTop: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={activePrompt.active}
-                  className="ea-apple-switch-pill-btn"
-                  onClick={() => {
-                    const updated = { ...activePrompt, active: !activePrompt.active };
-                    setActivePrompt(updated);
-                    const updatedList = prompts.map((p) => (String(p.id) === String(updated.id) ? updated : p));
-                    persistPromptTemplates(updatedList);
-                    setPrompts(updatedList);
-                    showMacNotification({
-                      title: updated.active ? 'Template Activated' : 'Template Deactivated',
-                      message: `"${updated.name}" is now ${updated.active ? 'Active' : 'Inactive'}.`,
-                      type: updated.active ? 'success' : 'info',
-                    });
-                  }}
-                  style={{
-                    height: '32px',
-                    padding: '0 0.625rem',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-color)',
-                    backgroundColor: 'var(--bg-surface)',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                  }}
-                  title={activePrompt.active ? 'Click to deactivate' : 'Click to activate'}
-                >
-                  <div
-                    className="ea-apple-switch-track"
-                    data-checked={activePrompt.active ? 'true' : 'false'}
-                    style={{
-                      width: '28px',
-                      height: '16px',
-                      borderRadius: '9999px',
-                      backgroundColor: activePrompt.active ? 'var(--status-success)' : 'var(--border-color)',
-                      position: 'relative',
-                      transition: 'background-color 0.15s ease',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <div
-                      className="ea-apple-switch-knob"
-                      style={{
-                        position: 'absolute',
-                        top: '2px',
-                        left: activePrompt.active ? '14px' : '2px',
-                        width: '12px',
-                        height: '12px',
-                        borderRadius: '50%',
-                        backgroundColor: '#FFFFFF',
-                        transition: 'left 0.15s ease',
-                      }}
-                    />
-                  </div>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 500, color: activePrompt.active ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
-                    {activePrompt.active ? 'Active' : 'Inactive'}
-                  </span>
-                </button>
+            <div
+              className="ea-pt-detail-status-row"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 2px 0', gap: '0.75rem' }}
+            >
+              <ToggleSwitch
+                checked={activePrompt.active}
+                activeColor="#30D158"
+                size="md"
+                label={activePrompt.active ? 'Active' : 'Inactive'}
+                onChange={(nextChecked) => {
+                  const updated = { ...activePrompt, active: nextChecked };
+                  setActivePrompt(updated);
+                  const updatedList = prompts.map((p) => (String(p.id) === String(updated.id) ? updated : p));
+                  persistPromptTemplates(updatedList);
+                  setPrompts(updatedList);
+                  showMacNotification({
+                    title: updated.active ? 'Template Activated' : 'Template Deactivated',
+                    message: `"${updated.name}" is now ${updated.active ? 'Active' : 'Inactive'}.`,
+                    type: updated.active ? 'success' : 'info',
+                  });
+                }}
+              />
 
-                <button
-                  type="button"
-                  onClick={() => handleDeletePrompt(activePrompt.id)}
-                  style={{
-                    height: '32px',
-                    padding: '0 0.625rem',
-                    borderRadius: '6px',
-                    backgroundColor: 'var(--bg-surface)',
-                    border: '1px solid var(--border-color)',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.75rem',
-                    fontWeight: 500,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.375rem',
-                    cursor: 'pointer',
-                    transition: 'background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = 'var(--status-danger-bg)';
-                    e.currentTarget.style.borderColor = 'var(--status-danger)';
-                    e.currentTarget.style.color = 'var(--status-danger)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
-                    e.currentTarget.style.borderColor = 'var(--border-color)';
-                    e.currentTarget.style.color = 'var(--text-secondary)';
-                  }}
-                >
-                  <FiTrash2 size={13} />
-                  <span>Delete</span>
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setActivePrompt(null)}
-                  style={{
-                    height: '32px',
-                    padding: '0 0.75rem',
-                    borderRadius: '6px',
-                    backgroundColor: 'var(--bg-surface)',
-                    border: '1px solid var(--border-color)',
-                    color: 'var(--text-primary)',
-                    fontSize: '0.75rem',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    transition: 'background-color 0.12s ease',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!activePrompt.name.trim() || !activePrompt.templateText.trim()) {
-                      showMacNotification({
-                        title: 'Missing Required Fields',
-                        message: 'Please enter both a template name and prompt text.',
-                        type: 'danger',
-                      });
-                      return;
-                    }
-                    const savedItem: PromptTemplate = {
-                      ...activePrompt,
-                      name: activePrompt.name.trim(),
-                      templateText: activePrompt.templateText.trim(),
-                    };
-                    const updatedList = prompts.map((p) => (String(p.id) === String(savedItem.id) ? savedItem : p));
-                    persistPromptTemplates(updatedList);
-                    setPrompts(updatedList);
-                    setActivePrompt(null);
-                    showMacNotification({
-                      title: 'Template Saved',
-                      message: `Changes to "${savedItem.name}" were saved.`,
-                      type: 'success',
-                    });
-                  }}
-                  style={{
-                    height: '32px',
-                    padding: '0 0.875rem',
-                    borderRadius: '6px',
-                    backgroundColor: 'var(--bg-surface-hover)',
-                    border: '1px solid var(--border-color)',
-                    color: 'var(--text-primary)',
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.375rem',
-                    cursor: 'pointer',
-                    transition: 'background-color 0.12s ease',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--border-color)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)')}
-                >
-                  <FiCheckCircle size={13} />
-                  <span>Save Changes</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => handleDeletePrompt(activePrompt.id)}
+                style={{
+                  height: '36px',
+                  padding: '0 0.95rem',
+                  borderRadius: '9999px',
+                  backgroundColor: 'var(--status-danger-bg)',
+                  border: '0.5px solid rgba(255, 69, 58, 0.28)',
+                  color: 'var(--status-danger)',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.375rem',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <FiTrash2 size={14} />
+                <span>Delete</span>
+              </button>
             </div>
           </div>
         </Modal>

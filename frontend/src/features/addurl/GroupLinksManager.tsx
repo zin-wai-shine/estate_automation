@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { type ColumnDef } from '@tanstack/react-table';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
@@ -16,6 +17,11 @@ import {
   FiCheckCircle,
   FiRefreshCw,
   FiSquare,
+  FiSliders,
+  FiSearch,
+  FiX,
+  FiChevronLeft,
+  FiChevronRight,
 } from 'react-icons/fi';
 import {
   fetchGroupLinks,
@@ -71,6 +77,24 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [serialOrderMode, setSerialOrderMode] = useState<string>('saved');
   const [isReorderingSerial, setIsReorderingSerial] = useState(false);
+  const [isMobile, setIsMobile] = useState<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+  const [mobileSearch, setMobileSearch] = useState('');
+  const [mobilePage, setMobilePage] = useState(0);
+  const [mobileSelectMode, setMobileSelectMode] = useState(false);
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsMobile(window.innerWidth <= 768);
+      setHeaderActionEl(document.getElementById('header-action-portal'));
+    };
+    setHeaderActionEl(document.getElementById('header-action-portal'));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Add modal state
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -547,7 +571,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
         cell: ({ row }) => {
           const serial = serialIndexById.get(row.original.id) ?? row.index + 1;
           return (
-            <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--accent-primary)', fontFamily: 'monospace' }}>
+            <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
               {String(serial).padStart(2, '0')}
             </span>
           );
@@ -567,12 +591,12 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
               <span
                 style={{
                   alignSelf: 'flex-start',
-                  fontSize: '0.65rem',
+                  fontSize: '0.65625rem',
                   fontWeight: 600,
-                  padding: '0.08rem 0.45rem',
-                  borderRadius: '999px',
-                  backgroundColor: 'rgba(24, 119, 242, 0.12)',
-                  color: '#60A5FA',
+                  padding: '0.12rem 0.5rem',
+                  borderRadius: '9999px',
+                  backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                  color: 'var(--text-secondary)',
                 }}
               >
                 {item.category || 'General'}
@@ -612,11 +636,11 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.3rem',
-                padding: '0.16rem 0.52rem',
-                borderRadius: '999px',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-secondary)',
+                gap: '0.32rem',
+                padding: '0.2rem 0.6rem',
+                borderRadius: '9999px',
+                border: '0.5px solid var(--border-color)',
+                backgroundColor: 'rgba(120, 120, 128, 0.12)',
                 color: 'var(--text-primary)',
                 fontSize: '0.75rem',
                 fontWeight: 600,
@@ -641,20 +665,21 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
               target="_blank"
               rel="noreferrer"
               title={item.url}
+              className="ea-url-pill-action"
               style={{
                 height: '28px',
-                padding: '0 0.65rem',
-                borderRadius: '0.375rem',
-                border: '1px solid rgba(59, 130, 246, 0.3)',
-                backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                color: '#60A5FA',
-                fontSize: '0.75rem',
+                padding: '0 0.78rem',
+                borderRadius: '9999px',
+                border: '0.5px solid var(--border-color)',
+                backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                color: 'var(--text-primary)',
+                fontSize: '0.71875rem',
                 fontWeight: 600,
                 textDecoration: 'none',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.35rem',
-                transition: 'all 0.15s ease',
+                transition: 'background-color 0.15s ease, color 0.15s ease',
               }}
             >
               <FiExternalLink size={12} />
@@ -687,64 +712,31 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
           const item = row.original;
           const isCopied = copiedId === item.id;
           return (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
               <button
                 type="button"
+                className="ea-url-icon-btn"
                 onClick={() => openEditModal(item)}
                 title="Edit Group Link"
                 aria-label="Edit Group Link"
-                style={{
-                  height: '28px',
-                  width: '28px',
-                  borderRadius: '0.375rem',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-secondary)',
-                  color: 'var(--text-primary)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
               >
                 <FiEdit2 size={13} />
               </button>
               <button
                 type="button"
+                className={`ea-url-icon-btn${isCopied ? ' is-success' : ''}`}
                 onClick={() => handleCopyOne(item)}
                 title="Copy URL"
                 aria-label="Copy URL"
-                style={{
-                  height: '28px',
-                  width: '28px',
-                  borderRadius: '0.375rem',
-                  border: isCopied ? '1px solid #10B981' : '1px solid var(--border-color)',
-                  backgroundColor: isCopied ? 'rgba(16,185,129,0.14)' : 'var(--bg-secondary)',
-                  color: isCopied ? '#10B981' : 'var(--text-primary)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
               >
                 {isCopied ? <FiCheck size={13} /> : <FiCopy size={13} />}
               </button>
               <button
                 type="button"
+                className="ea-url-icon-btn is-danger"
                 onClick={() => handleDeleteOne(item.id)}
                 title="Delete Group Link"
                 aria-label="Delete Group Link"
-                style={{
-                  height: '28px',
-                  width: '28px',
-                  borderRadius: '0.375rem',
-                  border: '1px solid transparent',
-                  backgroundColor: 'transparent',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
               >
                 <FiTrash2 size={13} />
               </button>
@@ -819,7 +811,538 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
         </div>
       )}
 
-      <DataTable
+      {isMobile && headerActionEl && createPortal(
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          <button
+            type="button"
+            className={`ea-prop-mob-header-icon${selectedCategory !== 'ALL' || serialOrderMode !== 'saved' ? ' is-active' : ''}`}
+            onClick={() => setIsMobileSheetOpen(true)}
+            aria-label="Filters & Options"
+            style={{ position: 'relative' }}
+          >
+            <FiSliders size={16} />
+            {(selectedCategory !== 'ALL' || serialOrderMode !== 'saved') && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '7px',
+                  right: '7px',
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '9999px',
+                  backgroundColor: 'var(--accent-primary)',
+                }}
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            className="ea-prop-mob-header-add"
+            onClick={() => setIsAddOpen(true)}
+          >
+            <FiPlus size={16} />
+            <span>Add</span>
+          </button>
+        </div>,
+        headerActionEl
+      )}
+
+      {isMobile ? (
+        (() => {
+          const q = mobileSearch.trim().toLowerCase();
+          const filtered = q
+            ? categoryFilteredLinks.filter(
+                (item) =>
+                  String(item.name || '').toLowerCase().includes(q) ||
+                  String(item.category || '').toLowerCase().includes(q) ||
+                  String(item.url || '').toLowerCase().includes(q)
+              )
+            : categoryFilteredLinks;
+          const pageSize = 10;
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          const safePage = Math.min(mobilePage, totalPages - 1);
+          const slice = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%', paddingBottom: totalPages > 1 || (mobileSelectMode && selectedIds.length > 0) ? '96px' : undefined }}>
+              {/* Search Pill (+ Done button when selecting) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div className="ea-mob-search-pill" style={{ flex: 1 }}>
+                  <FiSearch
+                    size={15}
+                    style={{
+                      position: 'absolute',
+                      left: '14px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      color: 'var(--text-muted)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Filter by group name, tag, or URL..."
+                    value={mobileSearch}
+                    onChange={(e) => {
+                      setMobileSearch(e.target.value);
+                      setMobilePage(0);
+                    }}
+                  />
+                  {mobileSearch && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setMobileSearch('');
+                        setMobilePage(0);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        right: '8px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        width: '26px',
+                        height: '26px',
+                        borderRadius: '9999px',
+                        border: 'none',
+                        backgroundColor: 'rgba(120, 120, 128, 0.2)',
+                        color: 'var(--text-secondary)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <FiX size={13} />
+                    </button>
+                  )}
+                </div>
+                {mobileSelectMode && (
+                  <button
+                    type="button"
+                    className="ea-prop-mob-pill-btn is-active"
+                    onClick={() => {
+                      setMobileSelectMode(false);
+                      setSelectedIds([]);
+                    }}
+                  >
+                    Done
+                  </button>
+                )}
+              </div>
+
+              {(selectedCategory !== 'ALL' || serialOrderMode !== 'saved') && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  {selectedCategory !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('ALL');
+                        setMobilePage(0);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '3px 9px',
+                        borderRadius: '9999px',
+                        border: '0.5px solid rgba(var(--accent-rgb), 0.35)',
+                        backgroundColor: 'rgba(var(--accent-rgb), 0.14)',
+                        color: 'var(--accent-primary)',
+                        fontSize: '0.71875rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span>{selectedCategory}</span>
+                      <FiX size={11} />
+                    </button>
+                  )}
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+                    {filtered.length} {filtered.length === 1 ? 'group' : 'groups'}
+                  </span>
+                </div>
+              )}
+
+              {/* Apple Mobile Cards (Zero Horizontal Clipping) */}
+              {isLoading && links.length === 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div key={idx} className="ea-mob-card">
+                      <div className="ea-mob-card-body">
+                        <span className="ea-skeleton" style={{ width: '62%', height: '14px', borderRadius: '9999px' }} />
+                        <span className="ea-skeleton-muted" style={{ width: '38%', height: '12px', borderRadius: '9999px' }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : slice.length === 0 ? (
+                <div
+                  className="ea-mob-card"
+                  style={{ padding: '2.25rem 1rem', alignItems: 'center', textAlign: 'center', gap: '0.65rem' }}
+                >
+                  <FiUsers size={24} style={{ color: 'var(--text-muted)' }} />
+                  <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {links.length === 0 ? 'No saved group links yet' : 'No group links match your filter'}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {slice.map((item) => {
+                    const serial = serialIndexById.get(item.id) ?? 0;
+                    const memberDisplay = formatGroupMemberCount(item.member_count, item.member_count_num);
+                    const isCopied = copiedId === item.id;
+                    const isChecked = selectedIds.includes(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        className="ea-mob-card"
+                        style={isChecked ? { borderColor: 'var(--accent-primary)', backgroundColor: 'rgba(var(--accent-rgb), 0.08)' } : undefined}
+                        onClick={() => {
+                          if (!mobileSelectMode) return;
+                          setSelectedIds((prev) =>
+                            prev.includes(item.id) ? prev.filter((x) => x !== item.id) : [...prev, item.id]
+                          );
+                        }}
+                      >
+                        <div className="ea-mob-card-body">
+                          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '9px', minWidth: 0, flex: 1 }}>
+                              {mobileSelectMode && (
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => {}}
+                                  style={{ width: '16px', height: '16px', marginTop: '2px', accentColor: 'var(--accent-primary)', flexShrink: 0 }}
+                                />
+                              )}
+                              <span
+                                style={{
+                                  fontSize: '0.8125rem',
+                                  fontWeight: 700,
+                                  color: 'var(--accent-primary)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  lineHeight: 1.4,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {String(serial).padStart(2, '0')}
+                              </span>
+                              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.38, minWidth: 0, wordBreak: 'break-word' }}>
+                                {item.name || 'Facebook Group'}
+                              </div>
+                            </div>
+
+                            {memberDisplay && (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '3px 8px',
+                                  borderRadius: '9999px',
+                                  border: '0.5px solid var(--border-color)',
+                                  backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.71875rem',
+                                  fontWeight: 600,
+                                  fontVariantNumeric: 'tabular-nums',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <FiUsers size={11} />
+                                {memberDisplay}
+                              </span>
+                            )}
+                          </div>
+
+                          <div style={{ paddingLeft: mobileSelectMode ? '48px' : '27px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span
+                              style={{
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
+                                padding: '2px 8px',
+                                borderRadius: '9999px',
+                                backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              {item.category || 'General'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {!mobileSelectMode && (
+                          <div className="ea-mob-card-actions">
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ea-mob-card-btn"
+                              style={{ textDecoration: 'none' }}
+                            >
+                              <FiExternalLink size={13} />
+                              <span>Open</span>
+                            </a>
+                            <button
+                              type="button"
+                              className={`ea-mob-card-btn${isCopied ? ' is-success' : ''}`}
+                              onClick={() => handleCopyOne(item)}
+                            >
+                              {isCopied ? <FiCheck size={14} /> : <FiCopy size={14} />}
+                              <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ea-mob-card-btn"
+                              onClick={() => {
+                                setEditingItem(item);
+                                setEditName(item.name || '');
+                                setEditCategory(item.category || 'General');
+                                setEditUrl(item.url || '');
+                                setEditErrorAlert('');
+                              }}
+                            >
+                              <FiEdit2 size={13} />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ea-mob-card-icon-btn"
+                              onClick={() => handleDeleteOne(item.id)}
+                              aria-label="Delete group link"
+                            >
+                              <FiTrash2 size={15} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Pinned Bottom Pagination Footer (matches Properties List) */}
+              {totalPages > 1 && !(mobileSelectMode && selectedIds.length > 0) && (
+                <div className="ea-prop-mob-pager-dock">
+                  <div className="ea-prop-mob-pager">
+                    <span className="ea-prop-mob-pager-info">
+                      <strong>{safePage * pageSize + 1}–{Math.min((safePage + 1) * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong>
+                    </span>
+                    <div className="ea-prop-mob-pager-controls">
+                      <button
+                        type="button"
+                        className="ea-prop-mob-pager-btn"
+                        disabled={safePage === 0}
+                        onClick={() => {
+                          setMobilePage((p) => Math.max(0, p - 1));
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        aria-label="Previous page"
+                      >
+                        <FiChevronLeft size={16} />
+                      </button>
+                      <span className="ea-prop-mob-pager-page">
+                        {safePage + 1} / {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="ea-prop-mob-pager-btn"
+                        disabled={safePage >= totalPages - 1}
+                        onClick={() => {
+                          setMobilePage((p) => Math.min(totalPages - 1, p + 1));
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        aria-label="Next page"
+                      >
+                        <FiChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Floating Bulk Selection Dock */}
+              {mobileSelectMode && selectedIds.length > 0 && (
+                <div className="ea-prop-mob-bulk-bar">
+                  <span className="ea-prop-mob-bulk-count">{selectedIds.length} selected</span>
+                  <div className="ea-prop-mob-bulk-actions">
+                    <button
+                      type="button"
+                      className="ea-set-pill-btn"
+                      onClick={handleCopySelected}
+                    >
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      className="ea-set-pill-btn is-danger"
+                      onClick={handleBulkDelete}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile Filters & Actions Bottom Sheet */}
+              <Modal
+                isOpen={isMobileSheetOpen}
+                onClose={() => setIsMobileSheetOpen(false)}
+                title="Filters & Options"
+                maxWidth="460px"
+                bodyPadding="0.9rem 1rem 1rem"
+                footer={
+                  <div className="ea-prop-sheet-footer">
+                    <button
+                      type="button"
+                      className="ea-prop-sheet-btn is-secondary"
+                      onClick={() => {
+                        setSelectedCategory('ALL');
+                        setSerialOrderMode('saved');
+                        setMobilePage(0);
+                      }}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      className="ea-prop-sheet-btn is-primary"
+                      onClick={() => setIsMobileSheetOpen(false)}
+                    >
+                      Done
+                    </button>
+                  </div>
+                }
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      Category
+                    </label>
+                    <Select
+                      options={categoryOptions}
+                      value={selectedCategory}
+                      onChange={(val) => {
+                        setSelectedCategory(val);
+                        setMobilePage(0);
+                      }}
+                      width="100%"
+                      height="40px"
+                      isSearchable={categoryOptions.length > 6}
+                      placeholder="All Categories"
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      Serial Order
+                    </label>
+                    <Select
+                      options={[
+                        { value: 'saved', label: 'Serial: Current Order' },
+                        { value: 'members_desc', label: 'Serial: Largest → Lowest' },
+                        { value: 'members_asc', label: 'Serial: Lowest → Largest' },
+                        { value: 'name_asc', label: 'Serial: Name (A → Z)' },
+                        { value: 'created_asc', label: 'Serial: Added Order' },
+                      ]}
+                      value={serialOrderMode}
+                      onChange={(val) => {
+                        handleSerialOrderChange(val);
+                        setMobilePage(0);
+                      }}
+                      isDisabled={isReorderingSerial}
+                      width="100%"
+                      height="40px"
+                    />
+                  </div>
+
+                  {profilesList.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        Browser Profile (Member Sync)
+                      </label>
+                      <Select
+                        options={profilesList.map((p) => ({
+                          value: p.profile_key,
+                          label: formatBrowserProfileOptionLabel(p),
+                        }))}
+                        value={syncProfileKey || profilesList[0]?.profile_key || ''}
+                        onChange={setSyncProfileKey}
+                        width="100%"
+                        height="40px"
+                        isSearchable={profilesList.length > 6}
+                      />
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      Quick Actions
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', flexShrink: 0 }}>
+                      {isSyncingMembers ? (
+                        <button
+                          type="button"
+                          className="ea-mob-card-btn"
+                          style={{ height: '42px', minHeight: '42px', flexShrink: 0, color: 'var(--status-danger)' }}
+                          onClick={() => {
+                            setIsMobileSheetOpen(false);
+                            handleStopSyncMembers();
+                          }}
+                        >
+                          <FiSquare size={13} />
+                          <span>Stop Sync</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ea-mob-card-btn"
+                          style={{ height: '42px', minHeight: '42px', flexShrink: 0 }}
+                          onClick={() => {
+                            setIsMobileSheetOpen(false);
+                            handleSyncMembers();
+                          }}
+                        >
+                          <FiRefreshCw size={14} />
+                          <span>Refresh</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ea-mob-card-btn"
+                        style={{ height: '42px', minHeight: '42px', flexShrink: 0 }}
+                        onClick={() => {
+                          setIsMobileSheetOpen(false);
+                          handleCopySelected();
+                        }}
+                      >
+                        <FiCopy size={14} />
+                        <span>Copy All</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="ea-mob-card-btn"
+                      style={{ width: '100%', height: '42px', minHeight: '42px', flex: 'none', flexShrink: 0 }}
+                      onClick={() => {
+                        setIsMobileSheetOpen(false);
+                        setMobileSelectMode((v) => !v);
+                        setSelectedIds([]);
+                      }}
+                    >
+                      <FiCheck size={14} />
+                      <span>{mobileSelectMode ? 'Exit Selection Mode' : 'Select Multiple'}</span>
+                    </button>
+                  </div>
+                </div>
+              </Modal>
+            </div>
+          );
+        })()
+      ) : (
+        <DataTable
         data={categoryFilteredLinks}
         columns={columns}
         getRowId={(r) => String(r.id)}
@@ -837,15 +1360,17 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
           links.length > 0 ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <Select
+                className="ea-prop-pill-select"
                 options={categoryOptions}
                 value={selectedCategory}
                 onChange={setSelectedCategory}
                 width="195px"
-                height="34px"
+                height="36px"
                 isSearchable={categoryOptions.length > 6}
                 placeholder="All Categories"
               />
               <Select
+                className="ea-prop-pill-select"
                 options={[
                   { value: 'saved', label: 'Serial: Current Order' },
                   { value: 'members_desc', label: 'Serial: Largest → Lowest' },
@@ -857,7 +1382,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
                 onChange={handleSerialOrderChange}
                 isDisabled={isReorderingSerial}
                 width="205px"
-                height="34px"
+                height="36px"
                 placeholder="Adjust Serial..."
               />
             </div>
@@ -867,6 +1392,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
           <>
             {links.length > 0 && profilesList.length > 0 && (
               <Select
+                className="ea-prop-pill-select"
                 options={profilesList.map((p) => ({
                   value: p.profile_key,
                   label: formatBrowserProfileOptionLabel(p),
@@ -874,7 +1400,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
                 value={syncProfileKey || profilesList[0]?.profile_key || ''}
                 onChange={setSyncProfileKey}
                 width="195px"
-                height="34px"
+                height="36px"
                 isSearchable={profilesList.length > 6}
                 placeholder="Browser profile..."
               />
@@ -989,6 +1515,7 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
           </div>
         }
       />
+      )}
 
       {/* Add Multiple Group Links Modal (auto-breaks multiple links into individual rows) */}
       <Modal
@@ -1216,49 +1743,70 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
           onClose={() => !isUpdating && setEditingItem(null)}
           title="Edit Group Link"
           maxWidth="480px"
+          bodyPadding={isMobile ? '0.9rem 1rem 1rem' : undefined}
+          footer={
+            <div className="ea-prop-sheet-footer">
+              <button
+                type="button"
+                className="ea-prop-sheet-btn is-secondary"
+                onClick={() => setEditingItem(null)}
+                disabled={isUpdating}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="ea-edit-group-link-form"
+                className="ea-prop-sheet-btn is-primary"
+                disabled={isUpdating}
+              >
+                {isUpdating ? 'Updating...' : 'Save Changes'}
+              </button>
+            </div>
+          }
         >
-          <form onSubmit={handleUpdateSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Group Name</label>
+          <form id="ea-edit-group-link-form" onSubmit={handleUpdateSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Group Name</label>
               <input
                 type="text"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 required
                 style={{
-                  height: '36px',
-                  padding: '0 0.75rem',
-                  borderRadius: '0.5rem',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-secondary)',
+                  height: '42px',
+                  padding: '0 0.875rem',
+                  borderRadius: '12px',
+                  border: '0.5px solid var(--border-color)',
+                  backgroundColor: 'rgba(118, 118, 128, 0.14)',
                   color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
+                  fontSize: '0.875rem',
                   outline: 'none',
                 }}
               />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Category / Tag</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Category / Tag</label>
               <input
                 type="text"
                 value={editCategory}
                 onChange={(e) => setEditCategory(e.target.value)}
                 style={{
-                  height: '36px',
-                  padding: '0 0.75rem',
-                  borderRadius: '0.5rem',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-secondary)',
+                  height: '42px',
+                  padding: '0 0.875rem',
+                  borderRadius: '12px',
+                  border: '0.5px solid var(--border-color)',
+                  backgroundColor: 'rgba(118, 118, 128, 0.14)',
                   color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
+                  fontSize: '0.875rem',
                   outline: 'none',
                 }}
               />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Group URL</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              <label style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Group URL</label>
               <input
                 type="text"
                 value={editUrl}
@@ -1268,14 +1816,14 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
                 }}
                 required
                 style={{
-                  height: '36px',
-                  padding: '0 0.75rem',
-                  borderRadius: '0.5rem',
-                  border: editErrorAlert ? '1px solid rgba(239, 68, 68, 0.55)' : '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-secondary)',
+                  height: '42px',
+                  padding: '0 0.875rem',
+                  borderRadius: '12px',
+                  border: editErrorAlert ? '1px solid rgba(239, 68, 68, 0.55)' : '0.5px solid var(--border-color)',
+                  backgroundColor: 'rgba(118, 118, 128, 0.14)',
                   color: 'var(--text-primary)',
                   fontSize: '0.8125rem',
-                  fontFamily: 'monospace',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                   outline: 'none',
                 }}
               />
@@ -1284,28 +1832,19 @@ export const GroupLinksManager: React.FC<GroupLinksManagerProps> = ({ onCountCha
             {editErrorAlert && (
               <div
                 style={{
-                  padding: '0.55rem 0.75rem',
-                  borderRadius: '0.5rem',
-                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
-                  border: '1px solid rgba(239, 68, 68, 0.45)',
-                  color: '#F87171',
-                  fontSize: '0.75rem',
+                  padding: '0.625rem 0.875rem',
+                  borderRadius: '12px',
+                  backgroundColor: 'var(--status-danger-bg)',
+                  border: '0.5px solid rgba(255, 69, 58, 0.35)',
+                  color: 'var(--status-danger)',
+                  fontSize: '0.78125rem',
                   fontWeight: 600,
                   lineHeight: 1.4,
                 }}
               >
-                ⚠️ {editErrorAlert}
+                {editErrorAlert}
               </div>
             )}
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem' }}>
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditingItem(null)} disabled={isUpdating}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" size="sm" leftIcon={<FiCheck />} disabled={isUpdating}>
-                {isUpdating ? 'Updating...' : 'Save Changes'}
-              </Button>
-            </div>
           </form>
         </Modal>
       )}

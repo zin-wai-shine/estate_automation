@@ -8716,7 +8716,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       style={{
                         ...glassCircleStyle,
                         backgroundColor: isGeneralSettingsOpen
-                          ? '#0A84FF'
+                          ? 'var(--accent-primary)'
                           : glassCircleStyle.backgroundColor,
                         border: isGeneralSettingsOpen
                           ? '1px solid rgba(255, 255, 255, 0.24)'
@@ -8802,7 +8802,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         aria-label="Continue Workflow"
                         style={{
                           ...glassCircleStyle,
-                          backgroundColor: '#0A84FF',
+                          backgroundColor: 'var(--accent-primary)',
                           border: '0.5px solid rgba(255, 255, 255, 0.28)',
                           boxShadow: '0 8px 22px rgba(0, 0, 0, 0.42)',
                           color: '#FFFFFF',
@@ -8821,7 +8821,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         aria-label="Run Workflow"
                         style={{
                           ...glassCircleStyle,
-                          backgroundColor: '#0A84FF',
+                          backgroundColor: 'var(--accent-primary)',
                           border: '0.5px solid rgba(255, 255, 255, 0.28)',
                           boxShadow: '0 8px 22px rgba(0, 0, 0, 0.42)',
                           color: '#FFFFFF',
@@ -9534,10 +9534,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                       transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
                     }}
                     onFocus={(e) => {
-                      e.currentTarget.style.borderColor = isDark ? 'rgba(10, 132, 255, 0.75)' : '#007AFF';
+                      e.currentTarget.style.borderColor = isDark ? 'rgba(var(--accent-rgb), 0.75)' : 'var(--accent-primary)';
                       e.currentTarget.style.boxShadow = isDark
-                        ? '0 0 0 3px rgba(10, 132, 255, 0.16)'
-                        : '0 0 0 3px rgba(0, 122, 255, 0.12)';
+                        ? '0 0 0 3px rgba(var(--accent-rgb), 0.16)'
+                        : '0 0 0 3px rgba(var(--accent-rgb), 0.12)';
                     }}
                     onBlurCapture={(e) => {
                       e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.12)';
@@ -9738,15 +9738,15 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                             flexShrink: 0,
                           }}
                           onMouseEnter={(e) => {
-                            e.currentTarget.style.borderColor = isDark ? 'rgba(10, 132, 255, 0.65)' : '#007AFF';
-                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.1)' : 'rgba(0, 122, 255, 0.06)';
+                            e.currentTarget.style.borderColor = isDark ? 'rgba(var(--accent-rgb), 0.65)' : 'var(--accent-primary)';
+                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(var(--accent-rgb), 0.1)' : 'rgba(var(--accent-rgb), 0.06)';
                           }}
                           onMouseLeave={(e) => {
                             e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(60, 60, 67, 0.2)';
                             e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.035)' : '#FFFFFF';
                           }}
                         >
-                          <FiUploadCloud size={15} style={{ color: isDark ? '#0A84FF' : '#007AFF' }} />
+                          <FiUploadCloud size={15} style={{ color: 'var(--accent-primary)' }} />
                           <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
                             Add More Photos
                           </span>
@@ -9860,8 +9860,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                           transition: 'border-color 0.15s ease, background-color 0.15s ease',
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.borderColor = isDark ? 'rgba(10, 132, 255, 0.65)' : '#007AFF';
-                          e.currentTarget.style.backgroundColor = isDark ? 'rgba(10, 132, 255, 0.08)' : 'rgba(0, 122, 255, 0.04)';
+                          e.currentTarget.style.borderColor = isDark ? 'rgba(var(--accent-rgb), 0.65)' : 'var(--accent-primary)';
+                          e.currentTarget.style.backgroundColor = isDark ? 'rgba(var(--accent-rgb), 0.08)' : 'rgba(var(--accent-rgb), 0.04)';
                         }}
                         onMouseLeave={(e) => {
                           e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(60, 60, 67, 0.18)';
@@ -9873,12 +9873,12 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                             width: '48px',
                             height: '48px',
                             borderRadius: '14px',
-                            backgroundColor: isDark ? 'rgba(10, 132, 255, 0.14)' : 'rgba(0, 122, 255, 0.1)',
-                            border: isDark ? '0.5px solid rgba(10, 132, 255, 0.28)' : '0.5px solid rgba(0, 122, 255, 0.2)',
+                            backgroundColor: isDark ? 'rgba(var(--accent-rgb), 0.14)' : 'rgba(var(--accent-rgb), 0.1)',
+                            border: isDark ? '0.5px solid rgba(var(--accent-rgb), 0.28)' : '0.5px solid rgba(var(--accent-rgb), 0.2)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            color: isDark ? '#0A84FF' : '#007AFF',
+                            color: 'var(--accent-primary)',
                           }}
                         >
                           <FiUploadCloud size={22} />
@@ -9983,14 +9983,14 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                     padding: '0 20px',
                     borderRadius: '9999px',
                     border: 'none',
-                    backgroundColor: isDark ? '#0A84FF' : '#007AFF',
+                    backgroundColor: 'var(--accent-primary)',
                     color: '#FFFFFF',
                     fontSize: '0.8125rem',
                     fontWeight: 600,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '7px',
-                    boxShadow: '0 1px 4px rgba(10, 132, 255, 0.28)',
+                    boxShadow: '0 1px 4px rgba(var(--accent-rgb), 0.28)',
                     cursor: 'pointer',
                     transition: 'background-color 0.15s ease',
                   }}
@@ -10011,8 +10011,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
               const isTt = !isBatchMode && detected === 'tiktok';
               const isFb = !isBatchMode && detected === 'facebook';
               const hasUrl = isBatchMode ? supportedBatchUrls.length > 0 : Boolean(runFacebookUrl.trim());
-              const accentColor = isTt ? '#FF375F' : isFb ? '#0A84FF' : (isDark ? '#0A84FF' : '#007AFF');
-              const iconColor = isTt ? '#FF375F' : isFb ? '#0A84FF' : (isDark ? '#F5F5F7' : '#1C1C1E');
+              const accentColor = isTt ? '#FF375F' : 'var(--accent-primary)';
+              const iconColor = isTt ? '#FF375F' : isFb ? 'var(--accent-primary)' : (isDark ? '#F5F5F7' : '#1C1C1E');
 
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -10066,8 +10066,8 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                                 fontWeight: 600,
                                 padding: '2px 8px',
                                 borderRadius: '9999px',
-                                backgroundColor: isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)',
-                                color: isDark ? '#5AC8FA' : '#007AFF',
+                                backgroundColor: isDark ? 'rgba(var(--accent-rgb), 0.18)' : 'rgba(var(--accent-rgb), 0.12)',
+                                color: 'var(--accent-primary)',
                               }}
                             >
                               {supportedBatchUrls.length}
@@ -10223,7 +10223,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                           padding: '11px 13px',
                           borderRadius: '12px',
                           border: hasUrl
-                            ? (isDark ? '1px solid rgba(10, 132, 255, 0.65)' : '1px solid #007AFF')
+                            ? (isDark ? '1px solid rgba(var(--accent-rgb), 0.65)' : '1px solid var(--accent-primary)')
                             : isDark
                             ? '1px solid rgba(255, 255, 255, 0.08)'
                             : '1px solid rgba(60, 60, 67, 0.12)',
@@ -10258,7 +10258,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                           padding: '0 6px 0 12px',
                           borderRadius: '12px',
                           border: hasUrl
-                            ? (isDark ? '1px solid rgba(10, 132, 255, 0.65)' : '1px solid #007AFF')
+                            ? (isDark ? '1px solid rgba(var(--accent-rgb), 0.65)' : '1px solid var(--accent-primary)')
                             : isDark
                             ? '1px solid rgba(255, 255, 255, 0.08)'
                             : '1px solid rgba(60, 60, 67, 0.12)',
@@ -10397,7 +10397,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '7px',
-                        boxShadow: hasUrl ? '0 1px 4px rgba(10, 132, 255, 0.28)' : 'none',
+                        boxShadow: hasUrl ? (isTt ? '0 1px 4px rgba(255, 55, 95, 0.28)' : '0 1px 4px rgba(var(--accent-rgb), 0.28)') : 'none',
                         cursor: !hasUrl ? 'not-allowed' : 'pointer',
                         transition: 'background-color 0.15s ease, color 0.15s ease',
                       }}
@@ -11539,30 +11539,26 @@ export const CreateWorkflowView: React.FC = () => {
               <>
                 <button
                   type="button"
+                  className="ea-url-pill-action"
                   onClick={() => setIsListDrawerOpen(true)}
+                  title="Open Canvas Runner List"
                   style={{
                     height: '32px',
-                    padding: '0 12px',
-                    borderRadius: '7px',
+                    padding: '0 13px',
+                    borderRadius: '9999px',
                     border: runningCountBadge > 0
-                      ? '1px solid rgba(16, 185, 129, 0.45)'
-                      : isDark
-                      ? '1px solid var(--border-color)'
-                      : '1px solid #CBD5E1',
+                      ? '0.5px solid rgba(48, 209, 88, 0.4)'
+                      : '0.5px solid var(--border-color)',
                     backgroundColor: runningCountBadge > 0
-                      ? isDark
-                        ? 'rgba(16, 185, 129, 0.14)'
-                        : 'rgba(16, 185, 129, 0.1)'
-                      : isDark
-                      ? 'var(--bg-surface)'
-                      : '#FFFFFF',
-                    color: runningCountBadge > 0 ? '#10B981' : 'var(--text-primary)',
+                      ? 'var(--status-success-bg)'
+                      : 'rgba(120, 120, 128, 0.16)',
+                    color: runningCountBadge > 0 ? 'var(--status-success)' : 'var(--text-primary)',
                     fontSize: '0.75rem',
                     fontWeight: 600,
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '5px',
+                    gap: '6px',
                     whiteSpace: 'nowrap',
                   }}
                 >
@@ -11571,13 +11567,14 @@ export const CreateWorkflowView: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  className="ea-url-pill-action"
                   onClick={() => setBundleModalState({ open: true, tab: 'import', targetFormat: null })}
                   style={{
                     height: '32px',
-                    padding: '0 12px',
-                    borderRadius: '7px',
-                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                    padding: '0 13px',
+                    borderRadius: '9999px',
+                    border: '0.5px solid var(--border-color)',
+                    backgroundColor: 'rgba(120, 120, 128, 0.16)',
                     color: 'var(--text-primary)',
                     fontSize: '0.75rem',
                     fontWeight: 600,
@@ -11585,22 +11582,24 @@ export const CreateWorkflowView: React.FC = () => {
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   <FiUpload size={13} /> Import Project
                 </button>
                 <button
                   type="button"
+                  className="ea-url-pill-action"
                   onClick={() => {
                     setGroupModalName('');
                     setIsGroupModalOpen(true);
                   }}
                   style={{
                     height: '32px',
-                    padding: '0 12px',
-                    borderRadius: '7px',
-                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
+                    padding: '0 13px',
+                    borderRadius: '9999px',
+                    border: '0.5px solid var(--border-color)',
+                    backgroundColor: 'rgba(120, 120, 128, 0.16)',
                     color: 'var(--text-primary)',
                     fontSize: '0.75rem',
                     fontWeight: 600,
@@ -11608,6 +11607,7 @@ export const CreateWorkflowView: React.FC = () => {
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   <FiFolderPlus size={13} /> New Group
@@ -11620,18 +11620,19 @@ export const CreateWorkflowView: React.FC = () => {
               onClick={handleCreateNewFormat}
               style={{
                 height: isMobileView ? '42px' : '32px',
-                padding: isMobileView ? '0 15px' : '0 12px',
-                borderRadius: isMobileView ? '9999px' : '7px',
-                border: isMobileView ? 'none' : (isDark ? '1px solid var(--border-color)' : '1px solid #0F172A'),
+                padding: '0 15px',
+                borderRadius: '9999px',
+                border: 'none',
                 backgroundColor: isMobileView
                   ? (isDark ? '#FFFFFF' : '#111113')
-                  : (isDark ? '#2D333B' : '#0F172A'),
+                  : 'var(--accent-primary)',
                 color: isMobileView
                   ? (isDark ? '#111113' : '#FFFFFF')
                   : '#FFFFFF',
+                boxShadow: isMobileView ? undefined : '0 1px 4px rgba(var(--accent-rgb), 0.28)',
                 fontSize: isMobileView ? '0.9375rem' : '0.75rem',
                 fontWeight: 600,
-                letterSpacing: isMobileView ? '-0.015em' : 'normal',
+                letterSpacing: isMobileView ? '-0.015em' : '-0.01em',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -11639,7 +11640,7 @@ export const CreateWorkflowView: React.FC = () => {
                 whiteSpace: 'nowrap',
               }}
             >
-              <FiPlus size={isMobileView ? 18 : 13} /> {isMobileView ? 'New' : 'New Workflow'}
+              <FiPlus size={isMobileView ? 18 : 14} /> {isMobileView ? 'New' : 'New Workflow'}
             </button>
           </div>,
           headerActionEl
@@ -11685,7 +11686,7 @@ export const CreateWorkflowView: React.FC = () => {
               padding: '0 14px',
               borderRadius: '8px',
               border: '1px solid var(--border-color)',
-              backgroundColor: '#2563EB',
+              backgroundColor: 'var(--accent-primary)',
               color: '#FFFFFF',
               fontSize: '0.8125rem',
               fontWeight: 600,
@@ -11761,36 +11762,36 @@ export const CreateWorkflowView: React.FC = () => {
           <div className="ea-workflows-list-header" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div
               style={{
-                width: '34px',
-                height: '34px',
-                borderRadius: '8px',
-                backgroundColor: isDark ? 'var(--bg-surface)' : '#F1F5F9',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                width: '36px',
+                height: '36px',
+                borderRadius: '11px',
+                backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                border: '0.5px solid var(--border-color)',
                 color: 'var(--text-secondary)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '1rem',
+                fontSize: '1.05rem',
                 flexShrink: 0,
               }}
             >
               <GoWorkflow />
             </div>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <h2 style={{ fontSize: isMobileView ? '1rem' : '1.125rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                <h2 style={{ fontSize: isMobileView ? '1rem' : '1.125rem', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.018em', whiteSpace: 'nowrap' }}>
                   Workflow Formats
                 </h2>
                 <span
                   style={{
-                    height: '26px',
+                    height: '24px',
                     padding: '0 10px',
-                    borderRadius: '6px',
-                    backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                    border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                    color: isDark ? '#E6EDF3' : '#0F172A',
-                    fontSize: '0.72rem',
+                    borderRadius: '9999px',
+                    backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                    color: 'var(--text-secondary)',
+                    fontSize: '0.71875rem',
                     fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -11799,27 +11800,20 @@ export const CreateWorkflowView: React.FC = () => {
                 >
                   {formats.length} {formats.length === 1 ? 'Format' : 'Formats'}
                 </span>
-                {!isMobileView && (
+                {!isMobileView && runningCountBadge > 0 && (
                   <button
                     type="button"
+                    className="ea-url-pill-action"
                     onClick={() => setIsListDrawerOpen(true)}
                     title="Open Canvas Runner List"
                     style={{
-                      height: '26px',
+                      height: '24px',
                       padding: '0 10px',
-                      borderRadius: '6px',
-                      backgroundColor: runningCountBadge > 0
-                        ? 'rgba(16, 185, 129, 0.14)'
-                        : isDark
-                        ? 'var(--bg-surface)'
-                        : '#FFFFFF',
-                      border: runningCountBadge > 0
-                        ? '1px solid rgba(16, 185, 129, 0.4)'
-                        : isDark
-                        ? '1px solid var(--border-color)'
-                        : '1px solid #E2E8F0',
-                      color: runningCountBadge > 0 ? '#10B981' : (isDark ? '#E6EDF3' : '#0F172A'),
-                      fontSize: '0.72rem',
+                      borderRadius: '9999px',
+                      backgroundColor: 'var(--status-success-bg)',
+                      border: '0.5px solid rgba(48, 209, 88, 0.36)',
+                      color: 'var(--status-success)',
+                      fontSize: '0.71875rem',
                       fontWeight: 600,
                       cursor: 'pointer',
                       display: 'inline-flex',
@@ -11830,7 +11824,7 @@ export const CreateWorkflowView: React.FC = () => {
                     }}
                   >
                     <GoWorkflow size={12} />
-                    <span>{runningCountBadge > 0 ? `${runningCountBadge} Running` : 'Canvas List'}</span>
+                    <span>{runningCountBadge} Running</span>
                   </button>
                 )}
               </div>
@@ -12323,8 +12317,8 @@ export const CreateWorkflowView: React.FC = () => {
                           padding: '6px 9px',
                           borderRadius: '6px',
                           border: 'none',
-                          backgroundColor: isInGroup ? (isDark ? 'rgba(56, 139, 253, 0.12)' : 'rgba(37, 99, 235, 0.08)') : 'transparent',
-                          color: isInGroup ? (isDark ? '#79C0FF' : '#2563EB') : 'var(--text-primary)',
+                          backgroundColor: isInGroup ? 'var(--accent-primary-alpha)' : 'transparent',
+                          color: isInGroup ? 'var(--accent-primary)' : 'var(--text-primary)',
                           fontSize: '0.75rem',
                           fontWeight: 500,
                           cursor: 'pointer',
@@ -12502,7 +12496,7 @@ export const CreateWorkflowView: React.FC = () => {
                             fontWeight: 500,
                             color: 'var(--text-primary)',
                             backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
-                            border: '1px solid #3B82F6',
+                            border: '1px solid var(--accent-primary)',
                             borderRadius: '4px',
                             padding: '2px 6px',
                             width: '100%',
@@ -12752,7 +12746,7 @@ export const CreateWorkflowView: React.FC = () => {
                             height: '26px',
                             padding: '0 8px',
                             borderRadius: '6px',
-                            border: isDark ? '1px solid #388BFD' : '1px solid #2563EB',
+                            border: '1px solid var(--accent-primary)',
                             backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                             color: isDark ? '#E6EDF3' : '#0F172A',
                             fontSize: '0.8125rem',
@@ -12788,25 +12782,27 @@ export const CreateWorkflowView: React.FC = () => {
                       </span>
                     </div>
 
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                       {groupFormats.length > 0 && (
                         <button
                           type="button"
+                          className="ea-url-pill-action"
                           onClick={() => handleOpenWorkflowGroup(groupFormats, group.id)}
                           title={`Open all ${groupFormats.length} workflow(s) in ${group.name}`}
                           style={{
-                            height: '26px',
-                            padding: '0 10px',
-                            borderRadius: '6px',
-                            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                            backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                            color: isDark ? '#E6EDF3' : '#0F172A',
-                            fontSize: '0.72rem',
+                            height: '28px',
+                            padding: '0 12px',
+                            borderRadius: '9999px',
+                            border: '0.5px solid var(--border-color)',
+                            backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                            color: 'var(--text-primary)',
+                            fontSize: '0.71875rem',
                             fontWeight: 600,
                             display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             cursor: 'pointer',
+                            transition: 'background-color 0.14s ease',
                           }}
                         >
                           Open Group
@@ -12814,42 +12810,20 @@ export const CreateWorkflowView: React.FC = () => {
                       )}
                       <button
                         type="button"
+                        className="ea-url-icon-btn"
                         onClick={() => {
                           setRenamingGroupId(group.id);
                           setRenamingGroupName(group.name);
                         }}
                         title="Rename Group"
-                        style={{
-                          width: '26px',
-                          height: '26px',
-                          borderRadius: '6px',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          color: isDark ? '#8B949E' : '#64748B',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
                       >
                         <FiEdit2 size={12} />
                       </button>
                       <button
                         type="button"
+                        className="ea-url-icon-btn is-danger"
                         onClick={() => handleDeleteGroup(group.id)}
                         title="Delete Group (keeps workflows)"
-                        style={{
-                          width: '26px',
-                          height: '26px',
-                          borderRadius: '6px',
-                          border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                          backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                          color: isDark ? '#8B949E' : '#64748B',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
                       >
                         <FiTrash2 size={12} />
                       </button>

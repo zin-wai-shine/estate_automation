@@ -44,7 +44,7 @@ const CustomDropdownIndicator: React.FC<DropdownIndicatorProps<SelectOption, fal
         size={13}
         strokeWidth={1.75}
         style={{
-          color: props.isFocused ? 'var(--accent-primary, #3B82F6)' : 'var(--text-muted, #94A3B8)',
+          color: props.isFocused ? 'var(--accent-primary)' : 'var(--text-muted, #94A3B8)',
           transition: 'transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.15s ease',
           transform: props.selectProps.menuIsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
           flexShrink: 0,
@@ -80,7 +80,7 @@ const CustomRichOption: React.FC<OptionProps<SelectOption, false, GroupBase<Sele
     data.badgeTone === 'green'
       ? { bg: 'rgba(48, 209, 88, 0.16)', fg: '#30D158' }
       : data.badgeTone === 'blue'
-        ? { bg: 'rgba(10, 132, 255, 0.18)', fg: '#0A84FF' }
+        ? { bg: 'var(--accent-primary-alpha)', fg: 'var(--accent-primary)' }
         : { bg: 'rgba(142, 142, 147, 0.2)', fg: '#AEAEB2' };
 
   return (
@@ -144,7 +144,7 @@ const CustomRichOption: React.FC<OptionProps<SelectOption, false, GroupBase<Sele
             size={15}
             style={{
               flexShrink: 0,
-              color: '#0A84FF',
+              color: 'var(--accent-primary)',
             }}
           />
         )}
@@ -216,7 +216,7 @@ export const Select: React.FC<SelectProps> = ({
         ? (isLightMode ? '#F1F5F9' : 'rgba(29, 31, 34, 0.55)')
         : (isLightMode ? '#FFFFFF' : '#1D1F22'),
       borderColor: state.isFocused
-        ? (isLightMode ? '#2563EB' : 'rgba(255, 255, 255, 0.24)')
+        ? (isLightMode ? 'var(--accent-primary)' : 'rgba(255, 255, 255, 0.24)')
         : (isLightMode ? '#CBD5E1' : 'rgba(255, 255, 255, 0.1)'),
       borderRadius: '8px',
       boxShadow: 'none',
@@ -230,7 +230,7 @@ export const Select: React.FC<SelectProps> = ({
       overflow: 'hidden',
       '&:hover': {
         borderColor: state.isFocused
-          ? (isLightMode ? '#2563EB' : 'rgba(255, 255, 255, 0.24)')
+          ? (isLightMode ? 'var(--accent-primary)' : 'rgba(255, 255, 255, 0.24)')
           : (isLightMode ? '#94A3B8' : 'rgba(255, 255, 255, 0.18)'),
       },
     }),
@@ -330,12 +330,12 @@ export const Select: React.FC<SelectProps> = ({
     option: (provided, state) => ({
       ...provided,
       backgroundColor: state.isSelected
-        ? (isLightMode ? 'rgba(0, 122, 255, 0.12)' : 'rgba(10, 132, 255, 0.2)')
+        ? 'var(--accent-primary-alpha)'
         : state.isFocused
         ? (isLightMode ? '#F1F5F9' : 'rgba(255, 255, 255, 0.08)')
         : 'transparent',
       color: state.isSelected
-        ? (isLightMode ? '#007AFF' : '#FFFFFF')
+        ? (isLightMode ? 'var(--accent-primary)' : '#FFFFFF')
         : (isLightMode ? '#0F172A' : '#ECEEF0'),
       fontSize: '0.8125rem',
       fontWeight: state.isSelected ? 600 : 400,
@@ -345,7 +345,7 @@ export const Select: React.FC<SelectProps> = ({
       margin: '2px 0',
       transition: 'background-color 0.15s ease',
       '&:active': {
-        backgroundColor: isLightMode ? 'rgba(0, 122, 255, 0.18)' : 'rgba(10, 132, 255, 0.26)',
+        backgroundColor: isLightMode ? 'rgba(var(--accent-rgb), 0.18)' : 'rgba(var(--accent-rgb), 0.26)',
       },
     }),
     groupHeading: (provided) => ({

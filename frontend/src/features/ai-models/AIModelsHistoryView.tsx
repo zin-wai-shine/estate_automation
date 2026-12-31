@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '../../context/ThemeContext';
 import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
+import { Select } from '../../components/ui/Select';
 import {
   FiCpu,
   FiZap,
@@ -1243,29 +1244,25 @@ export const AIModelsHistoryView: React.FC = () => {
                 <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                   Provider
                 </label>
-                <select
+                <Select
+                  width="100%"
+                  height="36px"
+                  isSearchable={false}
                   value={providerForm.provider}
-                  onChange={(e) => {
-                    const prov = e.target.value as any;
+                  onChange={(val) => {
+                    const prov = val as any;
                     setProviderForm((prev) => ({
                       ...prev,
                       provider: prov,
                       name: prov === 'runware_ai' ? 'Runware AI' : prov === 'google_ai' ? 'Google AI (Gemini)' : 'Custom Provider',
                     }));
                   }}
-                  style={{
-                    padding: '0.45rem',
-                    borderRadius: '6px',
-                    border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                    backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
-                    color: 'var(--text-primary)',
-                    fontSize: '0.75rem',
-                  }}
-                >
-                  <option value="runware_ai">Runware AI (Image Gen, Staging & Retouching)</option>
-                  <option value="google_ai">Google AI (Gemini Flash & Pro)</option>
-                  <option value="custom">Custom OpenAI-Compatible API</option>
-                </select>
+                  options={[
+                    { value: 'runware_ai', label: 'Runware AI (Image Gen, Staging & Retouching)' },
+                    { value: 'google_ai', label: 'Google AI (Gemini Flash & Pro)' },
+                    { value: 'custom', label: 'Custom OpenAI-Compatible API' },
+                  ]}
+                />
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>

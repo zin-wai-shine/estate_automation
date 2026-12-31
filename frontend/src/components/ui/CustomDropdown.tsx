@@ -51,24 +51,26 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
         onClick={() => setIsOpen(!isOpen)}
         style={{
           width: '100%',
+          height: '36px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0.625rem 0.875rem',
-          borderRadius: '0.5rem',
-          backgroundColor: 'var(--bg-secondary)',
-          border: isOpen ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
+          gap: '0.5rem',
+          padding: '0 0.75rem 0 0.9rem',
+          borderRadius: '9999px',
+          backgroundColor: 'rgba(118, 118, 128, 0.14)',
+          border: '0.5px solid var(--border-color)',
           color: 'var(--text-primary)',
           fontSize: '0.8125rem',
           fontWeight: 500,
           cursor: 'pointer',
           outline: 'none',
-          boxShadow: isOpen ? '0 0 0 3px rgba(37, 99, 235, 0.2)' : 'none',
-          transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+          boxShadow: 'none',
+          transition: 'background-color 0.15s ease, border-color 0.15s ease',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflow: 'hidden' }}>
-          {selectedOption.icon && <span style={{ fontSize: '1rem' }}>{selectedOption.icon}</span>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflow: 'hidden', minWidth: 0 }}>
+          {selectedOption.icon && <span style={{ fontSize: '0.95rem' }}>{selectedOption.icon}</span>}
           <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {selectedOption.label}
           </span>
@@ -78,7 +80,7 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
                 fontSize: '0.6875rem',
                 fontWeight: 600,
                 padding: '0.125rem 0.375rem',
-                borderRadius: '0.25rem',
+                borderRadius: '9999px',
                 backgroundColor: 'var(--accent-primary-alpha)',
                 color: 'var(--accent-primary)',
                 flexShrink: 0,
@@ -91,35 +93,37 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
 
         <FiChevronDown
           style={{
-            fontSize: '1rem',
-            color: 'var(--text-muted)',
-            transition: 'transform 0.2s ease',
+            fontSize: '0.95rem',
+            color: isOpen ? 'var(--accent-primary)' : 'var(--text-muted)',
+            transition: 'transform 0.18s ease, color 0.15s ease',
             transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
             flexShrink: 0,
           }}
         />
       </button>
 
-      {/* Dropdown Options Popover Menu */}
+      {/* Dropdown Options Popover Menu (matches Apple Select design) */}
       {isOpen && (
         <div
           className="ea-custom-dropdown-menu"
           style={{
             position: 'absolute',
-            top: 'calc(100% + 0.375rem)',
+            top: 'calc(100% + 6px)',
             left: 0,
             right: 0,
+            minWidth: '180px',
             zIndex: 999,
-            backgroundColor: 'var(--bg-surface)',
-            border: '1px solid var(--border-color)',
-            borderRadius: '0.5rem',
-            padding: '0.375rem',
-            boxShadow: 'var(--shadow-md, 0 4px 12px rgba(0, 0, 0, 0.08))',
-            backdropFilter: 'blur(12px)',
+            backgroundColor: 'var(--glass-bg)',
+            border: '0.5px solid var(--border-color)',
+            borderRadius: '14px',
+            padding: '6px',
+            boxShadow: 'var(--glass-shadow)',
+            backdropFilter: 'blur(22px) saturate(180%)',
+            WebkitBackdropFilter: 'blur(22px) saturate(180%)',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.25rem',
-            animation: 'fadeIn 0.15s ease-out',
+            gap: '2px',
+            animation: 'fadeIn 0.14s ease-out',
           }}
         >
           {options.map((opt) => {
@@ -128,47 +132,51 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
               <button
                 key={opt.value}
                 type="button"
-                className="ea-custom-dropdown-option"
+                className={`ea-custom-dropdown-option${isSelected ? ' is-selected' : ''}`}
                 onClick={() => {
                   onChange(opt.value);
                   setIsOpen(false);
                 }}
                 style={{
+                  width: '100%',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '0.5rem 0.75rem',
-                  borderRadius: '0.375rem',
+                  gap: '0.75rem',
+                  padding: '8px 11px',
+                  borderRadius: '9px',
                   border: 'none',
-                  backgroundColor: isSelected ? 'var(--bg-surface-hover)' : 'transparent',
-                  color: isSelected ? 'var(--accent-primary)' : 'var(--text-primary)',
-                  fontSize: '0.8125rem',
+                  backgroundColor: isSelected ? 'rgba(var(--accent-rgb), 0.18)' : 'transparent',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.84375rem',
                   fontWeight: isSelected ? 600 : 400,
                   cursor: 'pointer',
                   textAlign: 'left',
-                  transition: 'all 0.15s ease',
+                  transition: 'background-color 0.12s ease, color 0.12s ease',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
                   {opt.icon && <span>{opt.icon}</span>}
-                  <span>{opt.label}</span>
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {opt.label}
+                  </span>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
                   {opt.badge && (
                     <span
                       style={{
                         fontSize: '0.6875rem',
-                        padding: '0.125rem 0.375rem',
-                        borderRadius: '0.25rem',
-                        backgroundColor: 'var(--bg-secondary)',
+                        padding: '0.1rem 0.4rem',
+                        borderRadius: '9999px',
+                        backgroundColor: 'rgba(120, 120, 128, 0.18)',
                         color: 'var(--text-muted)',
                       }}
                     >
                       {opt.badge}
                     </span>
                   )}
-                  {isSelected && <FiCheck style={{ fontSize: '0.875rem', color: 'var(--accent-primary)' }} />}
+                  {isSelected && <FiCheck style={{ fontSize: '0.95rem', color: 'var(--accent-primary)', strokeWidth: 2.5 }} />}
                 </div>
               </button>
             );

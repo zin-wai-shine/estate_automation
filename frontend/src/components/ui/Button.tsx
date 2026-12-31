@@ -78,8 +78,8 @@ export const Button: React.FC<ButtonProps> = ({
 
   const vStyle = getVariantStyles();
 
-  const padding = size === 'sm' ? '0.375rem 0.75rem' : size === 'lg' ? '0.625rem 1.25rem' : '0.5rem 1rem';
-  const fontSize = size === 'sm' ? '0.75rem' : size === 'lg' ? '0.9375rem' : '0.8125rem';
+  const padding = size === 'sm' ? '0.4rem 0.875rem' : size === 'lg' ? '0.625rem 1.375rem' : '0.5rem 1.125rem';
+  const fontSize = size === 'sm' ? '0.78125rem' : size === 'lg' ? '0.9375rem' : '0.8125rem';
 
   return (
     <button
@@ -92,17 +92,18 @@ export const Button: React.FC<ButtonProps> = ({
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: '0.5rem',
-        fontWeight: 500,
-        borderRadius: '8px',
+        gap: '0.45rem',
+        fontWeight: 600,
+        letterSpacing: '-0.01em',
+        borderRadius: 'var(--radius-pill, 9999px)',
         padding,
         fontSize,
         backgroundColor: vStyle.bg,
         color: vStyle.color,
         border: vStyle.border,
         cursor: disabled || isLoading ? 'not-allowed' : 'pointer',
-        opacity: disabled || isLoading ? 0.6 : 1,
-        transition: 'all 0.15s ease',
+        opacity: disabled || isLoading ? 0.55 : 1,
+        transition: 'background-color 0.16s var(--ease-apple), border-color 0.16s var(--ease-apple), transform 0.12s var(--ease-apple), opacity 0.15s ease',
         lineHeight: 1.2,
         outline: 'none',
         boxSizing: 'border-box',
@@ -112,7 +113,7 @@ export const Button: React.FC<ButtonProps> = ({
       {...props}
     >
       {isLoading ? (
-        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, animation: 'spin 1s linear infinite' }}>⏳</span>
+        <span className="ea-ui-spinner" aria-hidden="true" />
       ) : leftIcon ? (
         <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: '0.875rem' }}>{leftIcon}</span>
       ) : null}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FiX, FiCheck, FiLayers } from 'react-icons/fi';
 import type { FinderProject } from '../types';
+import { Select } from '../../../components/ui/Select';
 
 interface ProjectModalProps {
   isOpen: boolean;
@@ -337,15 +338,18 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
             <div>
               <label style={labelStyle}>Listing Type Preference</label>
-              <select
+              <Select
+                width="100%"
+                height="36px"
+                isSearchable={false}
                 value={formData.listing_type || 'ANY'}
-                onChange={(e) => setFormData({ ...formData, listing_type: e.target.value })}
-                style={inputStyle(isDark)}
-              >
-                <option value="ANY">Any (Rent or Sale)</option>
-                <option value="RENT">Rental Only (ให้เช่า)</option>
-                <option value="SALE">Sale Only (ขาย)</option>
-              </select>
+                onChange={(val) => setFormData({ ...formData, listing_type: val })}
+                options={[
+                  { value: 'ANY', label: 'Any (Rent or Sale)' },
+                  { value: 'RENT', label: 'Rental Only (ให้เช่า)' },
+                  { value: 'SALE', label: 'Sale Only (ขาย)' },
+                ]}
+              />
             </div>
 
             <div>

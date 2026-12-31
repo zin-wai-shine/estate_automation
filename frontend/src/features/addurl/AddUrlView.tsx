@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { type ColumnDef } from '@tanstack/react-table';
 import type { Property } from '../../types';
 import { Button } from '../../components/ui/Button';
@@ -16,6 +17,10 @@ import {
   FiCheckCircle,
   FiCalendar,
   FiLink,
+  FiSearch,
+  FiX,
+  FiChevronLeft,
+  FiChevronRight,
 } from 'react-icons/fi';
 import {
   fetchUrlGroups,
@@ -58,6 +63,22 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [viewingGroup, setViewingGroup] = useState<UrlGroupItem | null>(null);
   const [viewModalCopied, setViewModalCopied] = useState(false);
+  const [isMobile, setIsMobile] = useState<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+  const [mobileSearch, setMobileSearch] = useState('');
+  const [mobilePage, setMobilePage] = useState(0);
+  const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsMobile(window.innerWidth <= 768);
+      setHeaderActionEl(document.getElementById('header-action-portal'));
+    };
+    setHeaderActionEl(document.getElementById('header-action-portal'));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Load URL groups from the backend database table on mount
   const loadGroups = async () => {
@@ -256,11 +277,10 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <span
                 style={{
-                  fontSize: '0.875rem',
-                  fontWeight: 700,
-                  color: 'var(--accent-primary)',
-                  fontFamily: 'monospace',
-                  letterSpacing: '0.05em',
+                  fontSize: '0.84375rem',
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                  fontVariantNumeric: 'tabular-nums',
                 }}
               >
                 {serialDisplay}
@@ -269,10 +289,11 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
                 style={{
                   fontSize: '0.6875rem',
                   color: 'var(--text-muted)',
-                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                  padding: '0.1rem 0.45rem',
-                  borderRadius: '0.25rem',
-                  fontWeight: 500,
+                  backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                  padding: '0.14rem 0.52rem',
+                  borderRadius: '9999px',
+                  fontWeight: 600,
+                  fontVariantNumeric: 'tabular-nums',
                 }}
               >
                 {count} {count === 1 ? 'link' : 'links'}
@@ -310,20 +331,22 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
         cell: ({ row }) => (
           <button
             type="button"
+            className="ea-url-pill-action"
             onClick={() => setViewingGroup(row.original)}
             style={{
               height: '30px',
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.375rem',
-              padding: '0 0.75rem',
+              padding: '0 0.85rem',
               fontSize: '0.75rem',
               fontWeight: 600,
-              borderRadius: '0.375rem',
-              border: '1px solid var(--border-color)',
-              backgroundColor: 'var(--bg-secondary)',
+              borderRadius: '9999px',
+              border: '0.5px solid var(--border-color)',
+              backgroundColor: 'rgba(120, 120, 128, 0.14)',
               color: 'var(--text-primary)',
               cursor: 'pointer',
+              transition: 'background-color 0.15s ease, color 0.15s ease',
             }}
           >
             <FiEye style={{ fontSize: '0.875rem' }} />
@@ -343,20 +366,22 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
           return (
             <button
               type="button"
+              className="ea-url-pill-action"
               onClick={() => handleCopyLinks(group)}
               style={{
                 height: '30px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.375rem',
-                padding: '0 0.875rem',
+                padding: '0 0.9rem',
                 fontSize: '0.75rem',
                 fontWeight: 600,
-                borderRadius: '0.375rem',
-                border: isCopied ? '1px solid #10B981' : '1px solid var(--border-color)',
-                backgroundColor: isCopied ? 'rgba(16, 185, 129, 0.15)' : 'var(--bg-secondary)',
-                color: isCopied ? '#10B981' : 'var(--text-primary)',
+                borderRadius: '9999px',
+                border: isCopied ? '0.5px solid rgba(48, 209, 88, 0.35)' : '0.5px solid var(--border-color)',
+                backgroundColor: isCopied ? 'var(--status-success-bg)' : 'rgba(120, 120, 128, 0.14)',
+                color: isCopied ? 'var(--status-success)' : 'var(--text-primary)',
                 cursor: 'pointer',
+                transition: 'background-color 0.15s ease, color 0.15s ease',
               }}
             >
               {isCopied ? (
@@ -383,19 +408,9 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
         cell: ({ row }) => (
           <button
             type="button"
+            className="ea-url-icon-btn is-danger"
             onClick={() => handleDeleteGroup(row.original.id)}
             title="Delete Group"
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              padding: '0.25rem',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderRadius: '0.25rem',
-            }}
           >
             <FiTrash2 style={{ fontSize: '0.875rem' }} />
           </button>
@@ -406,7 +421,7 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '0.875rem' : '1.25rem', width: '100%', minWidth: 0 }}>
       {/* Section Tabs: Property URLs vs Group Links inside General URL */}
       <div
         style={{
@@ -415,140 +430,172 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
           justifyContent: 'space-between',
           flexWrap: 'wrap',
           gap: '0.875rem',
-          borderBottom: '1px solid var(--border-color)',
-          paddingBottom: '0.75rem',
+          borderBottom: isMobile ? 'none' : '0.5px solid var(--border-color)',
+          paddingBottom: isMobile ? 0 : '0.875rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => setActiveSection('property')}
-            style={{
-              height: '36px',
-              padding: '0 0.95rem',
-              borderRadius: '0.5rem',
-              border: activeSection === 'property' ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
-              backgroundColor: activeSection === 'property' ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-surface)',
-              color: activeSection === 'property' ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              fontSize: '0.8125rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-            }}
-          >
-            <FiLink size={14} />
-            <span>Property URLs</span>
-            <span
-              style={{
-                fontSize: '0.6875rem',
-                padding: '0.08rem 0.45rem',
-                borderRadius: '999px',
-                backgroundColor: 'rgba(255,255,255,0.08)',
-                color: activeSection === 'property' ? 'var(--accent-primary)' : 'var(--text-muted)',
-              }}
-            >
-              {urlGroups.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSection('groups')}
-            style={{
-              height: '36px',
-              padding: '0 0.95rem',
-              borderRadius: '0.5rem',
-              border: activeSection === 'groups' ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
-              backgroundColor: activeSection === 'groups' ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-surface)',
-              color: activeSection === 'groups' ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              fontSize: '0.8125rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-            }}
-          >
-            <span>Group Links</span>
-            <span
-              style={{
-                fontSize: '0.6875rem',
-                padding: '0.08rem 0.45rem',
-                borderRadius: '999px',
-                backgroundColor: 'rgba(255,255,255,0.08)',
-                color: activeSection === 'groups' ? 'var(--accent-primary)' : 'var(--text-muted)',
-              }}
-            >
-              {groupLinksCount}
-            </span>
-          </button>
+        <div
+          role="tablist"
+          aria-label="General URL sections"
+          className="ea-url-seg-track"
+          style={{
+            display: isMobile ? 'grid' : 'inline-flex',
+            gridTemplateColumns: isMobile ? '1fr 1fr' : undefined,
+            width: isMobile ? '100%' : undefined,
+            alignItems: 'center',
+            gap: '2px',
+            padding: '3px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(118, 118, 128, 0.2)',
+            boxSizing: 'border-box',
+          }}
+        >
+          {[
+            { id: 'property' as const, label: 'Property URLs', count: urlGroups.length, icon: <FiLink size={13} /> },
+            { id: 'groups' as const, label: 'Group Links', count: groupLinksCount, icon: null },
+          ].map((tab) => {
+            const active = activeSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`ea-url-seg-btn${active ? ' is-active' : ''}`}
+                onClick={() => setActiveSection(tab.id)}
+                style={{
+                  height: isMobile ? '36px' : '30px',
+                  padding: isMobile ? '0 0.7rem' : '0 0.9rem',
+                  justifyContent: isMobile ? 'center' : undefined,
+                  borderRadius: '9999px',
+                  border: 'none',
+                  fontSize: isMobile ? '0.8125rem' : '0.78125rem',
+                  fontWeight: active ? 600 : 500,
+                  letterSpacing: '-0.01em',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  whiteSpace: 'nowrap',
+                  transition: 'background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease',
+                }}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+                <span
+                  style={{
+                    fontSize: '0.6875rem',
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    padding: '0.08rem 0.45rem',
+                    borderRadius: '9999px',
+                    backgroundColor: active ? 'rgba(120, 120, 128, 0.24)' : 'rgba(120, 120, 128, 0.16)',
+                    color: active ? 'inherit' : 'var(--text-muted)',
+                  }}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-          {activeSection === 'property'
-            ? 'Grouped post batches for workflow extraction'
-            : 'Saved Facebook group destinations for Group Post selection'}
-        </div>
+        {!isMobile && (
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            {activeSection === 'property'
+              ? 'Grouped post batches for workflow extraction'
+              : 'Saved Facebook group destinations for Group Post selection'}
+          </div>
+        )}
       </div>
 
       {activeSection === 'groups' ? (
         <GroupLinksManager onCountChange={setGroupLinksCount} />
       ) : (
         <>
-      {/* Top Header Toolbar */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          flexWrap: 'wrap',
-          gap: '0.875rem',
-          width: '100%',
-        }}
-      >
-        <div style={{ minWidth: '220px', flex: '1 1 240px' }}>
-          <h3 style={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-            Property URLs
-          </h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.125rem', marginBottom: 0 }}>
-            Collect and store grouped post links. View and copy saved link batches directly.
-          </p>
-        </div>
-
-        {/* Action Buttons Bar */}
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+      {isMobile && activeSection === 'property' && headerActionEl && createPortal(
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           {urlGroups.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<FiTrash2 />}
+            <button
+              type="button"
+              className="ea-prop-mob-header-icon"
               onClick={handleClearAll}
-              style={{ height: '34px', fontSize: '0.78125rem', color: 'var(--text-muted)' }}
+              aria-label="Clear all URL groups"
+              title="Clear All"
             >
-              Clear All
-            </Button>
+              <FiTrash2 size={16} />
+            </button>
           )}
-
-          <Button
-            variant="primary"
-            size="sm"
-            leftIcon={<FiPlus />}
+          <button
+            type="button"
+            className="ea-prop-mob-header-add"
             onClick={() => setIsModalOpen(true)}
-            style={{ height: '34px', whiteSpace: 'nowrap' }}
           >
-            Add Property URL
-          </Button>
+            <FiPlus size={16} />
+            <span>Add</span>
+          </button>
+        </div>,
+        headerActionEl
+      )}
+
+      {/* Top Header Toolbar (Desktop only; mobile actions live in top header bar) */}
+      {!isMobile && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: '0.875rem',
+            width: '100%',
+          }}
+        >
+          <div style={{ minWidth: '220px', flex: '1 1 240px' }}>
+            <h3 style={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+              Property URLs
+            </h3>
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.125rem', marginBottom: 0 }}>
+              Collect and store grouped post links. View and copy saved link batches directly.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            {urlGroups.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<FiTrash2 />}
+                onClick={handleClearAll}
+                style={{
+                  height: '34px',
+                  fontSize: '0.78125rem',
+                  color: 'var(--text-secondary)',
+                  flexShrink: 0,
+                }}
+              >
+                Clear All
+              </Button>
+            )}
+
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<FiPlus />}
+              onClick={() => setIsModalOpen(true)}
+              style={{ height: '34px', whiteSpace: 'nowrap' }}
+            >
+              Add Property URL
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Alert Notification Toast */}
       {notification && (
         <div
           style={{
             padding: '0.75rem 1rem',
-            borderRadius: '0.5rem',
+            borderRadius: '12px',
             backgroundColor: 'var(--status-info-bg)',
             color: 'var(--status-info)',
             fontSize: '0.8125rem',
@@ -556,7 +603,7 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
             display: 'flex',
             alignItems: 'center',
             gap: '0.5rem',
-            border: '1px solid var(--border-color)',
+            border: '0.5px solid var(--border-color)',
             animation: 'fadeIn 0.2s ease',
           }}
         >
@@ -565,34 +612,257 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
         </div>
       )}
 
-      {/* Property URLs Data Table (with Search, Sort & Pagination) */}
-      <DataTable
-        data={urlGroups}
-        columns={propertyTableColumns}
-        getRowId={(g) => String(g.id)}
-        isLoading={isLoading}
-        loadingText="Loading saved links..."
-        searchPlaceholder="Filter by serial, date, or URL..."
-        enableSearch
-        minTableWidth="680px"
-        defaultPageSize={10}
-        pageSizeOptions={[10, 25, 50, 100]}
-        emptyContent={
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
-            <FiLink style={{ fontSize: '2rem', color: 'var(--text-muted)' }} />
-            <div>No saved property URLs yet.</div>
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<FiPlus />}
-              onClick={() => setIsModalOpen(true)}
-              style={{ height: '32px', fontSize: '0.78125rem' }}
-            >
-              Add Property URL
-            </Button>
-          </div>
-        }
-      />
+      {/* Property URLs: Crisp Apple Mobile Cards vs Desktop DataTable */}
+      {isMobile ? (
+        (() => {
+          const q = mobileSearch.trim().toLowerCase();
+          const filtered = q
+            ? urlGroups.filter(
+                (g) =>
+                  String(g.serial || '').toLowerCase().includes(q) ||
+                  String(g.created_at || '').toLowerCase().includes(q) ||
+                  String(g.raw_text || '').toLowerCase().includes(q)
+              )
+            : urlGroups;
+          const pageSize = 10;
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          const safePage = Math.min(mobilePage, totalPages - 1);
+          const slice = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%', paddingBottom: totalPages > 1 ? '92px' : undefined }}>
+              <div className="ea-mob-search-pill">
+                <FiSearch
+                  size={15}
+                  style={{
+                    position: 'absolute',
+                    left: '14px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--text-muted)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Filter by serial, date, or URL..."
+                  value={mobileSearch}
+                  onChange={(e) => {
+                    setMobileSearch(e.target.value);
+                    setMobilePage(0);
+                  }}
+                />
+                {mobileSearch && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setMobileSearch('');
+                      setMobilePage(0);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      right: '8px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      width: '26px',
+                      height: '26px',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: 'rgba(120, 120, 128, 0.2)',
+                      color: 'var(--text-secondary)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <FiX size={13} />
+                  </button>
+                )}
+              </div>
+
+              {isLoading && urlGroups.length === 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {[0, 1, 2].map((idx) => (
+                    <div key={idx} className="ea-mob-card">
+                      <div className="ea-mob-card-body">
+                        <span className="ea-skeleton" style={{ width: '48%', height: '14px', borderRadius: '9999px' }} />
+                        <span className="ea-skeleton-muted" style={{ width: '68%', height: '12px', borderRadius: '9999px' }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : slice.length === 0 ? (
+                <div
+                  className="ea-mob-card"
+                  style={{ padding: '2.25rem 1rem', alignItems: 'center', textAlign: 'center', gap: '0.65rem' }}
+                >
+                  <FiLink size={24} style={{ color: 'var(--text-muted)' }} />
+                  <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {q ? 'No matching link batches' : 'No saved property URLs yet'}
+                  </div>
+                  {!q && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<FiPlus />}
+                      onClick={() => setIsModalOpen(true)}
+                      style={{ height: '38px', marginTop: '4px' }}
+                    >
+                      Add URL Batch
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {slice.map((group, idx) => {
+                    const serialDisplay = group.serial || String(safePage * pageSize + idx + 1).padStart(2, '0');
+                    const count = group.url_count || 1;
+                    const { formatted, relative } = formatDate(group.created_at);
+                    const isCopied = copiedId === group.id;
+                    return (
+                      <div key={group.id} className="ea-mob-card">
+                        <div className="ea-mob-card-body">
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <span
+                                style={{
+                                  fontSize: '0.875rem',
+                                  fontWeight: 700,
+                                  color: 'var(--accent-primary)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              >
+                                #{serialDisplay}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '0.71875rem',
+                                  fontWeight: 600,
+                                  color: 'var(--text-secondary)',
+                                  backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                                  padding: '2px 9px',
+                                  borderRadius: '9999px',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              >
+                                {count} {count === 1 ? 'link' : 'links'}
+                              </span>
+                            </div>
+                            {relative && (
+                              <span style={{ fontSize: '0.71875rem', color: 'var(--text-muted)' }}>
+                                {relative}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-primary)' }}>
+                            {formatted}
+                          </div>
+                        </div>
+
+                        <div className="ea-mob-card-actions">
+                          <button
+                            type="button"
+                            className="ea-mob-card-btn"
+                            onClick={() => setViewingGroup(group)}
+                          >
+                            <FiEye size={14} />
+                            <span>View</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`ea-mob-card-btn${isCopied ? ' is-success' : ''}`}
+                            onClick={() => handleCopyLinks(group)}
+                          >
+                            {isCopied ? <FiCheck size={14} /> : <FiCopy size={14} />}
+                            <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ea-mob-card-icon-btn"
+                            onClick={() => handleDeleteGroup(group.id)}
+                            aria-label="Delete group"
+                          >
+                            <FiTrash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {totalPages > 1 && (
+                <div className="ea-prop-mob-pager-dock">
+                  <div className="ea-prop-mob-pager">
+                    <span className="ea-prop-mob-pager-info">
+                      <strong>{safePage * pageSize + 1}–{Math.min((safePage + 1) * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong>
+                    </span>
+                    <div className="ea-prop-mob-pager-controls">
+                      <button
+                        type="button"
+                        className="ea-prop-mob-pager-btn"
+                        disabled={safePage === 0}
+                        onClick={() => {
+                          setMobilePage((p) => Math.max(0, p - 1));
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        aria-label="Previous page"
+                      >
+                        <FiChevronLeft size={16} />
+                      </button>
+                      <span className="ea-prop-mob-pager-page">
+                        {safePage + 1} / {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="ea-prop-mob-pager-btn"
+                        disabled={safePage >= totalPages - 1}
+                        onClick={() => {
+                          setMobilePage((p) => Math.min(totalPages - 1, p + 1));
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        aria-label="Next page"
+                      >
+                        <FiChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()
+      ) : (
+        <DataTable
+          data={urlGroups}
+          columns={propertyTableColumns}
+          getRowId={(g) => String(g.id)}
+          isLoading={isLoading}
+          loadingText="Loading saved links..."
+          searchPlaceholder="Filter by serial, date, or URL..."
+          enableSearch
+          minTableWidth="680px"
+          defaultPageSize={10}
+          pageSizeOptions={[10, 25, 50, 100]}
+          emptyContent={
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+              <FiLink style={{ fontSize: '2rem', color: 'var(--text-muted)' }} />
+              <div>No saved property URLs yet.</div>
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<FiPlus />}
+                onClick={() => setIsModalOpen(true)}
+                style={{ height: '32px', fontSize: '0.78125rem' }}
+              >
+                Add Property URL
+              </Button>
+            </div>
+          }
+        />
+      )}
 
       {/* Add Property URLs Modal */}
       <Modal
@@ -767,30 +1037,30 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      padding: '0.625rem 0.875rem',
-                      borderRadius: '0.375rem',
-                      backgroundColor: 'var(--bg-secondary)',
-                      border: '1px solid var(--border-color)',
-                      gap: '0.5rem',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: '12px',
+                      backgroundColor: 'rgba(118, 118, 128, 0.12)',
+                      border: '0.5px solid var(--border-color)',
+                      gap: '0.625rem',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflow: 'hidden', flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflow: 'hidden', flex: 1, minWidth: 0 }}>
                       <span
                         style={{
-                          fontSize: '0.6875rem',
+                          fontSize: '0.71875rem',
                           fontWeight: 700,
-                          color: 'var(--text-muted)',
-                          fontFamily: 'monospace',
-                          width: '20px',
+                          color: 'var(--accent-primary)',
+                          fontVariantNumeric: 'tabular-nums',
+                          flexShrink: 0,
                         }}
                       >
                         {String(i + 1).padStart(2, '0')}
                       </span>
                       <span
                         style={{
-                          fontSize: '0.8125rem',
+                          fontSize: '0.78125rem',
                           color: 'var(--text-primary)',
-                          fontFamily: 'monospace',
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
@@ -806,18 +1076,22 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
                       rel="noreferrer"
                       title="Open link in new tab"
                       style={{
+                        height: '28px',
+                        padding: '0 10px',
+                        borderRadius: '9999px',
+                        backgroundColor: 'rgba(var(--accent-rgb), 0.14)',
                         color: 'var(--accent-primary)',
                         textDecoration: 'none',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '0.25rem',
-                        fontSize: '0.75rem',
+                        fontSize: '0.71875rem',
                         fontWeight: 600,
                         flexShrink: 0,
                       }}
                     >
                       <span>Open</span>
-                      <FiExternalLink />
+                      <FiExternalLink size={11} />
                     </a>
                   </div>
                 ))}
@@ -835,14 +1109,15 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
                 value={viewingGroup.raw_text}
                 style={{
                   width: '100%',
-                  padding: '0.625rem 0.75rem',
-                  backgroundColor: 'var(--bg-secondary)',
+                  padding: '0.7rem 0.85rem',
+                  backgroundColor: 'rgba(118, 118, 128, 0.12)',
                   color: 'var(--text-primary)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '0.375rem',
+                  border: '0.5px solid var(--border-color)',
+                  borderRadius: '12px',
                   fontSize: '0.75rem',
-                  fontFamily: 'monospace',
-                  lineHeight: 1.4,
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  lineHeight: 1.5,
+                  wordBreak: 'break-all',
                   resize: 'none',
                   boxSizing: 'border-box',
                 }}
@@ -850,42 +1125,33 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
             </div>
 
             {/* Modal Footer */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem' }}>
-              <Button
-                variant="outline"
-                size="sm"
+            <div className="ea-prop-sheet-footer" style={{ paddingTop: '0.25rem' }}>
+              <button
+                type="button"
+                className="ea-prop-sheet-btn is-secondary"
                 onClick={() => setViewingGroup(null)}
               >
                 Close
-              </Button>
+              </button>
 
               <button
                 type="button"
+                className="ea-prop-sheet-btn is-primary"
                 onClick={() => handleCopyFromModal(viewingGroup)}
-                style={{
-                  height: '32px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.375rem',
-                  padding: '0 0.875rem',
-                  fontSize: '0.78125rem',
-                  fontWeight: 600,
-                  borderRadius: '0.375rem',
-                  border: viewModalCopied ? '1px solid #10B981' : '1px solid var(--accent-primary)',
-                  backgroundColor: viewModalCopied ? 'rgba(16, 185, 129, 0.15)' : 'var(--accent-primary)',
-                  color: viewModalCopied ? '#10B981' : '#FFFFFF',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
+                style={
+                  viewModalCopied
+                    ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success)', border: '0.5px solid rgba(48, 209, 88, 0.35)' }
+                    : undefined
+                }
               >
                 {viewModalCopied ? (
                   <>
-                    <FiCheck />
-                    <span>Copied All Links!</span>
+                    <FiCheck size={15} />
+                    <span>Copied!</span>
                   </>
                 ) : (
                   <>
-                    <FiCopy />
+                    <FiCopy size={15} />
                     <span>Copy All Links</span>
                   </>
                 )}

@@ -37,16 +37,19 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(({
         <input
           ref={ref}
           id={inputId}
+          className={`ea-ui-input ${className}`.trim()}
           style={{
             width: '100%',
-            padding: leftIcon ? '0.5rem 0.75rem 0.5rem 2.25rem' : rightIcon ? '0.5rem 2.25rem 0.5rem 0.75rem' : '0.5rem 0.75rem',
+            minHeight: '38px',
+            padding: leftIcon ? '0.5rem 0.875rem 0.5rem 2.35rem' : rightIcon ? '0.5rem 2.35rem 0.5rem 0.875rem' : '0.5rem 0.875rem',
             fontSize: '0.875rem',
-            backgroundColor: 'var(--bg-surface)',
+            letterSpacing: '-0.008em',
+            backgroundColor: 'rgba(118, 118, 128, 0.14)',
             color: 'var(--text-primary)',
-            border: error ? '1px solid var(--status-danger)' : '1px solid var(--border-color)',
-            borderRadius: '0.375rem',
+            border: error ? '1px solid var(--status-danger)' : '0.5px solid var(--border-color)',
+            borderRadius: 'var(--radius-sm, 10px)',
             outline: 'none',
-            transition: 'border-color 0.15s ease',
+            transition: 'border-color 0.16s var(--ease-apple), box-shadow 0.16s var(--ease-apple), background-color 0.16s var(--ease-apple)',
             ...style,
           }}
           {...props}

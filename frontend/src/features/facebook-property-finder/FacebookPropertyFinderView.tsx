@@ -1084,27 +1084,21 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Rows:</span>
-                    <select
-                      value={pageSize}
-                      onChange={(e) => {
-                        setPageSize(Number(e.target.value));
+                    <Select
+                      width="72px"
+                      height="28px"
+                      isSearchable={false}
+                      value={String(pageSize)}
+                      onChange={(val) => {
+                        setPageSize(Number(val) || 10);
                         setCurrentPage(1);
                       }}
-                      style={{
-                        padding: '2px 6px',
-                        borderRadius: '4px',
-                        border: '1px solid var(--border-color)',
-                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.6875rem',
-                        outline: 'none',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <option value={10}>10</option>
-                      <option value={20}>20</option>
-                      <option value={50}>50</option>
-                    </select>
+                      options={[
+                        { value: '10', label: '10' },
+                        { value: '20', label: '20' },
+                        { value: '50', label: '50' },
+                      ]}
+                    />
                   </div>
                 </div>
 
@@ -1663,15 +1657,18 @@ export const FacebookPropertyFinderView: React.FC<FacebookPropertyFinderViewProp
             <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
               <div>
                 <label style={labelStyle}>Provider</label>
-                <select
+                <Select
+                  width="100%"
+                  height="36px"
+                  isSearchable={false}
                   value={settings['ai_provider'] || 'openai'}
-                  onChange={(e) => setSettings({ ...settings, ai_provider: e.target.value })}
-                  style={filterInputStyle(isDark)}
-                >
-                  <option value="openai">OpenAI (Official API)</option>
-                  <option value="gemini">Google Gemini AI</option>
-                  <option value="local">Local Rule Engine (Offline)</option>
-                </select>
+                  onChange={(val) => setSettings({ ...settings, ai_provider: val })}
+                  options={[
+                    { value: 'openai', label: 'OpenAI (Official API)' },
+                    { value: 'gemini', label: 'Google Gemini AI' },
+                    { value: 'local', label: 'Local Rule Engine (Offline)' },
+                  ]}
+                />
               </div>
 
               <div>

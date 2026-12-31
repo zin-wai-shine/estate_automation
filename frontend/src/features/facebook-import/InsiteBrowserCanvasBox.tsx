@@ -13,6 +13,7 @@ import {
 } from 'react-icons/fi';
 import { FaChrome } from 'react-icons/fa';
 import { CloudInteractiveViewport } from '../../components/ui/CloudInteractiveViewport';
+import { Select } from '../../components/ui/Select';
 
 export interface InsiteChromeProfileOption {
   id: number;
@@ -393,31 +394,26 @@ export const InsiteBrowserCanvasBox: React.FC<InsiteBrowserCanvasBoxProps> = ({
             }}
           >
             <FiUserCheck size={13} style={{ color: '#10B981', flexShrink: 0 }} />
-            <select
-              value={box.browserProfileKey || ''}
-              onChange={(e) => {
-                const key = e.target.value;
-                const prof = browserProfiles.find((p) => p.profile_key === key);
-                applyChromeProfileAutoLogin(key, prof?.display_name || key, prof?.id);
-              }}
-              style={{
-                flex: '1 1 160px',
-                fontSize: '0.6875rem',
-                padding: '0.22rem 0.4rem',
-                borderRadius: '6px',
-                border: `1px solid ${isDark ? 'rgba(255,255,255,0.12)' : '#CBD5E1'}`,
-                backgroundColor: isDark ? '#0D1117' : '#FFFFFF',
-                color: textPrimary,
-                outline: 'none',
-              }}
-            >
-              <option value="">Select Chrome Profile (or log in manually)...</option>
-              {browserProfiles.map((p) => (
-                <option key={p.id || p.profile_key} value={p.profile_key}>
-                  {p.display_name} ({p.profile_key})
-                </option>
-              ))}
-            </select>
+            <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+              <Select
+                width="100%"
+                height="28px"
+                isSearchable={browserProfiles.length > 6}
+                placeholder="Select Chrome Profile (or log in manually)..."
+                value={box.browserProfileKey || ''}
+                onChange={(key) => {
+                  const prof = browserProfiles.find((p) => p.profile_key === key);
+                  applyChromeProfileAutoLogin(key, prof?.display_name || key, prof?.id);
+                }}
+                options={[
+                  { value: '', label: 'Select Chrome Profile (or log in manually)...' },
+                  ...browserProfiles.map((p) => ({
+                    value: p.profile_key,
+                    label: `${p.display_name} (${p.profile_key})`,
+                  })),
+                ]}
+              />
+            </div>
 
             <button
               type="button"

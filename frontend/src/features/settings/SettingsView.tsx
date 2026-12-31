@@ -503,8 +503,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             {visibleSections.map((sec) => {
               const isActive = activeSection === sec.id;
-              const activeBg = isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)';
-              const activeTextColor = isDark ? '#60A5FA' : '#007AFF';
+              const activeBg = 'var(--accent-primary-alpha)';
+              const activeTextColor = 'var(--accent-primary)';
 
               return (
                 <button
@@ -730,7 +730,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-              <span style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', color: isDark ? '#60A5FA' : '#007AFF' }}>
+              <span style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', color: 'var(--accent-primary)' }}>
                 {activeMeta.icon}
               </span>
               <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.015em' }}>
@@ -745,7 +745,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="ea-set-banner">
             {statusType === 'success' && <FiCheck style={{ color: '#30D158', fontSize: '0.95rem', flexShrink: 0 }} />}
             {statusType === 'warning' && <FiAlertTriangle style={{ color: '#FF9F0A', fontSize: '0.95rem', flexShrink: 0 }} />}
-            {statusType === 'info' && <FiLink style={{ color: '#0A84FF', fontSize: '0.95rem', flexShrink: 0 }} />}
+            {statusType === 'info' && <FiLink style={{ color: 'var(--accent-primary)', fontSize: '0.95rem', flexShrink: 0 }} />}
             <span style={{ color: 'var(--text-secondary)' }}>{statusMessage}</span>
           </div>
         )}
@@ -911,7 +911,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     {acc.connected ? `FB #${acc.cUser}` : 'Not Signed In'}
                                   </span>
                                   {acc.isDefault && (
-                                    <span className="ea-set-tag" style={{ color: isDark ? '#60A5FA' : '#007AFF' }}>
+                                    <span className="ea-set-tag" style={{ color: 'var(--accent-primary)' }}>
                                       Default
                                     </span>
                                   )}

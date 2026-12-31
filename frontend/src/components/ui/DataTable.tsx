@@ -170,10 +170,11 @@ export function DataTable<TData>({
   const endIdx = Math.min(filteredTotal, (pagination.pageIndex + 1) * pagination.pageSize);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', width: '100%' }}>
+    <div className="ea-dt-root" style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', width: '100%' }}>
       {/* Search & Filter Toolbar */}
       {(enableSearch || toolbarLeft || toolbarRight) && (
         <div
+          className="ea-dt-toolbar"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -182,24 +183,26 @@ export function DataTable<TData>({
             gap: '0.65rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', flex: '1 1 280px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap', flex: '1 1 280px' }}>
             {enableSearch && (
               <div
+                className="ea-dt-search-pill"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.45rem',
-                  padding: '0 0.7rem',
-                  height: '34px',
-                  borderRadius: '0.5rem',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-surface)',
-                  minWidth: '210px',
-                  flex: '1 1 210px',
-                  maxWidth: '340px',
+                  gap: '0.5rem',
+                  padding: '0 0.875rem',
+                  height: '36px',
+                  borderRadius: '9999px',
+                  border: '0.5px solid var(--border-color)',
+                  backgroundColor: 'rgba(118, 118, 128, 0.14)',
+                  minWidth: '220px',
+                  flex: '1 1 240px',
+                  maxWidth: '380px',
+                  transition: 'border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease',
                 }}
               >
-                <FiSearch style={{ color: 'var(--text-muted)', fontSize: '0.85rem', flexShrink: 0 }} />
+                <FiSearch style={{ color: 'var(--text-muted)', fontSize: '0.875rem', flexShrink: 0 }} />
                 <input
                   type="text"
                   value={globalFilter}
@@ -212,7 +215,8 @@ export function DataTable<TData>({
                     border: 'none',
                     background: 'transparent',
                     color: 'var(--text-primary)',
-                    fontSize: '0.78125rem',
+                    fontSize: '0.8125rem',
+                    letterSpacing: '-0.008em',
                     outline: 'none',
                     width: '100%',
                   }}
@@ -226,15 +230,21 @@ export function DataTable<TData>({
                     }}
                     title="Clear search"
                     style={{
-                      background: 'transparent',
+                      background: 'rgba(120, 120, 128, 0.24)',
                       border: 'none',
-                      color: 'var(--text-muted)',
+                      borderRadius: '9999px',
+                      width: '18px',
+                      height: '18px',
+                      color: 'var(--text-secondary)',
                       cursor: 'pointer',
                       display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       padding: 0,
+                      flexShrink: 0,
                     }}
                   >
-                    <FiX size={13} />
+                    <FiX size={11} />
                   </button>
                 )}
               </div>
@@ -252,11 +262,12 @@ export function DataTable<TData>({
 
       {/* Table Container */}
       <div
+        className="ea-dt-table-card"
         style={{
           width: '100%',
           backgroundColor: 'var(--bg-surface)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '0.75rem',
+          border: '0.5px solid var(--border-color)',
+          borderRadius: '16px',
           boxShadow: 'var(--shadow-sm)',
           overflow: 'hidden',
           display: 'flex',
@@ -273,7 +284,7 @@ export function DataTable<TData>({
               right: 0,
               height: '2px',
               zIndex: 4,
-              background: 'linear-gradient(90deg, transparent 0%, rgba(59,130,246,0.9) 50%, transparent 100%)',
+              background: 'linear-gradient(90deg, transparent 0%, var(--accent-primary) 50%, transparent 100%)',
               backgroundSize: '200% 100%',
               animation: 'eaSkeletonShimmer 1.2s ease-in-out infinite',
             }}
@@ -283,7 +294,7 @@ export function DataTable<TData>({
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: minTableWidth }}>
             <thead>
               {table.getHeaderGroups().map((hg) => (
-                <tr key={hg.id} style={{ backgroundColor: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
+                <tr key={hg.id} style={{ backgroundColor: 'rgba(118, 118, 128, 0.08)', borderBottom: '0.5px solid var(--border-color)' }}>
                   {hg.headers.map((header) => {
                     const canSort = header.column.getCanSort();
                     const sorted = header.column.getIsSorted();
@@ -294,9 +305,10 @@ export function DataTable<TData>({
                         key={header.id}
                         onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
                         style={{
-                          padding: isSelect ? '0.8rem 0.5rem' : '0.8rem 1rem',
-                          fontSize: '0.75rem',
-                          fontWeight: 500,
+                          padding: isSelect ? '0.78rem 0.5rem' : '0.78rem 1.05rem',
+                          fontSize: '0.71875rem',
+                          fontWeight: 600,
+                          letterSpacing: '-0.005em',
                           color: sorted ? 'var(--accent-primary)' : 'var(--text-secondary)',
                           width: meta.width || (isSelect ? '48px' : undefined),
                           minWidth: meta.minWidth,
@@ -330,7 +342,7 @@ export function DataTable<TData>({
             <tbody style={{ opacity: isRefreshing && pageRows.length > 0 ? 0.78 : 1, transition: 'opacity 0.18s ease' }}>
               {isLoading && pageRows.length === 0 ? (
                 <>
-                  <tr style={{ borderBottom: '1px solid var(--border-color)', backgroundColor: 'rgba(59, 130, 246, 0.04)' }}>
+                  <tr style={{ borderBottom: '1px solid var(--border-color)', backgroundColor: 'rgba(var(--accent-rgb), 0.05)' }}>
                     <td
                       colSpan={tableColumns.length}
                       style={{ padding: '0.55rem 1rem', fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}
@@ -341,7 +353,7 @@ export function DataTable<TData>({
                             width: '7px',
                             height: '7px',
                             borderRadius: '999px',
-                            backgroundColor: '#3B82F6',
+                            backgroundColor: 'var(--accent-primary)',
                             display: 'inline-block',
                           }}
                         />
@@ -361,10 +373,12 @@ export function DataTable<TData>({
                   return (
                     <tr
                       key={row.id}
+                      className="ea-dt-row"
+                      data-selected={isSel ? 'true' : 'false'}
                       style={{
-                        borderBottom: '1px solid var(--border-color)',
-                        backgroundColor: isSel ? 'rgba(59, 130, 246, 0.06)' : 'transparent',
-                        transition: 'background-color 0.15s ease',
+                        borderBottom: '0.5px solid var(--border-color)',
+                        backgroundColor: isSel ? 'var(--accent-primary-alpha)' : 'transparent',
+                        transition: 'background-color 0.14s ease',
                       }}
                     >
                       {row.getVisibleCells().map((cell) => {
@@ -374,7 +388,7 @@ export function DataTable<TData>({
                           <td
                             key={cell.id}
                             style={{
-                              padding: isSelect ? '0.75rem 0.5rem' : '0.75rem 1rem',
+                              padding: isSelect ? '0.8rem 0.5rem' : '0.8rem 1.05rem',
                               width: meta.width || (isSelect ? '48px' : undefined),
                               minWidth: meta.minWidth,
                               maxWidth: meta.maxWidth,
@@ -396,139 +410,94 @@ export function DataTable<TData>({
         </div>
 
         {!isLoading && pageRows.length === 0 && (
-          <div style={{ padding: '3.25rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem', width: '100%', boxSizing: 'border-box' }}>
+          <div style={{ padding: '4rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem', width: '100%', boxSizing: 'border-box' }}>
             {emptyContent || 'No matching records found.'}
           </div>
         )}
 
         {/* Pagination Footer */}
         <div
+          className="ea-dt-footer"
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: '0.75rem',
-            padding: '0.75rem 1rem',
-            backgroundColor: 'var(--bg-secondary)',
-            borderTop: '1px solid var(--border-color)',
+            padding: '0.72rem 1.05rem',
+            backgroundColor: 'rgba(118, 118, 128, 0.06)',
+            borderTop: '0.5px solid var(--border-color)',
             fontSize: '0.75rem',
             color: 'var(--text-secondary)',
+            fontVariantNumeric: 'tabular-nums',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
             <span>
-              Showing <strong style={{ color: 'var(--text-primary)' }}>{startIdx}</strong>–
-              <strong style={{ color: 'var(--text-primary)' }}>{endIdx}</strong> of{' '}
-              <strong style={{ color: 'var(--text-primary)' }}>{filteredTotal}</strong>
+              Showing <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{startIdx}</strong>–
+              <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{endIdx}</strong> of{' '}
+              <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{filteredTotal}</strong>
             </span>
 
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-muted)' }}>
-              <span>Rows:</span>
+              <span>Rows</span>
               <Select
+                className="ea-dt-rows-select"
                 options={pageSizeOptions.map((sz) => ({ value: String(sz), label: String(sz) }))}
                 value={String(pagination.pageSize)}
                 onChange={(val) => {
                   setPagination({ pageIndex: 0, pageSize: Number(val) });
                 }}
-                width="74px"
-                height="28px"
+                width="86px"
+                height="30px"
               />
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
             <button
               type="button"
+              className="ea-dt-page-btn"
               onClick={() => table.setPageIndex(0)}
               disabled={!table.getCanPreviousPage()}
               title="First page"
-              style={{
-                height: '28px',
-                width: '28px',
-                borderRadius: '0.375rem',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: table.getCanPreviousPage() ? 'pointer' : 'not-allowed',
-                opacity: table.getCanPreviousPage() ? 1 : 0.45,
-              }}
             >
               <FiChevronsLeft size={14} />
             </button>
             <button
               type="button"
+              className="ea-dt-page-btn"
               onClick={() => table.previousPage()}
               disabled={!table.getCanPreviousPage()}
               title="Previous page"
-              style={{
-                height: '28px',
-                width: '28px',
-                borderRadius: '0.375rem',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: table.getCanPreviousPage() ? 'pointer' : 'not-allowed',
-                opacity: table.getCanPreviousPage() ? 1 : 0.45,
-              }}
             >
               <FiChevronLeft size={14} />
             </button>
 
-            <span style={{ padding: '0 0.5rem', fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-primary)' }}>
+            <span style={{ padding: '0 0.55rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
               Page {pageCount === 0 ? 0 : pagination.pageIndex + 1} / {pageCount}
             </span>
             {isRefreshing && (
-              <span style={{ marginLeft: '0.5rem', fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+              <span style={{ marginLeft: '0.4rem', fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                 {loadingText}
               </span>
             )}
 
             <button
               type="button"
+              className="ea-dt-page-btn"
               onClick={() => table.nextPage()}
               disabled={!table.getCanNextPage()}
               title="Next page"
-              style={{
-                height: '28px',
-                width: '28px',
-                borderRadius: '0.375rem',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: table.getCanNextPage() ? 'pointer' : 'not-allowed',
-                opacity: table.getCanNextPage() ? 1 : 0.45,
-              }}
             >
               <FiChevronRight size={14} />
             </button>
             <button
               type="button"
+              className="ea-dt-page-btn"
               onClick={() => table.setPageIndex(Math.max(0, pageCount - 1))}
               disabled={!table.getCanNextPage()}
               title="Last page"
-              style={{
-                height: '28px',
-                width: '28px',
-                borderRadius: '0.375rem',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: table.getCanNextPage() ? 'pointer' : 'not-allowed',
-                opacity: table.getCanNextPage() ? 1 : 0.45,
-              }}
             >
               <FiChevronsRight size={14} />
             </button>
