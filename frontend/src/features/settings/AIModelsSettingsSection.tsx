@@ -1294,70 +1294,188 @@ export const AIModelsSettingsSection: React.FC = () => {
                     const displayRemain = priceFactor > 0 ? remainRaw * priceFactor : remainRaw;
                     const unitLabel = priceFactor > 0 ? 'tokens' : 'credits';
                     const countdown = formatRemainingCountdown(q?.expires_at);
+                    const isExpired = Boolean(q?.status_flags?.expired);
+                    const isDisabled = q?.enabled === false;
+                    const isExhausted = hasQuotaLimit && remainRaw <= 0;
+                    const isWarning = hasQuotaLimit && !isExhausted && usedPct >= 80;
+                    const statusColor = (isDisabled || isExpired || isExhausted || usedPct >= 95)
+                      ? '#FF453A'
+                      : isWarning
+                      ? '#FF9F0A'
+                      : '#30D158';
+                    const statusBadgeBg = (isDisabled || isExpired || isExhausted || usedPct >= 95)
+                      ? 'rgba(255, 69, 58, 0.14)'
+                      : isWarning
+                      ? 'rgba(255, 159, 10, 0.14)'
+                      : 'rgba(48, 209, 88, 0.14)';
+                    const statusBadgeText = isDisabled
+                      ? 'Disabled'
+                      : isExpired
+                      ? 'Expired'
+                      : isExhausted
+                      ? 'Exhausted'
+                      : hasQuotaLimit
+                      ? `${formatCompactNumber(displayRemain)} left`
+                      : 'Active';
+                    const metaParts = [
+                      countdown.daysText,
+                      q?.expires_at ? `Expires ${countdown.dateText}` : '',
+                      typeof q?.effective_rpm === 'number' ? `${q.effective_rpm} RPM` : '',
+                      typeof q?.effective_tpm === 'number' ? `${formatCompactNumber(q.effective_tpm)} TPM` : '',
+                    ].filter(Boolean);
 
                     if (!q && discovered.length === 0 && !checkErr) return null;
 
                     return (
-                      <div className="ea-set-divider" style={{ padding: '0.85rem 1.05rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                      <div className="ea-set-divider" style={{ padding: '0.85rem 1.05rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
                         {checkErr && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.75rem', color: '#FF453A' }}>
-                            <FiAlertCircle size={13} />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.75rem', color: '#FF453A', padding: '0.5rem 0.7rem', borderRadius: '10px', backgroundColor: 'rgba(255, 69, 58, 0.1)', border: '0.5px solid rgba(255, 69, 58, 0.22)' }}>
+                            <FiAlertCircle size={13} style={{ flexShrink: 0 }} />
                             <span>{checkErr}</span>
                           </div>
                         )}
 
                         {q && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.65rem',
+                              padding: '0.85rem 0.95rem',
+                              borderRadius: '12px',
+                              backgroundColor: 'rgba(118, 118, 128, 0.09)',
+                              border: '0.5px solid rgba(120, 120, 128, 0.16)',
+                            }}
+                          >
+                            {/* Top Quota Header Row */}
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.6rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', minWidth: 0 }}>
                                 <span
                                   className="ea-set-status-dot"
-                                  style={{ backgroundColor: q.enabled !== false && !q.status_flags?.expired ? '#30D158' : '#FF453A' }}
+                                  style={{ backgroundColor: statusColor, flexShrink: 0 }}
                                 />
-                                <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                  {hasQuotaLimit
-                                    ? `${formatCompactNumber(displayUsed)} / ${formatCompactNumber(displayLimit)} ${unitLabel} (${formatCompactNumber(displayRemain)} left)`
-                                    : 'Unlimited Quota'}
+                                {hasQuotaLimit ? (
+                                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.01em' }}>
+                                    {formatCompactNumber(displayUsed)}
+                                    <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>
+                                      {' '}/ {formatCompactNumber(displayLimit)} {unitLabel}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                    Unlimited Quota
+                                  </span>
+                                )}
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    height: '20px',
+                                    padding: '0 8px',
+                                    borderRadius: '9999px',
+                                    backgroundColor: statusBadgeBg,
+                                    color: statusColor,
+                                    fontSize: '0.6875rem',
+                                    fontWeight: 600,
+                                    letterSpacing: '-0.005em',
+                                    fontVariantNumeric: 'tabular-nums',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {statusBadgeText}
                                 </span>
                               </div>
 
-                              {pricedModels.length > 0 && (
-                                <select
-                                  value={selectedRefSlug}
-                                  onChange={(e) => setGroupQuotaRefSlugMap((prev) => ({ ...prev, [group.id]: e.target.value }))}
-                                  style={{
-                                    height: '26px',
-                                    padding: '0 10px',
-                                    borderRadius: '9999px',
-                                    border: 'none',
-                                    backgroundColor: 'rgba(118, 118, 128, 0.2)',
-                                    color: 'var(--text-primary)',
-                                    fontSize: '0.71875rem',
-                                    fontFamily: 'monospace',
-                                    outline: 'none',
-                                  }}
-                                >
-                                  {pricedModels.map((pm) => (
-                                    <option key={pm.slug} value={pm.slug}>
-                                      {pm.slug}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexShrink: 0 }}>
+                                {hasQuotaLimit && (
+                                  <span
+                                    style={{
+                                      fontSize: '0.75rem',
+                                      fontWeight: 600,
+                                      color: statusColor,
+                                      fontVariantNumeric: 'tabular-nums',
+                                    }}
+                                  >
+                                    {usedPct}%
+                                  </span>
+                                )}
+                                {pricedModels.length > 0 && (() => {
+                                  const gptOpts = pricedModels.filter((pm) => /^gpt|^o[0-9]|openai/i.test(pm.slug)).map((pm) => ({ value: pm.slug, label: pm.slug }));
+                                  const claudeOpts = pricedModels.filter((pm) => /claude|anthropic/i.test(pm.slug)).map((pm) => ({ value: pm.slug, label: pm.slug }));
+                                  const otherOpts = pricedModels
+                                    .filter((pm) => !/^gpt|^o[0-9]|openai|claude|anthropic/i.test(pm.slug))
+                                    .map((pm) => ({ value: pm.slug, label: pm.slug }));
+                                  const groupedOptions = [
+                                    ...(gptOpts.length > 0 ? [{ label: 'GPT', options: gptOpts }] : []),
+                                    ...(claudeOpts.length > 0 ? [{ label: 'Claude', options: claudeOpts }] : []),
+                                    ...(otherOpts.length > 0 ? [{ label: 'Other', options: otherOpts }] : []),
+                                  ];
+                                  return (
+                                    <Select
+                                      className="ea-quota-model-select"
+                                      width="168px"
+                                      height="28px"
+                                      isSearchable={pricedModels.length > 6}
+                                      value={selectedRefSlug}
+                                      onChange={(val) => {
+                                        if (val) {
+                                          setGroupQuotaRefSlugMap((prev) => ({ ...prev, [group.id]: val }));
+                                        }
+                                      }}
+                                      options={groupedOptions.length > 1 ? groupedOptions : pricedModels.map((pm) => ({ value: pm.slug, label: pm.slug }))}
+                                    />
+                                  );
+                                })()}
+                              </div>
                             </div>
 
+                            {/* Progress Bar */}
                             {hasQuotaLimit && (
-                              <div style={{ width: '100%', height: '4px', borderRadius: '9999px', backgroundColor: 'rgba(118, 118, 128, 0.22)', overflow: 'hidden' }}>
-                                <div style={{ width: `${usedPct}%`, height: '100%', backgroundColor: usedPct >= 90 ? '#FF453A' : '#0A84FF', transition: 'width 0.2s ease' }} />
+                              <div
+                                style={{
+                                  width: '100%',
+                                  height: '6px',
+                                  borderRadius: '9999px',
+                                  backgroundColor: 'rgba(120, 120, 128, 0.22)',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${usedPct}%`,
+                                    height: '100%',
+                                    borderRadius: '9999px',
+                                    backgroundColor: statusColor,
+                                    transition: 'width 0.3s cubic-bezier(0.32, 0.72, 0, 1), background-color 0.2s ease',
+                                  }}
+                                />
                               </div>
                             )}
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              <span>{countdown.daysText}</span>
-                              {q.expires_at && <span>· Expires {countdown.dateText}</span>}
-                              {typeof q.effective_rpm === 'number' && <span>· {q.effective_rpm} RPM</span>}
-                              {typeof q.effective_tpm === 'number' && <span>· {formatCompactNumber(q.effective_tpm)} TPM</span>}
-                            </div>
+                            {/* Balanced Metadata Row */}
+                            {metaParts.length > 0 && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '0.45rem',
+                                  flexWrap: 'wrap',
+                                  fontSize: '0.71875rem',
+                                  color: 'var(--text-muted)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                {metaParts.map((part, idx) => (
+                                  <React.Fragment key={part}>
+                                    {idx > 0 && (
+                                      <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>
+                                    )}
+                                    <span>{part}</span>
+                                  </React.Fragment>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
 

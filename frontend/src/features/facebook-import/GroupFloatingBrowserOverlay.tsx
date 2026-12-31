@@ -2028,7 +2028,7 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             >
               <span>{autoPostMode ? 'Auto' : 'Manual'}</span>
               <div
-                className="ea-apple-switch-track"
+                className="ea-apple-switch-track ea-apple-switch-track--xs"
                 data-checked={autoPostMode ? 'true' : 'false'}
                 style={{
                   width: '24px',

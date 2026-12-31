@@ -26456,14 +26456,15 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 display: 'flex',
                                                                 alignItems: 'center',
                                                                 justifyContent: 'space-between',
-                                                                padding: '8px 12px',
+                                                                flexWrap: 'wrap',
+                                                                padding: '10px 14px',
                                                                 gap: '8px',
                                                                 borderBottom: isDark
                                                                     ? '1px solid rgba(255, 255, 255, 0.06)'
                                                                     : '1px solid rgba(15, 23, 42, 0.06)',
                                                             }}
                                                         >
-                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flexShrink: 0 }}>
+                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: '1 1 auto' }}>
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
                                                                     <span
                                                                         style={{
@@ -26524,7 +26525,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 )}
                                                             </div>
 
-                                                            <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                                                            <div className="ea-desktop-only ea-content-text-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', flexShrink: 0 }}>
                                                                 {rawContent && (
                                                                     <button
                                                                         type="button"
@@ -26563,6 +26564,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 {rawContent && (
                                                                     <button
                                                                         type="button"
+                                                                        className={`ea-content-action-btn ea-content-copy-btn${copiedTextSuccess ? ' is-copied' : ''}`}
                                                                         onClick={() => {
                                                                             navigator.clipboard.writeText(rawContent);
                                                                             setCopiedTextSuccess(true);
@@ -26656,82 +26658,87 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     >
                                                         {/* Header Bar */}
                                                         <div
-                                                            className="ea-content-text-card-header"
+                                                            className="ea-content-text-card-header ea-content-manual-header"
                                                             style={{
                                                                 display: 'flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'space-between',
-                                                                padding: '8px 12px',
-                                                                gap: '8px',
+                                                                flexDirection: 'column',
+                                                                alignItems: 'stretch',
+                                                                padding: '12px 14px',
+                                                                gap: '10px',
                                                                 borderBottom: isDark
-                                                                    ? '1px solid rgba(255, 255, 255, 0.06)'
-                                                                    : '1px solid rgba(15, 23, 42, 0.06)',
+                                                                    ? '1px solid rgba(255, 255, 255, 0.07)'
+                                                                    : '1px solid rgba(15, 23, 42, 0.07)',
                                                             }}
                                                         >
-                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flexShrink: 0 }}>
-                                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
+                                                            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px', minWidth: 0 }}>
+                                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: '1 1 auto' }}>
                                                                     <span
                                                                         style={{
-                                                                            fontSize: '0.8125rem',
+                                                                            fontSize: '0.84375rem',
                                                                             fontWeight: 600,
-                                                                            letterSpacing: '-0.01em',
+                                                                            letterSpacing: '-0.015em',
                                                                             color: 'var(--text-primary)',
                                                                             whiteSpace: 'nowrap',
+                                                                            overflow: 'hidden',
+                                                                            textOverflow: 'ellipsis',
                                                                             fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif',
                                                                         }}
                                                                     >
                                                                         Manual Content
                                                                     </span>
-                                                                    {currentManualText.trim().length > 0 ? (
-                                                                        <span
-                                                                            className="ea-mobile-hide-hint"
-                                                                            style={{
-                                                                                fontSize: '0.625rem',
-                                                                                fontWeight: 600,
-                                                                                color: '#10B981',
-                                                                                backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#DCFCE7',
-                                                                                padding: '1px 6px',
-                                                                                borderRadius: '6px',
-                                                                                whiteSpace: 'nowrap',
-                                                                            }}
-                                                                        >
-                                                                            ✓ Ready
-                                                                        </span>
-                                                                    ) : (
-                                                                        <span
-                                                                            className="ea-mobile-hide-hint"
-                                                                            style={{
-                                                                                fontSize: '0.625rem',
-                                                                                fontWeight: 500,
-                                                                                color: 'var(--text-muted)',
-                                                                                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)',
-                                                                                padding: '1px 6px',
-                                                                                borderRadius: '6px',
-                                                                                whiteSpace: 'nowrap',
-                                                                            }}
-                                                                        >
-                                                                            Empty
-                                                                        </span>
-                                                                    )}
+                                                                    <span
+                                                                        className="ea-mobile-hide-hint"
+                                                                        style={{
+                                                                            fontSize: '0.71875rem',
+                                                                            color: 'var(--text-muted)',
+                                                                            fontWeight: 400,
+                                                                            whiteSpace: 'nowrap',
+                                                                        }}
+                                                                    >
+                                                                        {currentManualText.length.toLocaleString()} characters · {currentManualText.trim().split(/\s+/).filter(Boolean).length} words
+                                                                    </span>
                                                                 </div>
-                                                                <span
-                                                                    className="ea-mobile-hide-hint"
-                                                                    style={{
-                                                                        fontSize: '0.6875rem',
-                                                                        color: 'var(--text-muted)',
-                                                                        fontWeight: 400,
-                                                                        whiteSpace: 'nowrap',
-                                                                    }}
-                                                                >
-                                                                    {currentManualText.length} characters · {currentManualText.trim().split(/\s+/).filter(Boolean).length} words
-                                                                </span>
+                                                                {currentManualText.trim().length > 0 ? (
+                                                                    <span
+                                                                        className="ea-mobile-hide-hint ea-content-status-pill is-ready"
+                                                                        style={{
+                                                                            fontSize: '0.6875rem',
+                                                                            fontWeight: 600,
+                                                                            color: '#30D158',
+                                                                            backgroundColor: isDark ? 'rgba(48, 209, 88, 0.14)' : '#DCFCE7',
+                                                                            padding: '3px 9px',
+                                                                            borderRadius: '9999px',
+                                                                            whiteSpace: 'nowrap',
+                                                                            flexShrink: 0,
+                                                                        }}
+                                                                    >
+                                                                        ✓ Ready
+                                                                    </span>
+                                                                ) : (
+                                                                    <span
+                                                                        className="ea-mobile-hide-hint ea-content-status-pill"
+                                                                        style={{
+                                                                            fontSize: '0.6875rem',
+                                                                            fontWeight: 500,
+                                                                            color: 'var(--text-muted)',
+                                                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
+                                                                            padding: '3px 9px',
+                                                                            borderRadius: '9999px',
+                                                                            whiteSpace: 'nowrap',
+                                                                            flexShrink: 0,
+                                                                        }}
+                                                                    >
+                                                                        Empty
+                                                                    </span>
+                                                                )}
                                                             </div>
 
-                                                            <div className="ea-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                                                            <div className="ea-desktop-only ea-content-text-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                                                 {/* Reset to Extracted content if rawContent exists */}
                                                                 {Boolean(rawContent && rawContent.trim() && rawContent !== currentManualText) && (
                                                                     <button
                                                                         type="button"
+                                                                        className="ea-content-action-btn"
                                                                         onClick={() => {
                                                                             updateConfig({
                                                                                 ...config,
@@ -26746,14 +26753,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         style={{
                                                                             display: 'inline-flex',
                                                                             alignItems: 'center',
-                                                                            gap: '3px',
-                                                                            padding: '3px 7px',
-                                                                            borderRadius: '5px',
-                                                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
-                                                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9',
+                                                                            gap: '4px',
+                                                                            padding: '4px 10px',
+                                                                            borderRadius: '9999px',
+                                                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                                                            backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : '#F1F5F9',
                                                                             color: 'var(--text-secondary)',
-                                                                            fontSize: '0.6875rem',
-                                                                            fontWeight: 500,
+                                                                            fontSize: '0.71875rem',
+                                                                            fontWeight: 600,
                                                                             cursor: 'pointer',
                                                                             whiteSpace: 'nowrap',
                                                                             transition: 'all 0.15s ease',
@@ -26767,6 +26774,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 {/* Paste button */}
                                                                 <button
                                                                     type="button"
+                                                                    className="ea-content-action-btn"
                                                                     onClick={async () => {
                                                                         try {
                                                                             const text = await navigator.clipboard.readText();
@@ -26790,13 +26798,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         display: 'inline-flex',
                                                                         alignItems: 'center',
                                                                         gap: '4px',
-                                                                        padding: '3px 7px',
-                                                                        borderRadius: '5px',
-                                                                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1',
-                                                                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9',
-                                                                        color: 'var(--text-secondary)',
-                                                                        fontSize: '0.6875rem',
-                                                                        fontWeight: 500,
+                                                                        padding: '4px 10px',
+                                                                        borderRadius: '9999px',
+                                                                        border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
+                                                                        backgroundColor: isDark ? 'rgba(120, 120, 128, 0.2)' : '#F1F5F9',
+                                                                        color: 'var(--text-primary)',
+                                                                        fontSize: '0.71875rem',
+                                                                        fontWeight: 600,
                                                                         cursor: 'pointer',
                                                                         whiteSpace: 'nowrap',
                                                                         transition: 'all 0.15s ease',
@@ -26810,6 +26818,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 {Boolean(currentManualText.length > 0) && (
                                                                     <button
                                                                         type="button"
+                                                                        className="ea-content-action-btn ea-content-clear-btn"
                                                                         onClick={() => {
                                                                             updateConfig({
                                                                                 ...config,
@@ -26824,14 +26833,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                         style={{
                                                                             display: 'inline-flex',
                                                                             alignItems: 'center',
-                                                                            gap: '3px',
-                                                                            padding: '3px 7px',
-                                                                            borderRadius: '5px',
-                                                                            border: isDark ? '1px solid rgba(239, 68, 68, 0.28)' : '1px solid rgba(239, 68, 68, 0.25)',
-                                                                            backgroundColor: isDark ? 'rgba(239, 68, 68, 0.08)' : '#FEE2E2',
-                                                                            color: '#EF4444',
-                                                                            fontSize: '0.6875rem',
-                                                                            fontWeight: 500,
+                                                                            gap: '4px',
+                                                                            padding: '4px 10px',
+                                                                            borderRadius: '9999px',
+                                                                            border: isDark ? '1px solid rgba(255, 69, 58, 0.22)' : '1px solid rgba(239, 68, 68, 0.25)',
+                                                                            backgroundColor: isDark ? 'rgba(255, 69, 58, 0.14)' : '#FEE2E2',
+                                                                            color: '#FF6961',
+                                                                            fontSize: '0.71875rem',
+                                                                            fontWeight: 600,
                                                                             cursor: 'pointer',
                                                                             whiteSpace: 'nowrap',
                                                                             transition: 'all 0.15s ease',
@@ -26846,6 +26855,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                 {Boolean(currentManualText.length > 0) && (
                                                                     <button
                                                                         type="button"
+                                                                        className={`ea-content-action-btn ea-content-copy-btn${copiedTextSuccess ? ' is-copied' : ''}`}
                                                                         onClick={() => {
                                                                             navigator.clipboard.writeText(currentManualText);
                                                                             setCopiedTextSuccess(true);
@@ -26857,16 +26867,16 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                                             alignItems: 'center',
                                                                             gap: '4px',
                                                                             backgroundColor: copiedTextSuccess
-                                                                                ? (isDark ? 'rgba(16, 185, 129, 0.16)' : '#DCFCE7')
-                                                                                : (isDark ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9'),
+                                                                                ? (isDark ? 'rgba(48, 209, 88, 0.16)' : '#DCFCE7')
+                                                                                : (isDark ? 'rgba(120, 120, 128, 0.2)' : '#F1F5F9'),
                                                                             border: copiedTextSuccess
-                                                                                ? '1px solid rgba(16, 185, 129, 0.35)'
-                                                                                : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #CBD5E1'),
-                                                                            borderRadius: '5px',
-                                                                            padding: '3px 8px',
-                                                                            fontSize: '0.6875rem',
+                                                                                ? '1px solid rgba(48, 209, 88, 0.35)'
+                                                                                : (isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1'),
+                                                                            borderRadius: '9999px',
+                                                                            padding: '4px 10px',
+                                                                            fontSize: '0.71875rem',
                                                                             fontWeight: 600,
-                                                                            color: copiedTextSuccess ? '#10B981' : 'var(--text-primary)',
+                                                                            color: copiedTextSuccess ? '#30D158' : 'var(--text-primary)',
                                                                             cursor: 'pointer',
                                                                             whiteSpace: 'nowrap',
                                                                             transition: 'all 0.15s ease',
@@ -26880,54 +26890,58 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         </div>
 
                                                         {/* Editable Textarea */}
-                                                        <textarea
-                                                            className="ea-content-textarea"
-                                                            value={manualContentDraft}
-                                                            onChange={(e) => {
-                                                                const val = e.target.value;
-                                                                setManualContentDraft(val);
-                                                                if (manualContentTimerRef.current) clearTimeout(manualContentTimerRef.current);
-                                                                manualContentTimerRef.current = setTimeout(() => {
-                                                                    flushManualContentDraft(val);
-                                                                }, 350);
-                                                            }}
-                                                            onBlur={() => flushManualContentDraft(manualContentDraft)}
-                                                            placeholder="Paste or type property description, specifications, rent price, location, contact details..."
-                                                            rows={12}
-                                                            style={{
-                                                                width: '100%',
-                                                                boxSizing: 'border-box',
-                                                                padding: '12px 14px',
-                                                                border: 'none',
-                                                                backgroundColor: 'transparent',
-                                                                color: isDark ? '#E6EDF3' : '#1E293B',
-                                                                fontSize: '0.8125rem',
-                                                                lineHeight: 1.65,
-                                                                letterSpacing: '-0.005em',
-                                                                resize: 'vertical',
-                                                                outline: 'none',
-                                                                fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif',
-                                                                minHeight: '260px',
-                                                            }}
-                                                        />
+                                                        <div className="ea-content-textarea-wrap">
+                                                            <textarea
+                                                                className="ea-content-textarea"
+                                                                value={manualContentDraft}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value;
+                                                                    setManualContentDraft(val);
+                                                                    if (manualContentTimerRef.current) clearTimeout(manualContentTimerRef.current);
+                                                                    manualContentTimerRef.current = setTimeout(() => {
+                                                                        flushManualContentDraft(val);
+                                                                    }, 350);
+                                                                }}
+                                                                onBlur={() => flushManualContentDraft(manualContentDraft)}
+                                                                placeholder="Paste or type property description, specifications, rent price, location, contact details..."
+                                                                rows={12}
+                                                                style={{
+                                                                    display: 'block',
+                                                                    width: '100%',
+                                                                    boxSizing: 'border-box',
+                                                                    padding: '12px 14px',
+                                                                    border: 'none',
+                                                                    backgroundColor: 'transparent',
+                                                                    color: isDark ? '#E6EDF3' : '#1E293B',
+                                                                    fontSize: '0.8125rem',
+                                                                    lineHeight: 1.65,
+                                                                    letterSpacing: '-0.005em',
+                                                                    resize: 'none',
+                                                                    outline: 'none',
+                                                                    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif',
+                                                                    minHeight: '260px',
+                                                                }}
+                                                            />
+                                                        </div>
 
                                                         {/* Help Footer */}
                                                         <div
-                                                            className="ea-mobile-hide-hint"
+                                                            className="ea-mobile-hide-hint ea-content-text-footer"
                                                             style={{
-                                                                padding: '8px 12px',
+                                                                padding: '10px 14px',
                                                                 borderTop: isDark
                                                                     ? '1px solid rgba(255, 255, 255, 0.06)'
                                                                     : '1px solid rgba(15, 23, 42, 0.06)',
-                                                                backgroundColor: isDark ? 'rgba(59, 130, 246, 0.05)' : 'rgba(59, 130, 246, 0.03)',
-                                                                fontSize: '0.6875rem',
+                                                                backgroundColor: 'transparent',
+                                                                fontSize: '0.71875rem',
+                                                                lineHeight: 1.45,
                                                                 color: 'var(--text-muted)',
                                                                 display: 'flex',
-                                                                alignItems: 'center',
-                                                                gap: '6px',
+                                                                alignItems: 'flex-start',
+                                                                gap: '7px',
                                                             }}
                                                         >
-                                                            <FiEdit3 size={12} color="#3B82F6" />
+                                                            <FiEdit3 size={12} style={{ color: isDark ? 'rgba(235, 235, 245, 0.48)' : '#64748B', flexShrink: 0, marginTop: '2px' }} />
                                                             <span>Connected AI models, Google Sheet, and Combine Box will use this manual content.</span>
                                                         </div>
                                                     </div>

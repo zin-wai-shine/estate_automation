@@ -7026,7 +7026,7 @@ app.whenReady().then(async () => {
   };
 
   ipcMain.handle('insite-fb:extract-post', async (_event, { url: targetUrl, profileKey, jobId, maxImages = 25 } = {}) => {
-    const cleanUrl = String(targetUrl || '').trim();
+    const cleanUrl = String(targetUrl || '').trim().replace(/#$/, '');
     if (!cleanUrl) {
       return { ok: false, error_code: 'INVALID_URL', error_message: 'No Facebook URL provided.' };
     }
@@ -7338,6 +7338,7 @@ app.whenReady().then(async () => {
         if (photoAnchors[0]) photoAnchors[0].scrollIntoView({ block: 'center', behavior: 'instant' });
 
         const anchors = photoAnchors.map((a, idx) => {
+          try { a.setAttribute('data-ea-fb-anchor', String(idx)); } catch (_) { }
           let bestSrc = '';
           const img = a.querySelector('img');
           if (img) {
@@ -7396,8 +7397,13 @@ app.whenReady().then(async () => {
         let viewerOpen = false;
         for (let attempt = 0; attempt < 2 && !viewerOpen && !isCancelled(); attempt++) {
           await wc.executeJavaScript(`(() => {
-            const el = document.querySelector(${JSON.stringify(`a[href="${firstAnchor.href}"]`)}) || document.querySelector('a[href*="/commerce/listing/"], a[href*="media_id="], a[href*="/photo"]');
-            if (el) el.click();
+            const targetHref = ${JSON.stringify(firstAnchor.href || '')};
+            const el = document.querySelector('[data-ea-fb-anchor="${firstAnchor.index}"]')
+              || (targetHref ? Array.from(document.querySelectorAll('a[href]')).find((a) => a.href === targetHref) : null);
+            if (el) {
+              try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) {}
+              el.click();
+            }
           })()`).catch(() => { });
           await sendExtractorClick(wc, firstAnchor.click_x, firstAnchor.click_y);
           await extDelay(1800);
@@ -7432,9 +7438,9 @@ app.whenReady().then(async () => {
                   const nw = img.naturalWidth || img.width || 0;
                   const nh = img.naturalHeight || img.height || 0;
                   if (nw < 150 || nh < 150) continue;
-                  candidates.push({ img, area: nw * nh });
+                  candidates.push({ img, area: nw * nh, loaded: Boolean(img.complete && img.naturalWidth > 0) });
                 }
-                candidates.sort((a, b) => b.area - a.area);
+                candidates.sort((a, b) => (a.loaded !== b.loaded ? (a.loaded ? -1 : 1) : b.area - a.area));
                 let best = null;
                 for (const c of candidates) {
                   const cs = window.getComputedStyle(c.img);
@@ -7456,16 +7462,32 @@ app.whenReady().then(async () => {
                 return { source_url: bestUrl, fbid: fm ? fm[1] : '', width: best.naturalWidth || best.width || 1200, height: best.naturalHeight || best.height || 900 };
               })()`).catch(() => null);
               if (r && r.source_url && r.width > 0) return r;
-              await extDelay(300);
+              await extDelay(280);
             }
             return null;
           };
 
+          const waitForNextViewerImg = async (prevId, prevBase, maxWaitMs = 2400) => {
+            const deadline = Date.now() + maxWaitMs;
+            while (Date.now() < deadline && !isCancelled()) {
+              const cand = await readViewerImg(2);
+              if (cand && cand.source_url) {
+                const candBase = cand.source_url.split('?')[0];
+                const candId = getPhotoId(cand.source_url, cand.fbid);
+                if (candId !== prevId && candBase !== prevBase) return cand;
+              }
+              await extDelay(220);
+            }
+            return await readViewerImg(3);
+          };
+
           let firstId = null;
           let firstBase = null;
+          let prevId = null;
+          let prevBase = null;
           let dupTries = 0;
           while (extractedImages.length < maxCap && !isCancelled()) {
-            const cur = await readViewerImg(10);
+            const cur = prevId ? await waitForNextViewerImg(prevId, prevBase) : await readViewerImg(10);
             if (!cur || !cur.source_url) break;
             const curBase = cur.source_url.split('?')[0];
             const curId = getPhotoId(cur.source_url, cur.fbid);
@@ -7491,6 +7513,8 @@ app.whenReady().then(async () => {
                 height: cur.height || 900,
               });
             }
+            prevId = curId;
+            prevBase = curBase;
             if (extractedImages.length >= maxCap || (anchors.length === 1 && fbExtractorState.estimatedTotalImages <= 1)) break;
 
             const nextBtn = await wc.executeJavaScript(`(() => {

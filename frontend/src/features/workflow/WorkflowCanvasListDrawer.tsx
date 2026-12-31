@@ -352,6 +352,8 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
               </div>
               {subText && (
                 <div
+                  className="ea-canvases-row-subtext"
+                  data-state={isRunning ? 'running' : hasError ? 'error' : 'idle'}
                   style={{
                     fontSize: '0.6875rem',
                     color: isRunning
@@ -411,6 +413,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
             {isRunning ? (
               <button
                 type="button"
+                className="ea-canvases-stop-btn"
                 onClick={(e) => {
                   e.stopPropagation();
                   onStopCanvas(format.id);
@@ -617,6 +620,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
             {searchQuery && (
               <button
                 type="button"
+                className="ea-canvases-search-clear"
                 onClick={() => setSearchQuery('')}
                 style={{
                   border: 'none',
@@ -638,6 +642,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
               <input
                 type="text"
                 autoFocus
+                className="ea-canvases-create-group-input"
                 value={newGroupName}
                 onChange={(e) => setNewGroupName(e.target.value)}
                 onKeyDown={(e) => {
@@ -662,6 +667,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
               />
               <button
                 type="button"
+                className="ea-canvases-create-group-btn"
                 onClick={handleSubmitNewGroup}
                 disabled={!newGroupName.trim()}
                 style={{

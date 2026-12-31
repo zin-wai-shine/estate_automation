@@ -55,32 +55,28 @@ export const SwitchToggle: React.FC<SwitchToggleProps> = ({
         className="ea-apple-switch-track"
         data-checked={checked ? 'true' : 'false'}
         style={{
-          width: '38px',
-          height: '22px',
+          width: '54px',
+          height: '24px',
           borderRadius: '9999px',
-          backgroundColor: checked ? activeColor : (isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0, 0, 0, 0.18)'),
+          backgroundColor: checked ? activeColor : (isDark ? 'rgba(120, 120, 128, 0.36)' : 'rgba(120, 120, 128, 0.18)'),
           position: 'relative',
-          transition: 'all 0.22s cubic-bezier(0.4, 0, 0.2, 1)',
-          boxShadow: checked
-            ? (activeColor.startsWith('#')
-                ? `0 2px 8px ${activeColor}55`
-                : `0 2px 8px rgba(37, 99, 235, 0.35)`)
-            : 'inset 0 1px 2px rgba(0, 0, 0, 0.1)',
+          transition: 'background-color 0.26s cubic-bezier(0.32, 0.72, 0, 1)',
+          boxShadow: 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.06)',
         }}
       >
         <div
           className="ea-apple-switch-knob"
           style={{
-            width: '18px',
-            height: '18px',
-            borderRadius: '50%',
+            width: '32px',
+            height: '20px',
+            borderRadius: '9999px',
             backgroundColor: '#FFFFFF',
             position: 'absolute',
             top: '2px',
             left: '2px',
-            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.28)',
-            transform: checked ? 'translateX(16px)' : 'translateX(0px)',
-            transition: 'transform 0.22s cubic-bezier(0.4, 0, 0.2, 1)',
+            boxShadow: '0 2px 5px rgba(0, 0, 0, 0.15), 0 0.5px 1.5px rgba(0, 0, 0, 0.1)',
+            transform: checked ? 'translateX(18px)' : 'translateX(0px)',
+            transition: 'transform 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
           }}
         />
       </div>

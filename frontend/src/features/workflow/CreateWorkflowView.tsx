@@ -5803,13 +5803,10 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
             sourceWorkflow: 'Create Workflow',
           });
 
-          // If formatting failed or returned empty: ABSOLUTE STOP AT THIS STEP!
-          // Do NOT fall back to unformatted raw content and do NOT continue downstream!
+          // If formatting failed or returned empty: stop downstream content steps,
+          // but do NOT abort an in-flight Facebook extraction (so extracted photos still save to Get Images).
           if (!copyText || copyText.trim().length === 0) {
             branchFatalError = true;
-            if (useInAppElectronExtract && electronBridge?.insiteFbExtractStop) {
-              electronBridge.insiteFbExtractStop().catch?.(() => {});
-            }
             const aiErrMsg = lastAIGenerationError
               ? `❌ AI generation failed for [${box.title || 'Formatted Content'}]: ${lastAIGenerationError}`
               : `❌ AI generation failed for [${box.title || 'Formatted Content'}]. Please write/fix content or re-generate to continue.`;
@@ -5947,11 +5944,11 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
 
       const runImagesBranch = async () => {
         await extractFetchPromise;
-        if (isRunStopped(myRunId) || branchFatalError) return;
+        if (isRunStopped(myRunId)) return;
         if (!imagesEnabled) return;
 
         if (!imageList || imageList.length === 0) {
-          if (extractUnavailableReason) {
+          if (extractUnavailableReason || branchFatalError) {
             return;
           }
           // If extracted images are empty, STOP image branch and do not execute next steps
@@ -5965,9 +5962,20 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
           return;
         }
 
+        // Always persist & show extracted photos even if a parallel Content AI step errored
         emitImages(imageList);
         localCtx.imageList = imageList;
         syncLocalCtxToGlobal();
+
+        if (branchFatalError) {
+          scopedSetExecutionState((prev) => ({
+            ...prev!,
+            activeNodeIds: (prev?.activeNodeIds || []).filter((id) => id !== 'get-images'),
+            completedNodeIds: Array.from(new Set([...(prev?.completedNodeIds || []), 'get-images'])),
+            failedNodeIds: (prev?.failedNodeIds || []).filter((id) => id !== 'get-images'),
+          }));
+          return;
+        }
 
         updateBranchNodes(
           ['get-images'],
@@ -6003,7 +6011,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         await Promise.all([runContentBranch(), runImagesBranch()]);
       }
       if (isRunStopped(myRunId) || branchFatalError) {
-        if (useInAppElectronExtract && !extractFinished && electronBridge?.insiteFbExtractStop) {
+        if (isRunStopped(myRunId) && useInAppElectronExtract && !extractFinished && electronBridge?.insiteFbExtractStop) {
           electronBridge.insiteFbExtractStop().catch?.(() => {});
         }
         if (batchItemId && !itemMirror.terminalFailed) {
@@ -6037,7 +6045,7 @@ const WorkflowCanvasSession: React.FC<WorkflowCanvasSessionProps> = ({
         return false;
       }
       if (isRunStopped(myRunId) || branchFatalError) {
-        if (useInAppElectronExtract && !extractFinished && electronBridge?.insiteFbExtractStop) {
+        if (isRunStopped(myRunId) && useInAppElectronExtract && !extractFinished && electronBridge?.insiteFbExtractStop) {
           electronBridge.insiteFbExtractStop().catch?.(() => {});
         }
         if (batchItemId && !itemMirror.terminalFailed) {

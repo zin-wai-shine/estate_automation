@@ -24,17 +24,18 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   const isDark = actualTheme === 'dark';
 
   const isSmall = size === 'sm';
-  const trackWidth = isSmall ? 32 : 38;
-  const trackHeight = isSmall ? 18 : 22;
-  const knobSize = isSmall ? 14 : 18;
+  const trackWidth = isSmall ? 50 : 54;
+  const trackHeight = isSmall ? 22 : 24;
+  const knobWidth = isSmall ? 30 : 32;
+  const knobHeight = isSmall ? 18 : 20;
   const knobOffset = 2;
-  const travelDistance = trackWidth - knobSize - knobOffset * 2;
+  const travelDistance = trackWidth - knobWidth - knobOffset * 2;
 
   const trackBg = checked
     ? activeColor
     : isDark
-    ? 'rgba(255, 255, 255, 0.16)'
-    : 'rgba(0, 0, 0, 0.18)';
+    ? 'rgba(120, 120, 128, 0.36)'
+    : 'rgba(120, 120, 128, 0.18)';
 
   return (
     <div
@@ -70,9 +71,9 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
           position: 'relative',
           width: `${trackWidth}px`,
           height: `${trackHeight}px`,
-          borderRadius: '999px',
+          borderRadius: '9999px',
           backgroundColor: trackBg,
-          transition: 'background-color 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
+          transition: 'background-color 0.26s cubic-bezier(0.32, 0.72, 0, 1)',
           flexShrink: 0,
           outline: 'none',
         }}
@@ -83,13 +84,13 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
             position: 'absolute',
             top: `${knobOffset}px`,
             left: `${knobOffset}px`,
-            width: `${knobSize}px`,
-            height: `${knobSize}px`,
-            borderRadius: '50%',
+            width: `${knobWidth}px`,
+            height: `${knobHeight}px`,
+            borderRadius: '9999px',
             backgroundColor: '#FFFFFF',
-            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.28)',
+            boxShadow: '0 2px 5px rgba(0, 0, 0, 0.15), 0 0.5px 1.5px rgba(0, 0, 0, 0.1)',
             transform: checked ? `translateX(${travelDistance}px)` : 'translateX(0)',
-            transition: 'transform 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
+            transition: 'transform 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
           }}
         />
       </div>

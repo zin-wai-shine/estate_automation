@@ -607,68 +607,10 @@ input[type="range"]::-moz-range-thumb {
     touch-action: manipulation;
   }
 
-  /* Mobile-only unified Apple iOS UISwitch design (51x31, 27px thumb) */
-  .ea-apple-switch-track {
-    width: 51px !important;
-    height: 31px !important;
-    min-width: 51px !important;
-    max-width: 51px !important;
-    min-height: 31px !important;
-    max-height: 31px !important;
-    border-radius: 9999px !important;
-    padding: 0 !important;
-    border: none !important;
-    position: relative !important;
-    display: block !important;
-    box-sizing: border-box !important;
-    flex-shrink: 0 !important;
-    outline: none !important;
-    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12) !important;
-    transition: background-color 0.25s cubic-bezier(0.32, 0.72, 0, 1) !important;
-    -webkit-tap-highlight-color: transparent !important;
-  }
-
-  .ea-apple-switch-track[data-checked='false'] {
-    background-color: rgba(120, 120, 128, 0.36) !important;
-    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08) !important;
-  }
-
-  [data-theme='light'] .ea-apple-switch-track {
-    box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06) !important;
-  }
-
-  [data-theme='light'] .ea-apple-switch-track[data-checked='false'] {
-    background-color: rgba(120, 120, 128, 0.16) !important;
-    box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08) !important;
-  }
-
-  .ea-apple-switch-track>.ea-apple-switch-knob {
-    position: absolute !important;
-    top: 2px !important;
-    left: 2px !important;
-    right: auto !important;
-    bottom: auto !important;
-    width: 27px !important;
-    height: 27px !important;
-    border-radius: 9999px !important;
-    background-color: #FFFFFF !important;
-    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 3px 1px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.04) !important;
-    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1) !important;
-    pointer-events: none !important;
-  }
-
-  .ea-apple-switch-track[data-checked='false']>.ea-apple-switch-knob {
-    transform: translateX(0px) !important;
-  }
-
-  .ea-apple-switch-track[data-checked='true']>.ea-apple-switch-knob {
-    transform: translateX(20px) !important;
-  }
-
   .ea-apple-switch-pill-btn {
     height: auto !important;
-    min-height: 37px !important;
-    padding: 3px 8px !important;
+    min-height: 36px !important;
+    padding: 4px 10px !important;
   }
 
   .workflow-sidebar {
@@ -16385,7 +16327,7 @@ button.ea-set-row.is-clickable:hover {
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
-  .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+  .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-content-action-btn):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
     border-radius: 9999px !important;
     min-height: 32px !important;
     padding-left: 13px !important;
@@ -16486,7 +16428,7 @@ button.ea-set-row.is-clickable:hover {
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
-  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-content-action-btn):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
     background-color: rgba(120, 120, 128, 0.1) !important;
     border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
     color: #1C1C1E !important;
@@ -16763,6 +16705,123 @@ button.ea-set-row.is-clickable:hover {
     background-color: rgba(120, 120, 128, 0.18) !important;
   }
 
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-textarea-wrap {
+    padding: 12px !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-textarea {
+    display: block !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    border-radius: 12px !important;
+    padding: 12px 14px !important;
+    min-height: 260px !important;
+    max-height: 46vh !important;
+    overflow-y: auto !important;
+    resize: none !important;
+    background-color: rgba(0, 0, 0, 0.24) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-textarea:focus {
+    border-color: rgba(10, 132, 255, 0.55) !important;
+    box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.14) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-textarea {
+    background-color: #F5F5F7 !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-textarea:focus {
+    border-color: rgba(0, 122, 255, 0.5) !important;
+    box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-card-header {
+    padding: 12px 14px !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-status-pill.is-ready {
+    background-color: rgba(48, 209, 88, 0.14) !important;
+    color: #30D158 !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-status-pill.is-ready {
+    background-color: rgba(52, 199, 89, 0.14) !important;
+    color: #1F9D45 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    flex-wrap: wrap !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button {
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 11px !important;
+    border-radius: 9999px !important;
+    font-size: 0.71875rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: #F5F5F7 !important;
+    box-shadow: none !important;
+    transition: background-color 0.15s ease, color 0.15s ease !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button:hover {
+    background-color: rgba(120, 120, 128, 0.32) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button.ea-content-clear-btn {
+    background-color: rgba(255, 69, 58, 0.15) !important;
+    border-color: rgba(255, 69, 58, 0.24) !important;
+    color: #FF6961 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button.ea-content-clear-btn:hover {
+    background-color: rgba(255, 69, 58, 0.24) !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button.ea-content-copy-btn.is-copied {
+    background-color: rgba(48, 209, 88, 0.16) !important;
+    border-color: rgba(48, 209, 88, 0.32) !important;
+    color: #30D158 !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button:hover {
+    background-color: rgba(120, 120, 128, 0.18) !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button.ea-content-clear-btn {
+    background-color: rgba(255, 59, 48, 0.1) !important;
+    border-color: rgba(255, 59, 48, 0.2) !important;
+    color: #D70015 !important;
+  }
+
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-actions > button.ea-content-copy-btn.is-copied {
+    background-color: rgba(52, 199, 89, 0.14) !important;
+    border-color: rgba(52, 199, 89, 0.28) !important;
+    color: #1F9D45 !important;
+  }
+
+  .workflow-sidebar:not(.sheet-viewer-mobile) .ea-content-text-footer {
+    background-color: transparent !important;
+    padding: 10px 14px !important;
+  }
+
   /* 11. Run Workflow & Run Manual Workflow Desktop Apple Sheet Modal */
   .ea-modal-sheet-dialog.ea-run-workflow-modal {
     background-color: #1C1C1E !important;
@@ -16823,6 +16882,552 @@ button.ea-set-row.is-clickable:hover {
   .ea-modal-sheet-dialog.ea-run-workflow-modal .ea-modal-sheet-body {
     padding: 18px 20px 20px !important;
   }
+
+  /* 12. Desktop Floating Canvases Panel & Move to Group Popover (macOS Apple Design System) */
+  .ea-canvases-drawer {
+    background-color: rgba(28, 28, 30, 0.84) !important;
+    -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+    backdrop-filter: blur(28px) saturate(180%) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 18px !important;
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.08) !important;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif !important;
+    -webkit-font-smoothing: antialiased !important;
+  }
+
+  [data-theme='light'] .ea-canvases-drawer {
+    background-color: rgba(255, 255, 255, 0.86) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06) !important;
+  }
+
+  .ea-canvases-header {
+    padding: 14px 14px 12px !important;
+    gap: 10px !important;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-header {
+    border-bottom: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+  }
+
+  .ea-canvases-title {
+    font-size: 0.9375rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.02em !important;
+  }
+
+  .ea-canvases-new-group-btn {
+    height: 28px !important;
+    padding: 0 11px !important;
+    border-radius: 9999px !important;
+    background-color: rgba(120, 120, 128, 0.22) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    color: #F5F5F7 !important;
+    font-size: 0.71875rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
+    gap: 5px !important;
+    transition: background-color 0.15s ease, transform 0.12s ease !important;
+  }
+
+  .ea-canvases-new-group-btn:hover {
+    background-color: rgba(120, 120, 128, 0.34) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-new-group-btn {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .ea-canvases-new-group-btn:hover {
+    background-color: rgba(120, 120, 128, 0.18) !important;
+  }
+
+  .ea-canvases-close-btn {
+    width: 28px !important;
+    height: 28px !important;
+    border-radius: 9999px !important;
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    color: rgba(235, 235, 245, 0.78) !important;
+    transition: background-color 0.15s ease, color 0.15s ease !important;
+  }
+
+  .ea-canvases-close-btn:hover {
+    background-color: rgba(120, 120, 128, 0.32) !important;
+    color: #FFFFFF !important;
+  }
+
+  [data-theme='light'] .ea-canvases-close-btn {
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+    color: rgba(60, 60, 67, 0.78) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-close-btn:hover {
+    background-color: rgba(120, 120, 128, 0.18) !important;
+    color: #1C1C1E !important;
+  }
+
+  .ea-canvases-search-bar {
+    height: 34px !important;
+    padding: 0 12px !important;
+    border-radius: 9999px !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease !important;
+  }
+
+  .ea-canvases-search-bar:focus-within {
+    background-color: rgba(118, 118, 128, 0.24) !important;
+    border-color: rgba(10, 132, 255, 0.55) !important;
+    box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.14) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-search-bar {
+    background-color: rgba(118, 118, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-search-bar:focus-within {
+    background-color: #FFFFFF !important;
+    border-color: rgba(0, 122, 255, 0.5) !important;
+    box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12) !important;
+  }
+
+  .ea-canvases-search-bar input {
+    font-size: 0.8125rem !important;
+    letter-spacing: -0.008em !important;
+  }
+
+  .ea-canvases-create-group-input {
+    border-radius: 9999px !important;
+    padding: 0 12px !important;
+    height: 32px !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-create-group-input {
+    background-color: rgba(118, 118, 128, 0.1) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+  }
+
+  .ea-canvases-create-group-btn {
+    border-radius: 9999px !important;
+    height: 32px !important;
+    padding: 0 13px !important;
+    font-weight: 600 !important;
+  }
+
+  .ea-canvases-body {
+    padding: 10px 8px 12px !important;
+    gap: 12px !important;
+    scrollbar-width: thin !important;
+  }
+
+  .ea-canvases-section-title {
+    padding: 2px 10px 4px !important;
+    font-size: 0.6875rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.005em !important;
+    color: rgba(235, 235, 245, 0.5) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-section-title {
+    color: rgba(60, 60, 67, 0.58) !important;
+  }
+
+  .ea-canvases-divider {
+    height: 0.5px !important;
+    background-color: rgba(255, 255, 255, 0.08) !important;
+    margin: 2px 8px !important;
+  }
+
+  [data-theme='light'] .ea-canvases-divider {
+    background-color: rgba(60, 60, 67, 0.1) !important;
+  }
+
+  .ea-canvases-row-card {
+    min-height: 38px !important;
+    padding: 6px 10px !important;
+    border-radius: 10px !important;
+    border: 0.5px solid transparent !important;
+    transition: background-color 0.14s ease, border-color 0.14s ease !important;
+  }
+
+  .ea-canvases-row-card:hover {
+    background-color: rgba(255, 255, 255, 0.06) !important;
+    border-color: rgba(255, 255, 255, 0.04) !important;
+  }
+
+  .ea-canvases-row-card[data-active='true'] {
+    background-color: rgba(255, 255, 255, 0.1) !important;
+    border-color: rgba(255, 255, 255, 0.12) !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-row-card:hover {
+    background-color: rgba(0, 0, 0, 0.04) !important;
+    border-color: transparent !important;
+  }
+
+  [data-theme='light'] .ea-canvases-row-card[data-active='true'] {
+    background-color: rgba(0, 0, 0, 0.065) !important;
+    border-color: rgba(60, 60, 67, 0.12) !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06) !important;
+  }
+
+  .ea-canvases-row-title {
+    font-size: 0.8125rem !important;
+    letter-spacing: -0.012em !important;
+  }
+
+  .ea-canvases-active-badge {
+    border-radius: 9999px !important;
+    padding: 1px 7px !important;
+    font-size: 0.625rem !important;
+    font-weight: 600 !important;
+    border: none !important;
+    background-color: rgba(120, 120, 128, 0.28) !important;
+    color: rgba(235, 235, 245, 0.88) !important;
+    line-height: 16px !important;
+  }
+
+  [data-theme='light'] .ea-canvases-active-badge {
+    background-color: rgba(120, 120, 128, 0.14) !important;
+    color: #1C1C1E !important;
+  }
+
+  .ea-canvases-row-subtext[data-state='running'] {
+    color: #30D158 !important;
+    font-weight: 500 !important;
+  }
+
+  .ea-canvases-row-subtext[data-state='error'] {
+    color: #FF453A !important;
+    font-weight: 500 !important;
+  }
+
+  .ea-canvases-stop-btn {
+    height: 24px !important;
+    padding: 0 10px !important;
+    border-radius: 9999px !important;
+    border: none !important;
+    background-color: #FF453A !important;
+    color: #FFFFFF !important;
+    font-size: 0.6875rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
+    box-shadow: 0 1px 4px rgba(255, 69, 58, 0.3) !important;
+    transition: background-color 0.14s ease, transform 0.12s ease !important;
+  }
+
+  .ea-canvases-stop-btn:hover {
+    background-color: #FF3B30 !important;
+  }
+
+  .ea-canvases-folder-btn,
+  .ea-canvases-row-close-btn,
+  .ea-canvases-group-action-btn {
+    border-radius: 9999px !important;
+    transition: opacity 0.12s ease, background-color 0.14s ease, color 0.14s ease !important;
+  }
+
+  .ea-canvases-folder-btn:hover,
+  .ea-canvases-row-close-btn:hover,
+  .ea-canvases-group-action-btn:hover {
+    background-color: rgba(120, 120, 128, 0.24) !important;
+    color: var(--text-primary) !important;
+  }
+
+  .ea-canvases-group-header {
+    padding: 6px 10px !important;
+    border-radius: 10px !important;
+    transition: background-color 0.14s ease !important;
+  }
+
+  .ea-canvases-group-header:hover {
+    background-color: rgba(255, 255, 255, 0.05) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-group-header:hover {
+    background-color: rgba(0, 0, 0, 0.035) !important;
+  }
+
+  .ea-canvases-group-open-btn {
+    height: 23px !important;
+    padding: 0 10px !important;
+    border-radius: 9999px !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    background-color: rgba(120, 120, 128, 0.2) !important;
+    color: rgba(235, 235, 245, 0.88) !important;
+    font-size: 0.65625rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.008em !important;
+    transition: background-color 0.14s ease !important;
+  }
+
+  .ea-canvases-group-open-btn:hover {
+    background-color: rgba(120, 120, 128, 0.32) !important;
+  }
+
+  [data-theme='light'] .ea-canvases-group-open-btn {
+    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    background-color: rgba(120, 120, 128, 0.1) !important;
+    color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .ea-canvases-group-open-btn:hover {
+    background-color: rgba(120, 120, 128, 0.18) !important;
+  }
+
+  .ea-canvases-group-members {
+    margin-left: 16px !important;
+    padding-left: 8px !important;
+    border-left: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    gap: 2px !important;
+  }
+
+  [data-theme='light'] .ea-canvases-group-members {
+    border-left: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+  }
+
+  .ea-assign-group-popover {
+    background-color: rgba(28, 28, 30, 0.88) !important;
+    -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+    backdrop-filter: blur(28px) saturate(180%) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.25) !important;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif !important;
+  }
+
+  [data-theme='light'] .ea-assign-group-popover {
+    background-color: rgba(255, 255, 255, 0.9) !important;
+    border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06) !important;
+  }
+
+  .ea-assign-group-item,
+  .ea-assign-group-create-btn,
+  .ea-assign-group-remove-btn {
+    border-radius: 10px !important;
+    transition: background-color 0.12s ease !important;
+  }
+
+  .ea-assign-group-item:hover {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+  }
+
+  [data-theme='light'] .ea-assign-group-item:hover {
+    background-color: rgba(0, 0, 0, 0.05) !important;
+  }
+}
+
+/* ─── Unified Apple iOS 26 Liquid Glass Toggle Switch (Desktop & Mobile) ─── */
+.ea-apple-switch-track {
+  width: 54px !important;
+  height: 24px !important;
+  min-width: 54px !important;
+  max-width: 54px !important;
+  min-height: 24px !important;
+  max-height: 24px !important;
+  border-radius: 9999px !important;
+  padding: 0 !important;
+  border: none !important;
+  position: relative !important;
+  display: inline-block !important;
+  vertical-align: middle !important;
+  box-sizing: border-box !important;
+  flex-shrink: 0 !important;
+  outline: none !important;
+  cursor: pointer !important;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14) !important;
+  transition: background-color 0.26s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.2s ease !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+.ea-apple-switch-track[data-checked='false'] {
+  background-color: rgba(120, 120, 128, 0.36) !important;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-theme='light'] .ea-apple-switch-track {
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06) !important;
+}
+
+[data-theme='light'] .ea-apple-switch-track[data-checked='false'] {
+  background-color: rgba(120, 120, 128, 0.18) !important;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06) !important;
+}
+
+.ea-apple-switch-track:focus-visible {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2), 0 0 0 3px rgba(10, 132, 255, 0.3) !important;
+}
+
+.ea-apple-switch-track>.ea-apple-switch-knob {
+  position: absolute !important;
+  top: 2px !important;
+  left: 2px !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: 32px !important;
+  height: 20px !important;
+  border-radius: 9999px !important;
+  background: linear-gradient(180deg, #FFFFFF 0%, #F7F7F9 100%) !important;
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.15),
+    0 0.5px 1.5px rgba(0, 0, 0, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.05) !important;
+  transform-origin: left center !important;
+  transition:
+    transform 0.28s cubic-bezier(0.32, 0.72, 0, 1),
+    background 0.18s ease,
+    box-shadow 0.18s ease !important;
+  pointer-events: none !important;
+  will-change: transform !important;
+}
+
+.ea-apple-switch-track[data-checked='false']>.ea-apple-switch-knob {
+  transform: translateX(0px) !important;
+  transform-origin: left center !important;
+}
+
+.ea-apple-switch-track[data-checked='true']>.ea-apple-switch-knob {
+  transform: translateX(18px) !important;
+  transform-origin: right center !important;
+}
+
+/* Liquid Glass tactile stretch & lens refraction while pressing */
+.ea-apple-switch-track:active>.ea-apple-switch-knob,
+[role='switch']:active .ea-apple-switch-track>.ea-apple-switch-knob {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(245, 245, 250, 0.86) 100%) !important;
+  -webkit-backdrop-filter: blur(8px) saturate(180%) !important;
+  backdrop-filter: blur(8px) saturate(180%) !important;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.18),
+    0 0 0 0.5px rgba(255, 255, 255, 0.75),
+    inset 0 1px 1px rgba(255, 255, 255, 0.98) !important;
+}
+
+.ea-apple-switch-track[data-checked='false']:active>.ea-apple-switch-knob,
+[role='switch']:active .ea-apple-switch-track[data-checked='false']>.ea-apple-switch-knob {
+  transform: translateX(0px) scaleX(1.1) scaleY(1.06) !important;
+}
+
+.ea-apple-switch-track[data-checked='true']:active>.ea-apple-switch-knob,
+[role='switch']:active .ea-apple-switch-track[data-checked='true']>.ea-apple-switch-knob {
+  transform: translateX(18px) scaleX(1.1) scaleY(1.06) !important;
+}
+
+/* Extra-compact modifier for dense toolbar pills */
+.ea-apple-switch-track.ea-apple-switch-track--xs {
+  width: 40px !important;
+  height: 18px !important;
+  min-width: 40px !important;
+  max-width: 40px !important;
+  min-height: 18px !important;
+  max-height: 18px !important;
+}
+
+.ea-apple-switch-track.ea-apple-switch-track--xs>.ea-apple-switch-knob {
+  width: 24px !important;
+  height: 14px !important;
+}
+
+.ea-apple-switch-track.ea-apple-switch-track--xs[data-checked='true']>.ea-apple-switch-knob {
+  transform: translateX(12px) !important;
+}
+
+.ea-apple-switch-track.ea-apple-switch-track--xs[data-checked='true']:active>.ea-apple-switch-knob,
+[role='switch']:active .ea-apple-switch-track.ea-apple-switch-track--xs[data-checked='true']>.ea-apple-switch-knob {
+  transform: translateX(12px) scaleX(1.08) scaleY(1.05) !important;
+}
+
+/* Mobile full-size Apple iOS 26 Settings Toggle (64x28, 38x24 pill thumb, 22px travel) */
+@media (max-width: 768px) {
+  .ea-apple-switch-track {
+    width: 64px !important;
+    height: 28px !important;
+    min-width: 64px !important;
+    max-width: 64px !important;
+    min-height: 28px !important;
+    max-height: 28px !important;
+  }
+
+  .ea-apple-switch-track>.ea-apple-switch-knob {
+    width: 38px !important;
+    height: 24px !important;
+  }
+
+  .ea-apple-switch-track[data-checked='true']>.ea-apple-switch-knob {
+    transform: translateX(22px) !important;
+  }
+
+  .ea-apple-switch-track[data-checked='true']:active>.ea-apple-switch-knob,
+  [role='switch']:active .ea-apple-switch-track[data-checked='true']>.ea-apple-switch-knob {
+    transform: translateX(22px) scaleX(1.1) scaleY(1.06) !important;
+  }
+
+  .ea-apple-switch-track.ea-apple-switch-track--xs {
+    width: 44px !important;
+    height: 20px !important;
+    min-width: 44px !important;
+    max-width: 44px !important;
+    min-height: 20px !important;
+    max-height: 20px !important;
+  }
+
+  .ea-apple-switch-track.ea-apple-switch-track--xs>.ea-apple-switch-knob {
+    width: 26px !important;
+    height: 16px !important;
+  }
+
+  .ea-apple-switch-track.ea-apple-switch-track--xs[data-checked='true']>.ea-apple-switch-knob {
+    transform: translateX(14px) !important;
+  }
+
+  .ea-apple-switch-track.ea-apple-switch-track--xs[data-checked='true']:active>.ea-apple-switch-knob,
+  [role='switch']:active .ea-apple-switch-track.ea-apple-switch-track--xs[data-checked='true']>.ea-apple-switch-knob {
+    transform: translateX(14px) scaleX(1.08) scaleY(1.05) !important;
+  }
+}
+
+/* Compact Apple pill styling for AI Quota Model selector */
+.ea-quota-model-select .ea-select__control {
+  border-radius: 9999px !important;
+  background-color: rgba(118, 118, 128, 0.18) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
+  min-height: 28px !important;
+  height: 28px !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+  box-shadow: none !important;
+}
+
+.ea-quota-model-select .ea-select__control:hover {
+  background-color: rgba(118, 118, 128, 0.26) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+.ea-quota-model-select .ea-select__single-value,
+.ea-quota-model-select .ea-select__input {
+  font-size: 0.71875rem !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-weight: 500 !important;
+}
+
+[data-theme='light'] .ea-quota-model-select .ea-select__control {
+  background-color: rgba(118, 118, 128, 0.1) !important;
+  border: 0.5px solid rgba(60, 60, 67, 0.14) !important;
+}
+
+[data-theme='light'] .ea-quota-model-select .ea-select__control:hover {
+  background-color: rgba(118, 118, 128, 0.16) !important;
 }
 
 /* Allow selecting & right-click copying text inside canvas sideboxes & modals despite parent canvas user-select: none */
