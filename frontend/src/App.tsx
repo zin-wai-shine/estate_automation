@@ -50,7 +50,6 @@ const TestingView = lazyNamed(() => import('./features/testing/TestingView'), 'T
 const SettingsView = lazyNamed(() => import('./features/settings/SettingsView'), 'SettingsView');
 const FacebookLoginView = lazyNamed(() => import('./features/auth/FacebookLoginView'), 'FacebookLoginView');
 const FacebookImportView = lazyNamed(() => import('./features/facebook-import/FacebookImportView'), 'FacebookImportView');
-const FacebookPropertyFinderView = lazyNamed(() => import('./features/facebook-property-finder/FacebookPropertyFinderView'), 'FacebookPropertyFinderView');
 const RemainingPostsView = lazyNamed(() => import('./features/remaining-posts/RemainingPostsView'), 'RemainingPostsView');
 const CreateWorkflowView = lazyNamed(() => import('./features/workflow/CreateWorkflowView'), 'CreateWorkflowView');
 const PostHistoryView = lazyNamed(() => import('./features/autopost/PostHistoryView'), 'PostHistoryView');
@@ -281,11 +280,6 @@ const MainApp: React.FC = () => {
             <Route path="/add-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
             <Route path="/general-url" element={<AddUrlView properties={properties} onAddProperty={handleAddProperty} onProcessBatch={handleProcessBatch} />} />
             <Route path="/facebook-import" element={<FacebookImportView onSaveToInbox={(prop) => handleAddProperty(prop.sourceUrl || '', prop)} onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
-            <Route path="/facebook-property-finder" element={<FacebookPropertyFinderView />} />
-            <Route path="/property-leads" element={<FacebookPropertyFinderView initialTab="leads" />} />
-            <Route path="/monitored-condos" element={<FacebookPropertyFinderView initialTab="projects" />} />
-            <Route path="/collection-sources" element={<FacebookPropertyFinderView initialTab="sources" />} />
-            <Route path="/scan-settings" element={<FacebookPropertyFinderView initialTab="settings" />} />
             <Route path="/remaining-posts" element={<RemainingPostsView onNavigateTab={(tab) => navigate(`/${tab}`)} />} />
             <Route path="/watermark" element={<WatermarkView />} />
             <Route path="/ai-models" element={<SettingsView initialSection="ai_models" onNavigateToFacebookLogin={() => navigate('/settings/facebook-login')} />} />

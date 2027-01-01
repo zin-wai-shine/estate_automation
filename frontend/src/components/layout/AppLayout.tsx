@@ -14,15 +14,11 @@ import {
   FiArrowLeft,
   FiZap, 
   FiSidebar, 
-  FiLayers,
   FiClock,
   FiKey,
   FiShield,
   FiScissors,
   FiServer,
-  FiSearch,
-  FiCompass,
-  FiSliders,
   FiCpu,
   FiClipboard,
 } from 'react-icons/fi';
@@ -61,14 +57,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         : rawTab === 'workflows'
           ? 'create-workflow'
           : rawTab;
-  if (rawTab === 'facebook-property-finder') {
-    const sp = new URLSearchParams(location.search);
-    const t = sp.get('tab');
-    if (t === 'projects' || t === 'monitored-condos') activeTab = 'monitored-condos';
-    else if (t === 'sources' || t === 'collection-sources') activeTab = 'collection-sources';
-    else if (t === 'settings' || t === 'scan-settings') activeTab = 'scan-settings';
-    else activeTab = 'property-leads';
-  }
 
   const isWorkflowCanvasRoute = () => {
     if (typeof window === 'undefined') return false;
@@ -156,15 +144,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
   // Structured sidebar navigation matching modern clean UI
   const navSections: NavSection[] = [
-    {
-      title: 'Facebook Property Scan',
-      items: [
-        { id: 'property-leads', label: 'Property Leads', icon: <FiSearch /> },
-        { id: 'monitored-condos', label: 'Monitored Condos', icon: <FiLayers /> },
-        { id: 'collection-sources', label: 'Collection & Sources', icon: <FiCompass /> },
-        { id: 'scan-settings', label: 'AI & Alerts Settings', icon: <FiSliders /> },
-      ],
-    },
     {
       title: 'Automation & AI',
       items: [
@@ -920,7 +899,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                           padding: isMobile ? '0 14px' : (isCollapsed ? 0 : '0.5rem 0.625rem'),
                           borderRadius: isMobile ? 0 : (isCollapsed ? '8px' : '0.625rem'),
                           fontSize: isMobile ? '0.9375rem' : '0.8125rem',
-                          fontWeight: isActive ? 600 : 500,
+                          fontWeight: 500,
                           letterSpacing: isMobile ? '-0.015em' : 'normal',
                           color: isActive ? activeTextColor : (isMobile ? (isDark ? '#F5F5F7' : '#1C1C1E') : 'var(--text-secondary)'),
                           backgroundColor: isActive ? activeBg : 'transparent',
@@ -929,7 +908,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                             ? (isDark ? '0.5px solid rgba(255, 255, 255, 0.08)' : '0.5px solid rgba(60, 60, 67, 0.12)')
                             : undefined,
                           cursor: 'pointer',
-                          transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
+                          transition: 'background-color 0.2s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.2s ease, color 0.18s ease',
                           textDecoration: 'none',
                           boxSizing: 'border-box',
                           position: 'relative',
@@ -1012,16 +991,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                                 {item.badge}
                               </span>
                             )}
-                            {(isActive || isMobile) && (
-                              <FiChevronRight
-                                style={{
-                                  fontSize: isMobile ? '1rem' : '0.75rem',
-                                  color: isMobile
-                                    ? (isActive ? 'var(--accent-primary)' : (isDark ? 'rgba(235, 235, 245, 0.35)' : 'rgba(60, 60, 67, 0.35)'))
-                                    : (isDark ? '#FFFFFF' : 'var(--accent-primary)'),
-                                }}
-                              />
-                            )}
+                            <FiChevronRight
+                              style={{
+                                fontSize: isMobile ? '1rem' : '0.75rem',
+                                opacity: isActive || isMobile ? 1 : 0,
+                                color: isMobile
+                                  ? (isActive ? 'var(--accent-primary)' : (isDark ? 'rgba(235, 235, 245, 0.35)' : 'rgba(60, 60, 67, 0.35)'))
+                                  : (isDark ? '#FFFFFF' : 'var(--accent-primary)'),
+                                transition: 'opacity 0.18s ease, color 0.18s ease',
+                              }}
+                            />
                           </div>
                         )}
                       </a>
@@ -1035,7 +1014,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
         {/* Sidebar Footer Section (Collapse Button) */}
         {!isMobile && (
-          <div style={{ borderTop: 'none', backgroundColor: 'var(--bg-secondary)', padding: '0.375rem 0.625rem' }}>
+          <div style={{ borderTop: 'none', backgroundColor: 'transparent', padding: '0.5rem 0.625rem 0.625rem' }}>
             <button
               type="button"
               onClick={() => {
@@ -1052,28 +1031,29 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: (isCollapsed || isCanvasMode) ? 'center' : 'flex-start',
-                gap: '0.5rem',
+                gap: '0.625rem',
                 padding: (isCollapsed || isCanvasMode) ? 0 : '0.5rem 0.625rem',
-                color: isDark ? '#E5E7EB' : 'var(--text-muted)',
-                fontSize: '0.75rem',
+                color: 'var(--text-secondary)',
+                fontSize: '0.8125rem',
                 fontWeight: 500,
+                letterSpacing: '-0.01em',
                 border: 'none',
-                background: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(60, 60, 67, 0.06)',
+                background: 'transparent',
                 cursor: 'pointer',
-                borderRadius: '8px',
-                transition: 'all 0.15s ease',
+                borderRadius: '0.625rem',
+                transition: 'background-color 0.15s ease, color 0.15s ease',
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.color = isDark ? '#FFFFFF' : 'var(--text-primary)';
-                e.currentTarget.style.backgroundColor = 'var(--accent-primary-alpha)';
+                e.currentTarget.style.color = 'var(--text-primary)';
+                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.045)';
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.color = isDark ? '#E5E7EB' : 'var(--text-muted)';
-                e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(60, 60, 67, 0.06)';
+                e.currentTarget.style.color = 'var(--text-secondary)';
+                e.currentTarget.style.backgroundColor = 'transparent';
               }}
               title={isCanvasMode ? 'Hide sidebar' : (isCollapsed ? 'Expand sidebar' : 'Collapse sidebar')}
             >
-              <FiSidebar style={{ fontSize: '0.9375rem', flexShrink: 0 }} />
+              <FiSidebar style={{ fontSize: '1.05rem', flexShrink: 0 }} />
               {!isCollapsed && !isCanvasMode && <span>Collapse sidebar</span>}
             </button>
           </div>

@@ -16904,7 +16904,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                 {/* Blank-canvas Right-Click Context Menu */}
                 {canvasContextMenu && (
                     <div
-                        className="canvas-control canvas-context-menu"
+                        className="canvas-control canvas-context-menu ea-apple-ctx-menu"
                         ref={(el) => {
                             if (!el) return;
                             const rect = el.getBoundingClientRect();
@@ -16921,18 +16921,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                         onClick={(e) => e.stopPropagation()}
                         style={{
                             position: 'fixed',
-                            left: Math.max(12, Math.min(canvasContextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 240)),
-                            top: Math.max(12, Math.min(canvasContextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 460)),
-                            minWidth: '196px',
+                            left: Math.max(12, Math.min(canvasContextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 270)),
+                            top: Math.max(12, Math.min(canvasContextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 480)),
+                            minWidth: '248px',
                             maxHeight: 'calc(100vh - 24px)',
                             overflowY: 'auto',
-                            padding: '4px',
-                            borderRadius: '8px',
-                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                            backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                            boxShadow: isDark
-                                ? '0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5)'
-                                : '0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
                             zIndex: 9999,
                             display: 'flex',
                             flexDirection: 'column',
@@ -16980,28 +16973,15 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 {pasteLabel}
                                             </span>
                                         </span>
-                                        <span style={{ fontSize: '0.625rem', opacity: 0.7, flexShrink: 0 }}>⌘V</span>
+                                        <span className="ea-apple-ctx-kbd" style={{ color: 'var(--accent-primary)', opacity: 0.8, flexShrink: 0 }}>⌘V</span>
                                     </button>
-                                    <div
-                                        style={{
-                                            height: '1px',
-                                            backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                                            margin: '3px 4px',
-                                        }}
-                                    />
+                                    <div className="ea-apple-ctx-divider" />
                                 </>
                             );
                         })()}
                         {(onOpenExportBundle || onOpenImportBundle) && (
                             <>
-                                <div
-                                    style={{
-                                        padding: '2px 10px',
-                                        fontSize: '0.6875rem',
-                                        fontWeight: 600,
-                                        color: isDark ? '#8B949E' : '#64748B',
-                                    }}
-                                >
+                                <div className="ea-apple-ctx-label">
                                     Workflow
                                 </div>
                                 {onOpenExportBundle && (
@@ -17082,23 +17062,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         })()}
                                     </button>
                                 )}
-                                <div
-                                    style={{
-                                        height: '1px',
-                                        margin: '2px 6px',
-                                        backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                                    }}
-                                />
+                                <div className="ea-apple-ctx-divider" />
                             </>
                         )}
-                        <div
-                            style={{
-                                padding: '2px 10px',
-                                fontSize: '0.6875rem',
-                                fontWeight: 600,
-                                color: isDark ? '#8B949E' : '#64748B',
-                            }}
-                        >
+                        <div className="ea-apple-ctx-label">
                             Lock
                         </div>
                         <button
@@ -17142,16 +17109,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         </span>
                                     ) : null;
                                 })()}
-                                <span
-                                    style={{
-                                        fontSize: '0.625rem',
-                                        fontWeight: 700,
-                                        padding: '1px 6px',
-                                        borderRadius: '4px',
-                                        backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                                        color: isDark ? '#CBD5E1' : '#475569',
-                                    }}
-                                >
+                                <span className={`ea-apple-ctx-pill ${isCanvasLocked ? 'is-on' : 'is-off'}`}>
                                     {isCanvasLocked ? 'ON' : 'OFF'}
                                 </span>
                             </span>
@@ -17196,16 +17154,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         </span>
                                     ) : null;
                                 })()}
-                                <span
-                                    style={{
-                                        fontSize: '0.625rem',
-                                        fontWeight: 700,
-                                        padding: '1px 6px',
-                                        borderRadius: '4px',
-                                        backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                                        color: isDark ? '#CBD5E1' : '#475569',
-                                    }}
-                                >
+                                <span className={`ea-apple-ctx-pill ${isBoxesLocked ? 'is-on' : 'is-off'}`}>
                                     {isBoxesLocked ? 'ON' : 'OFF'}
                                 </span>
                             </span>
@@ -17250,16 +17199,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         </span>
                                     ) : null;
                                 })()}
-                                <span
-                                    style={{
-                                        fontSize: '0.625rem',
-                                        fontWeight: 700,
-                                        padding: '1px 6px',
-                                        borderRadius: '4px',
-                                        backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                                        color: isDark ? '#CBD5E1' : '#475569',
-                                    }}
-                                >
+                                <span className={`ea-apple-ctx-pill ${isDoubleClickToOpen ? 'is-on' : 'is-off'}`}>
                                     {isDoubleClickToOpen ? 'ON' : 'OFF'}
                                 </span>
                             </span>
@@ -17308,20 +17248,15 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         </span>
                                     ) : null;
                                 })()}
-                                <span
-                                    style={{
-                                        fontSize: '0.625rem',
-                                        fontWeight: 700,
-                                        padding: '1px 6px',
-                                        borderRadius: '4px',
-                                        backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                                        color: isDark ? '#CBD5E1' : '#475569',
-                                    }}
-                                >
+                                <span className={`ea-apple-ctx-pill ${isWireHoverDeleteEnabled ? 'is-on' : 'is-off'}`}>
                                     {isWireHoverDeleteEnabled ? 'ON' : 'OFF'}
                                 </span>
                             </span>
                         </button>
+                        <div className="ea-apple-ctx-divider" />
+                        <div className="ea-apple-ctx-label">
+                            View
+                        </div>
                         <button
                             type="button"
                             className="ea-soft-menu-item"
@@ -17381,34 +17316,12 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 <FaKeyboard size={13} />
                                 <span>Keyboard Shortcuts</span>
                             </span>
-                            <span
-                                style={{
-                                    fontSize: '0.625rem',
-                                    fontWeight: 700,
-                                    padding: '1px 6px',
-                                    borderRadius: '4px',
-                                    backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                                    color: isDark ? '#CBD5E1' : '#475569',
-                                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                                }}
-                            >
+                            <span className="ea-apple-ctx-kbd">
                                 {formatShortcutKey(canvasShortcuts.find((s) => s.id === 'open_keyboard_shortcuts')?.key || 'alt+k')}
                             </span>
                         </button>
-                        <div
-                            style={{
-                                borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                                margin: '3px 4px',
-                            }}
-                        />
-                        <div
-                            style={{
-                                padding: '2px 10px',
-                                fontSize: '0.6875rem',
-                                fontWeight: 600,
-                                color: isDark ? '#8B949E' : '#64748B',
-                            }}
-                        >
+                        <div className="ea-apple-ctx-divider" />
+                        <div className="ea-apple-ctx-label">
                             Add Box
                         </div>
                         <button
@@ -34904,7 +34817,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     const isInsiteDrawer = connectDrawerNode.platform === 'insite-profile';
                     return (
                         <aside
-                            className="workflow-sidebar"
+                            className="workflow-sidebar ea-connect-drawer"
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             style={{
@@ -34912,7 +34825,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 top: 0,
                                 right: 0,
                                 bottom: 0,
-                                width: '380px',
+                                width: '400px',
                                 maxWidth: '100%',
                                 backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                                 borderLeft: '1px solid var(--border-color)',
@@ -35319,7 +35232,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                     return (
                         <aside
-                            className="workflow-sidebar"
+                            className="workflow-sidebar ea-connect-drawer"
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             style={{
@@ -35327,7 +35240,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 top: 0,
                                 right: 0,
                                 bottom: 0,
-                                width: '380px',
+                                width: '400px',
                                 maxWidth: '100%',
                                 backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                                 borderLeft: '1px solid var(--border-color)',
@@ -35728,7 +35641,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                     return (
                         <aside
-                            className="workflow-sidebar"
+                            className="workflow-sidebar ea-connect-drawer"
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             style={{
@@ -35736,7 +35649,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 top: 0,
                                 right: 0,
                                 bottom: 0,
-                                width: '380px',
+                                width: '400px',
                                 maxWidth: '100%',
                                 backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                                 borderLeft: '1px solid var(--border-color)',
@@ -36040,7 +35953,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                     return (
                         <aside
-                            className="workflow-sidebar"
+                            className="workflow-sidebar ea-connect-drawer"
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             style={{
@@ -36048,7 +35961,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 top: 0,
                                 right: 0,
                                 bottom: 0,
-                                width: '380px',
+                                width: '400px',
                                 maxWidth: '100%',
                                 backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
                                 borderLeft: '1px solid var(--border-color)',
@@ -36586,7 +36499,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                 return (
                     <aside
-                        className="workflow-sidebar"
+                        className="workflow-sidebar ea-connect-drawer"
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
                         style={{
@@ -36594,13 +36507,8 @@ export const FacebookWorkflowCanvas = forwardRef<
                             top: 0,
                             right: 0,
                             bottom: 0,
-                            width: '440px',
+                            width: '420px',
                             maxWidth: '100%',
-                            backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
-                            borderLeft: '1px solid var(--border-color)',
-                            boxShadow: isDark
-                                ? '-8px 0 28px rgba(0, 0, 0, 0.75)'
-                                : '-3px 0 16px rgba(0, 0, 0, 0.06)',
                             zIndex: 170,
                             display: 'flex',
                             flexDirection: 'column',
@@ -36608,37 +36516,26 @@ export const FacebookWorkflowCanvas = forwardRef<
                         }}
                     >
                         {/* Header */}
-                        <div
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                padding: '0.75rem 1rem',
-                                borderBottom: 'none',
-                                backgroundColor: isDark ? 'var(--bg-main)' : '#FFFFFF',
-                            }}
-                        >
+                        <div className="ea-connect-drawer-header">
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', minWidth: 0 }}>
-                                <FiPlus size={20} color="#10B981" strokeWidth={2.5} style={{ flexShrink: 0 }} />
                                 <div style={{ minWidth: 0 }}>
                                     <div
                                         style={{
-                                            fontSize: '0.8125rem',
-                                            fontWeight: 700,
-                                            color: isDark ? '#F0F6FC' : '#0F172A',
-                                            lineHeight: 1.2,
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '5px',
+                                            fontSize: '0.9375rem',
+                                            fontWeight: 600,
+                                            letterSpacing: '-0.015em',
+                                            color: 'var(--text-primary)',
+                                            lineHeight: 1.25,
                                         }}
                                     >
-                                        <span>Connect Next Step</span>
+                                        Connect Next Step
                                     </div>
                                     <div
                                         style={{
-                                            fontSize: '0.625rem',
-                                            color: '#10B981',
-                                            fontWeight: 600,
+                                            fontSize: '0.71875rem',
+                                            color: 'var(--text-muted)',
+                                            fontWeight: 500,
+                                            marginTop: '2px',
                                             overflow: 'hidden',
                                             textOverflow: 'ellipsis',
                                             whiteSpace: 'nowrap',
@@ -36650,6 +36547,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             </div>
                             <button
                                 type="button"
+                                className="ea-connect-drawer-close"
                                 onClick={(e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
@@ -36658,61 +36556,29 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 }}
                                 title="Close (Esc)"
                                 aria-label="Close"
-                                style={{
-                                    width: '26px',
-                                    height: '26px',
-                                    borderRadius: '6px',
-                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                                    backgroundColor: 'transparent',
-                                    color: isDark ? '#8B949E' : '#64748B',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: 'pointer',
-                                    flexShrink: 0,
-                                    pointerEvents: 'auto',
-                                    userSelect: 'none',
-                                    transition: 'all 0.15s ease',
-                                }}
                             >
-                                <FiX size={14} style={{ pointerEvents: 'none' }} />
+                                <FiX size={15} style={{ pointerEvents: 'none' }} />
                             </button>
                         </div>
 
                         {/* Scrollable Content Body */}
-                        <div
-                            style={{
-                                flex: 1,
-                                overflowY: 'auto',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '0.875rem',
-                                padding: '0.75rem',
-                            }}
-                        >
+                        <div className="ea-connect-drawer-body">
                             {/* SECTION: Create & Connect New Processing Step */}
                             {(() => {
                                 const isFromFolderImages = Boolean(fromBox && isFolderImagesBox(fromBox));
                                 return (
-                                    <div>
-                                        <div
-                                            style={{
-                                                fontSize: '0.6875rem',
-                                                fontWeight: 600,
-                                                color: isDark ? '#8B949E' : '#64748B',
-                                                marginBottom: '0.45rem',
-                                            }}
-                                        >
+                                    <div className="ea-connect-drawer-section">
+                                        <div className="ea-connect-drawer-label">
                                             Create & Wire New Step
                                         </div>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                        <div className="ea-connect-drawer-group">
                                             {/* Get Content / Get Images (restore missing ingestion nodes from the trigger) */}
                                             {isTrigger &&
                                                 [
                                                     {
                                                         key: 'get-content',
                                                         show: !config.getContent.enabled,
-                                                        title: '+ Get Content',
+                                                        title: 'Get Content',
                                                         desc: 'Extract full text, specs & raw caption',
                                                         color: '#0EA5E9',
                                                         Icon: FiFileText,
@@ -36721,7 +36587,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     {
                                                         key: 'get-images',
                                                         show: !config.getImages.enabled,
-                                                        title: '+ Get Images',
+                                                        title: 'Get Images',
                                                         desc: 'Extract all media & listing photos',
                                                         color: '#10B981',
                                                         Icon: FiImage,
@@ -37752,100 +37618,35 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                             {/* SECTION: Connect to Existing Canvas Nodes */}
                             {availableExistingNodes.length > 0 && (
-                                <div>
-                                    <div
-                                        style={{
-                                            fontSize: '0.6875rem',
-                                            fontWeight: 600,
-                                            color: isDark ? '#8B949E' : '#64748B',
-                                            marginBottom: '0.45rem',
-                                        }}
-                                    >
+                                <div className="ea-connect-drawer-section">
+                                    <div className="ea-connect-drawer-label">
                                         Wire to Existing Canvas Nodes
                                     </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                    <div className="ea-connect-drawer-group">
                                         {availableExistingNodes.map((node) => {
                                             const NodeIcon = node.icon;
                                             return (
                                                 <button
                                                     key={node.id}
                                                     type="button"
+                                                    className="ea-connect-drawer-row"
                                                     onClick={() => handleConnectToTarget(node.id)}
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'space-between',
-                                                        padding: '0.45rem 0.55rem',
-                                                        borderRadius: '6px',
-                                                        border: isDark ? '1px solid #282E33' : '1px solid #E2E8F0',
-                                                        backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                                                        cursor: 'pointer',
-                                                        textAlign: 'left',
-                                                        transition: 'all 0.15s ease',
-                                                    }}
-                                                    onMouseEnter={(e) => {
-                                                        e.currentTarget.style.borderColor = node.color;
-                                                        e.currentTarget.style.transform = 'translateX(2px)';
-                                                    }}
-                                                    onMouseLeave={(e) => {
-                                                        e.currentTarget.style.borderColor = isDark ? '#282E33' : '#E2E8F0';
-                                                        e.currentTarget.style.transform = 'none';
-                                                    }}
                                                 >
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                                                        <div
-                                                            style={{
-                                                                width: '22px',
-                                                                height: '22px',
-                                                                borderRadius: '5px',
-                                                                backgroundColor: node.color,
-                                                                color: '#FFFFFF',
-                                                                display: 'flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                flexShrink: 0,
-                                                            }}
-                                                        >
-                                                            <NodeIcon size={12} />
-                                                        </div>
-                                                        <div style={{ minWidth: 0 }}>
-                                                            <div
-                                                                style={{
-                                                                    fontSize: '0.6875rem',
-                                                                    fontWeight: 600,
-                                                                    color: isDark ? '#F0F6FC' : '#0F172A',
-                                                                    overflow: 'hidden',
-                                                                    textOverflow: 'ellipsis',
-                                                                    whiteSpace: 'nowrap',
-                                                                }}
-                                                            >
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '11px', minWidth: 0, flex: 1 }}>
+                                                        <span className="ea-connect-drawer-icon">
+                                                            <NodeIcon size={16} />
+                                                        </span>
+                                                        <div style={{ minWidth: 0, flex: 1 }}>
+                                                            <div className="ea-connect-drawer-title">
                                                                 {node.title}
                                                             </div>
-                                                            <div
-                                                                style={{
-                                                                    fontSize: '0.5625rem',
-                                                                    color: isDark ? '#8B949E' : '#64748B',
-                                                                    overflow: 'hidden',
-                                                                    textOverflow: 'ellipsis',
-                                                                    whiteSpace: 'nowrap',
-                                                                }}
-                                                            >
+                                                            <div className="ea-connect-drawer-sub">
                                                                 {node.subtitle}
                                                             </div>
                                                         </div>
                                                     </div>
-                                                    <span
-                                                        style={{
-                                                            fontSize: '0.625rem',
-                                                            fontWeight: 600,
-                                                            color: node.color,
-                                                            padding: '2px 6px',
-                                                            borderRadius: '4px',
-                                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9',
-                                                            flexShrink: 0,
-                                                        }}
-                                                    >
-                                                        + Connect
+                                                    <span className="ea-connect-drawer-pill">
+                                                        Connect
                                                     </span>
                                                 </button>
                                             );
@@ -37856,18 +37657,11 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                             {/* SECTION: Connected Next Steps (With Disconnect Option) */}
                             {outgoingConnections.length > 0 && (
-                                <div>
-                                    <div
-                                        style={{
-                                            fontSize: '0.6875rem',
-                                            fontWeight: 600,
-                                            color: isDark ? '#8B949E' : '#64748B',
-                                            marginBottom: '0.45rem',
-                                        }}
-                                    >
+                                <div className="ea-connect-drawer-section">
+                                    <div className="ea-connect-drawer-label">
                                         Active Outgoing Connections ({outgoingConnections.length})
                                     </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                    <div className="ea-connect-drawer-group">
                                         {outgoingConnections.map((conn) => {
                                             const targetBox = config.aiBoxes.find((b) => b.id === conn.toNodeId);
                                             const allDests = getNormalizedDestinations(config);
@@ -37894,49 +37688,31 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             return (
                                                 <div
                                                     key={conn.id}
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'space-between',
-                                                        padding: '0.45rem 0.55rem',
-                                                        borderRadius: '6px',
-                                                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : '#ECFDF5',
-                                                        border: '1px solid rgba(16, 185, 129, 0.25)',
-                                                    }}
+                                                    className="ea-connect-drawer-active-row"
                                                 >
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                                                        <FiCheck size={12} style={{ color: '#10B981', flexShrink: 0 }} />
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                                                        <FiCheck size={14} style={{ color: '#30D158', flexShrink: 0 }} />
                                                         <span
                                                             style={{
-                                                                fontSize: '0.6875rem',
-                                                                fontWeight: 600,
-                                                                color: isDark ? '#E6EDF3' : '#0F172A',
+                                                                fontSize: '0.8125rem',
+                                                                fontWeight: 500,
+                                                                color: 'var(--text-primary)',
                                                                 overflow: 'hidden',
                                                                 textOverflow: 'ellipsis',
                                                                 whiteSpace: 'nowrap',
                                                             }}
                                                         >
-                                                            Connected to {targetName}
+                                                            {targetName}
                                                         </span>
                                                     </div>
                                                     <button
                                                         type="button"
+                                                        className="ea-connect-drawer-trash"
                                                         onClick={() => handleDisconnectWire(conn.id)}
                                                         title="Disconnect wire"
-                                                        style={{
-                                                            border: 'none',
-                                                            backgroundColor: 'transparent',
-                                                            color: '#EF4444',
-                                                            cursor: 'pointer',
-                                                            padding: '2px 4px',
-                                                            borderRadius: '4px',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            flexShrink: 0,
-                                                        }}
+                                                        aria-label={`Disconnect ${targetName}`}
                                                     >
-                                                        <FiTrash2 size={12} />
+                                                        <FiTrash2 size={13} />
                                                     </button>
                                                 </div>
                                             );
@@ -37946,18 +37722,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                             )}
 
                             {/* SECTION: Direct Destination Endpoints */}
-                            <div>
-                                <div
-                                    style={{
-                                        fontSize: '0.6875rem',
-                                        fontWeight: 600,
-                                        color: isDark ? '#8B949E' : '#64748B',
-                                        marginBottom: '0.45rem',
-                                    }}
-                                >
+                            <div className="ea-connect-drawer-section">
+                                <div className="ea-connect-drawer-label">
                                     Direct Destination Routing
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                <div className="ea-connect-drawer-group">
                                     {/* Store in DB */}
                                     <button
                                         type="button"
@@ -38014,26 +37783,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     </button>
                                     {/* POST OUTPUT PAYLOAD PREVIEW CARD (Displays contents and images payload inside destination sidebar) */}
                                     {!isTrigger && (
-                                        <div
-                                            style={{
-                                                borderRadius: '8px',
-                                                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                                                backgroundColor: isDark ? 'rgba(99, 102, 241, 0.07)' : '#F5F3FF',
-                                                padding: '0.55rem 0.625rem',
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                gap: '0.4rem',
-                                            }}
-                                        >
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                                                    <FiLayout size={12} color="#6366F1" />
-                                                    <span style={{ fontSize: '0.71875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                        <div className="ea-connect-drawer-payload">
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                                                    <FiLayout size={13} style={{ color: 'var(--text-secondary)' }} />
+                                                    <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-primary)' }}>
                                                         Output Payload Preview
                                                     </span>
                                                 </div>
                                                 <button
                                                     type="button"
+                                                    className="ea-connect-drawer-pill"
                                                     onClick={() => {
                                                         if (!config.outputNode || config.outputNode.enabled === false) {
                                                             handleAddOutputNode();
@@ -38041,43 +37801,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                         setConnectDrawerNode(null);
                                                         setActiveModalNode({ type: 'output' });
                                                     }}
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        gap: '0.25rem',
-                                                        padding: '2px 6px',
-                                                        borderRadius: '4px',
-                                                        border: 'none',
-                                                        backgroundColor: '#6366F1',
-                                                        color: '#FFFFFF',
-                                                        fontSize: '0.59375rem',
-                                                        fontWeight: 600,
-                                                        cursor: 'pointer',
-                                                    }}
                                                 >
-                                                    <FiEye size={10} />
-                                                    <span>Open Full Studio</span>
+                                                    <FiEye size={11} />
+                                                    <span>Open Studio</span>
                                                 </button>
                                             </div>
 
                                             {/* Text Excerpt */}
-                                            <div
-                                                style={{
-                                                    fontSize: '0.625rem',
-                                                    color: 'var(--text-secondary)',
-                                                    lineHeight: '1.35',
-                                                    backgroundColor: isDark ? 'rgba(0,0,0,0.25)' : '#FFFFFF',
-                                                    borderRadius: '5px',
-                                                    padding: '0.35rem 0.45rem',
-                                                    maxHeight: '44px',
-                                                    overflow: 'hidden',
-                                                    textOverflow: 'ellipsis',
-                                                    display: '-webkit-box',
-                                                    WebkitLineClamp: 2,
-                                                    WebkitBoxOrient: 'vertical',
-                                                    border: isDark ? '1px solid rgba(255,255,255,0.04)' : '1px solid #E2E8F0',
-                                                }}
-                                            >
+                                            <div className="ea-connect-drawer-excerpt">
                                                 {activeCopy || effectiveRawContent || 'No copy generated yet. Connect an AI content box.'}
                                             </div>
 
@@ -40012,10 +39743,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                     style={{
                         flex: 1,
                         overflowY: 'auto',
-                        padding: '1rem',
+                        padding: '1.125rem 1rem 2rem',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '1.125rem',
+                        gap: '1.5rem',
                     }}
                 >
                     {/* Section: Canvas Tools (Undo & Reset Layout) */}
@@ -40023,45 +39754,52 @@ export const FacebookWorkflowCanvas = forwardRef<
                         style={{
                             display: 'flex',
                             flexDirection: 'column',
-                            gap: '0.5rem',
+                            gap: '0.55rem',
                         }}
                     >
-                        <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                        <div
+                            style={{
+                                fontSize: '0.71875rem',
+                                fontWeight: 600,
+                                color: 'var(--text-muted)',
+                                padding: '0 4px',
+                                letterSpacing: '0.01em',
+                            }}
+                        >
                             Canvas Tools
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                             <button
                                 type="button"
                                 onClick={onUndo}
                                 disabled={!canUndo}
                                 style={{
-                                    height: '34px',
-                                    padding: '0 8px',
+                                    height: '38px',
+                                    padding: '0 12px',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
-                                    gap: '6px',
-                                    fontSize: '0.75rem',
-                                    fontWeight: 500,
-                                    borderRadius: '8px',
-                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface)',
-                                    color: !canUndo ? 'var(--text-muted)' : 'var(--text-secondary)',
-                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                                    gap: '7px',
+                                    fontSize: '0.8125rem',
+                                    fontWeight: 600,
+                                    letterSpacing: '-0.01em',
+                                    borderRadius: '9999px',
+                                    backgroundColor: 'var(--bg-surface)',
+                                    color: !canUndo ? 'var(--text-muted)' : 'var(--text-primary)',
+                                    border: '0.5px solid var(--border-color)',
                                     cursor: !canUndo ? 'not-allowed' : 'pointer',
                                     opacity: !canUndo ? 0.45 : 1,
-                                    transition: 'all 0.15s ease',
+                                    transition: 'background-color 0.15s ease, color 0.15s ease',
                                     outline: 'none',
                                 }}
                                 onMouseEnter={(e) => {
                                     if (canUndo) {
-                                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'var(--bg-surface-hover)';
-                                        e.currentTarget.style.color = 'var(--text-primary)';
+                                        e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)';
                                     }
                                 }}
                                 onMouseLeave={(e) => {
                                     if (canUndo) {
-                                        e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface)';
-                                        e.currentTarget.style.color = 'var(--text-secondary)';
+                                        e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
                                     }
                                 }}
                             >
@@ -40073,32 +39811,31 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 type="button"
                                 onClick={handleResetLayout}
                                 style={{
-                                    height: '34px',
-                                    padding: '0 8px',
+                                    height: '38px',
+                                    padding: '0 12px',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
-                                    gap: '6px',
-                                    fontSize: '0.75rem',
-                                    fontWeight: 500,
-                                    borderRadius: '8px',
-                                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface)',
-                                    color: 'var(--text-secondary)',
-                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                                    gap: '7px',
+                                    fontSize: '0.8125rem',
+                                    fontWeight: 600,
+                                    letterSpacing: '-0.01em',
+                                    borderRadius: '9999px',
+                                    backgroundColor: 'var(--bg-surface)',
+                                    color: 'var(--text-primary)',
+                                    border: '0.5px solid var(--border-color)',
                                     cursor: 'pointer',
-                                    transition: 'all 0.15s ease',
+                                    transition: 'background-color 0.15s ease',
                                     outline: 'none',
                                 }}
                                 onMouseEnter={(e) => {
-                                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'var(--bg-surface-hover)';
-                                    e.currentTarget.style.color = 'var(--text-primary)';
+                                    e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)';
                                 }}
                                 onMouseLeave={(e) => {
-                                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface)';
-                                    e.currentTarget.style.color = 'var(--text-secondary)';
+                                    e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
                                 }}
                             >
-                                <FiCrosshair size={13} style={{ color: '#326EE6' }} />
+                                <FiCrosshair size={14} style={{ color: 'var(--accent-primary)' }} />
                                 <span>Reset Layout</span>
                             </button>
                         </div>
@@ -40109,162 +39846,222 @@ export const FacebookWorkflowCanvas = forwardRef<
                         style={{
                             display: 'flex',
                             flexDirection: 'column',
-                            gap: '0.625rem',
-                            paddingTop: '0.75rem',
-                            borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                            gap: '0.55rem',
                         }}
                     >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <FiTag size={13} style={{ color: 'var(--accent-primary)' }} />
-                                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                    Listing Code Generator
-                                </span>
-                            </div>
-                            <ToggleSwitch
-                                checked={config.autoGenerateCode ?? true}
-                                onChange={(checked) => {
-                                    setConfig((prev) => {
-                                        const next = { ...prev, autoGenerateCode: checked };
-                                        onConfigChange?.(next);
-                                        return next;
-                                    });
-                                    config.aiBoxes.forEach((b) => {
-                                        if (b.id.includes('google-sheet') || b.processType === 'google_sheet') {
-                                            handleUpdateAIBox(b.id, { autoGenerateCode: checked });
-                                        }
-                                    });
-                                }}
-                                size="sm"
-                            />
+                        <div
+                            style={{
+                                fontSize: '0.71875rem',
+                                fontWeight: 600,
+                                color: 'var(--text-muted)',
+                                padding: '0 4px',
+                                letterSpacing: '0.01em',
+                            }}
+                        >
+                            Listing Code Generator
                         </div>
 
-                        <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: '1.4' }}>
-                            Auto-generate dynamic unique codes for the <strong>Code</strong> column during sheet sync.
-                        </div>
-
-                        {/* Pattern Input & Presets */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
-                            <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                                Code Format Pattern
-                            </label>
-                            <input
-                                type="text"
-                                value={config.codeFormat ?? 'AAA-######-AA'}
-                                onChange={(e) => {
-                                    const val = e.target.value;
-                                    setConfig((prev) => {
-                                        const next = { ...prev, codeFormat: val };
-                                        onConfigChange?.(next);
-                                        return next;
-                                    });
-                                    config.aiBoxes.forEach((b) => {
-                                        if (b.id.includes('google-sheet') || b.processType === 'google_sheet') {
-                                            handleUpdateAIBox(b.id, { codeFormat: val });
-                                        }
-                                    });
-                                }}
-                                placeholder="e.g. AAA-######-AA"
-                                style={{
-                                    width: '100%',
-                                    height: '36px',
-                                    padding: '0 10px',
-                                    fontSize: '0.75rem',
-                                    fontFamily: 'monospace',
-                                    fontWeight: 600,
-                                    backgroundColor: isDark ? '#25282B' : 'var(--bg-surface)',
-                                    color: 'var(--text-primary)',
-                                    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
-                                    borderRadius: '8px',
-                                    boxSizing: 'border-box',
-                                    outline: 'none',
-                                }}
-                            />
-
-                            {/* Quick Preset Buttons */}
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '2px' }}>
-                                {[
-                                    { label: 'AAA-######-AA (AEA-123456-GE)', pattern: 'AAA-######-AA' },
-                                    { label: 'AAA-######', pattern: 'AAA-######' },
-                                    { label: '######-AA', pattern: '######-AA' },
-                                    { label: 'AEA-[6D]-GE', pattern: 'AEA-[6D]-GE' },
-                                ].map((preset) => {
-                                    const isCurrent = (config.codeFormat ?? 'AAA-######-AA') === preset.pattern;
-                                    return (
-                                        <button
-                                            key={preset.pattern}
-                                            type="button"
-                                            onClick={() => {
-                                                setConfig((prev) => {
-                                                    const next = { ...prev, codeFormat: preset.pattern };
-                                                    onConfigChange?.(next);
-                                                    return next;
-                                                });
-                                                config.aiBoxes.forEach((b) => {
-                                                    if (b.id.includes('google-sheet') || b.processType === 'google_sheet') {
-                                                        handleUpdateAIBox(b.id, { codeFormat: preset.pattern });
-                                                    }
-                                                });
-                                            }}
-                                            style={{
-                                                padding: '3px 8px',
-                                                fontSize: '0.625rem',
-                                                fontWeight: 500,
-                                                borderRadius: '6px',
-                                                backgroundColor: isCurrent ? 'rgba(50, 110, 230, 0.16)' : (isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface)'),
-                                                color: isCurrent ? '#60A5FA' : 'var(--text-muted)',
-                                                border: isCurrent ? '1px solid #326EE6' : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
-                                                cursor: 'pointer',
-                                                transition: 'all 0.12s ease',
-                                            }}
-                                        >
-                                            {preset.label}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            {/* Pattern Legend */}
-                            <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                                <code>A</code> = Random Letter (A-Z) &nbsp;•&nbsp; <code>#</code> = Random Digit (0-9)
-                            </div>
-                        </div>
-
-                        {/* Live Sample Preview */}
                         <div
                             style={{
                                 display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                padding: '8px 10px',
-                                borderRadius: '8px',
-                                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
-                                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px dashed var(--border-color)',
-                                marginTop: '2px',
+                                flexDirection: 'column',
+                                gap: '14px',
+                                padding: '15px',
+                                borderRadius: '16px',
+                                backgroundColor: 'var(--bg-surface)',
+                                border: '0.5px solid var(--border-color)',
                             }}
                         >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Preview:</span>
-                                <span style={{ fontSize: '0.75rem', fontFamily: 'monospace', fontWeight: 700, color: 'var(--text-primary)' }}>
-                                    {previewSampleCode}
-                                </span>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                                    <span
+                                        style={{
+                                            width: '30px',
+                                            height: '30px',
+                                            borderRadius: '9px',
+                                            backgroundColor: 'var(--accent-primary-alpha)',
+                                            color: 'var(--accent-primary)',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            flexShrink: 0,
+                                        }}
+                                    >
+                                        <FiTag size={14} />
+                                    </span>
+                                    <div style={{ minWidth: 0 }}>
+                                        <div style={{ fontSize: '0.84375rem', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                                            Auto-Generate Code
+                                        </div>
+                                        <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.35, marginTop: '1px' }}>
+                                            Unique Code column on sheet sync
+                                        </div>
+                                    </div>
+                                </div>
+                                <ToggleSwitch
+                                    checked={config.autoGenerateCode ?? true}
+                                    activeColor="var(--accent-primary)"
+                                    onChange={(checked) => {
+                                        setConfig((prev) => {
+                                            const next = { ...prev, autoGenerateCode: checked };
+                                            onConfigChange?.(next);
+                                            return next;
+                                        });
+                                        config.aiBoxes.forEach((b) => {
+                                            if (b.id.includes('google-sheet') || b.processType === 'google_sheet') {
+                                                handleUpdateAIBox(b.id, { autoGenerateCode: checked });
+                                            }
+                                        });
+                                    }}
+                                    size="sm"
+                                />
                             </div>
-                            <button
-                                type="button"
-                                onClick={handleRefreshPreviewCode}
-                                title="Generate another sample code"
+
+                            <div style={{ height: '0.5px', backgroundColor: 'var(--border-color)' }} />
+
+                            {/* Pattern Input & 2x2 Presets */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                    Code Format Pattern
+                                </label>
+                                <input
+                                    type="text"
+                                    value={config.codeFormat ?? 'AAA-######-AA'}
+                                    onChange={(e) => {
+                                        const val = e.target.value;
+                                        setConfig((prev) => {
+                                            const next = { ...prev, codeFormat: val };
+                                            onConfigChange?.(next);
+                                            return next;
+                                        });
+                                        config.aiBoxes.forEach((b) => {
+                                            if (b.id.includes('google-sheet') || b.processType === 'google_sheet') {
+                                                handleUpdateAIBox(b.id, { codeFormat: val });
+                                            }
+                                        });
+                                    }}
+                                    placeholder="e.g. AAA-######-AA"
+                                    style={{
+                                        width: '100%',
+                                        height: '40px',
+                                        padding: '0 12px',
+                                        fontSize: '0.84375rem',
+                                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                        fontWeight: 600,
+                                        backgroundColor: 'rgba(118, 118, 128, 0.14)',
+                                        color: 'var(--text-primary)',
+                                        border: '0.5px solid var(--border-color)',
+                                        borderRadius: '10px',
+                                        boxSizing: 'border-box',
+                                        outline: 'none',
+                                    }}
+                                />
+
+                                {/* Balanced 2x2 Quick Preset Grid */}
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                                    {[
+                                        { label: 'AAA-######-AA', pattern: 'AAA-######-AA' },
+                                        { label: 'AAA-######', pattern: 'AAA-######' },
+                                        { label: '######-AA', pattern: '######-AA' },
+                                        { label: 'AEA-[6D]-GE', pattern: 'AEA-[6D]-GE' },
+                                    ].map((preset) => {
+                                        const isCurrent = (config.codeFormat ?? 'AAA-######-AA') === preset.pattern;
+                                        return (
+                                            <button
+                                                key={preset.pattern}
+                                                type="button"
+                                                onClick={() => {
+                                                    setConfig((prev) => {
+                                                        const next = { ...prev, codeFormat: preset.pattern };
+                                                        onConfigChange?.(next);
+                                                        return next;
+                                                    });
+                                                    config.aiBoxes.forEach((b) => {
+                                                        if (b.id.includes('google-sheet') || b.processType === 'google_sheet') {
+                                                            handleUpdateAIBox(b.id, { codeFormat: preset.pattern });
+                                                        }
+                                                    });
+                                                }}
+                                                style={{
+                                                    height: '32px',
+                                                    padding: '0 8px',
+                                                    fontSize: '0.6875rem',
+                                                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                                    fontWeight: isCurrent ? 600 : 500,
+                                                    borderRadius: '9999px',
+                                                    backgroundColor: isCurrent
+                                                        ? 'var(--accent-primary-alpha)'
+                                                        : 'rgba(120, 120, 128, 0.12)',
+                                                    color: isCurrent ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                                                    border: isCurrent
+                                                        ? '0.5px solid rgba(var(--accent-rgb), 0.45)'
+                                                        : '0.5px solid transparent',
+                                                    cursor: 'pointer',
+                                                    whiteSpace: 'nowrap',
+                                                    overflow: 'hidden',
+                                                    textOverflow: 'ellipsis',
+                                                    transition: 'all 0.14s ease',
+                                                }}
+                                            >
+                                                {preset.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* Compact Pattern Legend */}
+                                <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', paddingLeft: '2px' }}>
+                                    <code>A</code> = Letter (A-Z) &nbsp;·&nbsp; <code>#</code> = Digit (0-9)
+                                </div>
+                            </div>
+
+                            {/* Integrated Live Sample Preview Row */}
+                            <div
                                 style={{
-                                    background: 'none',
-                                    border: 'none',
-                                    color: 'var(--text-muted)',
-                                    cursor: 'pointer',
                                     display: 'flex',
                                     alignItems: 'center',
-                                    padding: '2px',
+                                    justifyContent: 'space-between',
+                                    padding: '9px 10px 9px 12px',
+                                    borderRadius: '11px',
+                                    backgroundColor: 'rgba(118, 118, 128, 0.1)',
+                                    border: '0.5px solid var(--border-color)',
                                 }}
                             >
-                                <FiRefreshCw size={12} />
-                            </button>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                                    <span style={{ fontSize: '0.71875rem', color: 'var(--text-muted)' }}>Preview</span>
+                                    <span
+                                        style={{
+                                            fontSize: '0.8125rem',
+                                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                            fontWeight: 700,
+                                            color: 'var(--text-primary)',
+                                            letterSpacing: '0.02em',
+                                        }}
+                                    >
+                                        {previewSampleCode}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleRefreshPreviewCode}
+                                    title="Generate another sample code"
+                                    style={{
+                                        width: '28px',
+                                        height: '28px',
+                                        borderRadius: '9999px',
+                                        backgroundColor: 'rgba(120, 120, 128, 0.18)',
+                                        border: 'none',
+                                        color: 'var(--text-primary)',
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    <FiRefreshCw size={12} />
+                                </button>
+                            </div>
                         </div>
                     </div>
 
@@ -40273,9 +40070,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                         style={{
                             display: 'flex',
                             flexDirection: 'column',
-                            gap: '0.625rem',
-                            paddingTop: '0.75rem',
-                            borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
+                            gap: '0.6rem',
                         }}
                     >
                         <div
@@ -40283,10 +40078,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'space-between',
+                                padding: '0 4px',
                             }}
                         >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                                <span style={{ fontSize: '0.71875rem', fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.01em' }}>
                                     Deleted Nodes
                                 </span>
                                 {deletedBoxes.length > 0 && (
@@ -40294,10 +40090,11 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         style={{
                                             fontSize: '0.6875rem',
                                             fontWeight: 600,
-                                            padding: '1px 6px',
+                                            padding: '1px 7px',
                                             borderRadius: '9999px',
                                             backgroundColor: 'var(--accent-primary-alpha)',
                                             color: 'var(--accent-primary)',
+                                            fontVariantNumeric: 'tabular-nums',
                                         }}
                                     >
                                         {deletedBoxes.length}
@@ -40306,7 +40103,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                             </div>
 
                             {deletedBoxes.length > 0 && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                     {deletedBoxes.length > 1 && (
                                         <button
                                             type="button"
@@ -40315,10 +40112,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 background: 'none',
                                                 border: 'none',
                                                 color: 'var(--accent-primary)',
-                                                fontSize: '0.6875rem',
-                                                fontWeight: 500,
+                                                fontSize: '0.75rem',
+                                                fontWeight: 600,
                                                 cursor: 'pointer',
-                                                padding: '2px 4px',
+                                                padding: '2px 0',
                                             }}
                                         >
                                             Restore All
@@ -40352,9 +40149,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             background: 'none',
                                             border: 'none',
                                             color: 'var(--text-muted)',
-                                            fontSize: '0.6875rem',
+                                            fontSize: '0.75rem',
+                                            fontWeight: 500,
                                             cursor: 'pointer',
-                                            padding: '2px 4px',
+                                            padding: '2px 0',
                                         }}
                                         onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--status-danger)')}
                                         onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-muted)')}
@@ -40365,60 +40163,72 @@ export const FacebookWorkflowCanvas = forwardRef<
                             )}
                         </div>
 
-                        {/* Deleted Nodes List */}
+                        {/* Deleted Nodes Grouped Card List */}
                         {deletedBoxes.length === 0 ? (
                             <div
                                 style={{
-                                    padding: '1.25rem 0.5rem',
+                                    padding: '1.5rem 1rem',
                                     textAlign: 'center',
                                     color: 'var(--text-muted)',
-                                    fontSize: '0.75rem',
+                                    fontSize: '0.78125rem',
+                                    borderRadius: '16px',
+                                    backgroundColor: 'var(--bg-surface)',
+                                    border: '0.5px solid var(--border-color)',
                                 }}
                             >
                                 No deleted nodes
                             </div>
                         ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '320px', overflowY: 'auto' }}>
-                                {deletedBoxes.map((record) => (
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    maxHeight: '360px',
+                                    overflowY: 'auto',
+                                    borderRadius: '16px',
+                                    backgroundColor: 'var(--bg-surface)',
+                                    border: '0.5px solid var(--border-color)',
+                                }}
+                            >
+                                {deletedBoxes.map((record, idx) => (
                                     <div
                                         key={record.box.id}
                                         style={{
                                             display: 'flex',
                                             alignItems: 'center',
-                                            gap: '0.5rem',
-                                            padding: '0.5rem 0.625rem',
-                                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface)',
-                                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
-                                            borderRadius: '8px',
-                                            transition: 'border-color 0.15s ease',
+                                            gap: '10px',
+                                            padding: '11px 13px',
+                                            borderTop: idx > 0 ? '0.5px solid var(--border-color)' : 'none',
+                                            transition: 'background-color 0.14s ease',
                                         }}
                                     >
                                         {/* Node Icon */}
                                         <div
                                             style={{
-                                                width: '26px',
-                                                height: '26px',
-                                                borderRadius: '6px',
+                                                width: '32px',
+                                                height: '32px',
+                                                borderRadius: '9px',
                                                 backgroundColor: isWatermarkAIBox(record.box)
                                                     ? 'rgba(139, 92, 246, 0.15)'
                                                     : isImageAIBox(record.box, record.connections)
                                                         ? 'rgba(16, 185, 129, 0.15)'
-                                                        : 'var(--bg-secondary)',
+                                                        : 'rgba(120, 120, 128, 0.16)',
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'center',
                                                 flexShrink: 0,
                                             }}
                                         >
-                                            {renderAIBoxIcon(record.box, 14)}
+                                            {renderAIBoxIcon(record.box, 15)}
                                         </div>
 
                                         {/* Title & Subtitle */}
                                         <div style={{ flex: 1, minWidth: 0 }}>
                                             <div
                                                 style={{
-                                                    fontSize: '0.75rem',
-                                                    fontWeight: 500,
+                                                    fontSize: '0.8125rem',
+                                                    fontWeight: 600,
+                                                    letterSpacing: '-0.01em',
                                                     color: 'var(--text-primary)',
                                                     whiteSpace: 'nowrap',
                                                     overflow: 'hidden',
@@ -40429,8 +40239,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             </div>
                                             <div
                                                 style={{
-                                                    fontSize: '0.625rem',
+                                                    fontSize: '0.6875rem',
                                                     color: 'var(--text-muted)',
+                                                    marginTop: '1px',
                                                     whiteSpace: 'nowrap',
                                                     overflow: 'hidden',
                                                     textOverflow: 'ellipsis',
@@ -40440,33 +40251,33 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             </div>
                                         </div>
 
-                                        {/* Direct 1-Click Restore Button */}
+                                        {/* Direct 1-Click Restore Pill */}
                                         <button
                                             type="button"
                                             onClick={() => handleRecoverSelected(new Set([record.box.id]))}
                                             style={{
-                                                display: 'flex',
+                                                display: 'inline-flex',
                                                 alignItems: 'center',
-                                                gap: '4px',
-                                                height: '26px',
-                                                padding: '0 8px',
-                                                borderRadius: '5px',
-                                                border: '1px solid var(--border-color)',
-                                                backgroundColor: 'var(--bg-surface)',
+                                                gap: '5px',
+                                                height: '28px',
+                                                padding: '0 11px',
+                                                borderRadius: '9999px',
+                                                border: '0.5px solid var(--border-color)',
+                                                backgroundColor: 'rgba(120, 120, 128, 0.14)',
                                                 color: 'var(--text-primary)',
-                                                fontSize: '0.6875rem',
-                                                fontWeight: 500,
+                                                fontSize: '0.71875rem',
+                                                fontWeight: 600,
                                                 cursor: 'pointer',
                                                 flexShrink: 0,
-                                                transition: 'all 0.15s ease',
+                                                transition: 'all 0.14s ease',
                                             }}
                                             onMouseEnter={(e) => {
                                                 e.currentTarget.style.backgroundColor = 'var(--accent-primary-alpha)';
-                                                e.currentTarget.style.borderColor = 'var(--accent-primary)';
+                                                e.currentTarget.style.borderColor = 'rgba(var(--accent-rgb), 0.45)';
                                                 e.currentTarget.style.color = 'var(--accent-primary)';
                                             }}
                                             onMouseLeave={(e) => {
-                                                e.currentTarget.style.backgroundColor = 'var(--bg-surface)';
+                                                e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.14)';
                                                 e.currentTarget.style.borderColor = 'var(--border-color)';
                                                 e.currentTarget.style.color = 'var(--text-primary)';
                                             }}
@@ -40488,7 +40299,7 @@ export const FacebookWorkflowCanvas = forwardRef<
             {/* Node Right-Click Context Menu */}
             {contextMenu && (
                 <div
-                    className="canvas-node-context-menu"
+                    className="canvas-node-context-menu ea-apple-ctx-menu"
                     ref={(el) => {
                         if (!el) return;
                         const rect = el.getBoundingClientRect();
@@ -40503,20 +40314,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                     }}
                     style={{
                         position: 'fixed',
-                        left: `${Math.max(12, Math.min(contextMenu.x, window.innerWidth - 200))}px`,
-                        top: `${Math.max(12, Math.min(contextMenu.y, window.innerHeight - 240))}px`,
+                        left: `${Math.max(12, Math.min(contextMenu.x, window.innerWidth - 230))}px`,
+                        top: `${Math.max(12, Math.min(contextMenu.y, window.innerHeight - 260))}px`,
                         zIndex: 1000,
-                        minWidth: '170px',
+                        minWidth: '216px',
                         maxWidth: 'calc(100vw - 24px)',
                         maxHeight: 'calc(100vh - 24px)',
                         overflowY: 'auto',
-                        backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                        border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                        borderRadius: '8px',
-                        boxShadow: isDark
-                            ? '0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5)'
-                            : '0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-                        padding: '4px',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '2px',
@@ -40530,17 +40334,14 @@ export const FacebookWorkflowCanvas = forwardRef<
                         e.stopPropagation();
                     }}
                 >
-                    {/* Node Title Header */}
+                    {/* Node Title Header (Clean bare typography — no nested box) */}
                     <div
                         style={{
-                            padding: '7px 9px',
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            color: isDark ? '#F0F6FC' : '#0F172A',
-                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#F8FAFC',
-                            borderRadius: '5px',
-                            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                            marginBottom: '4px',
+                            padding: '8px 11px 6px',
+                            fontSize: '0.8125rem',
+                            fontWeight: 600,
+                            letterSpacing: '-0.015em',
+                            color: 'var(--text-primary)',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
@@ -40548,6 +40349,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     >
                         {contextMenu.title}
                     </div>
+                    <div className="ea-apple-ctx-divider" style={{ marginTop: '2px', marginBottom: '4px' }} />
 
                     {/* 1. Run / Stop (when multi-link batch active, offer Run Current vs Run All for this step) */}
                     {contextMenu.canRun && (() => {
@@ -40908,16 +40710,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     <FiGitMerge size={14} style={{ flexShrink: 0, opacity: 0.85 }} />
                                     <span>View Lines</span>
                                 </span>
-                                <span
-                                    style={{
-                                        fontSize: '0.625rem',
-                                        fontWeight: 700,
-                                        padding: '1px 6px',
-                                        borderRadius: '4px',
-                                        backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
-                                        color: isDark ? '#CBD5E1' : '#475569',
-                                    }}
-                                >
+                                <span className={`ea-apple-ctx-pill ${isLinesOn ? 'is-on' : 'is-off'}`}>
                                     {isLinesOn ? 'ON' : 'OFF'}
                                 </span>
                             </button>
@@ -41041,18 +40834,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         <FiPower size={13} style={{ color: isNodeActive ? '#10B981' : '#EF4444', flexShrink: 0 }} />
                                         <span>Node Status</span>
                                     </span>
-                                    <span
-                                        style={{
-                                            fontSize: '0.625rem',
-                                            fontWeight: 700,
-                                            padding: '1px 6px',
-                                            borderRadius: '4px',
-                                            backgroundColor: isNodeActive
-                                                ? (isDark ? 'rgba(16, 185, 129, 0.16)' : '#DCFCE7')
-                                                : (isDark ? 'rgba(239, 68, 68, 0.16)' : '#FEE2E2'),
-                                            color: isNodeActive ? '#10B981' : '#EF4444',
-                                        }}
-                                    >
+                                    <span className={`ea-apple-ctx-pill ${isNodeActive ? 'is-on' : 'is-off'}`} style={!isNodeActive ? { backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' } : undefined}>
                                         {isNodeActive ? 'Active' : 'Disabled'}
                                     </span>
                                 </button>
@@ -41150,13 +40932,7 @@ export const FacebookWorkflowCanvas = forwardRef<
 
                     {/* Divider between Upper Actions and Delete/Reverse Section */}
                     {(contextMenu.canRevertRow || contextMenu.canDelete) && (contextMenu.canRun || contextMenu.canConnectNext) && (
-                        <div
-                            style={{
-                                height: '1px',
-                                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-                                margin: '4px 2px',
-                            }}
-                        />
+                        <div className="ea-apple-ctx-divider" />
                     )}
 
                     {/* Reverse Added Row (Google Sheet) */}
@@ -41203,7 +40979,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                     {contextMenu.canDelete && (
                         <button
                             type="button"
-                            className="context-menu-item"
+                            className="context-menu-item ea-ctx-danger"
                             onClick={() => {
                                 const item = contextMenu;
                                 setContextMenu(null);
@@ -41224,29 +41000,21 @@ export const FacebookWorkflowCanvas = forwardRef<
                             style={{
                                 display: 'flex',
                                 alignItems: 'center',
-                                gap: '8px',
+                                gap: '9px',
                                 width: '100%',
-                                padding: '7px 9px',
-                                borderRadius: '5px',
+                                padding: '8px 11px',
+                                borderRadius: '10px',
                                 border: 'none',
                                 background: 'transparent',
-                                color: isDark ? '#F0F6FC' : '#1E293B',
-                                fontSize: '0.75rem',
+                                color: 'var(--status-danger)',
+                                fontSize: '0.8125rem',
                                 fontWeight: 500,
                                 cursor: 'pointer',
                                 textAlign: 'left',
-                                transition: 'background-color 0.15s ease, color 0.15s ease',
-                            }}
-                            onMouseEnter={(e) => {
-                                e.currentTarget.style.backgroundColor = isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEF2F2';
-                                e.currentTarget.style.color = isDark ? '#F87171' : '#EF4444';
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.backgroundColor = 'transparent';
-                                e.currentTarget.style.color = isDark ? '#F0F6FC' : '#1E293B';
+                                transition: 'background-color 0.14s ease, color 0.14s ease',
                             }}
                         >
-                            <FiTrash2 size={13} style={{ flexShrink: 0, opacity: 0.85 }} />
+                            <FiTrash2 size={13} style={{ flexShrink: 0 }} />
                             <span>Delete</span>
                         </button>
                     )}
@@ -42819,11 +42587,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                 const quickAddItems = [
                     {
                         id: 'connect-ai',
-                        title: '+ Connect AI',
+                        title: 'Connect AI',
                         subtitle: 'Format text with Gemini or OpenAI models',
-                        accent: '#8B5CF6',
-                        iconBg: 'linear-gradient(135deg, #8B5CF6, #6D28D9)',
-                        icon: <FiCpu size={14} />,
+                        icon: <FiCpu size={16} />,
                         onSelect: () => {
                             const newId = handleAddAIBoxConnectedFromContent();
                             setSelectedBoxId(newId);
@@ -42831,11 +42597,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'image-enhancer',
-                        title: '+ Image Enhancer',
+                        title: 'Image Enhancer',
                         subtitle: 'AI HDR lighting, clarity & color restoration',
-                        accent: '#EC4899',
-                        iconBg: '#EC4899',
-                        icon: <FiImage size={14} />,
+                        icon: <FiImage size={16} />,
                         onSelect: () => {
                             const newId = handleAddAIBoxConnectedFromImages();
                             setSelectedBoxId(newId);
@@ -42843,11 +42607,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'external-browser',
-                        title: '+ External Browser',
+                        title: 'External Browser',
                         subtitle: 'Chrome / ChatGPT profile & multi-tab auto-processing',
-                        accent: '#06B6D4',
-                        iconBg: '#06B6D4',
-                        icon: <FiMonitor size={14} />,
+                        icon: <FiMonitor size={16} />,
                         onSelect: () => {
                             const newId = handleAddExternalBrowserNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42855,11 +42617,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'insite-external-browser',
-                        title: '+ Insite External Browser',
+                        title: 'Insite External Browser',
                         subtitle: 'Open draggable multi-account browser boxes inside canvas',
-                        accent: '#F97316',
-                        iconBg: '#F97316',
-                        icon: <FiGlobe size={14} />,
+                        icon: <FiGlobe size={16} />,
                         onSelect: () => {
                             const newId = handleAddInsiteExternalBrowserNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42867,11 +42627,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'collect-images',
-                        title: '+ Collect Images',
+                        title: 'Collect Images',
                         subtitle: 'Collect Reference Layout, Condo Photo Groups & Prompt',
-                        accent: '#10B981',
-                        iconBg: '#10B981',
-                        icon: <CollectImagesIcon size={15} color="#FFFFFF" />,
+                        icon: <CollectImagesIcon size={17} color="currentColor" />,
                         onSelect: () => {
                             const newId = handleAddCollectImagesBox();
                             setSelectedBoxId(newId);
@@ -42879,11 +42637,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'crop-studio',
-                        title: '+ Crop & Format Preset',
+                        title: 'Crop & Format Preset',
                         subtitle: 'Apply saved aspect ratio and agency logo',
-                        accent: '#8B5CF6',
-                        iconBg: '#8B5CF6',
-                        icon: <FiScissors size={14} />,
+                        icon: <FiScissors size={16} />,
                         onSelect: () => {
                             const newId = handleAddCropStudioNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42891,22 +42647,18 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'combine-box',
-                        title: '+ Combine Box',
+                        title: 'Combine Box',
                         subtitle: 'Merge content, images & AI results into one view',
-                        accent: '#F59E0B',
-                        iconBg: 'linear-gradient(135deg, #F59E0B, #D97706)',
-                        icon: <FiGitMerge size={14} />,
+                        icon: <FiGitMerge size={16} />,
                         onSelect: () => {
                             handleAddCombineBox();
                         },
                     },
                     {
                         id: 'extension-autofill',
-                        title: '+ Extension Autofill',
+                        title: 'Extension Autofill',
                         subtitle: 'Join selected inputs & push to Meta / TikTok Browser Extension',
-                        accent: '#3B82F6',
-                        iconBg: 'linear-gradient(135deg, #3B82F6, #2563EB)',
-                        icon: <FiSend size={14} />,
+                        icon: <FiSend size={16} />,
                         onSelect: () => {
                             const newId = handleAddExtensionAutofillNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42914,11 +42666,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'group-post',
-                        title: '+ Group Post',
+                        title: 'Group Post',
                         subtitle: 'Post to Facebook Groups (Isolated Account or Extension)',
-                        accent: '#1877F2',
-                        iconBg: '#1877F2',
-                        icon: <FaFacebook size={14} />,
+                        icon: <FaFacebook size={16} />,
                         onSelect: () => {
                             const newId = handleAddGroupPostNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42926,11 +42676,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'fb-marketplace',
-                        title: '+ FB Marketplace',
+                        title: 'FB Marketplace',
                         subtitle: 'Create Home for sale or rent listing via isolated Facebook session',
-                        accent: '#1877F2',
-                        iconBg: '#1877F2',
-                        icon: <FiTag size={14} />,
+                        icon: <FiTag size={16} />,
                         onSelect: () => {
                             const newId = handleAddMarketplaceNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42938,11 +42686,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'properties-list-save',
-                        title: '+ Properties List',
+                        title: 'Properties List',
                         subtitle: 'Extract text with AI & save structured property + images to Properties List',
-                        accent: '#10B981',
-                        iconBg: '#10B981',
-                        icon: <FiHome size={14} />,
+                        icon: <FiHome size={16} />,
                         onSelect: () => {
                             const newId = handleAddPropertyListNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42950,11 +42696,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'line-send',
-                        title: '+ LINE Send',
+                        title: 'LINE Send',
                         subtitle: 'Push upstream text & images to LINE Group (with multi-account switching)',
-                        accent: '#06C755',
-                        iconBg: 'linear-gradient(135deg, #06C755, #059669)',
-                        icon: <SiLine size={14} />,
+                        icon: <SiLine size={16} />,
                         onSelect: () => {
                             const newId = handleAddLineSendNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42962,11 +42706,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'line-quick-share',
-                        title: '+ LINE Share',
+                        title: 'LINE Share',
                         subtitle: 'Receive text & images via data wire — copy & paste into open LINE chat',
-                        accent: '#06C755',
-                        iconBg: 'linear-gradient(135deg, #06C755, #10B981)',
-                        icon: <SiLine size={14} />,
+                        icon: <SiLine size={16} />,
                         onSelect: () => {
                             const newId = handleAddLineQuickShareNode();
                             setSelectedBoxId(newId);
@@ -42974,11 +42716,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'folder-images',
-                        title: '+ Folder Images',
+                        title: 'Folder Images',
                         subtitle: 'Get images from local folder by name (Manual connect)',
-                        accent: '#F59E0B',
-                        iconBg: 'linear-gradient(135deg, #F59E0B, #D97706)',
-                        icon: <FiFolder size={14} />,
+                        icon: <FiFolder size={16} />,
                         onSelect: () => {
                             const newId = handleAddFolderImagesNode();
                             setSelectedBoxId(newId);
@@ -42986,11 +42726,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'n8n-automation',
-                        title: '+ n8n Automation',
+                        title: 'n8n Automation',
                         subtitle: 'Execute n8n webhook pipelines & workflows',
-                        accent: '#FF6D5A',
-                        iconBg: 'linear-gradient(135deg, #FF6D5A, #E03E2D)',
-                        icon: <FiServer size={14} />,
+                        icon: <FiServer size={16} />,
                         onSelect: () => {
                             const newId = handleAddN8NNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -42998,11 +42736,9 @@ export const FacebookWorkflowCanvas = forwardRef<
                     },
                     {
                         id: 'google-sheet',
-                        title: '+ Google Sheet',
+                        title: 'Google Sheet',
                         subtitle: 'Sync AI structured listing rows to Google Sheets',
-                        accent: '#0F9D58',
-                        iconBg: '#0F9D58',
-                        icon: <SiGooglesheets size={14} />,
+                        icon: <SiGooglesheets size={16} />,
                         onSelect: () => {
                             const newId = handleAddGoogleSheetNodeConnectedFrom();
                             setSelectedBoxId(newId);
@@ -43030,15 +42766,17 @@ export const FacebookWorkflowCanvas = forwardRef<
                             position: 'fixed',
                             left: `${quickAddWindowPos.x}px`,
                             top: `${quickAddWindowPos.y}px`,
-                            width: '440px',
+                            width: '456px',
                             maxWidth: '92vw',
-                            height: '620px',
-                            maxHeight: '88vh',
+                            height: '600px',
+                            maxHeight: '86vh',
                             zIndex: 100025,
-                            borderRadius: '14px',
-                            backgroundColor: 'var(--bg-main)',
-                            border: '1px solid var(--border-color)',
-                            boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
+                            borderRadius: '20px',
+                            backgroundColor: 'var(--glass-bg)',
+                            backdropFilter: 'blur(28px) saturate(190%)',
+                            WebkitBackdropFilter: 'blur(28px) saturate(190%)',
+                            border: '0.5px solid var(--border-color)',
+                            boxShadow: 'var(--glass-shadow)',
                             display: 'flex',
                             flexDirection: 'column',
                             overflow: 'hidden',
@@ -43059,28 +42797,27 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'space-between',
-                                padding: '10px 14px',
-                                backgroundColor: 'var(--bg-secondary)',
-                                borderBottom: '1px solid var(--border-color)',
+                                padding: '14px 16px 12px',
+                                backgroundColor: 'transparent',
+                                borderBottom: '0.5px solid var(--border-color)',
                                 cursor: isDraggingQuickAddWindow ? 'grabbing' : 'grab',
                                 userSelect: 'none',
                                 flexShrink: 0,
                             }}
                         >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <FiPlus size={15} style={{ color: '#10B981' }} />
-                                <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                                <span style={{ fontSize: '0.9375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)' }}>
                                     Add Node
                                 </span>
                                 <span
                                     style={{
-                                        fontSize: '0.625rem',
-                                        fontWeight: 600,
-                                        padding: '1px 6px',
-                                        borderRadius: '4px',
-                                        backgroundColor: 'var(--bg-surface-hover)',
-                                        border: '1px solid var(--border-color)',
-                                        color: 'var(--text-muted)',
+                                        fontSize: '0.65625rem',
+                                        fontWeight: 500,
+                                        padding: '2px 8px',
+                                        borderRadius: '9999px',
+                                        backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                                        color: 'var(--text-secondary)',
+                                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                                     }}
                                 >
                                     ⇧ Space
@@ -43091,32 +42828,33 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 onClick={() => setIsQuickAddModalOpen(false)}
                                 title="Close (Esc)"
                                 style={{
-                                    width: '26px',
-                                    height: '26px',
-                                    borderRadius: '6px',
+                                    width: '28px',
+                                    height: '28px',
+                                    borderRadius: '9999px',
                                     border: 'none',
-                                    backgroundColor: 'transparent',
-                                    color: 'var(--text-muted)',
+                                    backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                                    color: 'var(--text-secondary)',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
                                     cursor: 'pointer',
+                                    padding: 0,
                                 }}
                             >
-                                <FiX size={16} />
+                                <FiX size={14} />
                             </button>
                         </div>
 
-                        {/* Scrollable Fixed-Height Node List */}
+                        {/* Scrollable Fixed-Height Node List (Clean borderless monochrome Apple rows) */}
                         <div
                             style={{
                                 flex: 1,
                                 minHeight: 0,
                                 overflowY: 'auto',
-                                padding: '10px 12px',
+                                padding: '8px',
                                 display: 'flex',
                                 flexDirection: 'column',
-                                gap: '6px',
+                                gap: '2px',
                             }}
                         >
                             {filteredQuickAddItems.length > 0 ? (
@@ -43134,53 +42872,67 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             style={{
                                                 display: 'flex',
                                                 alignItems: 'center',
-                                                gap: '0.625rem',
-                                                padding: '0.55rem 0.65rem',
-                                                borderRadius: '8px',
-                                                border: isHighlighted
-                                                    ? `1px solid ${item.accent}`
-                                                    : '1px solid var(--border-color)',
+                                                gap: '12px',
+                                                padding: '10px 12px',
+                                                borderRadius: '11px',
+                                                border: 'none',
                                                 backgroundColor: isHighlighted
-                                                    ? 'var(--bg-surface-hover)'
-                                                    : 'var(--bg-secondary)',
+                                                    ? 'var(--accent-primary-alpha)'
+                                                    : 'transparent',
                                                 cursor: 'pointer',
                                                 textAlign: 'left',
-                                                transition: 'border-color 0.12s ease, background-color 0.12s ease',
+                                                transition: 'background-color 0.12s ease',
                                                 flexShrink: 0,
                                             }}
                                         >
-                                            <div
+                                            <span
                                                 style={{
-                                                    width: '28px',
-                                                    height: '28px',
-                                                    borderRadius: '6px',
-                                                    background: item.iconBg,
-                                                    color: '#FFFFFF',
-                                                    display: 'flex',
+                                                    width: '22px',
+                                                    height: '22px',
+                                                    color: isHighlighted ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                                                    display: 'inline-flex',
                                                     alignItems: 'center',
                                                     justifyContent: 'center',
                                                     flexShrink: 0,
+                                                    transition: 'color 0.12s ease',
                                                 }}
                                             >
                                                 {item.icon}
-                                            </div>
+                                            </span>
                                             <div style={{ flex: 1, minWidth: 0 }}>
-                                                <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                                <div
+                                                    style={{
+                                                        fontSize: '0.84375rem',
+                                                        fontWeight: 500,
+                                                        letterSpacing: '-0.01em',
+                                                        color: isHighlighted ? 'var(--text-primary)' : 'var(--text-primary)',
+                                                        lineHeight: 1.25,
+                                                    }}
+                                                >
                                                     {item.title}
                                                 </div>
                                                 <div
                                                     style={{
-                                                        fontSize: '0.625rem',
+                                                        fontSize: '0.71875rem',
                                                         color: 'var(--text-muted)',
                                                         overflow: 'hidden',
                                                         textOverflow: 'ellipsis',
                                                         whiteSpace: 'nowrap',
+                                                        marginTop: '1px',
                                                     }}
                                                 >
                                                     {item.subtitle}
                                                 </div>
                                             </div>
-                                            <FiArrowRight size={13} style={{ color: isHighlighted ? item.accent : 'var(--text-muted)', flexShrink: 0 }} />
+                                            <FiArrowRight
+                                                size={13}
+                                                style={{
+                                                    color: isHighlighted ? 'var(--accent-primary)' : 'var(--text-muted)',
+                                                    opacity: isHighlighted ? 1 : 0,
+                                                    transition: 'opacity 0.12s ease, color 0.12s ease',
+                                                    flexShrink: 0,
+                                                }}
+                                            />
                                         </button>
                                     );
                                 })
@@ -43191,7 +42943,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
-                                        fontSize: '0.75rem',
+                                        fontSize: '0.8125rem',
                                         color: 'var(--text-muted)',
                                     }}
                                 >
@@ -43200,19 +42952,19 @@ export const FacebookWorkflowCanvas = forwardRef<
                             )}
                         </div>
 
-                        {/* Pinned Search Input at Base of Box */}
+                        {/* Pinned Borderless Spotlight Search Bar */}
                         <div
                             style={{
-                                padding: '10px 12px',
-                                backgroundColor: 'var(--bg-secondary)',
-                                borderTop: '1px solid var(--border-color)',
+                                padding: '10px 16px',
+                                backgroundColor: 'transparent',
+                                borderTop: '0.5px solid var(--border-color)',
                                 display: 'flex',
                                 alignItems: 'center',
-                                gap: '8px',
+                                gap: '10px',
                                 flexShrink: 0,
                             }}
                         >
-                            <FiSearch size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                            <FiSearch size={15} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
                             <input
                                 ref={quickAddSearchInputRef}
                                 type="text"
@@ -43249,13 +43001,13 @@ export const FacebookWorkflowCanvas = forwardRef<
                                 }}
                                 style={{
                                     flex: 1,
-                                    height: '32px',
-                                    padding: '0 8px',
-                                    borderRadius: '6px',
-                                    border: '1px solid var(--border-color)',
-                                    backgroundColor: 'var(--bg-main)',
+                                    height: '34px',
+                                    padding: '0 2px',
+                                    borderRadius: 0,
+                                    border: 'none',
+                                    backgroundColor: 'transparent',
                                     color: 'var(--text-primary)',
-                                    fontSize: '0.75rem',
+                                    fontSize: '0.84375rem',
                                     outline: 'none',
                                     minWidth: 0,
                                 }}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTheme } from '../../context/ThemeContext';
 import {
   FiCheckCircle,
@@ -12,11 +12,10 @@ import {
   FiCopy,
   FiPlus,
   FiChevronRight,
-  FiChevronDown,
-  FiCheck,
   FiImage,
   FiUpload,
   FiCamera,
+  FiShield,
 } from 'react-icons/fi';
 import { FaFacebook, FaTiktok, FaInstagram } from 'react-icons/fa6';
 import { SiMeta } from 'react-icons/si';
@@ -94,7 +93,7 @@ const PageAvatar: React.FC<PageAvatarProps> = ({
         style={{
           width: `${size}px`,
           height: `${size}px`,
-          borderRadius: '8px',
+          borderRadius: `${Math.max(10, Math.round(size * 0.28))}px`,
           overflow: 'hidden',
           backgroundColor: platform === 'facebook' ? '#1877F2' : '#000000',
           color: '#FFFFFF',
@@ -102,7 +101,7 @@ const PageAvatar: React.FC<PageAvatarProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           fontSize: `${Math.round(size * 0.45)}px`,
-          border: '1px solid var(--border-color)',
+          border: '0.5px solid var(--border-color)',
         }}
       >
         {showImage ? (
@@ -206,19 +205,6 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
 
   // Platform selection state
   const [activePlatformTab, setActivePlatformTab] = useState<'meta' | 'tiktok' | 'instagram'>(initialPlatformTab as any);
-  const [isPlatformDropdownOpen, setIsPlatformDropdownOpen] = useState(false);
-  const platformDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (platformDropdownRef.current && !platformDropdownRef.current.contains(e.target as Node)) {
-        setIsPlatformDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
 
   // Modal inspection states for clicking cards
   const [selectedMetaPage, setSelectedMetaPage] = useState<ManagedPageMeta | null>(null);
@@ -1019,503 +1005,389 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
   })();
 
   return (
-    <div style={{ padding: '1.5rem', maxWidth: '1200px', margin: '0 auto' }}>
-      {/* Toast Notification */}
+    <div className="ea-auth-shell">
+      {/* Frosted Apple Toast Notification */}
       {toastMessage && (
         <div
           style={{
             position: 'fixed',
             bottom: '24px',
             right: '24px',
-            backgroundColor: isDark ? '#1E293B' : '#0F172A',
-            color: '#FFFFFF',
+            backgroundColor: 'var(--glass-bg)',
+            WebkitBackdropFilter: 'blur(22px) saturate(180%)',
+            backdropFilter: 'blur(22px) saturate(180%)',
+            color: 'var(--text-primary)',
+            border: '0.5px solid var(--border-color)',
             padding: '10px 18px',
-            borderRadius: '8px',
-            boxShadow: '0 8px 20px rgba(0, 0, 0, 0.25)',
+            borderRadius: '9999px',
+            boxShadow: 'var(--glass-shadow)',
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
             zIndex: 99999,
-            fontWeight: 500,
+            fontWeight: 600,
             fontSize: '0.8125rem',
           }}
         >
-          <FiCheckCircle style={{ color: '#10B981', fontSize: '1rem' }} />
+          <FiCheckCircle style={{ color: '#30D158', fontSize: '0.95rem', flexShrink: 0 }} />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Breadcrumb */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
-        <span>Workspace</span>
-        <span>/</span>
-        <span>Post &amp; Auth</span>
-        <span>/</span>
-        <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>Auth Manager</span>
-      </div>
-
-      {/* Header Bar */}
+      {/* Clean Summary & Actions Strip */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: '1.25rem',
-          paddingBottom: '1rem',
-          borderBottom: '1px solid var(--border-color)',
+          gap: '14px',
         }}
       >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <h1 style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-              Auth Manager
-            </h1>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <span
               style={{
-                fontSize: '0.6875rem',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '0.75rem',
                 fontWeight: 600,
-                padding: '2px 8px',
-                borderRadius: '6px',
-                backgroundColor: 'var(--bg-secondary)',
-                color: 'var(--text-muted)',
-                border: '1px solid var(--border-color)',
+                padding: '4px 11px',
+                borderRadius: '9999px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.16)' : 'rgba(118, 118, 128, 0.1)',
+                color: 'var(--text-secondary)',
+                border: '0.5px solid var(--border-color)',
               }}
             >
-              AES-256 Encrypted
+              <FiShield size={12} style={{ color: '#30D158' }} />
+              <span>AES-256 Encrypted</span>
+            </span>
+            <span style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
+              {metaPagesList.length + instagramAccounts.length + tikTokAccounts.length} connected accounts
             </span>
           </div>
-          <p style={{ margin: '4px 0 0', fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-            Configure and verify API publishing credentials for Facebook Pages and TikTok.
+          <p style={{ margin: 0, fontSize: '0.84375rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+            Configure and verify publishing credentials for Facebook Pages, Instagram, and TikTok.
           </p>
         </div>
 
-        {/* Global Action Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Button
-            variant="outline"
+        {/* Global Action Pills */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="ea-auth-pill-btn"
             onClick={() => {
               loadPages();
               setTikTokAccounts(getStoredTikTokAccounts());
               showToast('Credentials refreshed');
             }}
             disabled={isLoading}
-            style={{
-              height: '34px',
-              padding: '0 12px',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
           >
-            <FiRefreshCw style={{ animation: isLoading ? 'spin 1s linear infinite' : 'none' }} />
+            <FiRefreshCw size={13} style={{ animation: isLoading ? 'spin 1s linear infinite' : 'none' }} />
             <span>Refresh</span>
-          </Button>
+          </button>
 
-          <Button
-            variant="outline"
+          <button
+            type="button"
+            className="ea-auth-pill-btn"
             onClick={handleTestAllPages}
             disabled={isTestingAll || isLoading}
-            style={{
-              height: '34px',
-              padding: '0 12px',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
           >
-            <FiCheckCircle style={{ color: '#10B981' }} />
+            <FiCheckCircle size={13} style={{ color: '#30D158' }} />
             <span>{isTestingAll ? 'Testing...' : 'Test Connections'}</span>
-          </Button>
+          </button>
         </div>
       </div>
 
-      {/* Platform Selector Dropdown (Replaces horizontal buttons) */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '10px' }}>
-        <div style={{ position: 'relative' }} ref={platformDropdownRef}>
-          <button
-            type="button"
-            onClick={() => setIsPlatformDropdownOpen(!isPlatformDropdownOpen)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              padding: '8px 14px',
-              borderRadius: '8px',
-              backgroundColor: 'var(--bg-secondary)',
-              border: '1px solid var(--border-color)',
-              color: 'var(--text-primary)',
-              fontSize: '0.8125rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            {activePlatformTab === 'meta' ? (
-              <>
-                <SiMeta style={{ color: '#1877F2', fontSize: '1rem' }} />
-                <span>Meta (Facebook Pages)</span>
+      {/* Apple Segmented Platform Bar + Contextual Primary CTA */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '12px',
+        }}
+      >
+        <div
+          role="tablist"
+          aria-label="Publishing platforms"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '2px',
+            padding: '3px',
+            borderRadius: '9999px',
+            backgroundColor: isDark ? 'rgba(118, 118, 128, 0.2)' : 'rgba(118, 118, 128, 0.12)',
+            overflowX: 'auto',
+            maxWidth: '100%',
+          }}
+        >
+          {[
+            {
+              id: 'meta' as const,
+              label: 'Facebook Pages',
+              count: metaPagesList.length,
+              icon: <SiMeta size={13} style={{ color: '#1877F2' }} />,
+            },
+            {
+              id: 'instagram' as const,
+              label: 'Instagram',
+              count: instagramAccounts.length,
+              icon: <FaInstagram size={13} style={{ color: '#E4405F' }} />,
+            },
+            {
+              id: 'tiktok' as const,
+              label: 'TikTok',
+              count: tikTokAccounts.length,
+              icon: <FaTiktok size={12} style={{ color: isDark ? '#F5F5F7' : '#111827' }} />,
+            },
+          ].map((seg) => {
+            const isActive = activePlatformTab === seg.id;
+            return (
+              <button
+                key={seg.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActivePlatformTab(seg.id)}
+                style={{
+                  height: '32px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  padding: '0 14px',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: isActive
+                    ? (isDark ? 'rgba(255, 255, 255, 0.14)' : '#FFFFFF')
+                    : 'transparent',
+                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontSize: '0.8125rem',
+                  fontWeight: isActive ? 600 : 500,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  boxShadow: isActive ? '0 1px 4px rgba(0, 0, 0, 0.18)' : 'none',
+                  transition: 'all 0.18s var(--ease-apple)',
+                }}
+              >
+                {seg.icon}
+                <span>{seg.label}</span>
                 <span
                   style={{
                     fontSize: '0.6875rem',
-                    padding: '2px 7px',
-                    borderRadius: '10px',
-                    backgroundColor: isDark ? '#334155' : '#F1F5F9',
-                    color: 'var(--text-muted)',
-                    fontWeight: 500,
+                    fontWeight: 600,
+                    color: isActive ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}
                 >
-                  {metaPagesList.length} Pages
+                  {seg.count}
                 </span>
-              </>
-            ) : activePlatformTab === 'instagram' ? (
-              <>
-                <FaInstagram style={{ color: '#E4405F', fontSize: '1rem' }} />
-                <span>Instagram Accounts</span>
-                <span
-                  style={{
-                    fontSize: '0.6875rem',
-                    padding: '2px 7px',
-                    borderRadius: '10px',
-                    backgroundColor: isDark ? '#334155' : '#F1F5F9',
-                    color: 'var(--text-muted)',
-                    fontWeight: 500,
-                  }}
-                >
-                  {instagramAccounts.length} Accounts
-                </span>
-              </>
-            ) : (
-              <>
-                <FaTiktok style={{ color: isDark ? '#FFFFFF' : '#000000', fontSize: '0.9375rem' }} />
-                <span>TikTok Management</span>
-                <span
-                  style={{
-                    fontSize: '0.6875rem',
-                    padding: '2px 7px',
-                    borderRadius: '10px',
-                    backgroundColor: isDark ? '#334155' : '#F1F5F9',
-                    color: 'var(--text-muted)',
-                    fontWeight: 500,
-                  }}
-                >
-                  {tikTokAccounts.length} Accounts
-                </span>
-              </>
-            )}
-            <FiChevronDown style={{ color: 'var(--text-muted)', fontSize: '1rem', marginLeft: '4px' }} />
-          </button>
-
-          {/* Floating Dropdown Menu */}
-          {isPlatformDropdownOpen && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 4px)',
-                left: 0,
-                minWidth: '240px',
-                backgroundColor: 'var(--bg-secondary)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '8px',
-                boxShadow: '0 10px 25px rgba(0, 0, 0, 0.15)',
-                zIndex: 1000,
-                padding: '4px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '2px',
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setActivePlatformTab('meta');
-                  setIsPlatformDropdownOpen(false);
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: activePlatformTab === 'meta' ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)') : 'transparent',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
-                  fontWeight: activePlatformTab === 'meta' ? 600 : 500,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  width: '100%',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <SiMeta style={{ color: '#1877F2', fontSize: '1rem' }} />
-                  <span>Meta (Facebook Pages)</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>{metaPagesList.length} Pages</span>
-                  {activePlatformTab === 'meta' && <FiCheck style={{ color: '#10B981', fontSize: '0.875rem' }} />}
-                </div>
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActivePlatformTab('instagram');
-                  setIsPlatformDropdownOpen(false);
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: activePlatformTab === 'instagram' ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)') : 'transparent',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
-                  fontWeight: activePlatformTab === 'instagram' ? 600 : 500,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  width: '100%',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FaInstagram style={{ color: '#E4405F', fontSize: '0.9375rem' }} />
-                  <span>Instagram Accounts</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>{instagramAccounts.length} Accounts</span>
-                  {activePlatformTab === 'instagram' && <FiCheck style={{ color: '#10B981', fontSize: '0.875rem' }} />}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActivePlatformTab('tiktok');
-                  setIsPlatformDropdownOpen(false);
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: activePlatformTab === 'tiktok' ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)') : 'transparent',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
-                  fontWeight: activePlatformTab === 'tiktok' ? 600 : 500,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  width: '100%',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FaTiktok style={{ color: isDark ? '#FFFFFF' : '#000000', fontSize: '0.875rem' }} />
-                  <span>TikTok Management</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>{tikTokAccounts.length} Accounts</span>
-                  {activePlatformTab === 'tiktok' && <FiCheck style={{ color: '#10B981', fontSize: '0.875rem' }} />}
-                </div>
-              </button>
-            </div>
-          )}
+            );
+          })}
         </div>
 
-        {/* Contextual Connect Action Buttons */}
+        {/* Contextual Connect Primary Pill */}
         {activePlatformTab === 'meta' && (
-          <Button
-            variant="primary"
+          <button
+            type="button"
+            className="ea-auth-pill-btn-primary"
             onClick={() => setIsAddFbPageModalOpen(true)}
-            style={{
-              backgroundColor: '#1877F2',
-              borderColor: '#1877F2',
-              color: '#FFFFFF',
-              height: '32px',
-              padding: '0 12px',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              boxShadow: 'none',
-            }}
           >
-            <FiPlus />
+            <FiPlus size={14} />
             <span>Connect Facebook Page</span>
-          </Button>
+          </button>
         )}
 
         {activePlatformTab === 'instagram' && (
-          <Button
-            variant="primary"
+          <button
+            type="button"
+            className="ea-auth-pill-btn-primary"
             onClick={() => setIsAddInstagramModalOpen(true)}
-            style={{
-              background: 'linear-gradient(45deg, #F58529, #D62976, #962FBF)',
-              border: 'none',
-              color: '#FFFFFF',
-              height: '32px',
-              padding: '0 12px',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              boxShadow: 'none',
-            }}
           >
-            <FiPlus />
+            <FiPlus size={14} />
             <span>Connect Instagram Account</span>
-          </Button>
+          </button>
         )}
 
         {activePlatformTab === 'tiktok' && (
-          <Button
-            variant="primary"
+          <button
+            type="button"
+            className="ea-auth-pill-btn-primary"
             onClick={() => setIsAddTikTokModalOpen(true)}
-            style={{
-              backgroundColor: isDark ? '#FFFFFF' : '#0F172A',
-              borderColor: isDark ? '#FFFFFF' : '#0F172A',
-              color: isDark ? '#0F172A' : '#FFFFFF',
-              height: '32px',
-              padding: '0 12px',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-            }}
           >
-            <FiPlus />
+            <FiPlus size={14} />
             <span>Connect TikTok Account</span>
-          </Button>
+          </button>
         )}
       </div>
 
       {/* ===================================================================== */}
-      {/* TAB 1: META (FACEBOOK PAGES) - Clean Cards Only                       */}
+      {/* TAB 1: META (FACEBOOK PAGES) - Apple HIG Account Cards                */}
       {/* ===================================================================== */}
       {activePlatformTab === 'meta' && (
-        <div
-          className="mobile-stack-grid"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: '1rem',
-          }}
-        >
+        <div className="ea-auth-grid">
           {isLoading && metaPagesList.length === 0 ? (
-            Array.from({ length: 4 }).map((_, idx) => (
+            Array.from({ length: 3 }).map((_, idx) => (
               <div
                 key={idx}
                 style={{
-                  backgroundColor: 'var(--bg-secondary)',
-                  borderRadius: '10px',
-                  border: '1px solid var(--border-color)',
-                  padding: '1rem 1.25rem',
+                  backgroundColor: 'var(--bg-surface)',
+                  borderRadius: '18px',
+                  border: '0.5px solid var(--border-color)',
+                  padding: '16px',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
+                  flexDirection: 'column',
+                  gap: '14px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
-                  <Skeleton width="40px" height="40px" borderRadius="50%" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <Skeleton width="44px" height="44px" borderRadius="12px" />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
                     <Skeleton width="58%" height="15px" />
-                    <Skeleton width="38%" height="11px" muted />
+                    <Skeleton width="42%" height="11px" muted />
                   </div>
                 </div>
-                <Skeleton width="78px" height="24px" borderRadius="999px" muted />
+                <div style={{ height: '0.5px', backgroundColor: 'var(--border-color)' }} />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Skeleton width="76px" height="22px" borderRadius="999px" muted />
+                  <Skeleton width="54px" height="24px" borderRadius="999px" muted />
+                </div>
               </div>
             ))
           ) : metaPagesList.map((page) => (
             <div
               key={page.page_id}
+              className="ea-auth-card"
               onClick={() => setSelectedMetaPage(page)}
-              style={{
-                backgroundColor: 'var(--bg-secondary)',
-                borderRadius: '10px',
-                border: '1px solid var(--border-color)',
-                padding: '1rem 1.25rem',
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '10px',
-                cursor: 'pointer',
-                userSelect: 'none',
-              }}
             >
-              {/* Left: Logo & Name */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: '1 1 180px' }}>
-                <PageAvatar
-                  src={getMetaPageLogo(page)}
-                  name={page.name}
-                  size={40}
-                  platform="facebook"
-                  isConnected={page.has_token}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                    <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      {page.name}
-                    </h3>
-                    <span
+              {/* Top Row: Avatar, Identity, Chevron */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  padding: '16px 16px 14px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                  <PageAvatar
+                    src={getMetaPageLogo(page)}
+                    name={page.name}
+                    size={44}
+                    platform="facebook"
+                    isConnected={page.has_token}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+                      <h3
+                        style={{
+                          margin: 0,
+                          fontSize: '0.9375rem',
+                          fontWeight: 600,
+                          letterSpacing: '-0.015em',
+                          color: 'var(--text-primary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {page.name}
+                      </h3>
+                      <span
+                        style={{
+                          fontSize: '0.625rem',
+                          fontWeight: 600,
+                          padding: '2px 7px',
+                          borderRadius: '9999px',
+                          backgroundColor: isDark ? 'rgba(118, 118, 128, 0.22)' : 'rgba(118, 118, 128, 0.12)',
+                          color: 'var(--text-secondary)',
+                          flexShrink: 0,
+                        }}
+                      >
+                        Slot {page.slot}
+                      </span>
+                    </div>
+                    <div
                       style={{
-                        fontSize: '0.625rem',
-                        padding: '1px 5px',
-                        borderRadius: '4px',
-                        backgroundColor: isDark ? 'rgba(24, 119, 242, 0.1)' : '#EFF6FF',
-                        color: '#1877F2',
-                        border: '1px solid rgba(24, 119, 242, 0.25)',
+                        marginTop: '3px',
+                        fontSize: '0.71875rem',
+                        color: 'var(--text-muted)',
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      Slot {page.slot}
-                    </span>
+                      ID {page.page_id}
+                    </div>
                   </div>
-                  <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', fontFamily: 'monospace', wordBreak: 'break-all' }}>
-                    Page ID: {page.page_id}
-                  </span>
                 </div>
-              </div>
 
-              {/* Right: Status Pill, Switch Toggle & Arrow */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
-                <span
-                  style={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    padding: '3px 9px',
-                    borderRadius: '12px',
-                    backgroundColor: page.has_token ? 'rgba(24, 119, 242, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-                    color: page.has_token ? '#1877F2' : '#EF4444',
-                    border: page.has_token ? '1px solid rgba(24, 119, 242, 0.25)' : '1px solid rgba(239, 68, 68, 0.25)',
+                <button
+                  type="button"
+                  className="ea-auth-card-chevron"
+                  aria-label={`Manage ${page.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedMetaPage(page);
                   }}
                 >
-                  {page.has_token ? 'Active & Valid' : 'Missing Token'}
+                  <FiChevronRight size={14} />
+                </button>
+              </div>
+
+              {/* Hairline Divider */}
+              <div style={{ height: '0.5px', backgroundColor: 'var(--border-color)', margin: '0 16px' }} />
+
+              {/* Bottom Row: Semantic Status + Auto-publish Switch */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '11px 16px 13px',
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    padding: '3px 10px',
+                    borderRadius: '9999px',
+                    backgroundColor: page.has_token ? 'var(--status-success-bg)' : 'var(--status-danger-bg)',
+                    color: page.has_token ? 'var(--status-success)' : 'var(--status-danger)',
+                  }}
+                >
+                  <span
+                    style={{
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '9999px',
+                      backgroundColor: page.has_token ? 'var(--status-success)' : 'var(--status-danger)',
+                    }}
+                  />
+                  <span>{page.has_token ? 'Valid' : 'Missing Token'}</span>
                 </span>
 
-                <SwitchToggle
-                  checked={page.auto_publish_enabled ?? true}
-                  onChange={(val) => handleToggleAutoPublish(page, val)}
-                  activeColor="#1877F2"
-                  label={page.auto_publish_enabled ? 'Active' : 'Off'}
-                  isDark={isDark}
-                />
-
-                <FiChevronRight
-                  style={{ color: 'var(--text-muted)', fontSize: '1rem', cursor: 'pointer' }}
-                  onClick={() => setSelectedMetaPage(page)}
-                />
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>
+                    Auto-publish
+                  </span>
+                  <SwitchToggle
+                    checked={page.auto_publish_enabled ?? true}
+                    onChange={(val) => handleToggleAutoPublish(page, val)}
+                    activeColor="#30D158"
+                    isDark={isDark}
+                  />
+                </div>
               </div>
             </div>
           ))}
@@ -1523,102 +1395,149 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: TIKTOK MANAGEMENT - Clean Cards Only                           */}
+      {/* TAB 2: TIKTOK MANAGEMENT - Apple HIG Account Cards                    */}
       {/* ===================================================================== */}
       {activePlatformTab === 'tiktok' && (
-        <div
-          className="mobile-stack-grid"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: '1rem',
-          }}
-        >
+        <div className="ea-auth-grid">
           {tikTokAccounts.map((account, idx) => (
             <div
               key={account.id}
+              className="ea-auth-card"
               onClick={() => setSelectedTikTokAccount(account)}
-              style={{
-                backgroundColor: 'var(--bg-secondary)',
-                borderRadius: '10px',
-                border: '1px solid var(--border-color)',
-                padding: '1rem 1.25rem',
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '10px',
-                cursor: 'pointer',
-                userSelect: 'none',
-              }}
             >
-              {/* Left: Logo & Name */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: '1 1 180px' }}>
-                <PageAvatar
-                  src={getTikTokAvatar(account)}
-                  name={account.name}
-                  size={40}
-                  platform="tiktok"
-                  isConnected={account.has_token}
-                />
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      {account.name}
-                    </h3>
-                    <span
+              {/* Top Row */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  padding: '16px 16px 14px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                  <PageAvatar
+                    src={getTikTokAvatar(account)}
+                    name={account.name}
+                    size={44}
+                    platform="tiktok"
+                    isConnected={account.has_token}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+                      <h3
+                        style={{
+                          margin: 0,
+                          fontSize: '0.9375rem',
+                          fontWeight: 600,
+                          letterSpacing: '-0.015em',
+                          color: 'var(--text-primary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {account.name}
+                      </h3>
+                      <span
+                        style={{
+                          fontSize: '0.625rem',
+                          fontWeight: 600,
+                          padding: '2px 7px',
+                          borderRadius: '9999px',
+                          backgroundColor: isDark ? 'rgba(118, 118, 128, 0.22)' : 'rgba(118, 118, 128, 0.12)',
+                          color: 'var(--text-secondary)',
+                          flexShrink: 0,
+                        }}
+                      >
+                        #{idx + 1}
+                      </span>
+                    </div>
+                    <div
                       style={{
-                        fontSize: '0.625rem',
-                        padding: '1px 5px',
-                        borderRadius: '4px',
-                        backgroundColor: isDark ? 'rgba(254, 44, 85, 0.1)' : '#FFF0F3',
-                        color: '#FE2C55',
-                        border: '1px solid rgba(254, 44, 85, 0.25)',
+                        marginTop: '3px',
+                        fontSize: '0.75rem',
+                        color: 'var(--text-muted)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      #{idx + 1}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                    <strong style={{ fontFamily: 'monospace', color: 'var(--text-primary)' }}>{account.handle}</strong>
-                    {account.followers ? (
-                      <>
-                        <span style={{ margin: '0 4px' }}>•</span>
-                        <span>{account.followers}</span>
-                      </>
-                    ) : null}
+                      <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: 'var(--text-secondary)' }}>
+                        {account.handle}
+                      </span>
+                      {account.followers ? (
+                        <>
+                          <span style={{ margin: '0 5px' }}>·</span>
+                          <span>{account.followers}</span>
+                        </>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Right: Status Pill, Switch Toggle & Arrow */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }} onClick={(e) => e.stopPropagation()}>
-                <span
-                  style={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    padding: '3px 9px',
-                    borderRadius: '12px',
-                    backgroundColor: account.token_status === 'VALID' ? 'rgba(254, 44, 85, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-                    color: account.token_status === 'VALID' ? '#FE2C55' : '#EF4444',
-                    border: account.token_status === 'VALID' ? '1px solid rgba(254, 44, 85, 0.25)' : '1px solid rgba(239, 68, 68, 0.25)',
+                <button
+                  type="button"
+                  className="ea-auth-card-chevron"
+                  aria-label={`Manage ${account.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedTikTokAccount(account);
                   }}
                 >
-                  {account.token_status === 'VALID' ? 'Active & Valid' : 'Missing Token'}
+                  <FiChevronRight size={14} />
+                </button>
+              </div>
+
+              {/* Hairline Divider */}
+              <div style={{ height: '0.5px', backgroundColor: 'var(--border-color)', margin: '0 16px' }} />
+
+              {/* Bottom Row */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '11px 16px 13px',
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    padding: '3px 10px',
+                    borderRadius: '9999px',
+                    backgroundColor: account.token_status === 'VALID' ? 'var(--status-success-bg)' : 'var(--status-danger-bg)',
+                    color: account.token_status === 'VALID' ? 'var(--status-success)' : 'var(--status-danger)',
+                  }}
+                >
+                  <span
+                    style={{
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '9999px',
+                      backgroundColor: account.token_status === 'VALID' ? 'var(--status-success)' : 'var(--status-danger)',
+                    }}
+                  />
+                  <span>{account.token_status === 'VALID' ? 'Valid' : 'Missing Token'}</span>
                 </span>
 
-                <SwitchToggle
-                  checked={account.auto_publish_enabled ?? true}
-                  onChange={() => handleToggleTikTokAutoPublish(account)}
-                  activeColor="#FE2C55"
-                  label={account.auto_publish_enabled ? 'Active' : 'Off'}
-                  isDark={isDark}
-                />
-
-                <FiChevronRight
-                  style={{ color: 'var(--text-muted)', fontSize: '1rem', cursor: 'pointer' }}
-                  onClick={() => setSelectedTikTokAccount(account)}
-                />
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>
+                    Auto-publish
+                  </span>
+                  <SwitchToggle
+                    checked={account.auto_publish_enabled ?? true}
+                    onChange={() => handleToggleTikTokAutoPublish(account)}
+                    activeColor="#30D158"
+                    isDark={isDark}
+                  />
+                </div>
               </div>
             </div>
           ))}
@@ -1626,183 +1545,213 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 3: INSTAGRAM ACCOUNTS - Clean Cards & Empty State                */}
+      {/* TAB 3: INSTAGRAM ACCOUNTS - Apple HIG Cards & Frosted Empty State     */}
       {/* ===================================================================== */}
       {activePlatformTab === 'instagram' && (
         <>
           {instagramAccounts.length === 0 ? (
             <div
               style={{
-                padding: '3.5rem 1.5rem',
+                padding: '3.75rem 1.75rem',
                 textAlign: 'center',
-                backgroundColor: 'var(--bg-secondary)',
-                borderRadius: '12px',
-                border: '1px dashed var(--border-color)',
+                backgroundColor: 'var(--glass-bg)',
+                WebkitBackdropFilter: 'blur(22px) saturate(180%)',
+                backdropFilter: 'blur(22px) saturate(180%)',
+                borderRadius: '24px',
+                border: '0.5px solid var(--border-color)',
+                boxShadow: 'var(--shadow-md)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
+                maxWidth: '560px',
+                width: '100%',
+                margin: '1.5rem auto 0',
+                boxSizing: 'border-box',
               }}
             >
               <div
                 style={{
-                  width: '54px',
-                  height: '54px',
-                  borderRadius: '16px',
-                  background: 'linear-gradient(45deg, #F58529, #D62976, #962FBF)',
+                  width: '60px',
+                  height: '60px',
+                  borderRadius: '18px',
+                  backgroundColor: 'var(--accent-primary-alpha)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: '#FFFFFF',
-                  fontSize: '1.75rem',
-                  marginBottom: '1rem',
-                  boxShadow: '0 4px 14px rgba(214, 41, 118, 0.3)',
+                  color: 'var(--accent-primary)',
+                  fontSize: '1.65rem',
+                  marginBottom: '1.125rem',
                 }}
               >
                 <FaInstagram />
               </div>
-              <h4 style={{ margin: '0 0 0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+              <h4
+                style={{
+                  margin: '0 0 0.5rem',
+                  fontSize: '1.1875rem',
+                  fontWeight: 700,
+                  letterSpacing: '-0.02em',
+                  color: 'var(--text-primary)',
+                }}
+              >
                 No Instagram Accounts Connected
               </h4>
               <p
                 style={{
-                  margin: '0 0 1.25rem',
-                  fontSize: '0.8125rem',
-                  color: 'var(--text-muted)',
-                  maxWidth: '440px',
-                  lineHeight: 1.5,
+                  margin: '0 0 1.5rem',
+                  fontSize: '0.84375rem',
+                  color: 'var(--text-secondary)',
+                  maxWidth: '380px',
+                  lineHeight: 1.55,
                 }}
               >
-                Connect your Instagram Professional or Creator account to enable multi-channel auto-publishing. If no account is added here, Instagram cards will not be available for publishing.
+                Connect your Instagram Professional or Creator account to enable multi-channel auto-publishing.
               </p>
-              <Button
-                variant="primary"
+              <button
+                type="button"
+                className="ea-auth-pill-btn-primary"
+                style={{ height: '40px', padding: '0 20px', fontSize: '0.84375rem' }}
                 onClick={() => setIsAddInstagramModalOpen(true)}
-                style={{
-                  background: 'linear-gradient(45deg, #F58529, #D62976, #962FBF)',
-                  border: 'none',
-                  color: '#FFFFFF',
-                  height: '34px',
-                  padding: '0 16px',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
-                  borderRadius: '8px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  boxShadow: '0 2px 8px rgba(214, 41, 118, 0.28)',
-                }}
               >
-                <FiPlus />
+                <FiPlus size={15} />
                 <span>Connect Instagram Account</span>
-              </Button>
+              </button>
             </div>
           ) : (
-            <div
-              className="mobile-stack-grid"
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                gap: '1rem',
-              }}
-            >
+            <div className="ea-auth-grid">
               {instagramAccounts.map((account, idx) => (
-                <div
-                  key={account.id}
-                  style={{
-                    backgroundColor: 'var(--bg-secondary)',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-color)',
-                    padding: '1rem 1.25rem',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px',
-                    userSelect: 'none',
-                  }}
-                >
-                  {/* Left: Logo & Name */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: '1 1 180px' }}>
-                    <div
-                      style={{
-                        width: '40px',
-                        height: '40px',
-                        borderRadius: '50%',
-                        background: 'linear-gradient(45deg, #F58529, #D62976, #962FBF)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: '#FFFFFF',
-                        fontSize: '1.25rem',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <FaInstagram />
-                    </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          {account.name}
-                        </span>
-                        <span
+                <div key={account.id} className="ea-auth-card" style={{ cursor: 'default' }}>
+                  {/* Top Row */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '16px 16px 14px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          width: '44px',
+                          height: '44px',
+                          borderRadius: '12px',
+                          background: 'linear-gradient(45deg, #F58529, #D62976, #962FBF)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: '#FFFFFF',
+                          fontSize: '1.25rem',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <FaInstagram />
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+                          <span
+                            style={{
+                              fontSize: '0.9375rem',
+                              fontWeight: 600,
+                              letterSpacing: '-0.015em',
+                              color: 'var(--text-primary)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {account.name}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '0.625rem',
+                              fontWeight: 600,
+                              padding: '2px 7px',
+                              borderRadius: '9999px',
+                              backgroundColor: isDark ? 'rgba(118, 118, 128, 0.22)' : 'rgba(118, 118, 128, 0.12)',
+                              color: 'var(--text-secondary)',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Slot {idx + 1}
+                          </span>
+                        </div>
+                        <div
                           style={{
-                            fontSize: '0.625rem',
-                            padding: '1px 6px',
-                            borderRadius: '4px',
-                            backgroundColor: isDark ? 'rgba(214, 41, 118, 0.2)' : 'rgba(214, 41, 118, 0.1)',
-                            color: '#E4405F',
-                            fontWeight: 600,
+                            fontSize: '0.75rem',
+                            color: 'var(--text-muted)',
+                            marginTop: '3px',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          Slot {idx + 1}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                        {account.handle}
+                          {account.handle}
+                        </div>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Right: Status badge, Switch Toggle, and Delete */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <span
-                      style={{
-                        fontSize: '0.6875rem',
-                        fontWeight: 600,
-                        padding: '3px 8px',
-                        borderRadius: '12px',
-                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : 'rgba(16, 185, 129, 0.1)',
-                        color: '#10B981',
-                      }}
-                    >
-                      Active & Valid
-                    </span>
-
-                    <SwitchToggle
-                      checked={account.auto_publish_enabled}
-                      onChange={() => handleToggleInstagramAutoPublish(account.id, account.auto_publish_enabled)}
-                      activeColor="#E4405F"
-                      label={account.auto_publish_enabled ? 'Active' : 'Off'}
-                      isDark={isDark}
-                    />
 
                     <button
                       type="button"
+                      className="ea-auth-card-danger-btn"
                       onClick={() => handleDeleteInstagramAccount(account.id, account.name)}
                       title="Disconnect Instagram Account"
+                      aria-label={`Disconnect ${account.name}`}
+                    >
+                      <FiTrash2 size={13} />
+                    </button>
+                  </div>
+
+                  {/* Hairline Divider */}
+                  <div style={{ height: '0.5px', backgroundColor: 'var(--border-color)', margin: '0 16px' }} />
+
+                  {/* Bottom Row */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '11px 16px 13px',
+                    }}
+                  >
+                    <span
                       style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: 'var(--text-muted)',
-                        cursor: 'pointer',
-                        padding: '4px',
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        padding: '3px 10px',
+                        borderRadius: '9999px',
+                        backgroundColor: 'var(--status-success-bg)',
+                        color: 'var(--status-success)',
                       }}
                     >
-                      <FiTrash2 style={{ fontSize: '0.9375rem' }} />
-                    </button>
+                      <span
+                        style={{
+                          width: '6px',
+                          height: '6px',
+                          borderRadius: '9999px',
+                          backgroundColor: 'var(--status-success)',
+                        }}
+                      />
+                      <span>Valid</span>
+                    </span>
+
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>
+                        Auto-publish
+                      </span>
+                      <SwitchToggle
+                        checked={account.auto_publish_enabled}
+                        onChange={() => handleToggleInstagramAutoPublish(account.id, account.auto_publish_enabled)}
+                        activeColor="#30D158"
+                        isDark={isDark}
+                      />
+                    </div>
                   </div>
                 </div>
               ))}
@@ -1816,43 +1765,28 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       {/* ===================================================================== */}
       {selectedMetaPage && (
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.6)',
-            backdropFilter: 'blur(2px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '1rem',
-          }}
+          className="ea-auth-modal-backdrop"
           onClick={() => {
             setSelectedMetaPage(null);
             setEditingTokenPageId(null);
           }}
         >
           <div
+            className="ea-auth-modal-dialog"
             style={{
-              backgroundColor: 'var(--bg-secondary)',
-              borderRadius: '14px',
               width: '100%',
               maxWidth: '620px',
-              border: '1px solid var(--border-color)',
-              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.3)',
               maxHeight: '90vh',
               display: 'flex',
               flexDirection: 'column',
-              overflow: 'hidden',
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header Bar */}
             <div
               style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid var(--border-color)',
-                backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'var(--bg-main)',
+                padding: '18px 20px',
+                borderBottom: '0.5px solid var(--border-color)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -1946,22 +1880,11 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                 </span>
                 <button
                   type="button"
+                  className="ea-auth-modal-close"
                   onClick={() => setSelectedMetaPage(null)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: 'var(--text-muted)',
-                    fontSize: '1.125rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '4px',
-                    borderRadius: '4px',
-                  }}
                   title="Close modal"
                 >
-                  <FiX />
+                  <FiX size={15} />
                 </button>
               </div>
             </div>
@@ -2561,43 +2484,28 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       {/* ===================================================================== */}
       {selectedTikTokAccount && (
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.6)',
-            backdropFilter: 'blur(2px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '1rem',
-          }}
+          className="ea-auth-modal-backdrop"
           onClick={() => {
             setSelectedTikTokAccount(null);
             setEditingTikTokTokenId(null);
           }}
         >
           <div
+            className="ea-auth-modal-dialog"
             style={{
-              backgroundColor: 'var(--bg-secondary)',
-              borderRadius: '14px',
               width: '100%',
               maxWidth: '620px',
-              border: '1px solid var(--border-color)',
-              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.3)',
               maxHeight: '90vh',
               display: 'flex',
               flexDirection: 'column',
-              overflow: 'hidden',
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header Bar */}
             <div
               style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid var(--border-color)',
-                backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'var(--bg-main)',
+                padding: '18px 20px',
+                borderBottom: '0.5px solid var(--border-color)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -2652,22 +2560,11 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
                 </span>
                 <button
                   type="button"
+                  className="ea-auth-modal-close"
                   onClick={() => setSelectedTikTokAccount(null)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: 'var(--text-muted)',
-                    fontSize: '1.125rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '4px',
-                    borderRadius: '4px',
-                  }}
                   title="Close modal"
                 >
-                  <FiX />
+                  <FiX size={15} />
                 </button>
               </div>
             </div>
@@ -3061,39 +2958,24 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       {/* ===================================================================== */}
       {isAddTikTokModalOpen && (
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.6)',
-            backdropFilter: 'blur(2px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '1rem',
-          }}
+          className="ea-auth-modal-backdrop"
           onClick={() => setIsAddTikTokModalOpen(false)}
         >
           <div
+            className="ea-auth-modal-dialog"
             style={{
-              backgroundColor: 'var(--bg-secondary)',
-              borderRadius: '14px',
               width: '100%',
               maxWidth: '480px',
-              border: '1px solid var(--border-color)',
-              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.3)',
               display: 'flex',
               flexDirection: 'column',
-              overflow: 'hidden',
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
             <div
               style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid var(--border-color)',
-                backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'var(--bg-main)',
+                padding: '18px 20px',
+                borderBottom: '0.5px solid var(--border-color)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -3127,19 +3009,10 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
 
               <button
                 type="button"
+                className="ea-auth-modal-close"
                 onClick={() => setIsAddTikTokModalOpen(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: 'var(--text-muted)',
-                  fontSize: '1.125rem',
-                  padding: '4px',
-                  borderRadius: '4px',
-                  display: 'flex',
-                }}
               >
-                <FiX />
+                <FiX size={15} />
               </button>
             </div>
 
@@ -3377,39 +3250,24 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       {/* ===================================================================== */}
       {isAddInstagramModalOpen && (
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.6)',
-            backdropFilter: 'blur(2px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '1rem',
-          }}
+          className="ea-auth-modal-backdrop"
           onClick={() => setIsAddInstagramModalOpen(false)}
         >
           <div
+            className="ea-auth-modal-dialog"
             style={{
-              backgroundColor: 'var(--bg-secondary)',
-              borderRadius: '14px',
               width: '100%',
               maxWidth: '480px',
-              border: '1px solid var(--border-color)',
-              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.3)',
               display: 'flex',
               flexDirection: 'column',
-              overflow: 'hidden',
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
             <div
               style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid var(--border-color)',
-                backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'var(--bg-main)',
+                padding: '18px 20px',
+                borderBottom: '0.5px solid var(--border-color)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -3443,19 +3301,10 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
 
               <button
                 type="button"
+                className="ea-auth-modal-close"
                 onClick={() => setIsAddInstagramModalOpen(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: 'var(--text-muted)',
-                  fontSize: '1.125rem',
-                  padding: '4px',
-                  borderRadius: '4px',
-                  display: 'flex',
-                }}
               >
-                <FiX />
+                <FiX size={15} />
               </button>
             </div>
 
@@ -3611,37 +3460,22 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
       {/* ===================================================================== */}
       {isAddFbPageModalOpen && (
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.65)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '1rem',
-          }}
+          className="ea-auth-modal-backdrop"
           onClick={() => setIsAddFbPageModalOpen(false)}
         >
           <div
+            className="ea-auth-modal-dialog"
             style={{
-              backgroundColor: 'var(--bg-secondary)',
-              borderRadius: '14px',
               width: '100%',
               maxWidth: '520px',
-              border: '1px solid var(--border-color)',
-              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.3)',
-              overflow: 'hidden',
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
             <div
               style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid var(--border-color)',
-                backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'var(--bg-main)',
+                padding: '18px 20px',
+                borderBottom: '0.5px solid var(--border-color)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -3675,18 +3509,10 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
 
               <button
                 type="button"
+                className="ea-auth-modal-close"
                 onClick={() => setIsAddFbPageModalOpen(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer',
-                  fontSize: '1.125rem',
-                  padding: '4px',
-                  display: 'flex',
-                }}
               >
-                <FiX />
+                <FiX size={15} />
               </button>
             </div>
 

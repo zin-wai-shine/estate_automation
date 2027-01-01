@@ -686,93 +686,6 @@ export const WorkflowCanvasSkeleton: React.FC = () => (
 );
 
 /**
- * Matches Facebook Property Scan (Property Leads, Monitored Condos, Sources, AI Settings).
- */
-export const PropertyFinderSkeleton: React.FC = () => (
-  <div style={{ padding: '1.5rem 2rem', maxWidth: '1440px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-    {/* Header */}
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <Skeleton width="24px" height="24px" borderRadius="6px" />
-          <Skeleton width="220px" height="22px" />
-          <Skeleton width="104px" height="20px" borderRadius="6px" muted />
-        </div>
-        <Skeleton width="360px" height="13px" muted />
-      </div>
-      <div style={{ display: 'flex', gap: '8px' }}>
-        <Skeleton width="140px" height="34px" borderRadius="6px" muted />
-        <Skeleton width="160px" height="34px" borderRadius="6px" />
-      </div>
-    </div>
-
-    {/* 5 Stat KPI Cards */}
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
-      {Array.from({ length: 5 }).map((_, i) => (
-        <div
-          key={i}
-          style={{
-            backgroundColor: 'var(--bg-secondary)',
-            border: '1px solid var(--border-color)',
-            borderRadius: '10px',
-            padding: '1rem',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-          }}
-        >
-          <Skeleton width="70%" height="10px" muted />
-          <Skeleton width="45%" height="22px" />
-        </div>
-      ))}
-    </div>
-
-    {/* 4 Sub-Nav Tabs */}
-    <div style={{ display: 'flex', gap: '6px' }}>
-      <Skeleton width="150px" height="32px" borderRadius="8px" />
-      <Skeleton width="155px" height="32px" borderRadius="8px" muted />
-      <Skeleton width="165px" height="32px" borderRadius="8px" muted />
-      <Skeleton width="145px" height="32px" borderRadius="8px" muted />
-    </div>
-
-    {/* Filter Toolbar */}
-    <div
-      style={{
-        padding: '12px 14px',
-        borderRadius: '12px',
-        backgroundColor: 'var(--bg-secondary)',
-        border: '1px solid var(--border-color)',
-        display: 'flex',
-        gap: '10px',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-      }}
-    >
-      <Skeleton width="280px" height="38px" borderRadius="6px" />
-      <Skeleton width="180px" height="38px" borderRadius="6px" muted />
-      <Skeleton width="170px" height="38px" borderRadius="6px" muted />
-      <Skeleton width="110px" height="38px" borderRadius="8px" muted style={{ marginLeft: 'auto' }} />
-    </div>
-
-    {/* Data Table Skeleton */}
-    <div
-      style={{
-        backgroundColor: 'var(--bg-secondary)',
-        borderRadius: '12px',
-        border: '1px solid var(--border-color)',
-        overflow: 'hidden',
-      }}
-    >
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <tbody>
-          <DataTableSkeletonRows columnsCount={6} rowsCount={6} />
-        </tbody>
-      </table>
-    </div>
-  </div>
-);
-
-/**
  * Matches General URL, Remaining Posts, Property Inbox, and Post History table views.
  */
 export const TableWorkspaceSkeleton: React.FC = () => (
@@ -1342,16 +1255,6 @@ export const RouteSkeleton: React.FC<{
       }
     } catch {}
     return canvasOpen ? <WorkflowCanvasSkeleton /> : <WorkflowListSkeleton />;
-  }
-
-  if (
-    p.startsWith('/facebook-property-finder') ||
-    p.startsWith('/property-leads') ||
-    p.startsWith('/monitored-condos') ||
-    p.startsWith('/collection-sources') ||
-    p.startsWith('/scan-settings')
-  ) {
-    return <PropertyFinderSkeleton />;
   }
 
   if (p.startsWith('/dashboard')) {

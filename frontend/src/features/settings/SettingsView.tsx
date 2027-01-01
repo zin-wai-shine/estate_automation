@@ -453,40 +453,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         height: isMobile ? 'auto' : 'calc(100vh - 96px)',
         minHeight: isMobile ? 'calc(100vh - 88px)' : '520px',
         margin: 0,
-        borderRadius: isMobile ? 0 : '1rem',
-        border: isMobile ? 'none' : '1px solid var(--border-color)',
+        borderRadius: isMobile ? 0 : '18px',
+        border: isMobile ? 'none' : '0.5px solid var(--border-color)',
         backgroundColor: isMobile ? 'transparent' : 'var(--bg-main)',
         overflow: isMobile ? 'visible' : 'hidden',
         boxSizing: 'border-box',
-        boxShadow: isMobile ? 'none' : (isDark ? '0 12px 32px rgba(0, 0, 0, 0.35)' : 'var(--shadow-sm)'),
+        boxShadow: isMobile ? 'none' : (isDark ? '0 14px 36px rgba(0, 0, 0, 0.36)' : 'var(--shadow-sm)'),
       }}
     >
-      {/* Desktop Left Navigation Panel (macOS System Settings Sidebar) */}
+      {/* Desktop Left Navigation Panel (macOS System Settings Grouped Sidebar) */}
       {!isMobile && (
         <aside
           className="ea-settings-aside"
           style={{
-            width: '244px',
+            width: '256px',
             flexShrink: 0,
             height: '100%',
             overflowY: 'auto',
             backgroundColor: 'var(--bg-secondary)',
-            borderRight: '1px solid var(--border-color)',
-            padding: '1.25rem 0.875rem',
+            borderRight: '0.5px solid var(--border-color)',
+            padding: '1.25rem 0.875rem 1.5rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '1rem',
+            gap: '1.15rem',
             boxSizing: 'border-box',
           }}
         >
           <div style={{ padding: '0 0.5rem' }}>
             <h2
               style={{
-                fontSize: '1.0625rem',
+                fontSize: '1.125rem',
                 fontWeight: 700,
                 color: 'var(--text-primary)',
                 margin: 0,
-                letterSpacing: '-0.02em',
+                letterSpacing: '-0.024em',
               }}
             >
               Settings
@@ -498,69 +498,124 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             style={{
               display: 'flex',
               flexDirection: 'column',
-              gap: '0.25rem',
+              gap: '1.35rem',
             }}
           >
-            {visibleSections.map((sec) => {
-              const isActive = activeSection === sec.id;
-              const activeBg = 'var(--accent-primary-alpha)';
-              const activeTextColor = 'var(--accent-primary)';
+            {[
+              {
+                title: 'Connections',
+                ids: ['facebook', 'browser_sync', 'strategy'] as SettingsSection[],
+              },
+              {
+                title: 'Account',
+                ids: ['profile'] as SettingsSection[],
+              },
+              {
+                title: 'System & AI',
+                ids: ['system', 'ai_models', 'shortcuts'] as SettingsSection[],
+              },
+            ].map((group) => {
+              const groupItems = group.ids
+                .map((id) => visibleSections.find((s) => s.id === id))
+                .filter((s): s is (typeof visibleSections)[number] => Boolean(s));
+              if (groupItems.length === 0) return null;
 
               return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  data-settings-tab={sec.id}
-                  className={`ea-settings-nav-btn${isActive ? ' is-active' : ''}`}
-                  onClick={() => setActiveSection(sec.id)}
+                <div
+                  key={group.title}
                   style={{
-                    width: '100%',
                     display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.625rem',
-                    padding: '0.5rem 0.6875rem',
-                    borderRadius: '0.625rem',
-                    border: 'none',
-                    backgroundColor: isActive ? activeBg : 'transparent',
-                    color: isActive ? activeTextColor : 'var(--text-secondary)',
-                    fontSize: '0.8125rem',
-                    fontWeight: isActive ? 600 : 500,
-                    cursor: 'pointer',
-                    transition: 'background-color 0.15s ease, color 0.15s ease',
-                    textAlign: 'left',
-                    boxSizing: 'border-box',
-                    outline: 'none',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isActive) {
-                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)';
-                      e.currentTarget.style.color = 'var(--text-primary)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isActive) {
-                      e.currentTarget.style.backgroundColor = 'transparent';
-                      e.currentTarget.style.color = 'var(--text-secondary)';
-                    }
+                    flexDirection: 'column',
+                    gap: '0.25rem',
                   }}
                 >
                   <span
                     style={{
-                      width: '18px',
-                      height: '18px',
-                      fontSize: '0.95rem',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      padding: '0 0.625rem 0.25rem',
+                      letterSpacing: '0.015em',
                     }}
                   >
-                    {sec.icon}
+                    {group.title}
                   </span>
-                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {sec.label}
-                  </span>
-                </button>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.2rem',
+                    }}
+                  >
+                    {groupItems.map((sec) => {
+                      const isActive = activeSection === sec.id;
+                      const activeBg = isDark ? 'var(--accent-primary)' : 'var(--accent-primary-alpha)';
+                      const activeTextColor = isDark ? '#FFFFFF' : 'var(--accent-primary)';
+                      const iconColor = isActive
+                        ? (isDark ? '#FFFFFF' : 'var(--accent-primary)')
+                        : 'var(--text-secondary)';
+
+                      return (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          data-settings-tab={sec.id}
+                          className={`ea-settings-nav-btn${isActive ? ' is-active' : ''}`}
+                          onClick={() => setActiveSection(sec.id)}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.625rem',
+                            padding: '0.525rem 0.75rem',
+                            borderRadius: '10px',
+                            border: 'none',
+                            backgroundColor: isActive ? activeBg : 'transparent',
+                            color: isActive ? activeTextColor : 'var(--text-primary)',
+                            fontSize: '0.8125rem',
+                            fontWeight: 500,
+                            letterSpacing: '-0.01em',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.2s cubic-bezier(0.32, 0.72, 0, 1), color 0.18s ease',
+                            textAlign: 'left',
+                            boxSizing: 'border-box',
+                            outline: 'none',
+                          }}
+                          onMouseEnter={(e) => {
+                            if (!isActive) {
+                              e.currentTarget.style.backgroundColor = isDark
+                                ? 'rgba(255, 255, 255, 0.06)'
+                                : 'rgba(0, 0, 0, 0.045)';
+                            }
+                          }}
+                          onMouseLeave={(e) => {
+                            if (!isActive) {
+                              e.currentTarget.style.backgroundColor = 'transparent';
+                            }
+                          }}
+                        >
+                          <span
+                            style={{
+                              color: iconColor,
+                              fontSize: '0.975rem',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                              transition: 'color 0.15s ease',
+                            }}
+                          >
+                            {sec.icon}
+                          </span>
+                          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {sec.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               );
             })}
           </nav>
@@ -1199,7 +1254,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     <i />
                                     <i />
                                   </span>
-                                  <span className="ea-app-preview-line" />
+                                  <span className="ea-app-preview-line is-accent" />
                                   <span className="ea-app-preview-line is-short" />
                                 </span>
                                 <span className="ea-app-preview-main">
@@ -1237,7 +1292,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             style={{
                               backgroundColor: dotColor,
                               boxShadow: isSelected
-                                ? `0 0 0 2px ${isDark ? '#1C1C1E' : '#FFFFFF'}, 0 0 0 3.5px ${dotColor}`
+                                ? `0 0 0 2px var(--bg-surface), 0 0 0 3.75px ${dotColor}`
                                 : 'none',
                             }}
                           >
@@ -1259,32 +1314,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="ea-set-card">
                 <div className="ea-set-row">
-                  <span className="ea-set-row-title" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                  <span className="ea-set-row-title" style={{ fontSize: '0.84375rem', fontWeight: 500 }}>
                     Backend API
                   </span>
-                  <span className="ea-set-value">
-                    <span className="ea-set-status-dot" />
+                  <span
+                    className="ea-set-value"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '3px 10px',
+                      borderRadius: '9999px',
+                      backgroundColor: 'var(--status-success-bg)',
+                      color: 'var(--status-success)',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span className="ea-set-status-dot" style={{ margin: 0 }} />
                     Go · 8085
                   </span>
                 </div>
 
                 <div className="ea-set-row">
-                  <span className="ea-set-row-title" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                  <span className="ea-set-row-title" style={{ fontSize: '0.84375rem', fontWeight: 500 }}>
                     Browser Engine
                   </span>
-                  <span className="ea-set-value">
-                    <span className="ea-set-status-dot" />
+                  <span
+                    className="ea-set-value"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '3px 10px',
+                      borderRadius: '9999px',
+                      backgroundColor: 'var(--status-success-bg)',
+                      color: 'var(--status-success)',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span className="ea-set-status-dot" style={{ margin: 0 }} />
                     Chromium · Active
                   </span>
                 </div>
 
                 <div className="ea-set-row">
-                  <span className="ea-set-row-title" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                  <span className="ea-set-row-title" style={{ fontSize: '0.84375rem', fontWeight: 500 }}>
                     Profiles Path
                   </span>
                   <span
                     className="ea-set-value"
-                    style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.78125rem', color: 'var(--text-muted)' }}
+                    style={{
+                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                      fontSize: '0.75rem',
+                      color: 'var(--text-secondary)',
+                      padding: '3px 10px',
+                      borderRadius: '7px',
+                      backgroundColor: isDark ? 'rgba(120, 120, 128, 0.16)' : 'rgba(120, 120, 128, 0.1)',
+                      border: '0.5px solid var(--border-color)',
+                    }}
                   >
                     /browser-profiles
                   </span>

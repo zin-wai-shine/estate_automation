@@ -2489,21 +2489,24 @@ export const WatermarkView: React.FC = () => {
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              height: '32px',
-              padding: '0 14px',
+              height: '34px',
+              padding: '0 15px',
               fontSize: '0.8125rem',
               fontWeight: 600,
-              borderRadius: '8px',
-              border: '1px solid var(--border-color)',
-              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+              letterSpacing: '-0.01em',
+              borderRadius: '9999px',
+              border: '0.5px solid var(--border-color)',
+              backgroundColor: 'rgba(120, 120, 128, 0.16)',
               color: 'var(--text-primary)',
               cursor: 'pointer',
-              transition: 'all 0.15s ease',
+              transition: 'background-color 0.15s ease, border-color 0.15s ease',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'var(--accent-primary)';
+              e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.24)';
+              e.currentTarget.style.borderColor = 'var(--border-color-hover)';
             }}
             onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.16)';
               e.currentTarget.style.borderColor = 'var(--border-color)';
             }}
             title="Open Studio Canvas workspace"
@@ -2518,20 +2521,27 @@ export const WatermarkView: React.FC = () => {
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              height: '32px',
-              padding: '0 14px',
+              height: '34px',
+              padding: '0 16px',
               fontSize: '0.8125rem',
               fontWeight: 600,
-              borderRadius: '7px',
-              border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
-              backgroundColor: isDark ? '#2D333B' : '#0F172A',
+              letterSpacing: '-0.01em',
+              borderRadius: '9999px',
+              border: 'none',
+              backgroundColor: 'var(--accent-primary)',
               color: '#FFFFFF',
               cursor: 'pointer',
               boxShadow: 'none',
-              transition: 'all 0.15s ease',
+              transition: 'background-color 0.15s ease, transform 0.12s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = 'var(--accent-hover)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'var(--accent-primary)';
             }}
           >
-            <FiPlus size={13} strokeWidth={2.5} />
+            <FiPlus size={14} strokeWidth={2.4} />
             <span><span className="hide-on-mobile">Create </span>New Format</span>
           </button>
         </div>
@@ -3113,52 +3123,58 @@ export const WatermarkView: React.FC = () => {
       {/* Main Studio Viewport: Switch between Home (Formats Manager) and Studio Canvas */}
       {activeStudioTab === 'home' ? (
         <div
+          className="ea-crop-home-shell"
           style={{
             display: 'flex',
             flexDirection: 'column',
-            flex: activeStudioTab === 'home' ? '0 0 auto' : 1,
-            padding: '1.25rem 1.75rem',
-            gap: '1.25rem',
+            flex: '0 0 auto',
+            padding: '1.25rem 1.75rem 2.5rem',
+            gap: '1.5rem',
+            width: '100%',
+            maxWidth: '1400px',
+            margin: '0 auto',
+            boxSizing: 'border-box',
           }}
         >
-          {/* Search Toolbar */}
+          {/* Apple Search + Segmented Control Toolbar */}
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '12px',
+              gap: '14px',
               flexWrap: 'wrap',
             }}
           >
-            {/* Search Input */}
+            {/* Search Pill */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
-                padding: '0 12px',
+                gap: '9px',
+                padding: '0 14px',
                 height: '38px',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-secondary)',
-                minWidth: 'min(280px, 100%)',
-                flex: 1,
-                maxWidth: '420px',
+                borderRadius: '9999px',
+                border: '0.5px solid var(--border-color)',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.16)' : 'var(--bg-surface)',
+                minWidth: 'min(260px, 100%)',
+                flex: '1 1 280px',
+                maxWidth: '380px',
+                boxSizing: 'border-box',
               }}
             >
-              <FiSearch size={14} style={{ color: 'var(--text-muted)' }} />
+              <FiSearch size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
               <input
                 type="text"
                 value={formatSearchQuery}
                 onChange={(e) => setFormatSearchQuery(e.target.value)}
-                placeholder="Search formats by name, ratio (4:5, 1:1), size..."
+                placeholder="Search formats, ratio, or size..."
                 style={{
                   border: 'none',
                   background: 'transparent',
                   outline: 'none',
                   color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
+                  fontSize: '0.84375rem',
                   width: '100%',
                 }}
               />
@@ -3166,88 +3182,117 @@ export const WatermarkView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFormatSearchQuery('')}
-                  style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}
+                  aria-label="Clear search"
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: 'rgba(120, 120, 128, 0.24)',
+                    color: 'var(--text-secondary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    padding: 0,
+                    flexShrink: 0,
+                  }}
                 >
-                  <FiX size={13} />
+                  <FiX size={11} />
                 </button>
               )}
             </div>
 
-            {/* Category Filter Pills */}
+            {/* Apple Segmented Filter Track */}
             <div
+              role="tablist"
+              aria-label="Format categories"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px',
+                gap: '2px',
                 padding: '3px',
-                borderRadius: '8px',
-                backgroundColor: 'var(--bg-secondary)',
-                border: '1px solid var(--border-color)',
+                borderRadius: '9999px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.2)' : 'rgba(118, 118, 128, 0.12)',
+                overflowX: 'auto',
+                maxWidth: '100%',
               }}
             >
-              <button
-                type="button"
-                onClick={() => setFormatCategoryFilter('all')}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: formatCategoryFilter === 'all' ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                  color: formatCategoryFilter === 'all' ? '#FFFFFF' : 'var(--text-secondary)',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                All ({cropStudioFormats.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormatCategoryFilter('standard')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: formatCategoryFilter === 'standard' ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                  color: formatCategoryFilter === 'standard' ? '#FFFFFF' : 'var(--text-secondary)',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <FiScissors size={12} />
-                <span>Crop & Watermark ({cropStudioFormats.filter((f) => f.mode !== 'grid').length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormatCategoryFilter('grid')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: formatCategoryFilter === 'grid' ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                  color: formatCategoryFilter === 'grid' ? '#FFFFFF' : 'var(--text-secondary)',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <FiGrid size={12} />
-                <span>Grid Split ({cropStudioFormats.filter((f) => f.mode === 'grid').length})</span>
-              </button>
+              {[
+                {
+                  id: 'all' as const,
+                  label: 'All',
+                  count: cropStudioFormats.length,
+                  icon: null,
+                },
+                {
+                  id: 'standard' as const,
+                  label: 'Crop & Watermark',
+                  count: cropStudioFormats.filter((f) => f.mode !== 'grid').length,
+                  icon: <FiScissors size={12} />,
+                },
+                {
+                  id: 'grid' as const,
+                  label: 'Grid Split',
+                  count: cropStudioFormats.filter((f) => f.mode === 'grid').length,
+                  icon: <FiGrid size={12} />,
+                },
+              ].map((seg) => {
+                const isActive = formatCategoryFilter === seg.id;
+                return (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setFormatCategoryFilter(seg.id)}
+                    style={{
+                      height: '30px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '0 13px',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: isActive
+                        ? (isDark ? 'rgba(255, 255, 255, 0.14)' : '#FFFFFF')
+                        : 'transparent',
+                      color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      boxShadow: isActive
+                        ? (isDark ? '0 1px 4px rgba(0, 0, 0, 0.36)' : '0 1px 3px rgba(0, 0, 0, 0.1)')
+                        : 'none',
+                      fontSize: '0.78125rem',
+                      fontWeight: isActive ? 600 : 500,
+                      letterSpacing: '-0.01em',
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                      transition: 'background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease',
+                    }}
+                  >
+                    {seg.icon}
+                    <span>{seg.label}</span>
+                    <span
+                      style={{
+                        fontSize: '0.6875rem',
+                        fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
+                        padding: '1px 6px',
+                        borderRadius: '9999px',
+                        backgroundColor: isActive
+                          ? (isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(120, 120, 128, 0.12)')
+                          : 'rgba(120, 120, 128, 0.16)',
+                        color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {seg.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Formats Grid Cards */}
+          {/* Formats Gallery Grid */}
           {filteredFormats.length === 0 ? (
             <div
               style={{
@@ -3255,21 +3300,35 @@ export const WatermarkView: React.FC = () => {
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '4rem 1rem',
-                borderRadius: '14px',
-                backgroundColor: 'var(--bg-secondary)',
-                border: '1px dashed var(--border-color)',
+                padding: '4.5rem 1.5rem',
+                borderRadius: '20px',
+                backgroundColor: 'var(--bg-surface)',
+                border: '0.5px solid var(--border-color)',
                 textAlign: 'center',
               }}
             >
-              <FiScissors size={36} style={{ color: 'var(--text-muted)', marginBottom: '12px', opacity: 0.5 }} />
-              <h3 style={{ margin: '0 0 6px', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+              <div
+                style={{
+                  width: '54px',
+                  height: '54px',
+                  borderRadius: '16px',
+                  backgroundColor: 'rgba(120, 120, 128, 0.14)',
+                  color: 'var(--text-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: '14px',
+                }}
+              >
+                <FiScissors size={24} />
+              </div>
+              <h3 style={{ margin: '0 0 6px', fontSize: '1.0625rem', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
                 No Formats Found
               </h3>
-              <p style={{ margin: '0 0 16px', fontSize: '0.8125rem', color: 'var(--text-secondary)', maxWidth: '380px' }}>
+              <p style={{ margin: '0 0 20px', fontSize: '0.84375rem', color: 'var(--text-secondary)', maxWidth: '360px', lineHeight: 1.5 }}>
                 {formatSearchQuery
-                  ? `No formats matched "${formatSearchQuery}". Try clearing search or selecting a different filter.`
-                  : 'Start by creating your first crop format or social grid template.'}
+                  ? `No formats matched "${formatSearchQuery}". Try clearing your search or switching category.`
+                  : 'Create your first crop preset or multi-tile social grid format to get started.'}
               </p>
               <button
                 type="button"
@@ -3278,17 +3337,18 @@ export const WatermarkView: React.FC = () => {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
-                  padding: '8px 18px',
-                  fontSize: '0.8125rem',
+                  height: '38px',
+                  padding: '0 20px',
+                  fontSize: '0.84375rem',
                   fontWeight: 600,
-                  borderRadius: '8px',
+                  borderRadius: '9999px',
                   border: 'none',
                   backgroundColor: 'var(--accent-primary)',
                   color: '#FFFFFF',
                   cursor: 'pointer',
                 }}
               >
-                <FiPlus size={15} strokeWidth={2.5} />
+                <FiPlus size={15} strokeWidth={2.4} />
                 <span>Create New Format</span>
               </button>
             </div>
@@ -3296,234 +3356,212 @@ export const WatermarkView: React.FC = () => {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
-                gap: '1rem',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 242px), 1fr))',
+                gap: '18px',
               }}
             >
               {filteredFormats.map((fmt) => {
+                const isGrid = fmt.mode === 'grid';
+                const gridLayout = isGrid
+                  ? SOCIAL_GRID_LAYOUTS.find((l) => l.id === fmt.gridLayoutId) || SOCIAL_GRID_LAYOUTS[1]
+                  : null;
+                const w = Number(fmt.targetWidth) || 1080;
+                const h = Number(fmt.targetHeight) || 1350;
+                const ratio = Math.max(0.45, Math.min(2.1, w / Math.max(1, h)));
+                const maxStageW = 92;
+                const maxStageH = 74;
+                const previewW = ratio >= maxStageW / maxStageH ? maxStageW : Math.round(maxStageH * ratio);
+                const previewH = ratio >= maxStageW / maxStageH ? Math.round(maxStageW / ratio) : maxStageH;
+                const hasWatermark = !isGrid && Boolean(fmt.watermark?.enabled);
+                const isMenuOpen = cardMenuFormatId === fmt.id;
+
                 return (
                   <div
                     key={fmt.id}
+                    className={`ea-crop-format-card${isMenuOpen ? ' is-menu-open' : ''}`}
                     onClick={() => handleUseFormatAndOpenStudio(fmt)}
-                    style={{
-                      borderRadius: '10px',
-                      backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
-                      border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                      padding: '1rem 1.125rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: '0.75rem',
-                      cursor: 'pointer',
-                      boxShadow: 'none',
-                      transition: 'border-color 0.15s ease',
-                      position: 'relative',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.borderColor = isDark ? '#484F58' : '#CBD5E1';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.borderColor = isDark ? 'var(--border-color)' : '#E2E8F0';
-                    }}
                   >
-                    {/* Top: Icon + Format Name + Three-dot Menu */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.625rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', minWidth: 0, flex: 1 }}>
+                    {/* Visual Schematic Preview Stage */}
+                    <div className="ea-crop-format-preview">
+                      {isGrid && gridLayout ? (
                         <div
                           style={{
-                            width: '32px',
-                            height: '32px',
-                            borderRadius: '7px',
-                            backgroundColor: isDark ? 'var(--bg-surface)' : '#F8FAFC',
-                            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                            color: 'var(--text-secondary)',
+                            position: 'relative',
+                            width: '74px',
+                            height: '74px',
+                          }}
+                        >
+                          {gridLayout.tiles.map((tile) => (
+                            <div
+                              key={tile.id}
+                              style={{
+                                position: 'absolute',
+                                left: `calc(${tile.x * 100}% + 1.5px)`,
+                                top: `calc(${tile.y * 100}% + 1.5px)`,
+                                width: `calc(${tile.w * 100}% - 3px)`,
+                                height: `calc(${tile.h * 100}% - 3px)`,
+                                borderRadius: '5px',
+                                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(60, 60, 67, 0.08)',
+                                border: isDark ? '0.5px solid rgba(255, 255, 255, 0.2)' : '0.5px solid rgba(60, 60, 67, 0.16)',
+                                boxSizing: 'border-box',
+                              }}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div
+                          style={{
+                            position: 'relative',
+                            width: `${previewW}px`,
+                            height: `${previewH}px`,
+                            borderRadius: '8px',
+                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.92)',
+                            border: isDark ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid rgba(60, 60, 67, 0.18)',
+                            boxShadow: isDark ? '0 4px 12px rgba(0, 0, 0, 0.26)' : '0 3px 10px rgba(0, 0, 0, 0.06)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            fontSize: '0.95rem',
-                            flexShrink: 0,
                           }}
                         >
-                          {fmt.mode === 'grid' ? <FiGrid /> : <FiScissors />}
-                        </div>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <h3
-                            title={fmt.name}
+                          <span
                             style={{
-                              margin: 0,
-                              fontSize: '0.9375rem',
+                              fontSize: '0.6875rem',
                               fontWeight: 600,
-                              color: 'var(--text-primary)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
+                              letterSpacing: '-0.01em',
+                              color: 'var(--text-secondary)',
+                              fontVariantNumeric: 'tabular-nums',
                             }}
                           >
-                            {fmt.name}
-                          </h3>
-                          <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {fmt.mode === 'grid'
-                              ? `${SOCIAL_GRID_LAYOUTS.find((l) => l.id === fmt.gridLayoutId)?.name || 'Grid Split'} (Multi-Tile)`
-                              : `${fmt.targetWidth} × ${fmt.targetHeight} px (${fmt.aspect || 'Custom'})`}
-                          </div>
+                            {fmt.aspect || `${Math.round(ratio * 10) / 10}:1`}
+                          </span>
+                          {hasWatermark && (
+                            <span
+                              title="Watermark enabled"
+                              style={{
+                                position: 'absolute',
+                                right: '5px',
+                                bottom: '5px',
+                                width: '7px',
+                                height: '7px',
+                                borderRadius: '9999px',
+                                backgroundColor: 'var(--accent-primary)',
+                              }}
+                            />
+                          )}
                         </div>
-                      </div>
+                      )}
 
-                      <div style={{ position: 'relative', flexShrink: 0 }}>
+                      {/* Top-right floating circular actions button */}
+                      <div style={{ position: 'absolute', top: '9px', right: '9px' }}>
                         <button
                           type="button"
+                          className={`ea-crop-format-more-btn${isMenuOpen ? ' is-open' : ''}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setCardMenuFormatId((prev) => (prev === fmt.id ? null : fmt.id));
                           }}
                           title="Format actions"
-                          style={{
-                            height: '26px',
-                            width: '26px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            borderRadius: '6px',
-                            backgroundColor: cardMenuFormatId === fmt.id
-                              ? (isDark ? '#2D333B' : '#F1F5F9')
-                              : 'transparent',
-                            border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                            color: 'var(--text-secondary)',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                          }}
+                          aria-label="Format actions"
                         >
-                          <FiMoreVertical size={13} />
+                          <FiMoreVertical size={14} />
                         </button>
 
-                        {cardMenuFormatId === fmt.id && (
+                        {isMenuOpen && (
                           <div
+                            className="ea-crop-format-menu"
                             onClick={(e) => e.stopPropagation()}
-                            style={{
-                              position: 'absolute',
-                              top: '32px',
-                              right: 0,
-                              minWidth: '150px',
-                              padding: '4px',
-                              borderRadius: '8px',
-                              backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                              border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
-                              boxShadow: isDark
-                                ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)'
-                                : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
-                              zIndex: 50,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '2px',
-                            }}
                           >
-                            <div
-                              style={{
-                                padding: '3px 9px 2px',
-                                fontSize: '0.6875rem',
-                                fontWeight: 600,
-                                color: isDark ? '#8B949E' : '#64748B',
-                              }}
-                            >
-                              Format
-                            </div>
                             <button
                               type="button"
+                              className="ea-crop-format-menu-item"
                               onClick={() => {
                                 setCardMenuFormatId(null);
                                 handleOpenEditFormatModal(fmt);
                               }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                width: '100%',
-                                padding: '6px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                backgroundColor: 'transparent',
-                                color: 'var(--text-primary)',
-                                fontSize: '0.75rem',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
                             >
-                              <FiEdit2 size={12} />
-                              <span>Edit</span>
+                              <FiEdit2 size={13} />
+                              <span>Edit Format</span>
                             </button>
 
                             <button
                               type="button"
+                              className="ea-crop-format-menu-item"
                               onClick={(e) => {
                                 setCardMenuFormatId(null);
                                 handleDuplicateStudioFormat(fmt, e);
                               }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                width: '100%',
-                                padding: '6px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                backgroundColor: 'transparent',
-                                color: 'var(--text-primary)',
-                                fontSize: '0.75rem',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
                             >
-                              <FiCopy size={12} />
+                              <FiCopy size={13} />
                               <span>Duplicate</span>
                             </button>
 
-                            <div
-                              style={{
-                                height: '1px',
-                                margin: '3px 4px',
-                                backgroundColor: isDark ? 'var(--border-color)' : '#E2E8F0',
-                              }}
-                            />
+                            <div className="ea-crop-format-menu-divider" />
 
-                            <div
-                              style={{
-                                padding: '2px 9px',
-                                fontSize: '0.6875rem',
-                                fontWeight: 600,
-                                color: isDark ? '#8B949E' : '#64748B',
-                              }}
-                            >
-                              Danger
-                            </div>
                             <button
                               type="button"
+                              className="ea-crop-format-menu-item is-danger"
                               onClick={(e) => {
                                 setCardMenuFormatId(null);
                                 handleDeleteStudioFormatWithConfirm(fmt.id, fmt.name, e);
                               }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                width: '100%',
-                                padding: '6px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                backgroundColor: 'transparent',
-                                color: '#F87171',
-                                fontSize: '0.75rem',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
                             >
-                              <FiTrash2 size={12} />
+                              <FiTrash2 size={13} />
                               <span>Delete</span>
                             </button>
                           </div>
                         )}
+                      </div>
+                    </div>
+
+                    {/* Clean Card Metadata */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0, padding: '2px 2px 0' }}>
+                      <h3
+                        title={fmt.name}
+                        style={{
+                          margin: 0,
+                          fontSize: '0.90625rem',
+                          fontWeight: 600,
+                          letterSpacing: '-0.015em',
+                          color: 'var(--text-primary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {fmt.name}
+                      </h3>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <span
+                          style={{
+                            fontSize: '0.75rem',
+                            color: 'var(--text-muted)',
+                            fontVariantNumeric: 'tabular-nums',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {isGrid && gridLayout
+                            ? `${gridLayout.name} · ${gridLayout.tileCount} Tiles`
+                            : `${fmt.targetWidth} × ${fmt.targetHeight} px`}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.6875rem',
+                            fontWeight: 600,
+                            padding: '2px 8px',
+                            borderRadius: '9999px',
+                            backgroundColor: isGrid
+                              ? 'var(--accent-primary-alpha)'
+                              : 'rgba(120, 120, 128, 0.14)',
+                            color: isGrid ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {isGrid ? 'Grid' : (fmt.aspect || 'Crop')}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -3546,57 +3584,136 @@ export const WatermarkView: React.FC = () => {
             position: 'relative',
           }}
         >
-          {/* Floating Top-Left Back Button + Format Name Pill */}
+          {/* Floating Top Bar inside Canvas (Left: Back + Format Name, Center: Image Metadata — zero overlap) */}
           <div
             style={{
               position: 'absolute',
               top: '14px',
               left: '14px',
+              right: '380px',
               zIndex: 60,
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
+              justifyContent: 'space-between',
+              gap: '12px',
+              pointerEvents: 'none',
             }}
           >
-            <button
-              type="button"
-              onClick={() => setActiveStudioTab('home')}
-              title="Back to Formats"
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '50%',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? 'rgba(28, 33, 40, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-                backdropFilter: 'blur(12px)',
-                WebkitBackdropFilter: 'blur(12px)',
-                color: 'var(--text-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-              }}
-            >
-              <FiArrowLeft size={16} />
-            </button>
-            {activeStudioFormat?.name && (
-              <div
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', pointerEvents: 'auto', flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setActiveStudioTab('home')}
+                title="Back to Formats"
                 style={{
+                  width: '36px',
                   height: '36px',
-                  padding: '0 12px',
-                  borderRadius: '18px',
-                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                  backgroundColor: isDark ? 'rgba(28, 33, 40, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-                  backdropFilter: 'blur(12px)',
-                  WebkitBackdropFilter: 'blur(12px)',
+                  borderRadius: '9999px',
+                  border: '0.5px solid var(--border-color)',
+                  backgroundColor: 'var(--glass-bg)',
+                  backdropFilter: 'blur(20px) saturate(180%)',
+                  WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+                  boxShadow: 'var(--shadow-sm)',
                   color: 'var(--text-primary)',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
                   display: 'flex',
                   alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
                 }}
               >
-                {activeStudioFormat.name}
+                <FiArrowLeft size={16} />
+              </button>
+              {activeStudioFormat?.name && (
+                <span
+                  style={{
+                    color: 'var(--text-primary)',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    letterSpacing: '-0.015em',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    whiteSpace: 'nowrap',
+                    paddingLeft: '4px',
+                  }}
+                >
+                  {activeStudioFormat.name}
+                </span>
+              )}
+            </div>
+
+            {activeImage && (
+              <div
+                style={{
+                  pointerEvents: 'auto',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  height: '36px',
+                  padding: '0 14px',
+                  borderRadius: '9999px',
+                  backgroundColor: 'var(--glass-bg)',
+                  border: '0.5px solid var(--border-color)',
+                  backdropFilter: 'blur(20px) saturate(180%)',
+                  WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+                  boxShadow: 'var(--shadow-sm)',
+                  minWidth: 0,
+                  maxWidth: '100%',
+                  overflow: 'hidden',
+                  fontSize: '0.75rem',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                <span
+                  style={{
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    maxWidth: '280px',
+                  }}
+                  title={activeImage.name}
+                >
+                  {activeImage.name}
+                </span>
+
+                <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>·</span>
+
+                {studioMode === 'grid' ? (
+                  <span style={{ color: 'var(--text-secondary)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                    {currentGridLayout.name} ({currentGridLayout.tileCount} Tiles · {!applyToAllTiles ? `Tile ${selectedTileId}: ` : ''}{currentTileWidth} × {currentTileHeight} px)
+                  </span>
+                ) : activePresetId === 'original' ? (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      {activeImage.width || 1536} × {activeImage.height || 1024} px <span style={{ color: 'var(--text-muted)' }}>(Original)</span>
+                    </span>
+                    {watermarkConfig.enabled && (
+                      <>
+                        <span style={{ color: 'var(--text-muted)' }}>·</span>
+                        <span style={{ color: 'var(--status-success)', fontWeight: 600 }}>Watermark</span>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {activeImage.width || 1536} × {activeImage.height || 1024}
+                    </span>
+                    <span style={{ color: 'var(--text-muted)' }}>→</span>
+                    <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                      {targetWidth} × {targetHeight} px
+                    </span>
+                    <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                      ({activePreset?.aspect && activePreset.aspect !== 'None' ? activePreset.aspect : getAspectRatioLabel(targetWidth, targetHeight)})
+                    </span>
+                    {watermarkConfig.enabled && (
+                      <>
+                        <span style={{ color: 'var(--text-muted)' }}>·</span>
+                        <span style={{ color: 'var(--status-success)', fontWeight: 600 }}>Watermark</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3611,7 +3728,7 @@ export const WatermarkView: React.FC = () => {
             display: 'flex',
             flexDirection: 'column',
             position: 'relative',
-            backgroundColor: isDark ? '#0A0E17' : '#F1F5F9',
+            backgroundColor: 'var(--bg-main)',
             overflow: 'hidden',
             boxSizing: 'border-box',
           }}
@@ -3626,90 +3743,10 @@ export const WatermarkView: React.FC = () => {
               minHeight: 0,
               display: 'flex',
               flexDirection: 'column',
-              backgroundColor: isDark ? '#0C1017' : '#F8FAFC',
+              backgroundColor: 'var(--bg-main)',
               overflow: 'hidden',
             }}
           >
-            {/* Overlay: Photo Metadata floating on top of canvas */}
-            {activeImage && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '14px',
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  zIndex: 20,
-                  pointerEvents: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  height: '36px',
-                  padding: '0 14px',
-                  borderRadius: '18px',
-                  backgroundColor: isDark ? 'rgba(28, 33, 40, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-                  border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                  backdropFilter: 'blur(12px)',
-                  WebkitBackdropFilter: 'blur(12px)',
-                  maxWidth: 'calc(100% - 320px)',
-                  overflow: 'hidden',
-                  fontSize: '0.75rem',
-                }}
-              >
-                <span
-                  style={{
-                    fontWeight: 600,
-                    color: 'var(--text-primary)',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    maxWidth: '320px',
-                  }}
-                  title={activeImage.name}
-                >
-                  {activeImage.name}
-                </span>
-
-                <span style={{ color: 'var(--text-muted)' }}>•</span>
-
-                {studioMode === 'grid' ? (
-                  <span style={{ color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                    {currentGridLayout.name} ({currentGridLayout.tileCount} Tiles • {!applyToAllTiles ? `Tile ${selectedTileId}: ` : ''}{currentTileWidth} × {currentTileHeight} px)
-                  </span>
-                ) : activePresetId === 'original' ? (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>
-                      {activeImage.width || 1536} × {activeImage.height || 1024} px <span style={{ color: 'var(--text-muted)' }}>(Original)</span>
-                    </span>
-                    {watermarkConfig.enabled && (
-                      <>
-                        <span style={{ color: 'var(--text-muted)' }}>•</span>
-                        <span style={{ color: '#22C55E', fontWeight: 600 }}>Watermark Active</span>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>
-                      {activeImage.width || 1536} × {activeImage.height || 1024} px
-                    </span>
-                    <span style={{ color: 'var(--text-muted)' }}>→</span>
-                    <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                      {targetWidth} × {targetHeight} px
-                    </span>
-                    <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                      ({activePreset?.aspect && activePreset.aspect !== 'None' ? activePreset.aspect : getAspectRatioLabel(targetWidth, targetHeight)})
-                    </span>
-                    {watermarkConfig.enabled && (
-                      <>
-                        <span style={{ color: 'var(--text-muted)' }}>•</span>
-                        <span style={{ color: '#22C55E', fontWeight: 600 }}>Watermark Active</span>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Central Canvas Display */}
             <div
               ref={canvasStageRef}
@@ -3731,24 +3768,21 @@ export const WatermarkView: React.FC = () => {
                 minHeight: 0,
                 width: '100%',
                 height: '100%',
-                backgroundColor: isDark ? '#0C1017' : '#F8FAFC',
+                backgroundColor: isDark ? 'var(--bg-main)' : '#F2F2F7',
                 overflow: 'hidden',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '28px',
+                padding: '68px 28px 28px',
                 boxSizing: 'border-box',
                 backgroundImage: isDark
-                  ? 'linear-gradient(45deg, rgba(255,255,255,0.035) 25%, transparent 25%), linear-gradient(-45deg, rgba(255,255,255,0.035) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.035) 75%), linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.035) 75%)'
-                  : 'linear-gradient(45deg, rgba(0,0,0,0.035) 25%, transparent 25%), linear-gradient(-45deg, rgba(0,0,0,0.035) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(0,0,0,0.035) 75%), linear-gradient(-45deg, transparent 75%, rgba(0,0,0,0.035) 75%)',
-                backgroundSize: '24px 24px',
-                backgroundPosition: '0 0, 0 12px, 12px -12px, -12px 0px',
+                  ? 'radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px)'
+                  : 'radial-gradient(rgba(60,60,67,0.08) 1px, transparent 1px)',
+                backgroundSize: '20px 20px',
                 border: isDragOver
                   ? '2px dashed var(--accent-primary)'
                   : 'none',
-                boxShadow: isDark
-                  ? 'inset 0 2px 8px rgba(0, 0, 0, 0.4)'
-                  : 'inset 0 1px 4px rgba(0, 0, 0, 0.04)',
+                boxShadow: 'none',
                 transition: 'border 0.2s ease, background-color 0.2s ease',
               }}
           >
@@ -3758,39 +3792,39 @@ export const WatermarkView: React.FC = () => {
               <div
                 style={{
                   width: '90%',
-                  maxWidth: '520px',
-                  padding: '3rem 2.5rem',
+                  maxWidth: '480px',
+                  padding: '2.75rem 2.25rem',
                   borderRadius: '24px',
-                  border: isDragOver ? '2px dashed var(--accent-primary)' : 'none',
+                  border: isDragOver
+                    ? '1.5px dashed var(--accent-primary)'
+                    : '0.5px solid var(--border-color)',
                   backgroundColor: isDragOver
-                    ? (isDark ? 'rgba(30, 41, 59, 0.5)' : 'rgba(239, 246, 255, 0.5)')
-                    : 'transparent',
-                  boxShadow: 'var(--shadow-sm)',
+                    ? 'rgba(var(--accent-rgb), 0.08)'
+                    : 'var(--glass-bg)',
+                  backdropFilter: 'blur(22px) saturate(180%)',
+                  WebkitBackdropFilter: 'blur(22px) saturate(180%)',
+                  boxShadow: 'var(--shadow-md)',
                   textAlign: 'center',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: '16px',
-                  transform: isDragOver ? 'scale(1.02)' : 'scale(1)',
-                  transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
+                  gap: '18px',
+                  transform: isDragOver ? 'scale(1.015)' : 'scale(1)',
+                  transition: 'all 0.22s var(--ease-apple)',
                 }}
               >
-                {/* Floating Icon */}
+                {/* Apple Squircle Icon */}
                 <div
                   style={{
-                    width: '56px',
-                    height: '56px',
-                    borderRadius: '16px',
-                    background: isDark
-                      ? 'rgba(255, 255, 255, 0.05)'
-                      : 'rgba(0, 0, 0, 0.04)',
-                    border: '1px solid var(--border-color)',
+                    width: '60px',
+                    height: '60px',
+                    borderRadius: '18px',
+                    backgroundColor: 'var(--accent-primary-alpha)',
+                    color: 'var(--accent-primary)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: 'var(--accent-primary)',
-                    fontSize: '1.5rem',
-                    boxShadow: 'none',
+                    fontSize: '1.6rem',
                   }}
                 >
                   <FiUploadCloud />
@@ -3799,57 +3833,56 @@ export const WatermarkView: React.FC = () => {
                 <div>
                   <h3
                     style={{
-                      fontSize: '1.1875rem',
+                      fontSize: '1.25rem',
                       fontWeight: 700,
                       color: 'var(--text-primary)',
-                      margin: '0 0 6px 0',
-                      letterSpacing: '-0.02em',
+                      margin: '0 0 8px 0',
+                      letterSpacing: '-0.025em',
                     }}
                   >
-                    {studioMode === 'standard' ? 'Upload Images to Standard Crop' : 'Upload Image to Cut & Split'}
+                    {studioMode === 'standard' ? 'Upload Images to Crop' : 'Upload Image to Cut & Split'}
                   </h3>
                   <p
                     style={{
-                      fontSize: '0.8125rem',
+                      fontSize: '0.84375rem',
                       color: 'var(--text-secondary)',
-                      margin: 0,
-                      maxWidth: '380px',
-                      lineHeight: 1.55,
+                      margin: '0 auto',
+                      maxWidth: '340px',
+                      lineHeight: 1.5,
                     }}
                   >
                     {studioMode === 'standard'
-                      ? 'Drag and drop listing images onto the canvas, or browse files from your computer to crop.'
-                      : 'Upload a new photo for this Social Grid Split session (independent from Standard Crop).'}
+                      ? 'Drag and drop listing photos here, or browse from your device to crop and watermark.'
+                      : 'Drag and drop a photo here, or choose a file for this Grid Split session.'}
                   </p>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '2px', flexWrap: 'wrap', justifyContent: 'center' }}>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '8px',
+                      gap: '7px',
                       padding: '0 22px',
                       height: '40px',
-                      fontSize: '0.8125rem',
+                      fontSize: '0.84375rem',
                       fontWeight: 600,
-                      borderRadius: '8px',
-                      border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
-                      background: isDark ? '#2D333B' : '#0F172A',
+                      letterSpacing: '-0.01em',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: 'var(--accent-primary)',
                       color: '#FFFFFF',
                       cursor: 'pointer',
                       boxShadow: 'none',
-                      transition: 'all 0.18s ease',
+                      transition: 'background-color 0.15s ease',
                     }}
                     onMouseEnter={(e) => {
-                      e.currentTarget.style.transform = 'translateY(-1px)';
-                      e.currentTarget.style.boxShadow = 'none';
+                      e.currentTarget.style.backgroundColor = 'var(--accent-hover)';
                     }}
                     onMouseLeave={(e) => {
-                      e.currentTarget.style.transform = 'translateY(0)';
-                      e.currentTarget.style.boxShadow = 'none';
+                      e.currentTarget.style.backgroundColor = 'var(--accent-primary)';
                     }}
                   >
                     <FiImageIcon size={15} />
@@ -3863,34 +3896,29 @@ export const WatermarkView: React.FC = () => {
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '8px',
+                        gap: '7px',
                         padding: '0 18px',
                         height: '40px',
-                        fontSize: '0.8125rem',
+                        fontSize: '0.84375rem',
                         fontWeight: 600,
-                        borderRadius: '10px',
-                        border: isDark
-                          ? '1px solid rgba(255, 255, 255, 0.15)'
-                          : '1px solid rgba(0, 0, 0, 0.12)',
-                        backgroundColor: isDark
-                          ? 'rgba(255, 255, 255, 0.06)'
-                          : '#FFFFFF',
+                        letterSpacing: '-0.01em',
+                        borderRadius: '9999px',
+                        border: '0.5px solid var(--border-color)',
+                        backgroundColor: 'rgba(120, 120, 128, 0.16)',
                         color: 'var(--text-primary)',
                         cursor: 'pointer',
-                        transition: 'all 0.18s ease',
+                        transition: 'background-color 0.15s ease',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                        e.currentTarget.style.color = 'var(--accent-primary)';
+                        e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.25)';
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.12)';
-                        e.currentTarget.style.color = 'var(--text-primary)';
+                        e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.16)';
                       }}
                       title="Copy the selected photo from Standard Crop into this Cut session"
                     >
                       <FiLayers size={14} />
-                      <span>Use Standard Crop Photo</span>
+                      <span>Use Crop Photo</span>
                     </button>
                   )}
 
@@ -3901,35 +3929,24 @@ export const WatermarkView: React.FC = () => {
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '8px',
-                        padding: '0 20px',
+                        gap: '7px',
+                        padding: '0 18px',
                         height: '40px',
-                        fontSize: '0.8125rem',
+                        fontSize: '0.84375rem',
                         fontWeight: 600,
-                        borderRadius: '10px',
-                        border: isDark
-                          ? '1px solid rgba(255, 255, 255, 0.12)'
-                          : '1px solid rgba(0, 0, 0, 0.12)',
-                        backgroundColor: isDark
-                          ? 'rgba(255, 255, 255, 0.06)'
-                          : 'rgba(255, 255, 255, 0.85)',
+                        letterSpacing: '-0.01em',
+                        borderRadius: '9999px',
+                        border: '0.5px solid var(--border-color)',
+                        backgroundColor: 'rgba(120, 120, 128, 0.16)',
                         color: 'var(--text-primary)',
                         cursor: 'pointer',
-                        backdropFilter: 'blur(10px)',
-                        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.05)',
-                        transition: 'all 0.18s ease',
+                        transition: 'background-color 0.15s ease',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.transform = 'translateY(-1px)';
-                        e.currentTarget.style.backgroundColor = isDark
-                          ? 'rgba(255, 255, 255, 0.12)'
-                          : '#FFFFFF';
+                        e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.25)';
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.transform = 'translateY(0)';
-                        e.currentTarget.style.backgroundColor = isDark
-                          ? 'rgba(255, 255, 255, 0.06)'
-                          : 'rgba(255, 255, 255, 0.85)';
+                        e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.16)';
                       }}
                     >
                       <span>Load Sample Photo</span>
@@ -3937,9 +3954,24 @@ export const WatermarkView: React.FC = () => {
                   )}
                 </div>
 
-                <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  Supported formats: JPG, PNG, WEBP, HEIC (Auto-converted for preview & export).
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '2px' }}>
+                  {['JPG', 'PNG', 'WEBP', 'HEIC'].map((ext) => (
+                    <span
+                      key={ext}
+                      style={{
+                        fontSize: '0.6875rem',
+                        fontWeight: 600,
+                        letterSpacing: '0.02em',
+                        padding: '2px 8px',
+                        borderRadius: '9999px',
+                        backgroundColor: 'rgba(120, 120, 128, 0.12)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {ext}
+                    </span>
+                  ))}
+                </div>
               </div>
             ) : activeImage ? (() => {
               const natW = activeImage.width || 1536;
@@ -4508,12 +4540,12 @@ export const WatermarkView: React.FC = () => {
           <div
             style={{
               flexShrink: 0,
-              padding: '0.625rem 1.25rem',
+              padding: '0.75rem 1.25rem',
               backgroundColor: 'var(--bg-secondary)',
-              borderTop: '1px solid var(--border-color)',
+              borderTop: 'none',
               display: 'flex',
               flexDirection: 'column',
-              gap: '0.5rem',
+              gap: '0.625rem',
               zIndex: 5,
             }}
           >
@@ -4525,18 +4557,18 @@ export const WatermarkView: React.FC = () => {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                <span style={{ fontSize: '0.84375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)' }}>
                   {studioMode === 'grid' ? 'Cut Images' : 'Batch Images'}
                 </span>
                 <span
                   style={{
-                    fontSize: '0.75rem',
+                    fontSize: '0.71875rem',
                     fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
                     color: 'var(--text-secondary)',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'var(--bg-surface-hover)',
+                    backgroundColor: 'rgba(120, 120, 128, 0.16)',
                     padding: '2px 8px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--border-color)',
+                    borderRadius: '9999px',
                   }}
                 >
                   {images.length}
@@ -4557,25 +4589,24 @@ export const WatermarkView: React.FC = () => {
                     alignItems: 'center',
                     gap: '6px',
                     padding: '0 14px',
-                    height: '34px',
-                    fontSize: '0.8125rem',
+                    height: '32px',
+                    fontSize: '0.78125rem',
                     fontWeight: 600,
-                    borderRadius: '8px',
-                    border: '1px solid var(--border-color)',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: 'rgba(120, 120, 128, 0.18)',
                     color: 'var(--text-primary)',
                     cursor: 'pointer',
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                    transition: 'all 0.15s ease',
+                    transition: 'background-color 0.15s ease',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.12)' : 'var(--bg-surface-hover)';
+                    e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.28)';
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF';
+                    e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.18)';
                   }}
                 >
-                  <FiPlus size={14} />
+                  <FiPlus size={13} />
                   <span>Add More</span>
                 </button>
 
@@ -4588,28 +4619,26 @@ export const WatermarkView: React.FC = () => {
                     alignItems: 'center',
                     gap: '6px',
                     padding: '0 14px',
-                    height: '34px',
-                    fontSize: '0.8125rem',
+                    height: '32px',
+                    fontSize: '0.78125rem',
                     fontWeight: 600,
-                    borderRadius: '8px',
-                    border: '1px solid var(--border-color)',
-                    backgroundColor: 'transparent',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: 'rgba(120, 120, 128, 0.1)',
                     color: images.length === 0 ? 'var(--text-muted)' : 'var(--text-secondary)',
                     cursor: images.length === 0 ? 'not-allowed' : 'pointer',
-                    opacity: images.length === 0 ? 0.45 : 1,
-                    transition: 'all 0.15s ease',
+                    opacity: images.length === 0 ? 0.5 : 1,
+                    transition: 'background-color 0.15s ease, color 0.15s ease',
                   }}
                   onMouseEnter={(e) => {
                     if (images.length > 0) {
-                      e.currentTarget.style.color = '#EF4444';
-                      e.currentTarget.style.borderColor = isDark ? '#EF4444' : '#FCA5A5';
-                      e.currentTarget.style.backgroundColor = isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEF2F2';
+                      e.currentTarget.style.color = '#FF453A';
+                      e.currentTarget.style.backgroundColor = 'var(--status-danger-bg)';
                     }
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.color = images.length === 0 ? 'var(--text-muted)' : 'var(--text-secondary)';
-                    e.currentTarget.style.borderColor = 'var(--border-color)';
-                    e.currentTarget.style.backgroundColor = 'transparent';
+                    e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.1)';
                   }}
                 >
                   <FiTrash2 size={13} />
@@ -4782,8 +4811,8 @@ export const WatermarkView: React.FC = () => {
             minWidth: '360px',
             maxWidth: '420px',
             height: '100%',
-            backgroundColor: isDark ? 'var(--bg-secondary)' : '#FFFFFF',
-            borderLeft: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+            backgroundColor: 'var(--bg-secondary)',
+            borderLeft: 'none',
             borderTop: 'none',
             borderRight: 'none',
             borderBottom: 'none',
@@ -4803,23 +4832,24 @@ export const WatermarkView: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '0.75rem 1rem',
-              borderBottom: '1px solid var(--border-color)',
+              padding: '0.875rem 1.125rem',
+              borderBottom: 'none',
               flexShrink: 0,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               {(activeStudioFormat?.mode === 'grid' || studioMode === 'grid') ? (
-                <FiGrid style={{ color: 'var(--text-secondary)', fontSize: '1rem' }} />
+                <FiGrid style={{ color: 'var(--text-secondary)', fontSize: '0.95rem' }} />
               ) : studioMode === 'watermark' ? (
-                <FiShield style={{ color: 'var(--text-secondary)', fontSize: '1rem' }} />
+                <FiShield style={{ color: 'var(--text-secondary)', fontSize: '0.95rem' }} />
               ) : (
-                <FiScissors style={{ color: 'var(--text-secondary)', fontSize: '1rem' }} />
+                <FiScissors style={{ color: 'var(--text-secondary)', fontSize: '0.95rem' }} />
               )}
               <span
                 style={{
-                  fontSize: '0.875rem',
+                  fontSize: '0.90625rem',
                   fontWeight: 600,
+                  letterSpacing: '-0.015em',
                   color: 'var(--text-primary)',
                 }}
               >
@@ -4835,14 +4865,13 @@ export const WatermarkView: React.FC = () => {
                 style={{
                   fontSize: '0.6875rem',
                   fontWeight: 600,
-                  padding: '2px 8px',
+                  padding: '3px 9px',
                   borderRadius: '9999px',
-                  backgroundColor: isDark ? 'rgba(59, 130, 246, 0.15)' : 'rgba(37, 99, 235, 0.1)',
+                  backgroundColor: 'var(--accent-primary-alpha)',
                   color: 'var(--accent-primary)',
-                  border: '1px solid var(--accent-primary-alpha)',
                 }}
               >
-                Grid Split Management
+                Grid Split
               </span>
             )}
           </div>
@@ -4865,10 +4894,10 @@ export const WatermarkView: React.FC = () => {
                 display: 'grid',
                 gridTemplateColumns: 'repeat(2, 1fr)',
                 padding: '3px',
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface-hover)',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                gap: '4px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.2)' : 'rgba(118, 118, 128, 0.12)',
+                borderRadius: '9999px',
+                border: 'none',
+                gap: '2px',
                 flexShrink: 0,
               }}
             >
@@ -4880,22 +4909,20 @@ export const WatermarkView: React.FC = () => {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '6px',
-                  height: '34px',
-                  borderRadius: '6px',
-                  border: studioMode === 'standard'
-                    ? (isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)')
-                    : 'none',
+                  height: '32px',
+                  borderRadius: '9999px',
+                  border: 'none',
                   backgroundColor: studioMode === 'standard'
-                    ? (isDark ? 'rgba(255, 255, 255, 0.12)' : '#FFFFFF')
+                    ? (isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF')
                     : 'transparent',
                   color: studioMode === 'standard' ? 'var(--text-primary)' : 'var(--text-secondary)',
                   boxShadow: studioMode === 'standard'
-                    ? (isDark ? '0 1px 2px rgba(0,0,0,0.3)' : '0 1px 3px rgba(0,0,0,0.08)')
+                    ? '0 1px 4px rgba(0, 0, 0, 0.18)'
                     : 'none',
-                  fontSize: '0.75rem',
-                  fontWeight: studioMode === 'standard' ? 600 : 500,
+                  fontSize: '0.78125rem',
+                  fontWeight: 600,
                   cursor: 'pointer',
-                  transition: 'all 0.15s ease',
+                  transition: 'background-color 0.18s var(--ease-apple), color 0.15s ease',
                   whiteSpace: 'nowrap',
                 }}
                 title="Standard Aspect Ratio & Dimensions Crop"
@@ -4918,22 +4945,20 @@ export const WatermarkView: React.FC = () => {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '6px',
-                  height: '34px',
-                  borderRadius: '6px',
-                  border: studioMode === 'watermark'
-                    ? (isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)')
-                    : 'none',
+                  height: '32px',
+                  borderRadius: '9999px',
+                  border: 'none',
                   backgroundColor: studioMode === 'watermark'
-                    ? (isDark ? 'rgba(255, 255, 255, 0.12)' : '#FFFFFF')
+                    ? (isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF')
                     : 'transparent',
                   color: studioMode === 'watermark' ? 'var(--text-primary)' : 'var(--text-secondary)',
                   boxShadow: studioMode === 'watermark'
-                    ? (isDark ? '0 1px 2px rgba(0,0,0,0.3)' : '0 1px 3px rgba(0,0,0,0.08)')
+                    ? '0 1px 4px rgba(0, 0, 0, 0.18)'
                     : 'none',
-                  fontSize: '0.75rem',
-                  fontWeight: studioMode === 'watermark' ? 600 : 500,
+                  fontSize: '0.78125rem',
+                  fontWeight: 600,
                   cursor: 'pointer',
-                  transition: 'all 0.15s ease',
+                  transition: 'background-color 0.18s var(--ease-apple), color 0.15s ease',
                   whiteSpace: 'nowrap',
                 }}
                 title="Watermark Logo, Text & Patterns Session"
@@ -4948,15 +4973,17 @@ export const WatermarkView: React.FC = () => {
             /* ============================================================== */
             /* MODE 1: STANDARD RESOLUTION CONTROLS                          */
             /* ============================================================== */
-            <>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {/* Section 1: Aspect Ratio & Target Dimensions */}
               <div
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '8px',
-                  paddingBottom: '1rem',
-                  borderBottom: '1px solid var(--border-color)',
+                  gap: '10px',
+                  padding: '14px',
+                  borderRadius: '16px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                  border: 'none',
                   flexShrink: 0,
                 }}
               >
@@ -4980,34 +5007,32 @@ export const WatermarkView: React.FC = () => {
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    border: activePresetId === 'original'
-                      ? (isDark ? '1px solid #484F58' : '1px solid #0F172A')
-                      : '1px solid var(--border-color)',
+                    padding: '9px 12px',
+                    borderRadius: '11px',
+                    border: 'none',
                     backgroundColor: activePresetId === 'original'
-                      ? (isDark ? '#2D333B' : '#F1F5F9')
-                      : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF'),
-                    color: 'var(--text-primary)',
+                      ? 'var(--accent-primary-alpha)'
+                      : (isDark ? 'rgba(118, 118, 128, 0.12)' : 'rgba(120, 120, 128, 0.08)'),
+                    color: activePresetId === 'original' ? 'var(--accent-primary)' : 'var(--text-primary)',
                     cursor: 'pointer',
-                    transition: 'all 0.15s ease',
+                    transition: 'background-color 0.15s ease, color 0.15s ease',
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-                    <span style={{ fontSize: '0.8125rem', fontWeight: activePresetId === 'original' ? 700 : 600 }}>
+                    <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>
                       None
                     </span>
-                    <span style={{ fontSize: '0.625rem', color: activePresetId === 'original' ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
-                      {activeImage ? `${activeImage.width || 1536} × ${activeImage.height || 1024} px • Native Resolution` : 'Native Resolution'}
+                    <span style={{ fontSize: '0.65625rem', color: activePresetId === 'original' ? 'var(--accent-primary)' : 'var(--text-muted)', opacity: activePresetId === 'original' ? 0.85 : 1 }}>
+                      {activeImage ? `${activeImage.width || 1536} × ${activeImage.height || 1024} px · Native Resolution` : 'Native Resolution'}
                     </span>
                   </div>
                   <span
                     style={{
                       fontSize: '0.6875rem',
                       fontWeight: 600,
-                      padding: '2px 8px',
-                      borderRadius: '4px',
-                      backgroundColor: activePresetId === 'original' ? (isDark ? 'var(--border-color)' : '#0F172A') : (isDark ? 'rgba(255,255,255,0.08)' : 'var(--bg-main)'),
+                      padding: '3px 9px',
+                      borderRadius: '9999px',
+                      backgroundColor: activePresetId === 'original' ? 'var(--accent-primary)' : 'rgba(120, 120, 128, 0.18)',
                       color: activePresetId === 'original' ? '#FFFFFF' : 'var(--text-secondary)',
                     }}
                   >
@@ -5020,7 +5045,7 @@ export const WatermarkView: React.FC = () => {
                   style={{
                     display: 'grid',
                     gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: '6px',
+                    gap: '7px',
                   }}
                 >
                   {presets.filter(p => p.id !== 'original').map((preset) => {
@@ -5040,24 +5065,22 @@ export const WatermarkView: React.FC = () => {
                             flexDirection: 'column',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            height: '52px',
-                            borderRadius: '8px',
-                            border: isSelected
-                              ? (isDark ? '1.5px solid #6E7681' : '1.5px solid #0F172A')
-                              : '1px solid var(--border-color)',
+                            height: '50px',
+                            borderRadius: '11px',
+                            border: 'none',
                             backgroundColor: isSelected
-                              ? (isDark ? '#2D333B' : '#F1F5F9')
-                              : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF'),
+                              ? 'var(--accent-primary-alpha)'
+                              : (isDark ? 'rgba(118, 118, 128, 0.12)' : 'rgba(120, 120, 128, 0.08)'),
                             cursor: 'pointer',
                             padding: '4px 6px',
-                            transition: 'all 0.15s ease',
+                            transition: 'background-color 0.15s ease',
                           }}
                         >
                           <span
                             style={{
                               fontSize: '0.8125rem',
-                              fontWeight: isSelected ? 700 : 600,
-                              color: isSelected ? 'var(--text-primary)' : 'var(--text-primary)',
+                              fontWeight: 600,
+                              color: isSelected ? 'var(--accent-primary)' : 'var(--text-primary)',
                             }}
                           >
                             {preset.aspect}
@@ -5065,7 +5088,8 @@ export const WatermarkView: React.FC = () => {
                           <span
                             style={{
                               fontSize: '0.625rem',
-                              color: isSelected ? 'var(--text-secondary)' : 'var(--text-muted)',
+                              color: isSelected ? 'var(--accent-primary)' : 'var(--text-muted)',
+                              opacity: isSelected ? 0.85 : 1,
                               marginTop: '1px',
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
@@ -5091,8 +5115,8 @@ export const WatermarkView: React.FC = () => {
                             title="Remove custom ratio preset"
                             style={{
                               position: 'absolute',
-                              top: '6px',
-                              right: '6px',
+                              top: '5px',
+                              right: '5px',
                               width: '18px',
                               height: '18px',
                               borderRadius: '50%',
@@ -5129,9 +5153,8 @@ export const WatermarkView: React.FC = () => {
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
-                    marginTop: '4px',
-                    paddingTop: '8px',
-                    borderTop: '1px solid var(--border-color)',
+                    marginTop: '2px',
+                    paddingTop: '6px',
                   }}
                 >
                   <div
@@ -5139,14 +5162,14 @@ export const WatermarkView: React.FC = () => {
                       display: 'flex',
                       alignItems: 'center',
                       flex: 1,
-                      height: '34px',
-                      borderRadius: '7px',
-                      border: '1px solid var(--border-color)',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
-                      padding: '0 8px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(120, 120, 128, 0.1)',
+                      padding: '0 10px',
                     }}
                   >
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '4px' }}>W</span>
+                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '5px' }}>W</span>
                     <input
                       type="number"
                       min="100"
@@ -5166,27 +5189,28 @@ export const WatermarkView: React.FC = () => {
                         outline: 'none',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
                         color: 'var(--text-primary)',
                       }}
                     />
                     <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>px</span>
                   </div>
 
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>×</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>×</span>
 
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       flex: 1,
-                      height: '34px',
-                      borderRadius: '7px',
-                      border: '1px solid var(--border-color)',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
-                      padding: '0 8px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(120, 120, 128, 0.1)',
+                      padding: '0 10px',
                     }}
                   >
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '4px' }}>H</span>
+                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '5px' }}>H</span>
                     <input
                       type="number"
                       min="100"
@@ -5206,6 +5230,7 @@ export const WatermarkView: React.FC = () => {
                         outline: 'none',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
                         color: 'var(--text-primary)',
                       }}
                     />
@@ -5216,11 +5241,11 @@ export const WatermarkView: React.FC = () => {
                     type="button"
                     onClick={handleSaveCurrentAsProfile}
                     style={{
-                      height: '34px',
-                      padding: '0 12px',
-                      borderRadius: '7px',
-                      border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                      backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
+                      height: '36px',
+                      padding: '0 14px',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: 'rgba(120, 120, 128, 0.2)',
                       color: 'var(--text-primary)',
                       fontSize: '0.75rem',
                       fontWeight: 600,
@@ -5229,7 +5254,7 @@ export const WatermarkView: React.FC = () => {
                       alignItems: 'center',
                       gap: '4px',
                       whiteSpace: 'nowrap',
-                      transition: 'all 0.15s ease',
+                      transition: 'background-color 0.15s ease',
                       flexShrink: 0,
                     }}
                     title="Add custom size to aspect ratio presets"
@@ -5245,26 +5270,28 @@ export const WatermarkView: React.FC = () => {
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '10px',
-                  paddingBottom: '1rem',
-                  borderBottom: '1px solid var(--border-color)',
+                  gap: '12px',
+                  padding: '14px',
+                  borderRadius: '16px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                  border: 'none',
                   flexShrink: 0,
                 }}
               >
                 {/* Framing Style Segmented Toggle */}
                 <div>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '7px' }}>
                     Framing Style
                   </div>
                   <div
                     style={{
                       display: 'grid',
                       gridTemplateColumns: '1fr 1fr',
-                      gap: '4px',
+                      gap: '2px',
                       padding: '3px',
-                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : 'var(--bg-surface-hover)',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border-color)',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.26)' : 'rgba(118, 118, 128, 0.12)',
+                      borderRadius: '9999px',
+                      border: 'none',
                     }}
                   >
                     <button
@@ -5272,14 +5299,15 @@ export const WatermarkView: React.FC = () => {
                       onClick={() => setFitMode('cover')}
                       style={{
                         height: '30px',
-                        borderRadius: '6px',
+                        borderRadius: '9999px',
                         border: 'none',
-                        backgroundColor: fitMode === 'cover' ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                        color: fitMode === 'cover' ? '#FFFFFF' : 'var(--text-secondary)',
+                        backgroundColor: fitMode === 'cover' ? (isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF') : 'transparent',
+                        color: fitMode === 'cover' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                        boxShadow: fitMode === 'cover' ? '0 1px 4px rgba(0, 0, 0, 0.18)' : 'none',
                         fontSize: '0.75rem',
-                        fontWeight: fitMode === 'cover' ? 600 : 500,
+                        fontWeight: 600,
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        transition: 'background-color 0.15s ease, color 0.15s ease',
                       }}
                     >
                       Fill (Cover)
@@ -5289,14 +5317,15 @@ export const WatermarkView: React.FC = () => {
                       onClick={() => setFitMode('contain')}
                       style={{
                         height: '30px',
-                        borderRadius: '6px',
+                        borderRadius: '9999px',
                         border: 'none',
-                        backgroundColor: fitMode === 'contain' ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                        color: fitMode === 'contain' ? '#FFFFFF' : 'var(--text-secondary)',
+                        backgroundColor: fitMode === 'contain' ? (isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF') : 'transparent',
+                        color: fitMode === 'contain' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                        boxShadow: fitMode === 'contain' ? '0 1px 4px rgba(0, 0, 0, 0.18)' : 'none',
                         fontSize: '0.75rem',
-                        fontWeight: fitMode === 'contain' ? 600 : 500,
+                        fontWeight: 600,
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        transition: 'background-color 0.15s ease, color 0.15s ease',
                       }}
                     >
                       Fit (Contain)
@@ -5310,32 +5339,32 @@ export const WatermarkView: React.FC = () => {
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    paddingTop: '6px',
-                    borderTop: '1px solid var(--border-color)',
+                    paddingTop: '10px',
+                    borderTop: '0.5px solid var(--border-color)',
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    <div style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                       Focal Anchor
                     </div>
-                    <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
+                    <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)' }}>
                       {POSITION_LABELS[focusPosition]}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
                       <SwitchToggle
                         checked={applyToAllImages}
                         onChange={(val) => setApplyToAllImages(val)}
-                        activeColor={isDark ? '#484F58' : '#0F172A'}
+                        activeColor="#30D158"
                         isDark={isDark}
                       />
                       <span
                         onClick={() => setApplyToAllImages((prev) => !prev)}
                         style={{
-                          fontSize: '0.6875rem',
+                          fontSize: '0.71875rem',
                           color: applyToAllImages ? 'var(--text-primary)' : 'var(--text-secondary)',
                           cursor: 'pointer',
                           userSelect: 'none',
-                          fontWeight: applyToAllImages ? 600 : 400,
+                          fontWeight: 500,
                           transition: 'color 0.15s ease',
                         }}
                       >
@@ -5348,14 +5377,13 @@ export const WatermarkView: React.FC = () => {
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(3, 20px)',
-                      gridTemplateRows: 'repeat(3, 20px)',
-                      gap: '6px',
+                      gridTemplateColumns: 'repeat(3, 24px)',
+                      gridTemplateRows: 'repeat(3, 24px)',
+                      gap: '5px',
                       padding: '6px',
-                      borderRadius: '8px',
-                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.35)' : 'var(--bg-surface-hover)',
-                      border: '1px solid var(--border-color)',
-                      boxShadow: isDark ? 'inset 0 1px 3px rgba(0,0,0,0.4)' : 'inset 0 1px 2px rgba(0,0,0,0.04)',
+                      borderRadius: '10px',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.26)' : 'rgba(120, 120, 128, 0.12)',
+                      border: 'none',
                     }}
                   >
                     {NINE_POSITIONS.map((pos) => {
@@ -5366,47 +5394,31 @@ export const WatermarkView: React.FC = () => {
                           type="button"
                           onClick={() => setFocusPosition(pos)}
                           style={{
-                            width: '20px',
-                            height: '20px',
-                            borderRadius: '4px',
-                            border: isActive
-                              ? (isDark ? '1px solid #6E7681' : '1px solid #0F172A')
-                              : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
+                            width: '24px',
+                            height: '24px',
+                            borderRadius: '6px',
+                            border: 'none',
                             backgroundColor: isActive
-                              ? (isDark ? '#2D333B' : '#0F172A')
-                              : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF'),
+                              ? 'var(--accent-primary)'
+                              : (isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF'),
                             boxShadow: 'none',
                             cursor: 'pointer',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             padding: 0,
-                            transition: 'all 0.12s ease',
-                          }}
-                          onMouseEnter={(e) => {
-                            if (!isActive) {
-                              e.currentTarget.style.borderColor = isDark ? '#6E7681' : '#94A3B8';
-                              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.14)' : 'var(--bg-surface)';
-                            }
-                          }}
-                          onMouseLeave={(e) => {
-                            if (!isActive) {
-                              e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'var(--border-color)';
-                              e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF';
-                            }
+                            transition: 'background-color 0.12s ease',
                           }}
                           title={`Anchor: ${POSITION_LABELS[pos]}`}
                         >
-                          {isActive && (
-                            <span
-                              style={{
-                                width: '5px',
-                                height: '5px',
-                                borderRadius: '50%',
-                                backgroundColor: '#FFFFFF',
-                              }}
-                            />
-                          )}
+                          <span
+                            style={{
+                              width: isActive ? '6px' : '4px',
+                              height: isActive ? '6px' : '4px',
+                              borderRadius: '50%',
+                              backgroundColor: isActive ? '#FFFFFF' : (isDark ? '#71717A' : '#94A3B8'),
+                            }}
+                          />
                         </button>
                       );
                     })}
@@ -5419,9 +5431,11 @@ export const WatermarkView: React.FC = () => {
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '6px',
-                  paddingBottom: '1rem',
-                  borderBottom: '1px solid var(--border-color)',
+                  gap: '8px',
+                  padding: '14px',
+                  borderRadius: '16px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                  border: 'none',
                   flexShrink: 0,
                 }}
               >
@@ -5429,7 +5443,7 @@ export const WatermarkView: React.FC = () => {
                   <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
                     Zoom
                   </span>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>
                     {Math.round(cropZoom * 100)}%
                   </span>
                 </div>
@@ -5441,10 +5455,10 @@ export const WatermarkView: React.FC = () => {
                   step="0.05"
                   value={cropZoom}
                   onChange={(e) => setCropZoom(parseFloat(e.target.value))}
-                  style={{ width: '100%', accentColor: isDark ? '#94A3B8' : '#0F172A', cursor: 'pointer' }}
+                  style={{ width: '100%', accentColor: 'var(--accent-primary)', cursor: 'pointer' }}
                 />
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px', marginTop: '2px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', marginTop: '2px' }}>
                   {[
                     { label: 'Fit', val: 1 },
                     { label: '125%', val: 1.25 },
@@ -5458,17 +5472,17 @@ export const WatermarkView: React.FC = () => {
                         type="button"
                         onClick={() => setCropZoom(z.val)}
                         style={{
-                          height: '28px',
-                          fontSize: '0.6875rem',
-                          fontWeight: isSelected ? 600 : 500,
-                          borderRadius: '6px',
-                          border: isSelected ? (isDark ? '1px solid #484F58' : '1px solid #0F172A') : '1px solid var(--border-color)',
+                          height: '30px',
+                          fontSize: '0.71875rem',
+                          fontWeight: 600,
+                          borderRadius: '9999px',
+                          border: 'none',
                           backgroundColor: isSelected
-                            ? (isDark ? '#2D333B' : '#0F172A')
-                            : (isDark ? 'transparent' : '#FFFFFF'),
-                          color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
+                            ? 'var(--accent-primary-alpha)'
+                            : (isDark ? 'rgba(118, 118, 128, 0.14)' : 'rgba(120, 120, 128, 0.1)'),
+                          color: isSelected ? 'var(--accent-primary)' : 'var(--text-secondary)',
                           cursor: 'pointer',
-                          transition: 'all 0.12s ease',
+                          transition: 'background-color 0.12s ease, color 0.12s ease',
                         }}
                       >
                         {z.label}
@@ -5485,12 +5499,12 @@ export const WatermarkView: React.FC = () => {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '10px 12px',
-                  borderRadius: '10px',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-surface-hover)',
-                  border: '1px solid var(--border-color)',
+                  padding: '13px 14px',
+                  borderRadius: '16px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                  border: 'none',
                   cursor: 'pointer',
-                  transition: 'all 0.15s ease',
+                  transition: 'background-color 0.15s ease',
                 }}
                 title="Switch to Watermark Studio"
               >
@@ -5501,54 +5515,54 @@ export const WatermarkView: React.FC = () => {
                   </span>
                   <span
                     style={{
-                      fontSize: '0.625rem',
-                      fontWeight: 700,
-                      padding: '1.5px 7px',
+                      fontSize: '0.6875rem',
+                      fontWeight: 600,
+                      padding: '2px 8px',
                       borderRadius: '9999px',
-                      backgroundColor: watermarkConfig.enabled ? 'rgba(34, 197, 94, 0.16)' : (isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)'),
-                      color: watermarkConfig.enabled ? '#4ADE80' : 'var(--text-muted)',
-                      border: watermarkConfig.enabled ? '1px solid rgba(34, 197, 94, 0.3)' : 'none',
+                      backgroundColor: watermarkConfig.enabled ? 'var(--status-success-bg)' : 'rgba(120, 120, 128, 0.16)',
+                      color: watermarkConfig.enabled ? 'var(--status-success)' : 'var(--text-muted)',
+                      border: 'none',
                     }}
                   >
-                    {watermarkConfig.enabled ? 'Active' : 'Inactive'}
+                    {watermarkConfig.enabled ? 'Active' : 'Off'}
                   </span>
                 </div>
                 <span style={{ fontSize: '0.75rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
                   Configure →
                 </span>
               </div>
-            </>
+            </div>
           ) : studioMode === 'grid' ? (
             /* ============================================================== */
             /* MODE 2: SOCIAL GRID SPLIT CONTROLS                            */
             /* ============================================================== */
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {/* Card 1: Watermark Switch & Clean Preview Button */}
               <div
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '8px',
-                  padding: '10px 12px',
-                  borderRadius: '10px',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-main)',
-                  border: '1px solid var(--border-color)',
+                  gap: '10px',
+                  padding: '14px',
+                  borderRadius: '16px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                  border: 'none',
                   flexShrink: 0,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                   <div>
-                    <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    <div style={{ fontSize: '0.8125rem', fontWeight: 600, letterSpacing: '-0.01em', color: 'var(--text-primary)' }}>
                       Use Watermark
                     </div>
-                    <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '1px' }}>
+                    <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                       {useWatermarkOnTiles ? 'Apply watermark to slices' : 'Clean slices (no watermark)'}
                     </div>
                   </div>
                   <SwitchToggle
                     checked={useWatermarkOnTiles}
                     onChange={(val) => setUseWatermarkOnTiles(val)}
-                    activeColor="#22C55E"
+                    activeColor="#30D158"
                     isDark={isDark}
                   />
                 </div>
@@ -5562,22 +5576,22 @@ export const WatermarkView: React.FC = () => {
                     justifyContent: 'center',
                     gap: '6px',
                     width: '100%',
-                    height: '34px',
-                    padding: '0 12px',
-                    borderRadius: '8px',
-                    border: '1px solid var(--border-color)',
+                    height: '36px',
+                    padding: '0 14px',
+                    borderRadius: '9999px',
+                    border: 'none',
                     backgroundColor: hideGuides
                       ? 'var(--accent-primary-alpha)'
-                      : (isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF'),
-                    color: hideGuides ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                    fontSize: '0.8125rem',
-                    fontWeight: 500,
+                      : 'rgba(120, 120, 128, 0.16)',
+                    color: hideGuides ? 'var(--accent-primary)' : 'var(--text-primary)',
+                    fontSize: '0.78125rem',
+                    fontWeight: 600,
                     cursor: 'pointer',
-                    transition: 'all 0.15s ease',
+                    transition: 'background-color 0.15s ease, color 0.15s ease',
                   }}
                 >
-                  {hideGuides ? <FiEyeOff size={14} /> : <FiEye size={14} />}
-                  <span>{hideGuides ? 'Show Grid Guides' : 'Hide Grid Guides (Clean Preview)'}</span>
+                  {hideGuides ? <FiEyeOff size={13} /> : <FiEye size={13} />}
+                  <span>{hideGuides ? 'Show Grid Guides' : 'Hide Grid Guides'}</span>
                 </button>
 
                 {/* Animated Cut Preview Button (Scissors Cut Animation & Smooth Spread Motion) */}
@@ -5591,21 +5605,20 @@ export const WatermarkView: React.FC = () => {
                     justifyContent: 'center',
                     gap: '6px',
                     width: '100%',
-                    height: '34px',
-                    padding: '0 12px',
-                    borderRadius: '8px',
-                    border: isCutSpread
-                      ? '1px solid var(--accent-primary)'
-                      : '1px solid var(--border-color)',
+                    height: '36px',
+                    padding: '0 14px',
+                    borderRadius: '9999px',
+                    border: 'none',
                     backgroundColor: isCutSpread
                       ? 'var(--accent-primary)'
-                      : (isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF'),
+                      : 'var(--accent-primary-alpha)',
                     color: isCutSpread ? '#FFFFFF' : 'var(--accent-primary)',
-                    fontSize: '0.8125rem',
+                    fontSize: '0.78125rem',
                     fontWeight: 600,
                     cursor: activeImage && !isCutting ? 'pointer' : 'not-allowed',
-                    transition: 'all 0.15s ease',
-                    boxShadow: isCutSpread ? '0 2px 8px rgba(37,99,235,0.3)' : '0 1px 2px rgba(0,0,0,0.03)',
+                    opacity: activeImage ? 1 : 0.55,
+                    transition: 'background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease',
+                    boxShadow: 'none',
                   }}
                   title="Watch the scissors cut the photo into separate slices with smooth spread motion"
                 >
@@ -5703,18 +5716,18 @@ export const WatermarkView: React.FC = () => {
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          height: '52px',
-                          borderRadius: '8px',
-                          border: isSelected
-                            ? (isDark ? '2px solid #FFFFFF' : '2px solid var(--accent-primary)')
-                            : '1px solid var(--border-color)',
+                          height: '54px',
+                          borderRadius: '12px',
+                          border: 'none',
                           backgroundColor: isSelected
-                            ? (isDark ? 'rgba(255, 255, 255, 0.1)' : 'var(--accent-primary-alpha)')
-                            : (isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-main)'),
-                          boxShadow: isSelected && isDark ? '0 0 0 1px rgba(255,255,255,0.4)' : 'none',
+                            ? 'var(--accent-primary-alpha)'
+                            : (isDark ? 'rgba(118, 118, 128, 0.12)' : 'var(--bg-surface)'),
+                          boxShadow: isSelected
+                            ? 'inset 0 0 0 1.5px var(--accent-primary)'
+                            : 'none',
                           cursor: 'pointer',
                           padding: '6px',
-                          transition: 'all 0.15s ease',
+                          transition: 'background-color 0.15s ease, box-shadow 0.15s ease',
                         }}
                         title={`${layout.name} - ${layout.tileCount} Tiles`}
                       >
@@ -5723,10 +5736,10 @@ export const WatermarkView: React.FC = () => {
                           style={{
                             width: '38px',
                             height: '38px',
-                            borderRadius: '4px',
-                            backgroundColor: 'rgba(0, 0, 0, 0.45)',
-                            border: '1px solid rgba(255, 255, 255, 0.1)',
-                            padding: '2px',
+                            borderRadius: '6px',
+                            backgroundColor: isDark ? 'rgba(0, 0, 0, 0.32)' : 'rgba(120, 120, 128, 0.16)',
+                            border: 'none',
+                            padding: '3px',
                             boxSizing: 'border-box',
                             display: 'flex',
                           }}
@@ -6006,11 +6019,11 @@ export const WatermarkView: React.FC = () => {
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '8px',
-                  padding: '10px 12px',
-                  borderRadius: '10px',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-main)',
-                  border: '1px solid var(--border-color)',
+                  gap: '10px',
+                  padding: '14px',
+                  borderRadius: '16px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                  border: 'none',
                   flexShrink: 0,
                 }}
               >
@@ -6025,11 +6038,12 @@ export const WatermarkView: React.FC = () => {
                     style={{
                       fontSize: '0.6875rem',
                       fontWeight: 600,
-                      padding: '1px 8px',
-                      borderRadius: '4px',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'var(--bg-surface-hover)',
+                      fontVariantNumeric: 'tabular-nums',
+                      padding: '3px 9px',
+                      borderRadius: '9999px',
+                      backgroundColor: 'rgba(120, 120, 128, 0.16)',
                       color: 'var(--text-primary)',
-                      border: '1px solid var(--border-color)',
+                      border: 'none',
                     }}
                   >
                     {currentTileWidth} × {currentTileHeight} px
@@ -6042,10 +6056,10 @@ export const WatermarkView: React.FC = () => {
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '6px',
-                      padding: '6px 8px',
-                      borderRadius: '7px',
-                      backgroundColor: isDark ? 'rgba(0,0,0,0.2)' : 'var(--bg-surface-hover)',
+                      gap: '8px',
+                      padding: '8px 10px',
+                      borderRadius: '12px',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.2)' : 'rgba(120, 120, 128, 0.08)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -6056,7 +6070,7 @@ export const WatermarkView: React.FC = () => {
                             setApplyToAllTiles(val);
                             saveTileCropSettings(targetWidth, targetHeight, activePresetId, val, tileCropMap);
                           }}
-                          activeColor={isDark ? '#484F58' : '#0F172A'}
+                          activeColor="#30D158"
                           isDark={isDark}
                         />
                         <span
@@ -6066,9 +6080,9 @@ export const WatermarkView: React.FC = () => {
                             saveTileCropSettings(targetWidth, targetHeight, activePresetId, next, tileCropMap);
                           }}
                           style={{
-                            fontSize: '0.6875rem',
+                            fontSize: '0.71875rem',
                             color: applyToAllTiles ? 'var(--text-primary)' : 'var(--text-secondary)',
-                            fontWeight: applyToAllTiles ? 600 : 400,
+                            fontWeight: 500,
                             cursor: 'pointer',
                             userSelect: 'none',
                           }}
@@ -6077,14 +6091,14 @@ export const WatermarkView: React.FC = () => {
                         </span>
                       </div>
                       {!applyToAllTiles && (
-                        <span style={{ fontSize: '0.65625rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
+                        <span style={{ fontSize: '0.6875rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
                           Editing Tile {selectedTileId}
                         </span>
                       )}
                     </div>
 
                     {!applyToAllTiles && (
-                      <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>
+                      <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
                         {currentGridLayout.tiles.map((t) => {
                           const isCurrent = selectedTileId === t.id;
                           const tInfo = getEffectiveGridTileInfo(t);
@@ -6097,24 +6111,22 @@ export const WatermarkView: React.FC = () => {
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '4px',
-                                padding: '3px 8px',
-                                borderRadius: '5px',
-                                border: isCurrent
-                                  ? '1.5px solid var(--accent-primary)'
-                                  : '1px solid var(--border-color)',
+                                padding: '4px 10px',
+                                borderRadius: '9999px',
+                                border: 'none',
                                 backgroundColor: isCurrent
                                   ? 'var(--accent-primary-alpha)'
-                                  : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF'),
+                                  : (isDark ? 'rgba(118, 118, 128, 0.16)' : '#FFFFFF'),
                                 color: isCurrent ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                                fontSize: '0.65625rem',
-                                fontWeight: isCurrent ? 700 : 500,
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
                                 cursor: 'pointer',
                                 whiteSpace: 'nowrap',
-                                transition: 'all 0.12s ease',
+                                transition: 'background-color 0.12s ease, color 0.12s ease',
                               }}
                             >
                               <span>Tile {t.id}</span>
-                              <span style={{ opacity: 0.85, fontSize: '0.59375rem' }}>({tInfo.outW}×{tInfo.outH})</span>
+                              <span style={{ opacity: 0.8, fontSize: '0.625rem' }}>({tInfo.outW}×{tInfo.outH})</span>
                             </button>
                           );
                         })}
@@ -6131,24 +6143,22 @@ export const WatermarkView: React.FC = () => {
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    padding: '7px 10px',
-                    borderRadius: '8px',
-                    border: currentTilePresetId === 'original'
-                      ? '1px solid var(--accent-primary)'
-                      : '1px solid var(--border-color)',
+                    padding: '9px 12px',
+                    borderRadius: '11px',
+                    border: 'none',
                     backgroundColor: currentTilePresetId === 'original'
                       ? 'var(--accent-primary-alpha)'
-                      : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF'),
+                      : (isDark ? 'rgba(118, 118, 128, 0.12)' : 'rgba(120, 120, 128, 0.08)'),
                     color: currentTilePresetId === 'original' ? 'var(--accent-primary)' : 'var(--text-primary)',
                     cursor: 'pointer',
-                    transition: 'all 0.15s ease',
+                    transition: 'background-color 0.15s ease, color 0.15s ease',
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: currentTilePresetId === 'original' ? 700 : 600 }}>
+                    <span style={{ fontSize: '0.78125rem', fontWeight: 600 }}>
                       None
                     </span>
-                    <span style={{ fontSize: '0.625rem', color: currentTilePresetId === 'original' ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
+                    <span style={{ fontSize: '0.65625rem', color: currentTilePresetId === 'original' ? 'var(--accent-primary)' : 'var(--text-muted)', opacity: currentTilePresetId === 'original' ? 0.85 : 1 }}>
                       Native sliced resolution (no crop / distortion)
                     </span>
                   </div>
@@ -6156,11 +6166,11 @@ export const WatermarkView: React.FC = () => {
                     style={{
                       fontSize: '0.6875rem',
                       fontWeight: 600,
-                      padding: '2px 7px',
-                      borderRadius: '4px',
+                      padding: '3px 9px',
+                      borderRadius: '9999px',
                       backgroundColor: currentTilePresetId === 'original'
                         ? 'var(--accent-primary)'
-                        : (isDark ? 'rgba(255,255,255,0.08)' : 'var(--bg-main)'),
+                        : 'rgba(120, 120, 128, 0.18)',
                       color: currentTilePresetId === 'original' ? '#FFFFFF' : 'var(--text-secondary)',
                     }}
                   >
@@ -6173,7 +6183,7 @@ export const WatermarkView: React.FC = () => {
                   style={{
                     display: 'grid',
                     gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: '6px',
+                    gap: '7px',
                   }}
                 >
                   {presets.filter((p) => p.id !== 'original').map((preset) => {
@@ -6193,17 +6203,15 @@ export const WatermarkView: React.FC = () => {
                             flexDirection: 'column',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            height: '46px',
-                            borderRadius: '8px',
-                            border: isSelected
-                              ? '1.5px solid var(--accent-primary)'
-                              : '1px solid var(--border-color)',
+                            height: '48px',
+                            borderRadius: '11px',
+                            border: 'none',
                             backgroundColor: isSelected
                               ? 'var(--accent-primary-alpha)'
-                              : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF'),
+                              : (isDark ? 'rgba(118, 118, 128, 0.12)' : 'rgba(120, 120, 128, 0.08)'),
                             cursor: 'pointer',
-                            padding: '3px 5px',
-                            transition: 'all 0.15s ease',
+                            padding: '4px 6px',
+                            transition: 'background-color 0.15s ease',
                           }}
                         >
                           <span
@@ -6274,8 +6282,7 @@ export const WatermarkView: React.FC = () => {
                     alignItems: 'center',
                     gap: '6px',
                     marginTop: '2px',
-                    paddingTop: '6px',
-                    borderTop: '1px solid var(--border-color)',
+                    paddingTop: '8px',
                   }}
                 >
                   <div
@@ -6283,14 +6290,14 @@ export const WatermarkView: React.FC = () => {
                       display: 'flex',
                       alignItems: 'center',
                       flex: 1,
-                      height: '34px',
-                      borderRadius: '7px',
-                      border: '1px solid var(--border-color)',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
-                      padding: '0 8px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(120, 120, 128, 0.1)',
+                      padding: '0 10px',
                     }}
                   >
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '4px' }}>W</span>
+                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '5px' }}>W</span>
                     <input
                       type="number"
                       min="100"
@@ -6309,27 +6316,28 @@ export const WatermarkView: React.FC = () => {
                         outline: 'none',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
                         color: 'var(--text-primary)',
                       }}
                     />
                     <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>px</span>
                   </div>
 
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>×</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>×</span>
 
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       flex: 1,
-                      height: '34px',
-                      borderRadius: '7px',
-                      border: '1px solid var(--border-color)',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
-                      padding: '0 8px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(120, 120, 128, 0.1)',
+                      padding: '0 10px',
                     }}
                   >
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '4px' }}>H</span>
+                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginRight: '5px' }}>H</span>
                     <input
                       type="number"
                       min="100"
@@ -6348,6 +6356,7 @@ export const WatermarkView: React.FC = () => {
                         outline: 'none',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
                         color: 'var(--text-primary)',
                       }}
                     />
@@ -6358,11 +6367,11 @@ export const WatermarkView: React.FC = () => {
                     type="button"
                     onClick={handleAddTileCustomPreset}
                     style={{
-                      height: '34px',
-                      padding: '0 12px',
-                      borderRadius: '7px',
-                      border: isDark ? '1px solid var(--border-color)' : '1px solid #CBD5E1',
-                      backgroundColor: isDark ? '#2D333B' : '#F1F5F9',
+                      height: '36px',
+                      padding: '0 14px',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: 'rgba(120, 120, 128, 0.2)',
                       color: 'var(--text-primary)',
                       fontSize: '0.75rem',
                       fontWeight: 600,
@@ -6371,7 +6380,7 @@ export const WatermarkView: React.FC = () => {
                       alignItems: 'center',
                       gap: '4px',
                       whiteSpace: 'nowrap',
-                      transition: 'all 0.15s ease',
+                      transition: 'background-color 0.15s ease',
                       flexShrink: 0,
                     }}
                     title="Add custom size to presets and auto-save"
@@ -6387,11 +6396,11 @@ export const WatermarkView: React.FC = () => {
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '8px',
-                  padding: '10px 12px',
-                  borderRadius: '10px',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-main)',
-                  border: '1px solid var(--border-color)',
+                  gap: '10px',
+                  padding: '14px',
+                  borderRadius: '16px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                  border: 'none',
                   flexShrink: 0,
                 }}
               >
@@ -6479,20 +6488,18 @@ export const WatermarkView: React.FC = () => {
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '6px',
-                          padding: '4px 10px',
-                          borderRadius: '6px',
-                          border: isSelected
-                            ? '1.5px solid var(--accent-primary)'
-                            : '1px solid var(--border-color)',
+                          padding: '5px 12px',
+                          borderRadius: '9999px',
+                          border: 'none',
                           backgroundColor: isSelected
                             ? 'var(--accent-primary-alpha)'
-                            : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF'),
+                            : (isDark ? 'rgba(118, 118, 128, 0.14)' : 'rgba(120, 120, 128, 0.08)'),
                           color: isSelected ? 'var(--accent-primary)' : 'var(--text-secondary)',
                           cursor: 'pointer',
                           flexShrink: 0,
                           fontSize: '0.75rem',
-                          fontWeight: isSelected ? 600 : 500,
-                          transition: 'all 0.12s ease',
+                          fontWeight: 600,
+                          transition: 'background-color 0.12s ease, color 0.12s ease',
                         }}
                       >
                         <span>Tile {tile.id}</span>
@@ -6500,9 +6507,11 @@ export const WatermarkView: React.FC = () => {
                           style={{
                             fontSize: '0.625rem',
                             fontWeight: 600,
-                            padding: '1px 5px',
-                            borderRadius: '4px',
-                            backgroundColor: isDark ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0, 0, 0, 0.06)',
+                            padding: '1px 6px',
+                            borderRadius: '9999px',
+                            backgroundColor: isSelected
+                              ? 'rgba(var(--accent-rgb), 0.18)'
+                              : 'rgba(120, 120, 128, 0.18)',
                             color: isSelected ? 'var(--accent-primary)' : 'var(--text-muted)',
                           }}
                         >
@@ -6519,23 +6528,23 @@ export const WatermarkView: React.FC = () => {
                     display: 'flex',
                     alignItems: 'center',
                     gap: '14px',
-                    padding: '8px 10px',
-                    borderRadius: '8px',
-                    backgroundColor: isDark ? 'rgba(0, 0, 0, 0.2)' : 'var(--bg-surface-hover)',
-                    border: '1px solid var(--border-color)',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    backgroundColor: isDark ? 'rgba(0, 0, 0, 0.2)' : 'rgba(120, 120, 128, 0.08)',
+                    border: 'none',
                   }}
                 >
                   {/* 3x3 Grid Pad */}
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(3, 24px)',
-                      gridTemplateRows: 'repeat(3, 24px)',
+                      gridTemplateColumns: 'repeat(3, 26px)',
+                      gridTemplateRows: 'repeat(3, 26px)',
                       gap: '5px',
-                      padding: '5px',
-                      borderRadius: '7px',
-                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.35)' : 'var(--bg-main)',
-                      border: '1px solid var(--border-color)',
+                      padding: '6px',
+                      borderRadius: '10px',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.26)' : 'rgba(120, 120, 128, 0.12)',
+                      border: 'none',
                       flexShrink: 0,
                     }}
                   >
@@ -6553,18 +6562,16 @@ export const WatermarkView: React.FC = () => {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            width: '24px',
-                            height: '24px',
-                            borderRadius: '4px',
-                            border: isActive
-                              ? '1px solid var(--accent-primary)'
-                              : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
+                            width: '26px',
+                            height: '26px',
+                            borderRadius: '7px',
+                            border: 'none',
                             backgroundColor: isActive
                               ? 'var(--accent-primary)'
-                              : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF'),
+                              : (isDark ? 'rgba(255, 255, 255, 0.07)' : '#FFFFFF'),
                             cursor: 'pointer',
                             padding: 0,
-                            transition: 'all 0.12s ease',
+                            transition: 'background-color 0.12s ease',
                           }}
                           title={POSITION_LABELS[pos]}
                         >
@@ -6604,8 +6611,6 @@ export const WatermarkView: React.FC = () => {
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '12px',
-                padding: '14px',
                 gap: '16px',
                 padding: 0,
                 backgroundColor: 'transparent',
@@ -6620,33 +6625,28 @@ export const WatermarkView: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: '12px',
-                padding: '10px 12px',
-                borderRadius: '8px',
-                backgroundColor: 'transparent',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
+                padding: '13px 14px',
+                borderRadius: '16px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                border: 'none',
                 boxShadow: 'none',
-                transition: 'all 0.2s ease',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                 {/* Active Watermark Icon / Thumbnail */}
                 <div
                   style={{
-                    width: '52px',
+                    width: '46px',
                     height: '40px',
-                    borderRadius: '8px',
-                    backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
-                    backgroundImage: isDark
-                      ? 'linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%)'
-                      : 'linear-gradient(45deg, #f1f5f9 25%, transparent 25%), linear-gradient(-45deg, #f1f5f9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f1f5f9 75%), linear-gradient(-45deg, transparent 75%, #f1f5f9 75%)',
-                    backgroundSize: '8px 8px',
-                    border: '1px solid var(--border-color)',
+                    borderRadius: '10px',
+                    backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : 'rgba(120, 120, 128, 0.12)',
+                    border: 'none',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     overflow: 'hidden',
                     flexShrink: 0,
-                    padding: '3px',
+                    padding: '4px',
                   }}
                 >
                   {watermarkConfig.type === 'logo' && watermarkConfig.logoUrl ? (
@@ -6682,17 +6682,16 @@ export const WatermarkView: React.FC = () => {
                     </span>
                     <span
                       style={{
-                        fontSize: '0.625rem',
-                        fontWeight: 700,
-                        padding: '1.5px 7px',
+                        fontSize: '0.6875rem',
+                        fontWeight: 600,
+                        padding: '2px 8px',
                         borderRadius: '9999px',
-                        backgroundColor: watermarkConfig.enabled ? 'rgba(34, 197, 94, 0.16)' : (isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)'),
-                        color: watermarkConfig.enabled ? '#4ADE80' : 'var(--text-muted)',
-                        border: watermarkConfig.enabled ? '1px solid rgba(34, 197, 94, 0.3)' : 'none',
-                        letterSpacing: '0.02em',
+                        backgroundColor: watermarkConfig.enabled ? 'var(--status-success-bg)' : 'rgba(120, 120, 128, 0.16)',
+                        color: watermarkConfig.enabled ? 'var(--status-success)' : 'var(--text-muted)',
+                        border: 'none',
                       }}
                     >
-                      {watermarkConfig.enabled ? 'Active' : 'Disabled'}
+                      {watermarkConfig.enabled ? 'Active' : 'Off'}
                     </span>
                   </div>
                   <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', lineHeight: 1.3 }}>
@@ -6711,18 +6710,18 @@ export const WatermarkView: React.FC = () => {
                     onClick={() => setWatermarkConfig((p) => ({ ...p, enabled: false }))}
                     style={{
                       height: '26px',
-                      padding: '0 8px',
-                      borderRadius: '5px',
-                      backgroundColor: 'transparent',
-                      border: '1px solid var(--border-color)',
+                      padding: '0 10px',
+                      borderRadius: '9999px',
+                      backgroundColor: 'rgba(120, 120, 128, 0.18)',
+                      border: 'none',
                       color: 'var(--text-secondary)',
                       fontSize: '0.6875rem',
-                      fontWeight: 500,
+                      fontWeight: 600,
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '4px',
-                      transition: 'all 0.15s ease',
+                      gap: '3px',
+                      transition: 'background-color 0.15s ease',
                     }}
                     title="Turn off watermark"
                   >
@@ -6734,7 +6733,7 @@ export const WatermarkView: React.FC = () => {
                 <SwitchToggle
                   checked={watermarkConfig.enabled}
                   onChange={(val) => setWatermarkConfig((p) => ({ ...p, enabled: val }))}
-                  activeColor="var(--accent-primary)"
+                  activeColor="#30D158"
                   isDark={isDark}
                 />
               </div>
@@ -6750,16 +6749,16 @@ export const WatermarkView: React.FC = () => {
             />
 
             {/* 2. Source Type Selector (Logo vs Text) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div
                 style={{
                   display: 'grid',
                   gridTemplateColumns: '1fr 1fr',
-                  gap: '4px',
+                  gap: '2px',
                   padding: '3px',
-                  borderRadius: '8px',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface-hover)',
-                  border: '1px solid var(--border-color)',
+                  borderRadius: '9999px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.2)' : 'rgba(118, 118, 128, 0.12)',
+                  border: 'none',
                 }}
               >
                 <button
@@ -6767,19 +6766,17 @@ export const WatermarkView: React.FC = () => {
                   onClick={() => setWatermarkConfig((p) => ({ ...p, type: 'logo', enabled: true }))}
                   style={{
                     height: '32px',
-                    borderRadius: '6px',
-                    border: watermarkConfig.type === 'logo'
-                      ? (isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)')
-                      : 'none',
+                    borderRadius: '9999px',
+                    border: 'none',
                     backgroundColor: watermarkConfig.type === 'logo'
-                      ? (isDark ? 'rgba(255, 255, 255, 0.12)' : '#FFFFFF')
+                      ? (isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF')
                       : 'transparent',
                     color: watermarkConfig.type === 'logo' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    fontWeight: watermarkConfig.type === 'logo' ? 600 : 500,
+                    fontWeight: 600,
                     fontSize: '0.75rem',
                     cursor: 'pointer',
-                    boxShadow: watermarkConfig.type === 'logo' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-                    transition: 'all 0.15s ease',
+                    boxShadow: watermarkConfig.type === 'logo' ? '0 1px 4px rgba(0, 0, 0, 0.18)' : 'none',
+                    transition: 'background-color 0.15s ease, color 0.15s ease',
                   }}
                 >
                   Logo Watermark
@@ -6790,19 +6787,17 @@ export const WatermarkView: React.FC = () => {
                   onClick={() => setWatermarkConfig((p) => ({ ...p, type: 'text', enabled: true }))}
                   style={{
                     height: '32px',
-                    borderRadius: '6px',
-                    border: watermarkConfig.type === 'text'
-                      ? (isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)')
-                      : 'none',
+                    borderRadius: '9999px',
+                    border: 'none',
                     backgroundColor: watermarkConfig.type === 'text'
-                      ? (isDark ? 'rgba(255, 255, 255, 0.12)' : '#FFFFFF')
+                      ? (isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF')
                       : 'transparent',
                     color: watermarkConfig.type === 'text' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    fontWeight: watermarkConfig.type === 'text' ? 600 : 500,
+                    fontWeight: 600,
                     fontSize: '0.75rem',
                     cursor: 'pointer',
-                    boxShadow: watermarkConfig.type === 'text' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-                    transition: 'all 0.15s ease',
+                    boxShadow: watermarkConfig.type === 'text' ? '0 1px 4px rgba(0, 0, 0, 0.18)' : 'none',
+                    transition: 'background-color 0.15s ease, color 0.15s ease',
                   }}
                 >
                   Text Watermark
@@ -7072,7 +7067,17 @@ export const WatermarkView: React.FC = () => {
 
               {/* Text Watermark Controls */}
               {watermarkConfig.type === 'text' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '11px',
+                    padding: '14px',
+                    borderRadius: '16px',
+                    backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                    border: 'none',
+                  }}
+                >
                   <input
                     type="text"
                     value={watermarkConfig.text}
@@ -7080,18 +7085,19 @@ export const WatermarkView: React.FC = () => {
                     placeholder="{project} • 081-234-5678"
                     style={{
                       width: '100%',
-                      height: '34px',
-                      padding: '0 10px',
+                      height: '38px',
+                      padding: '0 12px',
                       fontSize: '0.8125rem',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border-color)',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+                      borderRadius: '11px',
+                      border: 'none',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(120, 120, 128, 0.1)',
                       color: 'var(--text-primary)',
                       outline: 'none',
+                      boxSizing: 'border-box',
                     }}
                   />
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Tags:</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Tags</span>
                     {[
                       { label: '+Project', tag: '{project}' },
                       { label: '+Phone', tag: '081-234-5678' },
@@ -7108,13 +7114,14 @@ export const WatermarkView: React.FC = () => {
                           }));
                         }}
                         style={{
-                          height: '24px',
-                          padding: '0 7px',
-                          borderRadius: '5px',
-                          border: '1px solid var(--border-color)',
-                          backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-secondary)',
+                          height: '26px',
+                          padding: '0 10px',
+                          borderRadius: '9999px',
+                          border: 'none',
+                          backgroundColor: 'rgba(120, 120, 128, 0.16)',
                           color: 'var(--text-secondary)',
                           fontSize: '0.6875rem',
+                          fontWeight: 500,
                           cursor: 'pointer',
                         }}
                       >
@@ -7124,28 +7131,28 @@ export const WatermarkView: React.FC = () => {
                   </div>
 
                   {/* Typography: Font Style & Weight */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '6px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px' }}>
                     {/* Font Style / Typeface */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                       <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Font Style</span>
                       <Select
                         value={watermarkConfig.fontFamily || FONT_FAMILY_OPTIONS[0].value}
                         onChange={(val) => setWatermarkConfig((p) => ({ ...p, fontFamily: val, enabled: true }))}
                         options={FONT_FAMILY_OPTIONS.map((f) => ({ value: f.value, label: f.label }))}
                         width="100%"
-                        height="30px"
+                        height="34px"
                       />
                     </div>
 
                     {/* Font Weight */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                       <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>Weight</span>
                       <Select
                         value={watermarkConfig.fontWeight || '600'}
                         onChange={(val) => setWatermarkConfig((p) => ({ ...p, fontWeight: val, enabled: true }))}
-                        options={FONT_WEIGHT_OPTIONS.map((w) => ({ value: w.value, label: `${w.label} (${w.value})` }))}
+                        options={FONT_WEIGHT_OPTIONS.map((w) => ({ value: w.value, label: w.label }))}
                         width="100%"
-                        height="30px"
+                        height="34px"
                       />
                     </div>
                   </div>
@@ -7163,15 +7170,13 @@ export const WatermarkView: React.FC = () => {
                         }))
                       }
                       style={{
-                        height: '24px',
-                        padding: '0 8px',
-                        borderRadius: '5px',
-                        border: watermarkConfig.fontStyle === 'italic'
-                          ? '1px solid var(--accent-primary)'
-                          : '1px solid var(--border-color)',
+                        height: '28px',
+                        padding: '0 12px',
+                        borderRadius: '9999px',
+                        border: 'none',
                         backgroundColor: watermarkConfig.fontStyle === 'italic'
-                          ? 'var(--accent-primary-alpha, rgba(56, 189, 248, 0.15))'
-                          : isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-secondary)',
+                          ? 'var(--accent-primary-alpha)'
+                          : 'rgba(120, 120, 128, 0.16)',
                         color: watermarkConfig.fontStyle === 'italic'
                           ? 'var(--accent-primary)'
                           : 'var(--text-secondary)',
@@ -7179,11 +7184,11 @@ export const WatermarkView: React.FC = () => {
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '4px',
+                        gap: '5px',
                       }}
                     >
                       <span style={{ fontStyle: 'italic', fontFamily: 'Georgia, serif', fontWeight: 700 }}>I</span>
-                      <span style={{ fontSize: '0.6875rem' }}>Italic</span>
+                      <span style={{ fontSize: '0.71875rem', fontWeight: 500 }}>Italic</span>
                     </button>
 
                     <button
@@ -7197,15 +7202,13 @@ export const WatermarkView: React.FC = () => {
                         }))
                       }
                       style={{
-                        height: '24px',
-                        padding: '0 8px',
-                        borderRadius: '5px',
-                        border: watermarkConfig.textTransform === 'uppercase'
-                          ? '1px solid var(--accent-primary)'
-                          : '1px solid var(--border-color)',
+                        height: '28px',
+                        padding: '0 12px',
+                        borderRadius: '9999px',
+                        border: 'none',
                         backgroundColor: watermarkConfig.textTransform === 'uppercase'
-                          ? 'var(--accent-primary-alpha, rgba(56, 189, 248, 0.15))'
-                          : isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-secondary)',
+                          ? 'var(--accent-primary-alpha)'
+                          : 'rgba(120, 120, 128, 0.16)',
                         color: watermarkConfig.textTransform === 'uppercase'
                           ? 'var(--accent-primary)'
                           : 'var(--text-secondary)',
@@ -7213,17 +7216,17 @@ export const WatermarkView: React.FC = () => {
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '4px',
+                        gap: '5px',
                         fontWeight: 700,
                       }}
                     >
                       <span>AA</span>
-                      <span style={{ fontSize: '0.6875rem', fontWeight: 500 }}>All Caps</span>
+                      <span style={{ fontSize: '0.71875rem', fontWeight: 500 }}>All Caps</span>
                     </button>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Color:</span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingTop: '2px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Color</span>
                       {['#FFFFFF', '#EAB308', '#38BDF8', '#10B981', '#0F172A'].map((c) => {
                         const isC = (watermarkConfig.textColor || '#FFFFFF').toUpperCase() === c;
                         return (
@@ -7236,7 +7239,10 @@ export const WatermarkView: React.FC = () => {
                               height: '18px',
                               borderRadius: '50%',
                               backgroundColor: c,
-                              border: isC ? '2px solid var(--accent-primary)' : '1px solid rgba(128,128,128,0.4)',
+                              border: 'none',
+                              boxShadow: isC
+                                ? `0 0 0 2px ${isDark ? '#1C1C1E' : '#FFFFFF'}, 0 0 0 3.5px var(--accent-primary)`
+                                : 'inset 0 0 0 0.5px rgba(128, 128, 128, 0.45)',
                               cursor: 'pointer',
                               padding: 0,
                             }}
@@ -7247,15 +7253,15 @@ export const WatermarkView: React.FC = () => {
                         type="color"
                         value={watermarkConfig.textColor || '#FFFFFF'}
                         onChange={(e) => setWatermarkConfig((p) => ({ ...p, textColor: e.target.value }))}
-                        style={{ width: '20px', height: '20px', borderRadius: '4px', border: 'none', cursor: 'pointer', padding: 0, background: 'none' }}
+                        style={{ width: '20px', height: '20px', borderRadius: '9999px', border: 'none', cursor: 'pointer', padding: 0, background: 'none' }}
                       />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Shadow:</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Shadow</span>
                       <SwitchToggle
                         checked={watermarkConfig.hasShadow}
                         onChange={(val) => setWatermarkConfig((p) => ({ ...p, hasShadow: val }))}
-                        activeColor={isDark ? '#484F58' : '#0F172A'}
+                        activeColor="#30D158"
                         isDark={isDark}
                       />
                     </div>
@@ -7265,12 +7271,22 @@ export const WatermarkView: React.FC = () => {
             </div>
 
             {/* 3. Layout & Placement (Clean & Intuitive) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '14px', borderTop: isDark ? '1px solid var(--bg-surface-hover)' : '1px solid #E2E8F0' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+                padding: '14px',
+                borderRadius: '16px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                border: 'none',
+              }}
+            >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                   Layout & Position
                 </span>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                <span style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', fontWeight: 500 }}>
                   {watermarkConfig.layoutMode === 'single'
                     ? `Single (${POSITION_LABELS[watermarkConfig.position] || 'Bottom Right'})`
                     : watermarkConfig.layoutMode === 'top-bottom'
@@ -7284,11 +7300,11 @@ export const WatermarkView: React.FC = () => {
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(3, 1fr)',
-                  gap: '4px',
+                  gap: '2px',
                   padding: '3px',
-                  borderRadius: '8px',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface-hover)',
-                  border: '1px solid var(--border-color)',
+                  borderRadius: '9999px',
+                  backgroundColor: isDark ? 'rgba(0, 0, 0, 0.26)' : 'rgba(118, 118, 128, 0.12)',
+                  border: 'none',
                 }}
               >
                 {[
@@ -7308,22 +7324,19 @@ export const WatermarkView: React.FC = () => {
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: '5px',
-                        height: '32px',
-                        borderRadius: '6px',
-                        border: isSelected
-                          ? (isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid var(--border-color)')
-                          : 'none',
+                        height: '30px',
+                        borderRadius: '9999px',
+                        border: 'none',
                         backgroundColor: isSelected
-                          ? (isDark ? 'rgba(255, 255, 255, 0.12)' : '#FFFFFF')
+                          ? (isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF')
                           : 'transparent',
                         color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        boxShadow: isSelected
-                          ? (isDark ? '0 1px 2px rgba(0,0,0,0.3)' : '0 1px 3px rgba(0,0,0,0.08)')
-                          : 'none',
-                        fontSize: '0.75rem',
-                        fontWeight: isSelected ? 600 : 500,
+                        boxShadow: isSelected ? '0 1px 4px rgba(0, 0, 0, 0.18)' : 'none',
+                        fontSize: '0.71875rem',
+                        fontWeight: 600,
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        transition: 'background-color 0.15s ease, color 0.15s ease',
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       <Icon size={12} style={{ color: isSelected ? 'var(--accent-primary)' : 'inherit' }} />
@@ -7335,24 +7348,24 @@ export const WatermarkView: React.FC = () => {
 
               {/* Mode 1: Single Mark Anchor & Angle */}
               {watermarkConfig.layoutMode === 'single' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {/* Theme-merged Anchor Position Matrix Card */}
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-secondary)',
-                      border: '1px solid var(--border-color)',
+                      padding: '10px 12px',
+                      borderRadius: '12px',
+                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.2)' : 'rgba(120, 120, 128, 0.08)',
+                      border: 'none',
                     }}
                   >
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                         Anchor Position
                       </span>
-                      <span style={{ fontSize: '0.6875rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
+                      <span style={{ fontSize: '0.71875rem', color: 'var(--accent-primary)', fontWeight: 500 }}>
                         {POSITION_LABELS[watermarkConfig.position] || 'Bottom Right'}
                       </span>
                     </div>
@@ -7360,13 +7373,13 @@ export const WatermarkView: React.FC = () => {
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(3, 18px)',
-                        gridTemplateRows: 'repeat(3, 18px)',
-                        gap: '4px',
-                        padding: '4px',
-                        borderRadius: '7px',
-                        backgroundColor: isDark ? 'rgba(0, 0, 0, 0.35)' : 'var(--bg-surface-hover)',
-                        border: '1px solid var(--border-color)',
+                        gridTemplateColumns: 'repeat(3, 22px)',
+                        gridTemplateRows: 'repeat(3, 22px)',
+                        gap: '5px',
+                        padding: '5px',
+                        borderRadius: '9px',
+                        backgroundColor: isDark ? 'rgba(0, 0, 0, 0.26)' : 'rgba(120, 120, 128, 0.12)',
+                        border: 'none',
                       }}
                     >
                       {NINE_POSITIONS.map((pos) => {
@@ -7377,37 +7390,31 @@ export const WatermarkView: React.FC = () => {
                             type="button"
                             onClick={() => setWatermarkConfig((p) => ({ ...p, position: pos, enabled: true }))}
                             style={{
-                              width: '18px',
-                              height: '18px',
-                              borderRadius: '3px',
-                              border: isActive
-                                ? '1px solid var(--accent-primary)'
-                                : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
+                              width: '22px',
+                              height: '22px',
+                              borderRadius: '6px',
+                              border: 'none',
                               backgroundColor: isActive
                                 ? 'var(--accent-primary)'
-                                : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF'),
-                              boxShadow: isActive
-                                ? '0 0 6px var(--accent-primary-alpha, rgba(37, 99, 235, 0.35))'
-                                : 'none',
+                                : (isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF'),
+                              boxShadow: 'none',
                               cursor: 'pointer',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
                               padding: 0,
-                              transition: 'all 0.15s ease',
+                              transition: 'background-color 0.12s ease',
                             }}
                             title={`Position: ${POSITION_LABELS[pos]}`}
                           >
-                            {isActive && (
-                              <span
-                                style={{
-                                  width: '4px',
-                                  height: '4px',
-                                  borderRadius: '50%',
-                                  backgroundColor: '#FFFFFF',
-                                }}
-                              />
-                            )}
+                            <span
+                              style={{
+                                width: isActive ? '5px' : '4px',
+                                height: isActive ? '5px' : '4px',
+                                borderRadius: '50%',
+                                backgroundColor: isActive ? '#FFFFFF' : (isDark ? '#71717A' : '#94A3B8'),
+                              }}
+                            />
                           </button>
                         );
                       })}
@@ -7417,9 +7424,9 @@ export const WatermarkView: React.FC = () => {
                   {/* Clean Angle Presets: 0° Straight vs -45° Diagonal */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                      Angle:
+                      Angle
                     </span>
-                    <div style={{ display: 'flex', gap: '4px' }}>
+                    <div style={{ display: 'flex', gap: '6px' }}>
                       {[
                         { label: '0° Straight', rot: 0 },
                         { label: '-45° Diagonal', rot: -45 },
@@ -7431,13 +7438,13 @@ export const WatermarkView: React.FC = () => {
                             type="button"
                             onClick={() => setWatermarkConfig((p) => ({ ...p, rotation: ang.rot, enabled: true }))}
                             style={{
-                              padding: '3px 8px',
-                              borderRadius: '5px',
-                              border: isAct ? (isDark ? '1px solid #484F58' : '1px solid #0F172A') : '1px solid var(--border-color)',
-                              backgroundColor: isAct ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                              color: isAct ? '#FFFFFF' : 'var(--text-secondary)',
-                              fontSize: '0.6875rem',
-                              fontWeight: isAct ? 600 : 500,
+                              padding: '5px 12px',
+                              borderRadius: '9999px',
+                              border: 'none',
+                              backgroundColor: isAct ? 'var(--accent-primary-alpha)' : 'rgba(120, 120, 128, 0.14)',
+                              color: isAct ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                              fontSize: '0.71875rem',
+                              fontWeight: 600,
                               cursor: 'pointer',
                             }}
                           >
@@ -7455,9 +7462,9 @@ export const WatermarkView: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                      Angle:
+                      Angle
                     </span>
-                    <div style={{ display: 'flex', gap: '4px' }}>
+                    <div style={{ display: 'flex', gap: '6px' }}>
                       {[
                         { label: '0° Straight', rot: 0 },
                         { label: '-45° Diagonal', rot: -45 },
@@ -7469,13 +7476,13 @@ export const WatermarkView: React.FC = () => {
                             type="button"
                             onClick={() => setWatermarkConfig((p) => ({ ...p, rotation: ang.rot, enabled: true }))}
                             style={{
-                              padding: '3px 8px',
-                              borderRadius: '5px',
-                              border: isAct ? (isDark ? '1px solid #484F58' : '1px solid #0F172A') : '1px solid var(--border-color)',
-                              backgroundColor: isAct ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                              color: isAct ? '#FFFFFF' : 'var(--text-secondary)',
-                              fontSize: '0.6875rem',
-                              fontWeight: isAct ? 600 : 500,
+                              padding: '5px 12px',
+                              borderRadius: '9999px',
+                              border: 'none',
+                              backgroundColor: isAct ? 'var(--accent-primary-alpha)' : 'rgba(120, 120, 128, 0.14)',
+                              color: isAct ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                              fontSize: '0.71875rem',
+                              fontWeight: 600,
                               cursor: 'pointer',
                             }}
                           >
@@ -7517,9 +7524,9 @@ export const WatermarkView: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                      Angle:
+                      Angle
                     </span>
-                    <div style={{ display: 'flex', gap: '4px' }}>
+                    <div style={{ display: 'flex', gap: '6px' }}>
                       {[
                         { label: '0° Straight', rot: 0, offset: false },
                         { label: '-45° Diagonal', rot: -45, offset: true },
@@ -7536,13 +7543,13 @@ export const WatermarkView: React.FC = () => {
                               enabled: true,
                             }))}
                             style={{
-                              padding: '3px 8px',
-                              borderRadius: '5px',
-                              border: isAct ? (isDark ? '1px solid #484F58' : '1px solid #0F172A') : '1px solid var(--border-color)',
-                              backgroundColor: isAct ? (isDark ? '#2D333B' : '#0F172A') : 'transparent',
-                              color: isAct ? '#FFFFFF' : 'var(--text-secondary)',
-                              fontSize: '0.6875rem',
-                              fontWeight: isAct ? 600 : 500,
+                              padding: '5px 12px',
+                              borderRadius: '9999px',
+                              border: 'none',
+                              backgroundColor: isAct ? 'var(--accent-primary-alpha)' : 'rgba(120, 120, 128, 0.14)',
+                              color: isAct ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                              fontSize: '0.71875rem',
+                              fontWeight: 600,
                               cursor: 'pointer',
                             }}
                           >
@@ -7604,7 +7611,17 @@ export const WatermarkView: React.FC = () => {
             </div>
 
             {/* 4. Appearance Adjustments */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '10px', borderTop: '1px solid var(--border-color)' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+                padding: '14px',
+                borderRadius: '16px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.1)' : 'var(--bg-surface)',
+                border: 'none',
+              }}
+            >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                   Size & Opacity
@@ -7616,7 +7633,7 @@ export const WatermarkView: React.FC = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Size</span>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>{watermarkConfig.scale}%</span>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{watermarkConfig.scale}%</span>
                 </div>
                 <input
                   type="range"
@@ -7642,7 +7659,7 @@ export const WatermarkView: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Opacity</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>{watermarkConfig.opacity}%</span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{watermarkConfig.opacity}%</span>
                     <button
                       type="button"
                       onClick={() => setWatermarkConfig((p) => ({ ...p, opacity: 40 }))}
@@ -7665,7 +7682,7 @@ export const WatermarkView: React.FC = () => {
               </div>
 
               {/* Image Frame / Border */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Image Frame / Border</span>
                 <Select
                   value={watermarkConfig.borderStyle || 'none'}
@@ -7680,7 +7697,7 @@ export const WatermarkView: React.FC = () => {
                     { value: 'modern-accent', label: 'Modern Rounded Accent' },
                   ]}
                   width="100%"
-                  height="34px"
+                  height="36px"
                 />
               </div>
 
@@ -7692,18 +7709,19 @@ export const WatermarkView: React.FC = () => {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
-                  padding: '6px 12px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: hideWatermarkPreview ? 'var(--accent-primary-alpha)' : (isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-secondary)'),
+                  height: '34px',
+                  padding: '0 14px',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: hideWatermarkPreview ? 'var(--accent-primary-alpha)' : 'rgba(120, 120, 128, 0.16)',
                   color: hideWatermarkPreview ? 'var(--accent-primary)' : 'var(--text-secondary)',
                   fontSize: '0.75rem',
-                  fontWeight: 500,
+                  fontWeight: 600,
                   cursor: 'pointer',
                   width: '100%',
                   justifyContent: 'center',
                   marginTop: '2px',
-                  transition: 'all 0.15s ease',
+                  transition: 'background-color 0.15s ease, color 0.15s ease',
                 }}
               >
                 {hideWatermarkPreview ? <FiEyeOff size={13} /> : <FiEye size={13} />}
@@ -7720,8 +7738,8 @@ export const WatermarkView: React.FC = () => {
             style={{
               position: 'relative',
               padding: '0.75rem 1rem',
-              borderTop: isDark ? '1px solid var(--border-color)' : '1px solid var(--border-color)',
-              backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
+              borderTop: 'none',
+              backgroundColor: 'var(--bg-secondary)',
               display: 'flex',
               alignItems: 'center',
               gap: '0.5rem',
@@ -7877,21 +7895,30 @@ export const WatermarkView: React.FC = () => {
               disabled={!activeImage || isExporting || isSlicing || isDownloadingAllDirect}
               style={{
                 flex: 1,
-                height: '34px',
-                padding: '0 0.75rem',
-                borderRadius: '7px',
-                border: isDark ? '1px solid var(--border-color)' : '1px solid var(--border-color)',
-                backgroundColor: isDark ? 'var(--bg-surface)' : '#FFFFFF',
-                color: isDark ? '#E6EDF3' : 'var(--text-primary)',
-                fontSize: '0.75rem',
+                height: '38px',
+                padding: '0 1rem',
+                borderRadius: '9999px',
+                border: 'none',
+                backgroundColor: !activeImage
+                  ? 'rgba(120, 120, 128, 0.18)'
+                  : images.length > 1
+                  ? 'rgba(120, 120, 128, 0.18)'
+                  : 'var(--accent-primary)',
+                color: !activeImage
+                  ? 'var(--text-muted)'
+                  : images.length > 1
+                  ? 'var(--text-primary)'
+                  : '#FFFFFF',
+                fontSize: '0.8125rem',
                 fontWeight: 600,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '6px',
                 cursor: !activeImage || isExporting || isSlicing || isDownloadingAllDirect ? 'not-allowed' : 'pointer',
-                opacity: !activeImage ? 0.5 : 1,
+                opacity: 1,
                 whiteSpace: 'nowrap',
+                transition: 'background-color 0.15s ease, color 0.15s ease',
               }}
               title={studioMode === 'grid' ? `Choose folder, images, or ZIP for ${currentGridLayout.tileCount} split tiles` : 'Download active image'}
             >
@@ -7922,13 +7949,13 @@ export const WatermarkView: React.FC = () => {
                 disabled={isExporting || isSlicing || isDownloadingAllDirect}
                 style={{
                   flex: 1,
-                  height: '34px',
-                  padding: '0 0.75rem',
-                  borderRadius: '7px',
-                  border: isDark ? '1px solid var(--border-color)' : '1px solid #0F172A',
-                  backgroundColor: isDark ? 'var(--bg-surface-hover)' : '#0F172A',
-                  color: '#F0F6FC',
-                  fontSize: '0.75rem',
+                  height: '38px',
+                  padding: '0 1rem',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: 'var(--accent-primary)',
+                  color: '#FFFFFF',
+                  fontSize: '0.8125rem',
                   fontWeight: 600,
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -7988,10 +8015,12 @@ export const WatermarkView: React.FC = () => {
                 maxHeight: '90vh',
                 display: 'flex',
                 flexDirection: 'column',
-                borderRadius: '16px',
-                backgroundColor: isDark ? '#14171F' : 'var(--bg-secondary)',
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
-                boxShadow: isDark ? '0 24px 64px -12px rgba(0, 0, 0, 0.7)' : '0 24px 48px rgba(0, 0, 0, 0.15)',
+                borderRadius: '22px',
+                backgroundColor: 'var(--glass-bg)',
+                backdropFilter: 'blur(26px) saturate(180%)',
+                WebkitBackdropFilter: 'blur(26px) saturate(180%)',
+                border: '0.5px solid var(--border-color)',
+                boxShadow: 'var(--glass-shadow)',
                 overflow: 'hidden',
               }}
             >
@@ -8001,9 +8030,8 @@ export const WatermarkView: React.FC = () => {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '1.25rem 1.5rem',
-                  borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid var(--border-color)',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)',
+                  padding: '1.15rem 1.4rem',
+                  borderBottom: '0.5px solid var(--border-color)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -8011,25 +8039,24 @@ export const WatermarkView: React.FC = () => {
                     style={{
                       width: '36px',
                       height: '36px',
-                      borderRadius: '10px',
-                      backgroundColor: isDark ? 'rgba(59, 130, 246, 0.12)' : 'rgba(37, 99, 235, 0.08)',
-                      border: isDark ? '1px solid rgba(59, 130, 246, 0.25)' : '1px solid rgba(37, 99, 235, 0.2)',
+                      borderRadius: '11px',
+                      backgroundColor: 'var(--accent-primary-alpha)',
                       color: 'var(--accent-primary)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}
                   >
-                    {editingFormatTarget ? <FiEdit2 size={16} /> : <FiPlus size={17} strokeWidth={2.5} />}
+                    {editingFormatTarget ? <FiEdit2 size={16} /> : <FiPlus size={18} strokeWidth={2.4} />}
                   </div>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+                    <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
                       {editingFormatTarget ? `Edit Format: ${editingFormatTarget.name}` : 'Create New Format'}
                     </h3>
                     <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                       {editingFormatTarget
                         ? 'Update dimensions, aspect ratio, framing, and watermark settings.'
-                        : 'Enter a name to create and open your new format.'}
+                        : 'Choose a format type and name to open in Studio.'}
                     </p>
                   </div>
                 </div>
@@ -8043,20 +8070,20 @@ export const WatermarkView: React.FC = () => {
                     justifyContent: 'center',
                     width: '30px',
                     height: '30px',
-                    borderRadius: '8px',
-                    border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'transparent',
-                    color: 'var(--text-muted)',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: 'rgba(120, 120, 128, 0.2)',
+                    color: 'var(--text-secondary)',
                     cursor: 'pointer',
-                    transition: 'all 0.15s ease',
+                    transition: 'background-color 0.14s ease, color 0.14s ease',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+                    e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.32)';
                     e.currentTarget.style.color = 'var(--text-primary)';
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.03)' : 'transparent';
-                    e.currentTarget.style.color = 'var(--text-muted)';
+                    e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.2)';
+                    e.currentTarget.style.color = 'var(--text-secondary)';
                   }}
                   title="Close"
                 >
@@ -8069,7 +8096,7 @@ export const WatermarkView: React.FC = () => {
                 /* Create Format: Choose Type & Enter Name */
                 <div
                   style={{
-                    padding: '1.5rem',
+                    padding: '1.35rem 1.4rem',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '1.25rem',
@@ -8080,13 +8107,13 @@ export const WatermarkView: React.FC = () => {
                     <label
                       style={{
                         display: 'block',
-                        fontSize: '0.8125rem',
+                        fontSize: '0.78125rem',
                         fontWeight: 600,
-                        color: 'var(--text-primary)',
-                        marginBottom: '8px',
+                        color: 'var(--text-secondary)',
+                        marginBottom: '9px',
                       }}
                     >
-                      Select Format Type <span style={{ color: '#EF4444' }}>*</span>
+                      Format Type
                     </label>
                     <div
                       style={{
@@ -8108,31 +8135,16 @@ export const WatermarkView: React.FC = () => {
                           flexDirection: 'column',
                           alignItems: 'flex-start',
                           padding: '14px',
-                          borderRadius: '12px',
+                          borderRadius: '16px',
                           border: editorFormMode === 'standard'
-                            ? (isDark ? '1px solid #3B82F6' : '1px solid #2563EB')
-                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
+                            ? '1.5px solid var(--accent-primary)'
+                            : '0.5px solid var(--border-color)',
                           backgroundColor: editorFormMode === 'standard'
-                            ? (isDark ? 'rgba(59, 130, 246, 0.06)' : 'rgba(37, 99, 235, 0.04)')
-                            : (isDark ? 'rgba(255, 255, 255, 0.02)' : 'var(--bg-main)'),
+                            ? 'rgba(var(--accent-rgb), 0.08)'
+                            : 'var(--bg-surface)',
                           cursor: 'pointer',
                           textAlign: 'left',
-                          transition: 'all 0.18s ease',
-                          boxShadow: editorFormMode === 'standard'
-                            ? (isDark ? '0 0 0 1px rgba(59, 130, 246, 0.25), 0 4px 16px -2px rgba(0, 0, 0, 0.5)' : '0 0 0 1px rgba(37, 99, 235, 0.2), 0 4px 12px rgba(37, 99, 235, 0.08)')
-                            : 'none',
-                        }}
-                        onMouseEnter={(e) => {
-                          if (editorFormMode !== 'standard') {
-                            e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.16)' : '#CBD5E1';
-                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface-hover)';
-                          }
-                        }}
-                        onMouseLeave={(e) => {
-                          if (editorFormMode !== 'standard') {
-                            e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'var(--border-color)';
-                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.02)' : 'var(--bg-main)';
-                          }
+                          transition: 'all 0.16s ease',
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '12px' }}>
@@ -8140,21 +8152,17 @@ export const WatermarkView: React.FC = () => {
                             style={{
                               width: '34px',
                               height: '34px',
-                              borderRadius: '9px',
+                              borderRadius: '10px',
                               backgroundColor: editorFormMode === 'standard'
-                                ? (isDark ? 'rgba(59, 130, 246, 0.16)' : 'rgba(37, 99, 235, 0.12)')
-                                : (isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)'),
-                              border: editorFormMode === 'standard'
-                                ? (isDark ? '1px solid rgba(59, 130, 246, 0.35)' : '1px solid rgba(37, 99, 235, 0.25)')
-                                : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0, 0, 0, 0.08)'),
+                                ? 'var(--accent-primary-alpha)'
+                                : 'rgba(120, 120, 128, 0.14)',
                               color: editorFormMode === 'standard' ? 'var(--accent-primary)' : 'var(--text-secondary)',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              transition: 'all 0.15s ease',
                             }}
                           >
-                            <FiScissors size={15} />
+                            <FiScissors size={16} />
                           </div>
                           {editorFormMode === 'standard' ? (
                             <div
@@ -8162,33 +8170,32 @@ export const WatermarkView: React.FC = () => {
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                width: '18px',
-                                height: '18px',
-                                borderRadius: '50%',
+                                width: '20px',
+                                height: '20px',
+                                borderRadius: '9999px',
                                 backgroundColor: 'var(--accent-primary)',
                                 color: '#FFFFFF',
-                                boxShadow: '0 0 0 2px rgba(59, 130, 246, 0.25)',
                               }}
                             >
-                              <FiCheck size={11} strokeWidth={3} />
+                              <FiCheck size={12} strokeWidth={2.8} />
                             </div>
                           ) : (
                             <div
                               style={{
-                                width: '18px',
-                                height: '18px',
-                                borderRadius: '50%',
-                                border: isDark ? '1.5px solid rgba(255, 255, 255, 0.2)' : '1.5px solid #CBD5E1',
+                                width: '20px',
+                                height: '20px',
+                                borderRadius: '9999px',
+                                border: '1.5px solid var(--border-color-hover)',
                                 backgroundColor: 'transparent',
                               }}
                             />
                           )}
                         </div>
-                        <div style={{ fontSize: '0.84375rem', fontWeight: 650, color: 'var(--text-primary)', marginBottom: '4px' }}>
-                          Standard Crop & Watermark
+                        <div style={{ fontSize: '0.84375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', marginBottom: '4px' }}>
+                          Crop & Watermark
                         </div>
-                        <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                          Adjust photo size, aspect ratios (4:5, 1:1, etc.), framing, and watermark logo/text management.
+                        <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.42 }}>
+                          Aspect ratios (4:5, 1:1), framing, and watermark logo or text overlay.
                         </div>
                       </div>
 
@@ -8205,31 +8212,16 @@ export const WatermarkView: React.FC = () => {
                           flexDirection: 'column',
                           alignItems: 'flex-start',
                           padding: '14px',
-                          borderRadius: '12px',
+                          borderRadius: '16px',
                           border: editorFormMode === 'grid'
-                            ? (isDark ? '1px solid #3B82F6' : '1px solid #2563EB')
-                            : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid var(--border-color)'),
+                            ? '1.5px solid var(--accent-primary)'
+                            : '0.5px solid var(--border-color)',
                           backgroundColor: editorFormMode === 'grid'
-                            ? (isDark ? 'rgba(59, 130, 246, 0.06)' : 'rgba(37, 99, 235, 0.04)')
-                            : (isDark ? 'rgba(255, 255, 255, 0.02)' : 'var(--bg-main)'),
+                            ? 'rgba(var(--accent-rgb), 0.08)'
+                            : 'var(--bg-surface)',
                           cursor: 'pointer',
                           textAlign: 'left',
-                          transition: 'all 0.18s ease',
-                          boxShadow: editorFormMode === 'grid'
-                            ? (isDark ? '0 0 0 1px rgba(59, 130, 246, 0.25), 0 4px 16px -2px rgba(0, 0, 0, 0.5)' : '0 0 0 1px rgba(37, 99, 235, 0.2), 0 4px 12px rgba(37, 99, 235, 0.08)')
-                            : 'none',
-                        }}
-                        onMouseEnter={(e) => {
-                          if (editorFormMode !== 'grid') {
-                            e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.16)' : '#CBD5E1';
-                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.04)' : 'var(--bg-surface-hover)';
-                          }
-                        }}
-                        onMouseLeave={(e) => {
-                          if (editorFormMode !== 'grid') {
-                            e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'var(--border-color)';
-                            e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.02)' : 'var(--bg-main)';
-                          }
+                          transition: 'all 0.16s ease',
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '12px' }}>
@@ -8237,21 +8229,17 @@ export const WatermarkView: React.FC = () => {
                             style={{
                               width: '34px',
                               height: '34px',
-                              borderRadius: '9px',
+                              borderRadius: '10px',
                               backgroundColor: editorFormMode === 'grid'
-                                ? (isDark ? 'rgba(59, 130, 246, 0.16)' : 'rgba(37, 99, 235, 0.12)')
-                                : (isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)'),
-                              border: editorFormMode === 'grid'
-                                ? (isDark ? '1px solid rgba(59, 130, 246, 0.35)' : '1px solid rgba(37, 99, 235, 0.25)')
-                                : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0, 0, 0, 0.08)'),
+                                ? 'var(--accent-primary-alpha)'
+                                : 'rgba(120, 120, 128, 0.14)',
                               color: editorFormMode === 'grid' ? 'var(--accent-primary)' : 'var(--text-secondary)',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              transition: 'all 0.15s ease',
                             }}
                           >
-                            <FiGrid size={15} />
+                            <FiGrid size={16} />
                           </div>
                           {editorFormMode === 'grid' ? (
                             <div
@@ -8259,33 +8247,32 @@ export const WatermarkView: React.FC = () => {
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                width: '18px',
-                                height: '18px',
-                                borderRadius: '50%',
+                                width: '20px',
+                                height: '20px',
+                                borderRadius: '9999px',
                                 backgroundColor: 'var(--accent-primary)',
                                 color: '#FFFFFF',
-                                boxShadow: '0 0 0 2px rgba(59, 130, 246, 0.25)',
                               }}
                             >
-                              <FiCheck size={11} strokeWidth={3} />
+                              <FiCheck size={12} strokeWidth={2.8} />
                             </div>
                           ) : (
                             <div
                               style={{
-                                width: '18px',
-                                height: '18px',
-                                borderRadius: '50%',
-                                border: isDark ? '1.5px solid rgba(255, 255, 255, 0.2)' : '1.5px solid #CBD5E1',
+                                width: '20px',
+                                height: '20px',
+                                borderRadius: '9999px',
+                                border: '1.5px solid var(--border-color-hover)',
                                 backgroundColor: 'transparent',
                               }}
                             />
                           )}
                         </div>
-                        <div style={{ fontSize: '0.84375rem', fontWeight: 650, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                        <div style={{ fontSize: '0.84375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', marginBottom: '4px' }}>
                           Social Grid Split
                         </div>
-                        <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                          Multi-tile photo slicing (2, 3, 4, 6 tiles), carousels, cut animation & grid split management.
+                        <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.42 }}>
+                          Multi-tile photo slicing (2, 3, 4, 6 tiles) and carousel previews.
                         </div>
                       </div>
                     </div>
@@ -8296,13 +8283,13 @@ export const WatermarkView: React.FC = () => {
                     <label
                       style={{
                         display: 'block',
-                        fontSize: '0.8125rem',
+                        fontSize: '0.78125rem',
                         fontWeight: 600,
-                        color: 'var(--text-primary)',
+                        color: 'var(--text-secondary)',
                         marginBottom: '8px',
                       }}
                     >
-                      Format Name <span style={{ color: '#EF4444' }}>*</span>
+                      Format Name
                     </label>
                     <input
                       type="text"
@@ -8321,42 +8308,27 @@ export const WatermarkView: React.FC = () => {
                       }
                       style={{
                         width: '100%',
-                        height: '42px',
+                        height: '44px',
                         padding: '0 14px',
-                        borderRadius: '10px',
-                        border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid var(--border-color)',
-                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-main)',
+                        borderRadius: '12px',
+                        border: '0.5px solid var(--border-color)',
+                        backgroundColor: 'rgba(118, 118, 128, 0.14)',
                         color: 'var(--text-primary)',
-                        fontSize: '0.875rem',
+                        fontSize: '0.90625rem',
                         outline: 'none',
                         boxSizing: 'border-box',
-                        transition: 'all 0.15s ease',
+                        transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
                       }}
                       onFocus={(e) => {
                         e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                        e.currentTarget.style.boxShadow = isDark ? '0 0 0 3px rgba(59, 130, 246, 0.18)' : '0 0 0 3px rgba(37, 99, 235, 0.12)';
+                        e.currentTarget.style.boxShadow = 'var(--focus-ring)';
                       }}
                       onBlur={(e) => {
-                        e.currentTarget.style.borderColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'var(--border-color)';
+                        e.currentTarget.style.borderColor = 'var(--border-color)';
                         e.currentTarget.style.boxShadow = 'none';
                       }}
                       autoFocus
                     />
-                    <p
-                      style={{
-                        margin: '8px 0 0',
-                        fontSize: '0.71875rem',
-                        color: 'var(--text-muted)',
-                        lineHeight: 1.45,
-                        minHeight: '34px',
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                      }}
-                    >
-                      {editorFormMode === 'grid'
-                        ? 'Creates a Grid Split format that opens with dedicated Grid Split management.'
-                        : 'Creates a Crop & Watermark format that opens with Standard Crop and Watermark management.'}
-                    </p>
                   </div>
                 </div>
               ) : (
@@ -8736,9 +8708,8 @@ export const WatermarkView: React.FC = () => {
                   alignItems: 'center',
                   justifyContent: 'flex-end',
                   gap: '10px',
-                  padding: '1rem 1.5rem',
-                  borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid var(--border-color)',
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)',
+                  padding: '1rem 1.4rem',
+                  borderTop: '0.5px solid var(--border-color)',
                 }}
               >
                 <button
@@ -8746,23 +8717,21 @@ export const WatermarkView: React.FC = () => {
                   onClick={() => setFormatEditorOpen(false)}
                   style={{
                     height: '38px',
-                    padding: '0 16px',
-                    borderRadius: '8px',
-                    border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid var(--border-color)',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'transparent',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.8125rem',
+                    padding: '0 18px',
+                    borderRadius: '9999px',
+                    border: '0.5px solid var(--border-color)',
+                    backgroundColor: 'rgba(120, 120, 128, 0.16)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.84375rem',
                     fontWeight: 600,
                     cursor: 'pointer',
-                    transition: 'all 0.15s ease',
+                    transition: 'background-color 0.14s ease',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'var(--bg-surface-hover)';
-                    e.currentTarget.style.color = 'var(--text-primary)';
+                    e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.26)';
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.03)' : 'transparent';
-                    e.currentTarget.style.color = 'var(--text-secondary)';
+                    e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.16)';
                   }}
                 >
                   Cancel
@@ -8776,20 +8745,20 @@ export const WatermarkView: React.FC = () => {
                     alignItems: 'center',
                     gap: '6px',
                     height: '38px',
-                    padding: '0 20px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(255, 255, 255, 0.15)',
-                    background: 'linear-gradient(135deg, #3B82F6 0%, #2563EB 100%)',
+                    padding: '0 22px',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: 'var(--accent-primary)',
                     color: '#FFFFFF',
-                    fontSize: '0.8125rem',
-                    fontWeight: 650,
+                    fontSize: '0.84375rem',
+                    fontWeight: 600,
                     cursor: !editorFormName.trim() ? 'not-allowed' : 'pointer',
-                    opacity: !editorFormName.trim() ? 0.5 : 1,
-                    boxShadow: '0 2px 10px rgba(37, 99, 235, 0.35)',
-                    transition: 'all 0.15s ease',
+                    opacity: !editorFormName.trim() ? 0.45 : 1,
+                    boxShadow: 'none',
+                    transition: 'background-color 0.14s ease, opacity 0.14s ease',
                   }}
                 >
-                  {editingFormatTarget ? <FiSave size={14} /> : <FiPlus size={14} strokeWidth={2.5} />}
+                  {editingFormatTarget ? <FiSave size={14} /> : <FiPlus size={15} strokeWidth={2.4} />}
                   <span>{editingFormatTarget ? 'Save Changes' : 'Create Format'}</span>
                 </button>
               </div>
