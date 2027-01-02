@@ -2963,6 +2963,7 @@ export const WatermarkView: React.FC = () => {
 
   return (
     <div
+      className={activeStudioTab === 'canvas' ? 'ea-crop-canvas-page' : undefined}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -3026,15 +3027,16 @@ export const WatermarkView: React.FC = () => {
           >
             {/* Search Pill */}
             <div
+              className="ea-crop-search-pill"
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: '9px',
                 padding: '0 14px',
-                height: '38px',
+                height: '40px',
                 borderRadius: '9999px',
-                border: '0.5px solid var(--border-color)',
-                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.16)' : 'var(--bg-surface)',
+                border: 'none',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.16)' : 'rgba(118, 118, 128, 0.1)',
                 minWidth: 'min(260px, 100%)',
                 flex: '1 1 280px',
                 maxWidth: '380px',
@@ -3156,16 +3158,12 @@ export const WatermarkView: React.FC = () => {
                     <span className="hide-on-mobile">{seg.label}</span>
                     <span className="ea-crop-mobile-only">{seg.mobileLabel}</span>
                     <span
+                      className="hide-on-mobile"
                       style={{
                         fontSize: '0.6875rem',
                         fontWeight: 600,
                         fontVariantNumeric: 'tabular-nums',
-                        padding: '1px 6px',
-                        borderRadius: '9999px',
-                        backgroundColor: isActive
-                          ? (isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(120, 120, 128, 0.12)')
-                          : 'rgba(120, 120, 128, 0.16)',
-                        color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+                        color: isActive ? 'var(--text-secondary)' : 'var(--text-muted)',
                       }}
                     >
                       {seg.count}
@@ -3441,6 +3439,7 @@ export const WatermarkView: React.FC = () => {
       ) : (
         /* Main Studio Viewport: Full-Bleed Canvas (Left) + Docked Right Sidebar */
         <div
+          className="ea-crop-canvas-split"
           style={{
             display: 'flex',
             flexDirection: 'row',
@@ -3454,6 +3453,7 @@ export const WatermarkView: React.FC = () => {
         >
           {/* Floating Top Bar inside Canvas (Left: Back + Format Name, Center: Image Metadata — zero overlap) */}
           <div
+            className="ea-crop-canvas-topbar"
             style={{
               position: 'absolute',
               top: '14px',
@@ -4674,6 +4674,7 @@ export const WatermarkView: React.FC = () => {
         {/* RIGHT SIDEBAR: DOCKED FULL-HEIGHT FORMAT & CROP CONTROLS */}
         {/* ======================================================== */}
         <aside
+          className="ea-crop-canvas-sidebar"
           style={{
             width: '380px',
             minWidth: '360px',
@@ -7861,6 +7862,7 @@ export const WatermarkView: React.FC = () => {
       <AnimatePresence>
         {formatEditorOpen && (
           <div
+            className="ea-crop-modal-backdrop"
             style={{
               position: 'fixed',
               inset: 0,
@@ -7874,6 +7876,7 @@ export const WatermarkView: React.FC = () => {
             }}
           >
             <motion.div
+              className="ea-crop-modal-sheet"
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -7894,6 +7897,7 @@ export const WatermarkView: React.FC = () => {
             >
               {/* Modal Header */}
               <div
+                className="ea-crop-modal-head"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -7916,6 +7920,7 @@ export const WatermarkView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFormatEditorOpen(false)}
+                  aria-label="Close"
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -7937,7 +7942,6 @@ export const WatermarkView: React.FC = () => {
                     e.currentTarget.style.backgroundColor = 'rgba(120, 120, 128, 0.2)';
                     e.currentTarget.style.color = 'var(--text-secondary)';
                   }}
-                  title="Close"
                 >
                   <FiX size={15} />
                 </button>
@@ -7945,6 +7949,7 @@ export const WatermarkView: React.FC = () => {
 
               {/* Modal Body: Choose Type & Enter Name */}
               <div
+                className="ea-crop-modal-body"
                 style={{
                   padding: '1.35rem 1.4rem',
                   display: 'flex',
@@ -7966,6 +7971,7 @@ export const WatermarkView: React.FC = () => {
                       Format Type
                     </label>
                     <div
+                      className="ea-crop-modal-type-grid"
                       style={{
                         display: 'grid',
                         gridTemplateColumns: '1fr 1fr',
@@ -7974,6 +7980,7 @@ export const WatermarkView: React.FC = () => {
                     >
                       {/* Option 1: Standard Crop & Watermark */}
                       <div
+                        className={`ea-crop-modal-type-card ${editorFormMode === 'standard' ? 'is-selected' : ''}`}
                         onClick={() => {
                           setEditorFormMode('standard');
                           if (!editorFormName.trim() || editorFormName.toLowerCase().includes('grid') || editorFormName.toLowerCase().includes('split')) {
@@ -7997,8 +8004,9 @@ export const WatermarkView: React.FC = () => {
                           transition: 'all 0.16s ease',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '12px' }}>
+                        <div className="ea-crop-type-top" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '12px' }}>
                           <div
+                            className="ea-crop-type-icon"
                             style={{
                               width: '34px',
                               height: '34px',
@@ -8016,6 +8024,7 @@ export const WatermarkView: React.FC = () => {
                           </div>
                           {editorFormMode === 'standard' ? (
                             <div
+                              className="ea-crop-type-check"
                               style={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -8031,6 +8040,7 @@ export const WatermarkView: React.FC = () => {
                             </div>
                           ) : (
                             <div
+                              className="ea-crop-type-check"
                               style={{
                                 width: '20px',
                                 height: '20px',
@@ -8041,16 +8051,19 @@ export const WatermarkView: React.FC = () => {
                             />
                           )}
                         </div>
-                        <div style={{ fontSize: '0.84375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', marginBottom: '4px' }}>
-                          Crop & Watermark
-                        </div>
-                        <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.42 }}>
-                          Aspect ratios (4:5, 1:1), framing, and watermark logo or text overlay.
+                        <div className="ea-crop-type-copy">
+                          <div style={{ fontSize: '0.84375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', marginBottom: '4px' }}>
+                            Crop & Watermark
+                          </div>
+                          <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.42 }}>
+                            Aspect ratios (4:5, 1:1), framing, and watermark logo or text overlay.
+                          </div>
                         </div>
                       </div>
 
                       {/* Option 2: Grid Split */}
                       <div
+                        className={`ea-crop-modal-type-card ${editorFormMode === 'grid' ? 'is-selected' : ''}`}
                         onClick={() => {
                           setEditorFormMode('grid');
                           if (!editorFormName.trim() || editorFormName.toLowerCase().includes('portrait') || editorFormName.toLowerCase().includes('instagram') || editorFormName.toLowerCase().includes('watermark')) {
@@ -8074,8 +8087,9 @@ export const WatermarkView: React.FC = () => {
                           transition: 'all 0.16s ease',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '12px' }}>
+                        <div className="ea-crop-type-top" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '12px' }}>
                           <div
+                            className="ea-crop-type-icon"
                             style={{
                               width: '34px',
                               height: '34px',
@@ -8093,6 +8107,7 @@ export const WatermarkView: React.FC = () => {
                           </div>
                           {editorFormMode === 'grid' ? (
                             <div
+                              className="ea-crop-type-check"
                               style={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -8108,6 +8123,7 @@ export const WatermarkView: React.FC = () => {
                             </div>
                           ) : (
                             <div
+                              className="ea-crop-type-check"
                               style={{
                                 width: '20px',
                                 height: '20px',
@@ -8118,11 +8134,13 @@ export const WatermarkView: React.FC = () => {
                             />
                           )}
                         </div>
-                        <div style={{ fontSize: '0.84375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', marginBottom: '4px' }}>
-                          Social Grid Split
-                        </div>
-                        <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.42 }}>
-                          Multi-tile photo slicing (2, 3, 4, 6 tiles) and carousel previews.
+                        <div className="ea-crop-type-copy">
+                          <div style={{ fontSize: '0.84375rem', fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', marginBottom: '4px' }}>
+                            Social Grid Split
+                          </div>
+                          <div style={{ fontSize: '0.71875rem', color: 'var(--text-muted)', lineHeight: 1.42 }}>
+                            Multi-tile photo slicing (2, 3, 4, 6 tiles) and carousel previews.
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -8142,6 +8160,7 @@ export const WatermarkView: React.FC = () => {
                       Format Name
                     </label>
                     <input
+                      className="ea-crop-modal-input"
                       type="text"
                       value={editorFormName}
                       onChange={(e) => setEditorFormName(e.target.value)}
@@ -8153,28 +8172,28 @@ export const WatermarkView: React.FC = () => {
                       }}
                       placeholder={
                         editorFormMode === 'grid'
-                          ? 'e.g. FB 2-Square Grid Cut, 3-Tile Panorama'
-                          : 'e.g. Bolthaven - Watermark, Instagram 4:5 Feed'
+                          ? 'e.g. 2-Square Grid Split'
+                          : 'e.g. Instagram 4:5 Post'
                       }
                       style={{
                         width: '100%',
                         height: '44px',
                         padding: '0 14px',
                         borderRadius: '12px',
-                        border: '0.5px solid var(--border-color)',
-                        backgroundColor: 'rgba(118, 118, 128, 0.14)',
+                        border: 'none',
+                        backgroundColor: 'rgba(118, 118, 128, 0.16)',
                         color: 'var(--text-primary)',
-                        fontSize: '0.90625rem',
+                        fontSize: '0.9375rem',
                         outline: 'none',
                         boxSizing: 'border-box',
-                        transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+                        transition: 'background-color 0.15s ease, box-shadow 0.15s ease',
                       }}
                       onFocus={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                        e.currentTarget.style.boxShadow = 'var(--focus-ring)';
+                        e.currentTarget.style.backgroundColor = 'rgba(118, 118, 128, 0.22)';
+                        e.currentTarget.style.boxShadow = '0 0 0 2px var(--accent-primary-alpha)';
                       }}
                       onBlur={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--border-color)';
+                        e.currentTarget.style.backgroundColor = 'rgba(118, 118, 128, 0.16)';
                         e.currentTarget.style.boxShadow = 'none';
                       }}
                       autoFocus
@@ -8184,13 +8203,14 @@ export const WatermarkView: React.FC = () => {
 
               {/* Modal Footer */}
               <div
+                className="ea-crop-modal-footer"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'flex-end',
                   gap: '10px',
-                  padding: '1rem 1.4rem',
-                  borderTop: '0.5px solid var(--border-color)',
+                  padding: '0.85rem 1.4rem 1.25rem',
+                  borderTop: 'none',
                 }}
               >
                 <button

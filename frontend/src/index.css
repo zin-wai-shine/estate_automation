@@ -13276,20 +13276,41 @@ button.ea-set-row.is-clickable:hover {
   flex-shrink: 0;
 }
 
+@keyframes contractMenuPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .contract-popover-menu {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 6px);
   right: 0;
-  min-width: 150px;
-  padding: 5px;
-  border-radius: 10px;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  min-width: 164px;
+  padding: 6px;
+  border-radius: 14px;
+  background-color: rgba(38, 38, 42, 0.88);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.46), 0 4px 12px rgba(0, 0, 0, 0.22), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   z-index: 60;
+  transform-origin: top right;
+  animation: contractMenuPop 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+[data-theme='light'] .contract-popover-menu {
+  background-color: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
 }
 
 .contract-popover-key-info {
@@ -13846,9 +13867,9 @@ button.ea-set-row.is-clickable:hover {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 62vh;
+    bottom: calc(62vh - 4px);
     z-index: 1202;
-    padding: 10px 18px 14px;
+    padding: 10px 18px 16px;
     border-radius: 26px 26px 0 0;
     background-color: var(--bg-secondary);
     border-top: 0.5px solid rgba(255, 255, 255, 0.1);
@@ -13932,7 +13953,7 @@ button.ea-set-row.is-clickable:hover {
     background-color: rgba(118, 118, 128, 0.3);
   }
 
-  /* Quick Tools Sheet Body — calm borderless Apple tiles */
+  /* Quick Tools Sheet Body — locked seamlessly beneath sheet header */
   .contract-mob-tools-sheet {
     display: block;
     position: fixed;
@@ -13943,12 +13964,11 @@ button.ea-set-row.is-clickable:hover {
     z-index: 1201;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    padding: 8px 18px max(34px, env(safe-area-inset-bottom, 0px));
+    padding: 12px 18px max(34px, env(safe-area-inset-bottom, 0px));
     background-color: var(--bg-secondary);
     box-sizing: border-box;
     user-select: none;
     -webkit-user-select: none;
-    animation: contractSheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .contract-mob-tools-grid {
@@ -14034,7 +14054,7 @@ button.ea-set-row.is-clickable:hover {
     animation: contractSheetSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  /* Mount RightPanel (Assign) & LeftPanel (Pages) inside bottom sheet */
+  /* Mount RightPanel (Assign) & LeftPanel (Pages) locked seamlessly beneath sheet header */
   .contract-workspace-grid.mobile-pane-assign .contract-right-panel,
   .contract-workspace-grid.mobile-pane-structure .contract-left-panel {
     display: flex;
@@ -14051,10 +14071,9 @@ button.ea-set-row.is-clickable:hover {
     background-color: var(--bg-secondary);
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    padding: 8px 18px max(34px, env(safe-area-inset-bottom, 0px));
+    padding: 12px 18px max(34px, env(safe-area-inset-bottom, 0px));
     gap: 16px;
     box-sizing: border-box;
-    animation: contractSheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   /* Assign sheet — calm borderless Apple inset hierarchy */
@@ -14811,13 +14830,305 @@ button.ea-set-row.is-clickable:hover {
   opacity: 0.9;
 }
 
-@media (max-width: 640px) {
-  .contract-sign-center-popover {
-    top: 72px;
+.contract-sign-mob-only-label {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .contract-sign-mob-only-label {
+    display: inline;
   }
-  .contract-sign-presets-row,
+
+  .contract-sign-center-popover,
+  .contract-footer-center-popover {
+    top: auto !important;
+    left: 12px !important;
+    right: 12px !important;
+    bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: calc(100vw - 24px) !important;
+    max-height: 78vh !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 24px !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
+    background-color: var(--bg-secondary) !important;
+    box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.42) !important;
+    z-index: 1250 !important;
+    animation: contractSheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  [data-theme='light'] .contract-sign-center-popover,
+  [data-theme='light'] .contract-footer-center-popover {
+    border: 0.5px solid rgba(15, 23, 42, 0.08) !important;
+    box-shadow: 0 -14px 40px rgba(15, 23, 42, 0.16) !important;
+  }
+
+  /* Clean Apple sheet header */
+  .contract-sign-center-header {
+    padding: 16px 18px 10px !important;
+    border-bottom: none !important;
+  }
+
+  .contract-sign-center-title-wrap strong {
+    font-size: 0.96rem !important;
+    font-weight: 650 !important;
+    letter-spacing: -0.02em !important;
+  }
+
+  .contract-sign-center-header-actions {
+    gap: 10px !important;
+  }
+
+  .contract-sign-center-header-actions .contract-tiny-action {
+    width: 32px !important;
+    height: 32px !important;
+    border-radius: 9999px !important;
+    border: none !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+    color: var(--text-secondary) !important;
+  }
+
+  /* Segmented pill tabs instead of harsh underline bar */
+  .contract-sign-target-tabs {
+    margin: 4px 18px 2px !important;
+    padding: 3px !important;
+    gap: 3px !important;
+    border: none !important;
+    border-radius: 9999px !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+  }
+
+  .contract-sign-target-tab {
+    flex: 1 1 0 !important;
+    justify-content: center !important;
+    height: 34px !important;
+    padding: 0 12px !important;
+    border: none !important;
+    border-radius: 9999px !important;
+    font-size: 0.8125rem !important;
+    font-weight: 600 !important;
+    color: var(--text-secondary) !important;
+    white-space: nowrap !important;
+  }
+
+  .contract-sign-target-tab.is-active {
+    background-color: var(--bg-surface-hover) !important;
+    color: var(--text-primary) !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important;
+  }
+
+  [data-theme='light'] .contract-sign-target-tab.is-active {
+    background-color: #FFFFFF !important;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1) !important;
+  }
+
+  .contract-sign-popover-content {
+    padding: 14px 18px max(24px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .contract-sign-editor-body,
+  .contract-sign-page-override-wrap {
+    gap: 16px !important;
+  }
+
+  .contract-sign-toolbar-clean {
+    gap: 12px !important;
+  }
+
+  /* 2x2 calm borderless preset tiles */
+  .contract-sign-presets-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .contract-sign-preset-chip {
+    height: 38px !important;
+    border: none !important;
+    border-radius: 12px !important;
+    background-color: rgba(255, 255, 255, 0.06) !important;
+    color: var(--text-primary) !important;
+    font-size: 0.8125rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
+    transition: transform 0.12s ease, background-color 0.14s ease !important;
+  }
+
+  [data-theme='light'] .contract-sign-preset-chip {
+    background-color: rgba(118, 118, 128, 0.1) !important;
+  }
+
+  .contract-sign-preset-chip:active {
+    transform: scale(0.97) !important;
+    background-color: rgba(255, 255, 255, 0.12) !important;
+  }
+
+  /* Grouped calm inset controls card (Cols, Show, Size, + Box) */
+  .contract-sign-cols-bar {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 12px !important;
+    padding: 13px 14px !important;
+    border-radius: 16px !important;
+    background-color: rgba(255, 255, 255, 0.045) !important;
+  }
+
+  [data-theme='light'] .contract-sign-cols-bar {
+    background-color: #FFFFFF !important;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05) !important;
+  }
+
+  .contract-sign-cols-bar .contract-sign-inline-group {
+    width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    margin-left: 0 !important;
+  }
+
+  .contract-sign-mini-label {
+    font-size: 0.8rem !important;
+    font-weight: 500 !important;
+    color: var(--text-secondary) !important;
+    min-width: 38px !important;
+  }
+
+  .contract-sign-cols-bar .contract-sign-add-box-btn {
+    height: 30px !important;
+    padding: 0 11px !important;
+    border: none !important;
+    border-radius: 9999px !important;
+    background-color: var(--accent-primary-alpha) !important;
+    color: var(--accent-primary) !important;
+    font-size: 0.76rem !important;
+    font-weight: 600 !important;
+    flex-shrink: 0 !important;
+  }
+
+  .contract-sign-size-group .ea-select__trigger {
+    border: none !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+    border-radius: 10px !important;
+  }
+
+  /* Soft borderless segmented pills (no harsh glowing white) */
+  .contract-sign-center-popover .contract-seg-mini {
+    border: none !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+    padding: 3px !important;
+    border-radius: 9999px !important;
+    gap: 2px !important;
+  }
+
+  .contract-sign-center-popover .contract-seg-mini button {
+    height: 28px !important;
+    min-width: 32px !important;
+    padding: 0 10px !important;
+    border: none !important;
+    border-radius: 9999px !important;
+    font-size: 0.76rem !important;
+    font-weight: 600 !important;
+    color: var(--text-secondary) !important;
+    background: transparent !important;
+  }
+
+  .contract-sign-center-popover .contract-seg-mini button.is-active {
+    background-color: var(--bg-surface-hover) !important;
+    color: var(--text-primary) !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22) !important;
+  }
+
+  [data-theme='light'] .contract-sign-center-popover .contract-seg-mini button.is-active {
+    background-color: #FFFFFF !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12) !important;
+  }
+
+  .contract-sign-center-popover .contract-seg-mini.is-icons button {
+    min-width: 32px !important;
+    padding: 0 !important;
+  }
+
+  /* Calm borderless signature box cards */
   .contract-sign-center-boxes-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  .contract-sign-box-card {
+    border: none !important;
+    border-radius: 18px !important;
+    padding: 15px 16px !important;
+    gap: 12px !important;
+    background-color: rgba(255, 255, 255, 0.055) !important;
+  }
+
+  [data-theme='light'] .contract-sign-box-card {
+    background-color: #FFFFFF !important;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06) !important;
+  }
+
+  .contract-sign-box-title {
+    font-size: 0.875rem !important;
+    font-weight: 650 !important;
+    letter-spacing: -0.015em !important;
+  }
+
+  .contract-sign-box-head-actions {
+    gap: 6px !important;
+  }
+
+  .contract-sign-box-head-actions .contract-tiny-action {
+    width: 30px !important;
+    height: 30px !important;
+    border-radius: 9999px !important;
+    border: none !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+  }
+
+  .contract-sign-box-card .contract-input-sm {
+    height: 40px !important;
+    padding: 0 13px !important;
+    border: none !important;
+    border-radius: 12px !important;
+    background-color: rgba(0, 0, 0, 0.24) !important;
+    font-size: 0.875rem !important;
+    color: var(--text-primary) !important;
+  }
+
+  [data-theme='light'] .contract-sign-box-card .contract-input-sm {
+    background-color: rgba(118, 118, 128, 0.1) !important;
+  }
+
+  .contract-sign-tag-btn {
+    width: 40px !important;
+    height: 40px !important;
+    border: none !important;
+    border-radius: 12px !important;
+    background-color: rgba(118, 118, 128, 0.18) !important;
+  }
+
+  .contract-sign-date-toggle-row {
+    padding-top: 10px !important;
+    border-top: 0.5px solid var(--border-color) !important;
+    font-size: 0.84rem !important;
+    font-weight: 500 !important;
+    color: var(--text-primary) !important;
+  }
+
+  .contract-sign-center-popover .contract-sign-empty-state {
+    border: none !important;
+    background-color: rgba(255, 255, 255, 0.045) !important;
+    border-radius: 16px !important;
+    padding: 28px 20px !important;
+  }
+
+  [data-theme='light'] .contract-sign-center-popover .contract-sign-empty-state {
+    background-color: rgba(118, 118, 128, 0.08) !important;
   }
 }
 
@@ -15773,6 +16084,82 @@ button.ea-set-row.is-clickable:hover {
   }
 }
 
+@keyframes cfSearchBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes cfSearchBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes cfSearchBgExpand {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scaleX(0.14);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(1);
+  }
+}
+
+@keyframes cfSearchBgCollapse {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scaleX(0.14);
+  }
+}
+
+@keyframes cfSearchContentIn {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cfSearchContentOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+}
+
+@keyframes cfSearchCancelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cfSearchCancelOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+}
+
 .cf-nav-search-overlay {
   position: fixed;
   top: 0;
@@ -15785,28 +16172,78 @@ button.ea-set-row.is-clickable:hover {
   gap: 10px;
   padding: 0 14px;
   box-sizing: border-box;
-  background-color: var(--bg-secondary);
-  border-bottom: 0.5px solid var(--border-color);
-  animation: cfSearchBarReveal 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  background-color: var(--bg-main);
+  border-bottom: none;
+  will-change: opacity;
+  transform: translateZ(0);
+}
+
+.cf-nav-search-overlay.is-open {
+  animation: cfSearchBackdropIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cf-nav-search-overlay.is-closing {
+  pointer-events: none;
+  animation: cfSearchBackdropOut 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .cf-nav-search-field {
+  position: relative;
   flex: 1;
   min-width: 0;
-  height: 38px;
-  padding: 0 8px 0 12px;
+  height: 40px;
+  padding: 0 10px 0 14px;
   border-radius: 9999px;
-  background-color: rgba(118, 118, 128, 0.18);
+  background: transparent;
   border: none;
   display: flex;
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  transition: background-color 0.15s ease;
+  isolation: isolate;
 }
 
-.cf-nav-search-field:focus-within {
-  background-color: rgba(118, 118, 128, 0.24);
+/* Pure GPU-composited capsule expand (zero clip-path/blur repaint jank) */
+.cf-nav-search-field::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 9999px;
+  background-color: rgba(118, 118, 128, 0.16);
+  transform-origin: right center;
+  will-change: transform, opacity;
+  transition: background-color 0.16s ease;
+}
+
+.cf-nav-search-overlay.is-open .cf-nav-search-field::before {
+  animation: cfSearchBgExpand 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cf-nav-search-overlay.is-closing .cf-nav-search-field::before {
+  animation: cfSearchBgCollapse 0.2s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.cf-nav-search-field:focus-within::before {
+  background-color: rgba(118, 118, 128, 0.22);
+}
+
+.cf-nav-search-icon,
+.cf-nav-search-field input,
+.cf-nav-search-clear {
+  will-change: transform, opacity;
+}
+
+.cf-nav-search-overlay.is-open .cf-nav-search-icon,
+.cf-nav-search-overlay.is-open .cf-nav-search-field input,
+.cf-nav-search-overlay.is-open .cf-nav-search-clear {
+  animation: cfSearchContentIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both;
+}
+
+.cf-nav-search-overlay.is-closing .cf-nav-search-icon,
+.cf-nav-search-overlay.is-closing .cf-nav-search-field input,
+.cf-nav-search-overlay.is-closing .cf-nav-search-clear {
+  animation: cfSearchContentOut 0.14s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .cf-nav-search-icon {
@@ -15848,6 +16285,10 @@ button.ea-set-row.is-clickable:hover {
   flex-shrink: 0;
 }
 
+.cf-nav-search-clear:active {
+  transform: scale(0.9);
+}
+
 .cf-nav-search-cancel {
   border: none;
   background: transparent;
@@ -15859,6 +16300,54 @@ button.ea-set-row.is-clickable:hover {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+  will-change: transform, opacity;
+}
+
+.cf-nav-search-overlay.is-open .cf-nav-search-cancel {
+  animation: cfSearchCancelIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
+}
+
+.cf-nav-search-overlay.is-closing .cf-nav-search-cancel {
+  animation: cfSearchCancelOut 0.14s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+/* Desktop: keep search compact & right-aligned instead of covering the full navbar */
+@media (min-width: 769px) {
+  .cf-nav-search-overlay {
+    left: auto !important;
+    right: 20px !important;
+    width: min(340px, calc(100vw - 280px)) !important;
+    padding: 0 !important;
+    gap: 8px;
+    background-color: transparent !important;
+    justify-content: flex-end;
+  }
+
+  .cf-nav-search-field {
+    height: 36px;
+    padding: 0 10px 0 13px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
+    border-radius: 9999px;
+  }
+
+  .cf-nav-search-field::before {
+    background-color: var(--bg-surface);
+    border: 0.5px solid var(--border-color);
+  }
+
+  .cf-nav-search-field:focus-within::before {
+    background-color: var(--bg-surface);
+    border-color: var(--accent-primary);
+  }
+
+  .cf-nav-search-field input {
+    font-size: 0.875rem;
+  }
+
+  .cf-nav-search-cancel {
+    font-size: 0.875rem;
+    padding: 4px 4px;
+  }
 }
 
 @media (max-width: 768px) {
@@ -16251,21 +16740,28 @@ button.ea-set-row.is-clickable:hover {
 }
 
 .contract-file-more-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 9999px;
-  border: 1px solid var(--border-color);
-  background-color: rgba(255, 255, 255, 0.06);
+  border: none;
+  background: transparent;
   color: var(--text-secondary);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   box-shadow: none;
   outline: none;
-  opacity: 0.86;
-  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+  opacity: 0.78;
+  transition: opacity 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.contract-file-more-btn svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 2.2;
 }
 
 .contract-file-card:hover .contract-file-more-btn,
@@ -16275,19 +16771,24 @@ button.ea-set-row.is-clickable:hover {
 
 .contract-file-more-btn:hover,
 .contract-file-more-btn.is-open {
-  background-color: var(--bg-surface-hover);
+  background: transparent;
   color: var(--text-primary);
 }
 
+.contract-file-more-btn:active {
+  transform: scale(0.9);
+  background: transparent;
+}
+
 [data-theme='light'] .contract-file-more-btn {
-  background-color: rgba(255, 255, 255, 0.88);
-  border-color: rgba(15, 23, 42, 0.1);
-  color: #475569;
+  background: transparent;
+  border: none;
+  color: rgba(60, 60, 67, 0.68);
 }
 
 [data-theme='light'] .contract-file-more-btn:hover,
 [data-theme='light'] .contract-file-more-btn.is-open {
-  background-color: #FFFFFF;
+  background: transparent;
   color: #0F172A;
 }
 
@@ -16354,52 +16855,112 @@ button.ea-set-row.is-clickable:hover {
 }
 
 .contract-file-popover {
-  min-width: 164px;
+  min-width: 196px;
   width: max-content;
-  padding: 5px;
-  border-radius: 12px;
-  background-color: rgba(24, 24, 28, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.2);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  padding: 6px;
+  border-radius: 16px;
+  background-color: rgba(38, 38, 42, 0.88);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 22px 52px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
   z-index: 95;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 [data-theme='light'] .contract-file-popover {
-  background-color: rgba(255, 255, 255, 0.95);
-  border-color: rgba(15, 23, 42, 0.12);
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+  background-color: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
 }
 
 .contract-file-popover.is-outside-right {
-  top: -2px;
-  left: calc(100% + 8px);
+  top: -4px;
+  left: calc(100% + 10px);
   right: auto;
+  transform-origin: top left;
 }
 
 .contract-file-popover.is-inside-below {
-  top: calc(100% + 6px);
+  top: calc(100% + 8px);
   right: 0;
   left: auto;
+  transform-origin: top right;
 }
 
 .contract-file-popover button {
-  padding: 6px 9px;
-  border-radius: 7px;
-  font-size: 0.74rem;
-  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
   white-space: nowrap;
+  color: var(--text-primary);
+  transition: background-color 0.12s ease, transform 0.1s ease;
 }
 
-.contract-popover-divider {
-  height: 1px;
-  margin: 3px 6px;
+.contract-file-popover button svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+
+.contract-file-popover button:hover:not(:disabled),
+.contract-file-popover button:active:not(:disabled) {
   background-color: rgba(255, 255, 255, 0.09);
 }
 
+[data-theme='light'] .contract-file-popover button:hover:not(:disabled),
+[data-theme='light'] .contract-file-popover button:active:not(:disabled) {
+  background-color: rgba(15, 23, 42, 0.06);
+}
+
+.contract-file-popover button.is-danger {
+  color: #FF453A;
+}
+
+.contract-file-popover button.is-danger svg {
+  color: #FF453A;
+  opacity: 0.95;
+}
+
+.contract-file-popover button.is-danger:hover:not(:disabled),
+.contract-file-popover button.is-danger:active:not(:disabled) {
+  background-color: rgba(255, 69, 58, 0.14);
+}
+
+.contract-popover-divider {
+  height: 0.5px;
+  margin: 5px 10px;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
 [data-theme='light'] .contract-popover-divider {
-  background-color: rgba(15, 23, 42, 0.08);
+  background-color: rgba(15, 23, 42, 0.09);
+}
+
+@media (max-width: 768px) {
+  .contract-file-popover {
+    min-width: 206px;
+  }
+
+  .contract-file-popover button {
+    height: 42px;
+    padding: 0 14px;
+    font-size: 0.875rem;
+  }
+
+  .contract-file-popover button svg {
+    width: 16px;
+    height: 16px;
+  }
 }
 
 .contract-files-list {
@@ -18965,45 +19526,88 @@ button.ea-set-row.is-clickable:hover {
   }
 
   .ea-crop-home-shell {
-    padding: 0.65rem 0.875rem 2.5rem !important;
-    gap: 0.875rem !important;
+    padding: 0.75rem 1rem 2.75rem !important;
+    gap: 1rem !important;
   }
 
-  /* Compact circular header pills so "Crop & Cut Studio" fits with zero clipping */
-  .ea-crop-hdr-studio-btn,
-  .ea-crop-hdr-new-btn {
-    width: 34px !important;
-    height: 34px !important;
-    min-width: 34px !important;
+  /* Perfect 38x38 circular navbar buttons (overrides global 42px portal rule) */
+  #header-action-portal button.ea-crop-hdr-studio-btn,
+  #header-action-portal button.ea-crop-hdr-new-btn {
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
+    max-width: 38px !important;
+    max-height: 38px !important;
     padding: 0 !important;
     gap: 0 !important;
+    border-radius: 9999px !important;
+    border: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
     justify-content: center !important;
+    flex-shrink: 0 !important;
+    box-sizing: border-box !important;
   }
 
-  /* Full-width balanced segmented control (All | Crop | Grid) */
+  #header-action-portal button.ea-crop-hdr-studio-btn {
+    background-color: rgba(118, 118, 128, 0.2) !important;
+    color: var(--text-primary) !important;
+  }
+
+  [data-theme='light'] #header-action-portal button.ea-crop-hdr-studio-btn {
+    background-color: rgba(118, 118, 128, 0.12) !important;
+  }
+
+  #header-action-portal button.ea-crop-hdr-studio-btn svg,
+  #header-action-portal button.ea-crop-hdr-new-btn svg {
+    width: 17px !important;
+    height: 17px !important;
+  }
+
+  /* Full-width calm borderless search pill on mobile */
+  .ea-crop-search-pill {
+    max-width: none !important;
+    height: 40px !important;
+    border: none !important;
+  }
+
+  /* Full-width clean Apple segmented control (All | Crop | Grid) */
   .ea-crop-seg-track {
     width: 100% !important;
     display: flex !important;
+    padding: 3px !important;
+    gap: 2px !important;
+    border: none !important;
     box-sizing: border-box !important;
     overflow: hidden !important;
   }
 
   .ea-crop-seg-btn {
     flex: 1 1 0 !important;
+    height: 32px !important;
     justify-content: center !important;
-    padding: 0 8px !important;
-    gap: 5px !important;
-    font-size: 0.75rem !important;
+    padding: 0 10px !important;
+    gap: 6px !important;
+    font-size: 0.8125rem !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
   }
 
-  /* Sleek horizontal iOS Shortcuts-style format rows */
+  /* Sleek borderless horizontal iOS Shortcuts-style format rows */
   .ea-crop-format-card {
     flex-direction: row !important;
     align-items: center !important;
     gap: 13px !important;
-    padding: 10px 46px 10px 10px !important;
-    border-radius: 16px !important;
-    min-height: 76px !important;
+    padding: 11px 44px 11px 11px !important;
+    border: none !important;
+    border-radius: 18px !important;
+    min-height: 78px !important;
+    box-shadow: none !important;
+  }
+
+  [data-theme='light'] .ea-crop-format-card {
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05) !important;
   }
 
   .ea-crop-format-card:hover {
@@ -19014,8 +19618,21 @@ button.ea-set-row.is-clickable:hover {
     width: 58px !important;
     height: 58px !important;
     flex: 0 0 58px !important;
-    border-radius: 13px !important;
+    border: none !important;
+    border-radius: 14px !important;
     overflow: hidden !important;
+  }
+
+  .ea-crop-format-more-btn {
+    background: transparent !important;
+    border: none !important;
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  .ea-crop-format-more-btn svg {
+    width: 19px !important;
+    height: 19px !important;
   }
 
   .ea-crop-format-schematic-grid {
@@ -19905,5 +20522,145 @@ button.ea-set-row.is-clickable:hover {
     width: 32px !important;
     height: 32px !important;
     min-width: 32px !important;
+  }
+}
+
+
+/* Mobile Crop & Cut Studio Canvas + Create Format Modal (Apple HIG) */
+@media (max-width: 768px) {
+  .ea-crop-canvas-page {
+    height: auto !important;
+    min-height: 100vh !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .ea-crop-canvas-split {
+    flex-direction: column !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .ea-crop-canvas-topbar {
+    position: sticky !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    padding: calc(20px + env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px)) !important;
+    background-color: var(--bg-main) !important;
+    border-bottom: 0.5px solid var(--border-color) !important;
+    pointer-events: auto !important;
+    z-index: 60 !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .ea-crop-canvas-split > div:nth-child(2) {
+    width: 100% !important;
+    min-height: 320px !important;
+    padding: 16px 14px !important;
+    box-sizing: border-box !important;
+    flex: none !important;
+  }
+
+  .ea-crop-canvas-sidebar {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    border-top: 0.5px solid var(--border-color) !important;
+    padding-bottom: max(28px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  /* Create New Format modal -> clean native Apple bottom sheet */
+  .ea-crop-modal-backdrop {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .ea-crop-modal-sheet {
+    max-width: 100% !important;
+    width: 100% !important;
+    border-radius: 26px 26px 0 0 !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-bottom: none !important;
+    background-color: var(--bg-secondary) !important;
+    padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .ea-crop-modal-head {
+    padding: 18px 20px 10px !important;
+    border-bottom: none !important;
+  }
+
+  .ea-crop-modal-body {
+    padding: 10px 20px 14px !important;
+    gap: 1.15rem !important;
+  }
+
+  .ea-crop-modal-type-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+
+  .ea-crop-modal-type-card {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 14px !important;
+    padding: 14px 16px !important;
+    border-radius: 16px !important;
+    border: none !important;
+    background-color: rgba(255, 255, 255, 0.055) !important;
+  }
+
+  [data-theme='light'] .ea-crop-modal-type-card {
+    background-color: #FFFFFF !important;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06) !important;
+  }
+
+  .ea-crop-modal-type-card.is-selected {
+    background-color: rgba(var(--accent-rgb), 0.12) !important;
+    box-shadow: inset 0 0 0 1.25px var(--accent-primary) !important;
+  }
+
+  .ea-crop-type-top {
+    display: contents !important;
+  }
+
+  .ea-crop-type-icon {
+    order: 1 !important;
+    flex-shrink: 0 !important;
+    width: 38px !important;
+    height: 38px !important;
+    border-radius: 11px !important;
+  }
+
+  .ea-crop-type-copy {
+    order: 2 !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  .ea-crop-type-check {
+    order: 3 !important;
+    flex-shrink: 0 !important;
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  .ea-crop-modal-footer {
+    display: grid !important;
+    grid-template-columns: 1fr 1.6fr !important;
+    gap: 10px !important;
+    padding: 6px 20px 18px !important;
+  }
+
+  .ea-crop-modal-footer button {
+    height: 44px !important;
+    width: 100% !important;
+    justify-content: center !important;
   }
 }

@@ -10,6 +10,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import type { ContractDocument, ContractStyle } from '../types';
+import { ToggleSwitch } from '../../../components/ui/ToggleSwitch';
 import {
   formatFieldDisplayValue,
   getDisplayPageTitle,
@@ -183,19 +184,18 @@ export const PageFooterPopover: React.FC<PageFooterPopoverProps> = ({
         </div>
 
         <div className="contract-sign-center-header-actions">
-          <button
-            type="button"
-            className={`contract-pill-toggle ${isEnabled ? 'is-on' : ''}`}
-            onClick={() =>
+          <ToggleSwitch
+            checked={isEnabled}
+            onChange={(checked) =>
               onUpdateStyle({
-                showFooter: !isEnabled,
+                showFooter: checked,
                 footerAlign,
                 footerScope,
               })
             }
-          >
-            {isEnabled ? 'On' : 'Off'}
-          </button>
+            size="sm"
+            activeColor="var(--accent-primary)"
+          />
           <button
             type="button"
             className="contract-tiny-action"

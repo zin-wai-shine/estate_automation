@@ -11,6 +11,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import { Select } from '../../../components/ui/Select';
+import { ToggleSwitch } from '../../../components/ui/ToggleSwitch';
 import type {
   ContractDocument,
   ContractPage,
@@ -227,7 +228,8 @@ export const SignPlacePopover: React.FC<SignPlacePopoverProps> = ({
             </div>
 
             {isGlobal && (
-              <div className="contract-sign-inline-group">
+              <div className="contract-sign-inline-group contract-sign-scope-group">
+                <span className="contract-sign-mini-label contract-sign-mob-only-label">Show</span>
                 <div className="contract-seg-mini" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, auto)' }}>
                   {(
                     [
@@ -258,13 +260,14 @@ export const SignPlacePopover: React.FC<SignPlacePopoverProps> = ({
               </div>
             )}
 
-            <div className="contract-sign-inline-group" style={{ marginLeft: 'auto' }}>
+            <div className="contract-sign-inline-group contract-sign-size-group" style={{ marginLeft: 'auto' }}>
+              <span className="contract-sign-mini-label contract-sign-mob-only-label">Size</span>
               <Select
                 options={sizeOptions}
                 value={sizeStr}
                 onChange={(val) => commitConfig({ ...cfg, fontSize: parseFloat(val) })}
-                width="94px"
-                height="28px"
+                width="106px"
+                height="32px"
                 isSearchable={false}
               />
             </div>
@@ -452,18 +455,17 @@ export const SignPlacePopover: React.FC<SignPlacePopoverProps> = ({
 
               <div className="contract-sign-date-toggle-row">
                 <span>Date Line</span>
-                <button
-                  type="button"
-                  className={`contract-pill-toggle ${box.showDateLine ? 'is-on' : ''}`}
-                  onClick={() =>
+                <ToggleSwitch
+                  checked={Boolean(box.showDateLine)}
+                  onChange={(checked) =>
                     updateBox(box.id, {
-                      showDateLine: !box.showDateLine,
+                      showDateLine: checked,
                       dateLineText: box.dateLineText || '............ /............ /............',
                     })
                   }
-                >
-                  {box.showDateLine ? 'On' : 'Off'}
-                </button>
+                  size="sm"
+                  activeColor="var(--accent-primary)"
+                />
               </div>
             </div>
           ))}
@@ -487,20 +489,21 @@ export const SignPlacePopover: React.FC<SignPlacePopoverProps> = ({
         </div>
         <div className="contract-sign-center-header-actions">
           {isGlobal && (
-            <button
-              type="button"
-              className={`contract-pill-toggle ${doc.style.signPlace?.enabled ? 'is-on' : ''}`}
-              onClick={() => {
+            <ToggleSwitch
+              checked={Boolean(doc.style.signPlace?.enabled)}
+              onChange={(checked) => {
                 const curr = doc.style.signPlace;
                 if (!curr) {
-                  onUpdateGlobalSignPlace(createDefaultSignPlaceConfig('two_col_initials', doc.fields));
+                  if (checked) {
+                    onUpdateGlobalSignPlace(createDefaultSignPlaceConfig('two_col_initials', doc.fields));
+                  }
                 } else {
-                  onUpdateGlobalSignPlace({ ...curr, enabled: !curr.enabled });
+                  onUpdateGlobalSignPlace({ ...curr, enabled: checked });
                 }
               }}
-            >
-              {doc.style.signPlace?.enabled ? 'On' : 'Off'}
-            </button>
+              size="sm"
+              activeColor="var(--accent-primary)"
+            />
           )}
           <button
             type="button"

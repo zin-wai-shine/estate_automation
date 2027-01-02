@@ -215,9 +215,7 @@ export const ContractsView: React.FC = () => {
   );
 
   const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<ContractDocument | null>(null);
-  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState<boolean>(
-    () => initialWorkspace.contracts.length === 0
-  );
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState<boolean>(true);
 
   useEffect(() => {
     const onShowFiles = () => {
@@ -2581,7 +2579,7 @@ export const ContractsView: React.FC = () => {
       {studioMode === 'files' ? (
         <ContractFilesView
           contracts={contracts}
-          isLoading={isWorkspaceLoading && contracts.length === 0}
+          isLoading={isWorkspaceLoading}
           onOpenContract={handleOpenContractFile}
           onCreateNewContract={handleCreateNewContractFromLibrary}
           onDuplicateContract={handleDuplicateContractById}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { FiHash } from 'react-icons/fi';
 import { Select } from '../../../components/ui/Select';
+import { ToggleSwitch } from '../../../components/ui/ToggleSwitch';
 import type { ContractPageNumberPosition, ContractStyle } from '../types';
 
 interface PageNumbersPopoverProps {
@@ -57,19 +58,18 @@ export const PageNumbersPopover: React.FC<PageNumbersPopoverProps> = ({
         <span className="contract-dropdown-title">
           <FiHash /> Page Numbers
         </span>
-        <button
-          type="button"
-          className={`contract-pill-toggle ${isEnabled ? 'is-on' : ''}`}
-          onClick={() =>
+        <ToggleSwitch
+          checked={isEnabled}
+          onChange={(checked) =>
             onUpdateStyle({
-              showPageNumbers: !isEnabled,
+              showPageNumbers: checked,
               pageNumberPosition: currentPosition,
               pageNumberFormat: currentFormat,
             })
           }
-        >
-          {isEnabled ? 'On' : 'Off'}
-        </button>
+          size="sm"
+          activeColor="var(--accent-primary)"
+        />
       </div>
 
       {isEnabled ? (

@@ -3,8 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   FiPlus,
   FiSearch,
-  FiGrid,
-  FiList,
   FiFileText,
   FiCopy,
   FiTrash2,
@@ -14,7 +12,6 @@ import {
   FiX,
 } from 'react-icons/fi';
 import type { ContractDocument } from '../types';
-import { collectReferencedKeys } from '../utils/templateEngine';
 
 interface ContractFilesViewProps {
   contracts: ContractDocument[];
@@ -26,23 +23,6 @@ interface ContractFilesViewProps {
   onDeleteContract: (docId: string) => void;
   onExportPdf: (doc: ContractDocument) => Promise<void>;
   onExportDocx: (doc: ContractDocument) => Promise<void>;
-}
-
-function formatRelativeDate(ts: number): string {
-  if (!ts) return 'Recently';
-  const diff = Date.now() - ts;
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(ts).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
 }
 
 export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
@@ -58,9 +38,12 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [searchExpanded, setSearchExpanded] = useState(false);
-  const [viewLayout, setViewLayout] = useState<'grid' | 'list'>('grid');
+  const [searchClosing, setSearchClosing] = useState(false);
+  const searchCloseTimerRef = useRef<number | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [menuPlacement, setMenuPlacement] = useState<'outside-right' | 'inside-below'>('outside-right');
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; origin: string } | null>(null);
+  const menuPortalRef = useRef<HTMLDivElement | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [busyExportId, setBusyExportId] = useState<string | null>(null);
@@ -77,40 +60,109 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
     return () => window.removeEventListener('resize', syncPortal);
   }, []);
 
+  const measureSearchRect = () => {
+    const host = headerActionEl?.closest('header') || headerActionEl?.parentElement?.parentElement;
+    if (host) {
+      const r = host.getBoundingClientRect();
+      return {
+        top: Math.max(0, r.top),
+        left: Math.max(0, r.left),
+        width: r.width,
+        height: Math.max(52, r.height),
+      };
+    }
+    return {
+      top: 0,
+      left: 0,
+      width: window.innerWidth,
+      height: 56,
+    };
+  };
+
   useEffect(() => {
     if (!searchExpanded) {
-      setSearchBarRect(null);
       return;
     }
     const updateRect = () => {
-      const host = headerActionEl?.closest('header') || headerActionEl?.parentElement?.parentElement;
-      if (host) {
-        const r = host.getBoundingClientRect();
-        setSearchBarRect({
-          top: Math.max(0, r.top),
-          left: Math.max(0, r.left),
-          width: r.width,
-          height: Math.max(52, r.height),
-        });
-      } else {
-        setSearchBarRect({
-          top: 0,
-          left: 0,
-          width: window.innerWidth,
-          height: 56,
-        });
-      }
+      setSearchBarRect(measureSearchRect());
     };
-    updateRect();
     window.addEventListener('resize', updateRect);
     const id = window.setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 30);
+      searchInputRef.current?.focus({ preventScroll: true });
+    }, 260);
     return () => {
       window.removeEventListener('resize', updateRect);
       window.clearTimeout(id);
     };
   }, [searchExpanded, headerActionEl]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const closeMenu = () => {
+      setOpenMenuId(null);
+      setMenuPos(null);
+    };
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
+      if (menuPortalRef.current?.contains(target)) return;
+      if (menuTriggerRef.current?.contains(target)) return;
+      closeMenu();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenu();
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown, { passive: true });
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('resize', closeMenu);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', closeMenu, true);
+      window.removeEventListener('resize', closeMenu);
+    };
+  }, [openMenuId]);
+
+  const computeMenuPosition = (rect: DOMRect) => {
+    const isMob = window.innerWidth <= 768;
+    const menuW = isMob ? 206 : 196;
+    const menuH = isMob ? 248 : 216;
+    const pad = 12;
+    const topPad = isMob ? 24 : 12;
+    const bottomPad = isMob ? 34 : 16;
+    const gap = 8;
+
+    let left: number;
+    let originX: 'left' | 'right';
+    if (!isMob && window.innerWidth - rect.right - pad >= menuW + 10) {
+      left = rect.right + 10;
+      originX = 'left';
+    } else {
+      left = Math.max(pad, Math.min(rect.right - menuW, window.innerWidth - menuW - pad));
+      originX = rect.right - left > menuW * 0.5 ? 'right' : 'left';
+    }
+
+    const spaceBelow = window.innerHeight - rect.bottom - bottomPad;
+    const spaceAbove = rect.top - topPad;
+    let top: number;
+    let originY: 'top' | 'bottom';
+    if (spaceBelow >= menuH) {
+      top = rect.bottom + gap;
+      originY = 'top';
+    } else if (spaceAbove >= menuH || spaceAbove > spaceBelow) {
+      top = rect.top - menuH - gap;
+      originY = 'bottom';
+    } else {
+      top = window.innerHeight - menuH - bottomPad;
+      originY = 'bottom';
+    }
+    top = Math.max(topPad, Math.min(top, window.innerHeight - menuH - bottomPad));
+    return { top, left, origin: `${originY} ${originX}` };
+  };
+
+  const openMenuDoc = openMenuId ? contracts.find((c) => c.id === openMenuId) || null : null;
 
   const sortedContracts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -150,48 +202,59 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
     }
   };
 
+  const openSearch = () => {
+    if (searchCloseTimerRef.current) {
+      window.clearTimeout(searchCloseTimerRef.current);
+      searchCloseTimerRef.current = null;
+    }
+    setSearchBarRect(measureSearchRect());
+    setSearchClosing(false);
+    setSearchExpanded(true);
+  };
+
+  const closeSearch = () => {
+    searchInputRef.current?.blur();
+    setQuery('');
+    setSearchClosing(true);
+    if (searchCloseTimerRef.current) {
+      window.clearTimeout(searchCloseTimerRef.current);
+    }
+    searchCloseTimerRef.current = window.setTimeout(() => {
+      setSearchExpanded(false);
+      setSearchClosing(false);
+      setSearchBarRect(null);
+      searchCloseTimerRef.current = null;
+    }, 240);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (searchCloseTimerRef.current) window.clearTimeout(searchCloseTimerRef.current);
+    };
+  }, []);
+
   const navControls = (
     <div className="cf-nav-controls">
-      <span className="cf-nav-count" title={`${sortedContracts.length} contract files`}>
-        {sortedContracts.length}
-      </span>
-
       <button
         type="button"
         className={`cf-nav-icon-btn ${query.trim() ? 'has-query' : ''}`}
-        onClick={() => setSearchExpanded(true)}
+        onClick={openSearch}
         aria-label="Search contract files"
         title="Search files"
+        style={
+          searchExpanded && !searchClosing
+            ? { opacity: 0, pointerEvents: 'none', transform: 'scale(0.82)' }
+            : undefined
+        }
       >
-        <FiSearch size={16} />
+        <FiSearch size={17} />
       </button>
-
-      <div className="cf-nav-view-seg" role="group" aria-label="View layout">
-        <button
-          type="button"
-          className={viewLayout === 'grid' ? 'is-active' : ''}
-          onClick={() => setViewLayout('grid')}
-          title="Grid view"
-          aria-label="Grid view"
-        >
-          <FiGrid size={15} />
-        </button>
-        <button
-          type="button"
-          className={viewLayout === 'list' ? 'is-active' : ''}
-          onClick={() => setViewLayout('list')}
-          title="List view"
-          aria-label="List view"
-        >
-          <FiList size={15} />
-        </button>
-      </div>
     </div>
   );
 
-  const searchOverlay = searchExpanded && typeof document !== 'undefined' && createPortal(
+  const searchOverlay = (searchExpanded || searchClosing) && typeof document !== 'undefined' && createPortal(
     <div
-      className="cf-nav-search-overlay"
+      className={`cf-nav-search-overlay ${searchClosing ? 'is-closing' : 'is-open'}`}
       style={searchBarRect ? {
         top: `${searchBarRect.top}px`,
         left: `${searchBarRect.left}px`,
@@ -210,10 +273,7 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setQuery('');
-              setSearchExpanded(false);
-            }
+            if (e.key === 'Escape') closeSearch();
           }}
         />
         {query && (
@@ -233,10 +293,7 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
       <button
         type="button"
         className="cf-nav-search-cancel"
-        onClick={() => {
-          setQuery('');
-          setSearchExpanded(false);
-        }}
+        onClick={closeSearch}
       >
         Cancel
       </button>
@@ -262,39 +319,30 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
           )}
 
           {isLoading ? (
-            <div className="contract-files-grid">
-              {Array.from({ length: 5 }).map((_, idx) => (
+            <div className="contract-files-grid" aria-busy="true" aria-label="Loading contracts">
+              {Array.from({ length: 8 }).map((_, idx) => (
                 <div key={idx} className="contract-file-card contract-file-skeleton-card">
                   <div className="contract-file-preview">
-                    <div className="contract-file-mini-paper ea-skeleton" />
+                    <div
+                      className={`contract-file-mini-paper ${idx === 0 ? 'ea-skeleton-muted' : 'ea-skeleton'}`}
+                    />
                   </div>
                   <div className="contract-file-caption">
-                    <span className="contract-file-skeleton-name ea-skeleton-muted" />
+                    <span
+                      className="contract-file-skeleton-name ea-skeleton-muted"
+                      style={{ width: idx === 0 ? '56%' : idx % 2 === 0 ? '74%' : '64%' }}
+                    />
                   </div>
                 </div>
               ))}
             </div>
-          ) : (query.trim() && sortedContracts.length === 0) ||
-          (viewLayout === 'list' && sortedContracts.length === 0) ? (
+          ) : query.trim() && sortedContracts.length === 0 ? (
             <div className="contract-files-empty">
               <FiFileText className="contract-files-empty-icon" />
-              <h3>{query.trim() ? 'No matching contract files' : 'No contracts created yet'}</h3>
-              <p>
-                {query.trim()
-                  ? `No saved contracts match "${query.trim()}".`
-                  : 'Create your first smart contract with editable fields, dynamic tables, and instant PDF/Word export.'}
-              </p>
-              {!query.trim() && (
-                <button
-                  type="button"
-                  className="contract-files-primary-btn"
-                  onClick={() => onCreateNewContract()}
-                >
-                  <FiPlus /> Create First Contract
-                </button>
-              )}
+              <h3>No matching contract files</h3>
+              <p>No saved contracts match &ldquo;{query.trim()}&rdquo;.</p>
             </div>
-          ) : viewLayout === 'grid' ? (
+          ) : (
             <div className="contract-files-grid">
               {!query.trim() && (
                 <button
@@ -344,60 +392,18 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
                           onClick={(e) => {
                             if (isMenuOpen) {
                               setOpenMenuId(null);
+                              setMenuPos(null);
                               return;
                             }
+                            menuTriggerRef.current = e.currentTarget;
                             const rect = e.currentTarget.getBoundingClientRect();
-                            const roomRight =
-                              typeof window !== 'undefined' ? window.innerWidth - rect.right : 0;
-                            setMenuPlacement(roomRight >= 190 ? 'outside-right' : 'inside-below');
+                            setMenuPos(computeMenuPosition(rect));
                             setOpenMenuId(doc.id);
                           }}
-                          title="File actions"
+                          aria-label="File actions"
                         >
                           <FiMoreHorizontal />
                         </button>
-
-                        {isMenuOpen && (
-                          <div className={`contract-popover-menu contract-file-popover is-${menuPlacement}`}>
-                            <button type="button" onClick={() => startRename(doc)}>
-                              <FiEdit2 /> Rename
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                onDuplicateContract(doc.id);
-                              }}
-                            >
-                              <FiCopy /> Duplicate
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyExportId === doc.id}
-                              onClick={() => handleCardExport(doc, 'pdf')}
-                            >
-                              <FiDownload /> Export PDF
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyExportId === doc.id}
-                              onClick={() => handleCardExport(doc, 'docx')}
-                            >
-                              <FiFileText /> Export Word (.docx)
-                            </button>
-                            <div className="contract-popover-divider" />
-                            <button
-                              type="button"
-                              className="is-danger"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                onDeleteContract(doc.id);
-                              }}
-                            >
-                              <FiTrash2 /> Delete
-                            </button>
-                          </div>
-                        )}
                       </div>
                     </div>
 
@@ -427,102 +433,85 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
                 );
               })}
             </div>
-          ) : (
-            <div className="contract-files-list">
-              {sortedContracts.map((doc) => {
-                const usedCount = collectReferencedKeys(doc.pages).length;
-                const pageCount = doc.pages.length;
-                const isRenaming = renamingId === doc.id;
-
-                return (
-                  <div
-                    key={doc.id}
-                    className="contract-file-list-row"
-                    onClick={() => {
-                      if (!isRenaming) onOpenContract(doc.id);
-                    }}
-                  >
-                    <div className="contract-file-list-main">
-                      <span className="contract-file-list-icon">
-                        <FiFileText />
-                      </span>
-                      <div className="contract-file-list-text">
-                        {isRenaming ? (
-                          <input
-                            type="text"
-                            autoFocus
-                            className="contract-file-rename-input"
-                            value={renameDraft}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => commitRename(doc.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') commitRename(doc.id);
-                              if (e.key === 'Escape') setRenamingId(null);
-                            }}
-                          />
-                        ) : (
-                          <strong>{doc.name || 'Untitled Contract'}</strong>
-                        )}
-                        <small>
-                          {pageCount} {pageCount === 1 ? 'page' : 'pages'} · {usedCount}{' '}
-                          {usedCount === 1 ? 'field' : 'fields'} · Updated{' '}
-                          {formatRelativeDate(doc.updatedAt)}
-                        </small>
-                      </div>
-                    </div>
-
-                    <div
-                      className="contract-file-list-actions"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="contract-toolbar-btn"
-                        onClick={() => onOpenContract(doc.id)}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="contract-tiny-action"
-                        onClick={() => startRename(doc)}
-                        title="Rename"
-                      >
-                        <FiEdit2 />
-                      </button>
-                      <button
-                        type="button"
-                        className="contract-tiny-action"
-                        onClick={() => onDuplicateContract(doc.id)}
-                        title="Duplicate"
-                      >
-                        <FiCopy />
-                      </button>
-                      <button
-                        type="button"
-                        className="contract-tiny-action"
-                        onClick={() => handleCardExport(doc, 'pdf')}
-                        title="Download PDF"
-                      >
-                        <FiDownload />
-                      </button>
-                      <button
-                        type="button"
-                        className="contract-tiny-action is-danger"
-                        onClick={() => onDeleteContract(doc.id)}
-                        title="Delete file"
-                      >
-                        <FiTrash2 />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           )}
         </section>
       </div>
+
+      {openMenuDoc &&
+        menuPos &&
+        createPortal(
+          <div
+            ref={menuPortalRef}
+            className="contract-popover-menu contract-file-popover"
+            role="menu"
+            style={{
+              position: 'fixed',
+              top: `${menuPos.top}px`,
+              left: `${menuPos.left}px`,
+              right: 'auto',
+              transformOrigin: menuPos.origin,
+              zIndex: 1300,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button type="button" role="menuitem" onClick={() => startRename(openMenuDoc)}>
+              <span>Rename</span>
+              <FiEdit2 />
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuId(null);
+                setMenuPos(null);
+                onDuplicateContract(openMenuDoc.id);
+              }}
+            >
+              <span>Duplicate</span>
+              <FiCopy />
+            </button>
+            <div className="contract-popover-divider" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busyExportId === openMenuDoc.id}
+              onClick={() => {
+                setMenuPos(null);
+                handleCardExport(openMenuDoc, 'pdf');
+              }}
+            >
+              <span>Export PDF</span>
+              <FiDownload />
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busyExportId === openMenuDoc.id}
+              onClick={() => {
+                setMenuPos(null);
+                handleCardExport(openMenuDoc, 'docx');
+              }}
+            >
+              <span>Export Word</span>
+              <FiFileText />
+            </button>
+            <div className="contract-popover-divider" />
+            <button
+              type="button"
+              role="menuitem"
+              className="is-danger"
+              onClick={() => {
+                setOpenMenuId(null);
+                setMenuPos(null);
+                onDeleteContract(openMenuDoc.id);
+              }}
+            >
+              <span>Delete</span>
+              <FiTrash2 />
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

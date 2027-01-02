@@ -1085,37 +1085,27 @@ export const PropertiesListRouteSkeleton: React.FC = () => (
  * Matches the Contracts Files & Templates library landing page layout.
  */
 export const ContractFilesSkeleton: React.FC = () => (
-  <div className="contract-files-page">
+  <div className="contract-files-page" aria-busy="true" aria-label="Loading contracts">
     <div className="contract-files-container">
-      <div className="contract-files-section">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Skeleton width="128px" height="18px" />
-            <Skeleton width="28px" height="22px" borderRadius="9999px" muted />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Skeleton width="220px" height="34px" borderRadius="9px" muted />
-            <Skeleton width="62px" height="34px" borderRadius="8px" muted />
-          </div>
-        </div>
+      <section className="contract-files-section">
         <div className="contract-files-grid">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div
-              key={i}
-              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}
-            >
-              <Skeleton
-                width="100%"
-                height="auto"
-                borderRadius="12px"
-                muted={i === 0}
-                style={{ aspectRatio: '3 / 4' }}
-              />
-              <Skeleton width="72%" height="13px" muted />
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="contract-file-card contract-file-skeleton-card">
+              <div className="contract-file-preview">
+                <div
+                  className={`contract-file-mini-paper ${i === 0 ? 'ea-skeleton-muted' : 'ea-skeleton'}`}
+                />
+              </div>
+              <div className="contract-file-caption">
+                <span
+                  className="contract-file-skeleton-name ea-skeleton-muted"
+                  style={{ width: i === 0 ? '56%' : i % 2 === 0 ? '74%' : '64%' }}
+                />
+              </div>
             </div>
           ))}
         </div>
-      </div>
+      </section>
     </div>
   </div>
 );
