@@ -14,6 +14,7 @@ import { registerBrowserProfile } from '../browser-processing/browserAutomationS
 import { useTheme } from '../../context/ThemeContext';
 import type { ThemeMode, AccentColor } from '../../context/ThemeContext';
 import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
+import { showMacToast } from '../../components/ui/MacNotification';
 import { BrowserPreviewModal } from '../../components/ui/BrowserPreviewModal';
 import { InAppFacebookLoginModal, type InAppFbOverlayResult } from '../auth/InAppFacebookLoginModal';
 import { AIModelsSettingsSection } from './AIModelsSettingsSection';
@@ -122,6 +123,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isSavingNewFb, setIsSavingNewFb] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [statusType, setStatusType] = useState<'success' | 'warning' | 'info'>('info');
+  useEffect(() => {
+    if (!statusMessage) return;
+    showMacToast(statusMessage, statusType, statusType === 'warning' ? 'Notice' : statusType === 'info' ? 'Status' : 'Success');
+    setStatusMessage('');
+  }, [statusMessage, statusType]);
   const [isLoading, setIsLoading] = useState(false);
 
   // Confirmation modal states
@@ -792,16 +798,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {activeMeta.label}
               </h3>
             </div>
-          </div>
-        )}
-
-        {/* Alert Notification Banner */}
-        {statusMessage && (
-          <div className="ea-set-banner">
-            {statusType === 'success' && <FiCheck style={{ color: '#30D158', fontSize: '0.95rem', flexShrink: 0 }} />}
-            {statusType === 'warning' && <FiAlertTriangle style={{ color: '#FF9F0A', fontSize: '0.95rem', flexShrink: 0 }} />}
-            {statusType === 'info' && <FiLink style={{ color: 'var(--accent-primary)', fontSize: '0.95rem', flexShrink: 0 }} />}
-            <span style={{ color: 'var(--text-secondary)' }}>{statusMessage}</span>
           </div>
         )}
 

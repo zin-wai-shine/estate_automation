@@ -1463,63 +1463,56 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         top: `${pos.y}px`,
         width: `${size.width}px`,
         height: `${size.height}px`,
-        borderRadius: '12px',
-        backgroundColor: isDark ? '#181B20' : '#FFFFFF',
+        borderRadius: '18px',
+        backgroundColor: isDark ? '#161618' : '#FFFFFF',
         border: isFocused
           ? isDark
-            ? '1px solid rgba(255,255,255,0.24)'
-            : '1px solid #94A3B8'
+            ? '0.5px solid rgba(255, 255, 255, 0.18)'
+            : '0.5px solid rgba(60, 60, 67, 0.22)'
           : isDark
-            ? '1px solid rgba(255,255,255,0.09)'
-            : '1px solid #CBD5E1',
+            ? '0.5px solid rgba(255, 255, 255, 0.09)'
+            : '0.5px solid rgba(60, 60, 67, 0.12)',
         boxShadow: isFocused
-          ? '0 24px 64px rgba(0, 0, 0, 0.68)'
-          : '0 12px 32px rgba(0, 0, 0, 0.42)',
+          ? isDark
+            ? '0 28px 72px rgba(0, 0, 0, 0.72), 0 0 0 0.5px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+            : '0 28px 72px rgba(15, 23, 42, 0.22), 0 6px 20px rgba(15, 23, 42, 0.08)'
+          : isDark
+            ? '0 14px 38px rgba(0, 0, 0, 0.48)'
+            : '0 14px 38px rgba(15, 23, 42, 0.12)',
         zIndex,
         display: isCanvasVisible ? 'flex' : 'none',
         flexDirection: 'column',
         overflow: 'hidden',
+        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif',
       }}
     >
-      {/* Row 1: Sleek Draggable Top Chrome */}
+      {/* Row 1: Calm macOS Safari Draggable Chrome */}
       <div
         onMouseDown={handleStartDrag}
         onTouchStart={handleStartDrag}
         style={{
           height: '42px',
           minHeight: '42px',
-          padding: '0 0.7rem',
+          padding: '0 14px',
           display: 'flex',
           alignItems: 'center',
-          gap: '0.45rem',
-          backgroundColor: isDark ? (isFocused ? '#1F2328' : '#181B20') : isFocused ? '#F1F5F9' : '#E2E8F0',
-          borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #E2E8F0',
+          gap: '10px',
+          backgroundColor: isDark ? (isFocused ? '#1C1C1E' : '#18181A') : isFocused ? '#F8F9FA' : '#F1F3F5',
+          borderBottom: isDark ? '0.5px solid rgba(255, 255, 255, 0.06)' : '0.5px solid rgba(60, 60, 67, 0.09)',
           cursor: 'grab',
           touchAction: 'none',
           userSelect: 'none',
           opacity: isFocused ? 1 : 0.9,
         }}
       >
-        <span
-          style={{
-            width: '9px',
-            height: '9px',
-            borderRadius: '50%',
-            backgroundColor: errorMsg
-              ? '#EF4444'
-              : summary.running > 0
-                ? '#F59E0B'
-                : '#10B981',
-            flexShrink: 0,
-          }}
-        />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.15rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
           <button
             type="button"
             title="Back"
             onClick={() => sendAction({ type: 'back' })}
-            style={{ background: 'transparent', border: 'none', color: '#9BA1A8', cursor: 'pointer', padding: '4px', display: 'flex' }}
+            style={{ width: '26px', height: '26px', borderRadius: '9999px', background: 'transparent', border: 'none', color: isDark ? 'rgba(235,235,245,0.52)' : '#64748B', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', transition: 'background-color 0.14s ease, color 0.14s ease' }}
+            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'; e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235,235,245,0.52)' : '#64748B'; }}
           >
             <FiArrowLeft size={13} />
           </button>
@@ -1527,7 +1520,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             type="button"
             title="Forward"
             onClick={() => sendAction({ type: 'forward' })}
-            style={{ background: 'transparent', border: 'none', color: '#9BA1A8', cursor: 'pointer', padding: '4px', display: 'flex' }}
+            style={{ width: '26px', height: '26px', borderRadius: '9999px', background: 'transparent', border: 'none', color: isDark ? 'rgba(235,235,245,0.52)' : '#64748B', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', transition: 'background-color 0.14s ease, color 0.14s ease' }}
+            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'; e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235,235,245,0.52)' : '#64748B'; }}
           >
             <FiArrowRight size={13} />
           </button>
@@ -1535,7 +1530,9 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             type="button"
             title="Reload active tab"
             onClick={() => sendAction({ type: 'reload' })}
-            style={{ background: 'transparent', border: 'none', color: '#9BA1A8', cursor: 'pointer', padding: '4px', display: 'flex' }}
+            style={{ width: '26px', height: '26px', borderRadius: '9999px', background: 'transparent', border: 'none', color: isDark ? 'rgba(235,235,245,0.52)' : '#64748B', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', transition: 'background-color 0.14s ease, color 0.14s ease' }}
+            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'; e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235,235,245,0.52)' : '#64748B'; }}
           >
             <FiRefreshCw size={12} />
           </button>
@@ -1548,16 +1545,18 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
           }}
           style={{
             flex: 1,
+            height: '28px',
             display: 'flex',
             alignItems: 'center',
-            gap: '0.4rem',
-            padding: '0.22rem 0.5rem',
-            borderRadius: '6px',
-            backgroundColor: isDark ? '#14171A' : '#FFFFFF',
-            border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #CBD5E1',
+            gap: '7px',
+            padding: '0 12px',
+            borderRadius: '9999px',
+            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)',
+            border: 'none',
+            minWidth: 0,
           }}
         >
-          <FiSearch size={12} style={{ color: '#8B949E', flexShrink: 0 }} />
+          <FiSearch size={12} style={{ color: isDark ? 'rgba(235,235,245,0.36)' : '#94A3B8', flexShrink: 0 }} />
           <input
             type="text"
             value={urlInput}
@@ -1566,11 +1565,12 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             onChange={(e) => setUrlInput(e.target.value)}
             style={{
               flex: 1,
+              minWidth: 0,
               background: 'transparent',
               border: 'none',
-              color: isDark ? '#E6EDF3' : '#0F172A',
+              color: isDark ? 'rgba(245, 245, 247, 0.78)' : '#334155',
               fontSize: '0.73rem',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              letterSpacing: '-0.005em',
               outline: 'none',
             }}
           />
@@ -1581,91 +1581,113 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '5px',
+              gap: '6px',
+              height: '26px',
               fontSize: '0.6875rem',
               fontWeight: 500,
-              padding: '0.2rem 0.5rem',
-              borderRadius: '6px',
-              backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#FFFFFF',
-              border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
-              color: isDark ? '#E4E4E7' : '#0F172A',
+              letterSpacing: '-0.008em',
+              padding: '0 8px',
+              borderRadius: '9999px',
+              backgroundColor: 'transparent',
+              border: 'none',
+              color: isDark ? 'rgba(235, 235, 245, 0.68)' : '#475569',
               whiteSpace: 'nowrap',
-              maxWidth: '160px',
+              maxWidth: '164px',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
+              flexShrink: 0,
             }}
             title={activeAccountDisplay}
           >
-            <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: '#10B981', flexShrink: 0 }} />
+            <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: '#30D158', flexShrink: 0 }} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{activeAccountDisplay}</span>
           </span>
         )}
 
-        <button
-          type="button"
-          title={isMaximized ? 'Restore fitted size' : 'Fit full screen'}
-          onClick={() => {
-            if (!isMaximized) {
-              savedBoundsRef.current = { x: pos.x, y: pos.y, width: size.width, height: size.height };
-              const vw = window.innerWidth;
-              const vh = window.innerHeight;
-              const nextW = Math.max(560, vw - 32);
-              const nextH = Math.max(420, vh - 32);
-              setPos({ x: 16, y: 16 });
-              setSize({ width: nextW, height: nextH });
-              setIsMaximized(true);
-              sendAction({ type: 'resize', width: Math.round(nextW), height: Math.max(300, Math.round(nextH - topChromeHeight)) });
-            } else {
-              const prev = savedBoundsRef.current || getFittedBounds();
-              setPos({ x: prev.x, y: prev.y });
-              setSize({ width: prev.width, height: prev.height });
-              setIsMaximized(false);
-              sendAction({ type: 'resize', width: Math.round(prev.width), height: Math.max(300, Math.round(prev.height - topChromeHeight)) });
-            }
-          }}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: '#9BA1A8',
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-          }}
-        >
-          {isMaximized ? <FiMinimize2 size={14} /> : <FiMaximize2 size={14} />}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
+          <button
+            type="button"
+            title={isMaximized ? 'Restore fitted size' : 'Fit full screen'}
+            onClick={() => {
+              if (!isMaximized) {
+                savedBoundsRef.current = { x: pos.x, y: pos.y, width: size.width, height: size.height };
+                const vw = window.innerWidth;
+                const vh = window.innerHeight;
+                const nextW = Math.max(560, vw - 32);
+                const nextH = Math.max(420, vh - 32);
+                setPos({ x: 16, y: 16 });
+                setSize({ width: nextW, height: nextH });
+                setIsMaximized(true);
+                sendAction({ type: 'resize', width: Math.round(nextW), height: Math.max(300, Math.round(nextH - topChromeHeight)) });
+              } else {
+                const prev = savedBoundsRef.current || getFittedBounds();
+                setPos({ x: prev.x, y: prev.y });
+                setSize({ width: prev.width, height: prev.height });
+                setIsMaximized(false);
+                sendAction({ type: 'resize', width: Math.round(prev.width), height: Math.max(300, Math.round(prev.height - topChromeHeight)) });
+              }
+            }}
+            style={{
+              width: '26px',
+              height: '26px',
+              borderRadius: '9999px',
+              background: 'transparent',
+              border: 'none',
+              color: isDark ? 'rgba(235,235,245,0.52)' : '#64748B',
+              cursor: 'pointer',
+              padding: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'background-color 0.14s ease, color 0.14s ease',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.07)'; e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235,235,245,0.52)' : '#64748B'; }}
+          >
+            {isMaximized ? <FiMinimize2 size={13} /> : <FiMaximize2 size={13} />}
+          </button>
 
-        <button
-          type="button"
-          title="Close Group Browser"
-          onClick={handleClose}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: '#9BA1A8',
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-          }}
-        >
-          <FiX size={16} />
-        </button>
+          <button
+            type="button"
+            title="Close Group Browser"
+            onClick={handleClose}
+            style={{
+              width: '26px',
+              height: '26px',
+              borderRadius: '9999px',
+              background: 'transparent',
+              border: 'none',
+              color: isDark ? 'rgba(235,235,245,0.52)' : '#64748B',
+              cursor: 'pointer',
+              padding: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'background-color 0.14s ease, color 0.14s ease',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'rgba(255, 69, 58, 0.16)'; e.currentTarget.style.color = '#FF453A'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235,235,245,0.52)' : '#64748B'; }}
+          >
+            <FiX size={14} />
+          </button>
+        </div>
       </div>
 
-      {/* Row 2: Multi-Tab Strip (each FB Group / Account gets its own live tab) */}
+      {/* Row 2: Calm Flat Tab Strip */}
       {showTabStrip && (
         <div
           style={{
             height: '34px',
             minHeight: '34px',
-            padding: '0 0.55rem',
+            padding: '0 14px',
             display: 'flex',
             alignItems: 'center',
-            gap: '0.3rem',
-            backgroundColor: isDark ? '#14171C' : '#E2E8F0',
-            borderBottom: isDark ? '1px solid rgba(255,255,255,0.07)' : '1px solid #CBD5E1',
+            gap: '4px',
+            backgroundColor: isDark ? '#18181A' : '#F1F3F5',
+            borderBottom: isDark ? '0.5px solid rgba(255, 255, 255, 0.05)' : '0.5px solid rgba(60, 60, 67, 0.08)',
             overflowX: 'auto',
             overflowY: 'hidden',
+            scrollbarWidth: 'none',
           }}
         >
           {visibleTabs.map((t) => {
@@ -1674,14 +1696,12 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             const st = taskMatch?.status || t.status || 'idle';
             const dotColor =
               st === 'posted' || st === 'done'
-                ? '#10B981'
+                ? '#30D158'
                 : st === 'error'
-                  ? '#EF4444'
-                  : st === 'waiting_manual'
-                    ? '#38BDF8'
-                    : st === 'opening' || st === 'filling' || st === 'auto_posting'
-                      ? '#F59E0B'
-                      : '#64748B';
+                  ? '#FF453A'
+                  : st === 'opening' || st === 'filling' || st === 'auto_posting'
+                    ? '#FF9F0A'
+                    : isDark ? 'rgba(235,235,245,0.32)' : '#94A3B8';
             const prefix = effectiveJobs.length > 1 && t.boxTitle ? `${t.boxTitle.replace(/\s*Group\s*Post\s*/i, '').trim() || t.boxTitle} · ` : '';
             const label = `${prefix}${t.groupTitle || shortUrlLabel(t.url, 'Facebook')}`;
 
@@ -1693,36 +1713,33 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 }}
                 title={`${t.boxTitle ? `[${t.boxTitle}] ` : ''}${t.statusMessage || t.url}`}
                 style={{
-                  height: '26px',
-                  maxWidth: '215px',
-                  padding: '0 0.45rem 0 0.5rem',
-                  borderRadius: '7px',
+                  height: '24px',
+                  maxWidth: '220px',
+                  padding: '0 6px 0 9px',
+                  borderRadius: '9999px',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
+                  gap: '6px',
                   flexShrink: 0,
                   cursor: 'pointer',
                   backgroundColor: isActive
                     ? isDark
-                      ? '#252A32'
+                      ? 'rgba(255, 255, 255, 0.09)'
                       : '#FFFFFF'
-                    : isDark
-                      ? 'rgba(255,255,255,0.03)'
-                      : 'rgba(255,255,255,0.55)',
-                  border: isActive
-                    ? isDark
-                      ? '1px solid rgba(255, 255, 255, 0.22)'
-                      : '1px solid #94A3B8'
-                    : '1px solid transparent',
-                  color: isActive ? (isDark ? '#F1F5F9' : '#0F172A') : (isDark ? '#94A3B8' : '#475569'),
+                    : 'transparent',
+                  boxShadow: isActive && !isDark ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  border: 'none',
+                  color: isActive ? (isDark ? 'rgba(255,255,255,0.92)' : '#1C1C1E') : (isDark ? 'rgba(235,235,245,0.48)' : '#64748B'),
                   fontSize: '0.7rem',
-                  fontWeight: isActive ? 600 : 500,
+                  fontWeight: isActive ? 500 : 400,
+                  letterSpacing: '-0.008em',
+                  transition: 'background-color 0.14s ease, color 0.14s ease',
                 }}
               >
                 <span
                   style={{
-                    width: '7px',
-                    height: '7px',
+                    width: '5px',
+                    height: '5px',
                     borderRadius: '50%',
                     backgroundColor: dotColor,
                     flexShrink: 0,
@@ -1738,17 +1755,23 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                     bridge?.groupViewCloseTab?.({ tabId: t.id, windowId: scopeWindowId, ...(formatId ? { canvasId: formatId } : {}) }).catch?.(() => { });
                   }}
                   style={{
+                    width: '16px',
+                    height: '16px',
+                    borderRadius: '9999px',
                     background: 'transparent',
                     border: 'none',
-                    color: '#64748B',
+                    color: isDark ? 'rgba(235,235,245,0.38)' : '#94A3B8',
                     cursor: 'pointer',
-                    padding: '1px',
-                    display: 'flex',
+                    padding: 0,
+                    display: 'inline-flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                     flexShrink: 0,
                   }}
+                  onMouseEnter={(e) => { e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.color = isDark ? 'rgba(235,235,245,0.38)' : '#94A3B8'; }}
                 >
-                  <FiX size={11} />
+                  <FiX size={10} />
                 </button>
               </div>
             );
@@ -1759,20 +1782,23 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
             title="Open new tab with active FB account"
             onClick={handleOpenNewBlankTab}
             style={{
-              width: '24px',
-              height: '24px',
-              borderRadius: '6px',
-              border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
+              width: '22px',
+              height: '22px',
+              borderRadius: '9999px',
+              border: 'none',
               backgroundColor: 'transparent',
-              color: '#94A3B8',
+              color: isDark ? 'rgba(235,235,245,0.48)' : '#64748B',
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               flexShrink: 0,
+              transition: 'background-color 0.14s ease, color 0.14s ease',
             }}
+            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'; e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235,235,245,0.48)' : '#64748B'; }}
           >
-            <FiPlus size={13} />
+            <FiPlus size={12} />
           </button>
 
           {doneTabsCount > 0 && (
@@ -1781,18 +1807,22 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
               onClick={handleClearDoneTabs}
               title="Close posted tabs"
               style={{
-                height: '24px',
-                padding: '0 0.55rem',
-                borderRadius: '6px',
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#FFFFFF',
-                color: isDark ? '#E4E4E7' : '#0F172A',
-                fontSize: '0.6875rem',
+                height: '22px',
+                padding: '0 8px',
+                borderRadius: '9999px',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: isDark ? 'rgba(235, 235, 245, 0.56)' : '#64748B',
+                fontSize: '0.675rem',
                 fontWeight: 500,
+                letterSpacing: '-0.008em',
                 cursor: 'pointer',
                 flexShrink: 0,
                 marginLeft: 'auto',
+                transition: 'color 0.14s ease',
               }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = isDark ? 'rgba(235, 235, 245, 0.56)' : '#64748B'; }}
             >
               Clear Done ({doneTabsCount})
             </button>
@@ -1800,51 +1830,57 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
         </div>
       )}
 
-      {/* Row 3: Smart Multi-Group & Parallel Tab Scheduler Bar */}
+      {/* Row 3: Minimal Monochrome Automation Bar */}
       {hasQueue && (
         <div
           style={{
+            position: 'relative',
             height: '42px',
             minHeight: '42px',
-            padding: '0 0.75rem',
+            padding: '0 14px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '0.6rem',
-            backgroundColor: isDark ? '#181A1F' : '#F8FAFC',
-            borderBottom: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #E2E8F0',
+            gap: '12px',
+            backgroundColor: isDark ? '#1C1C1E' : '#F8FAFC',
+            borderBottom: isDark ? '0.5px solid rgba(255, 255, 255, 0.06)' : '0.5px solid rgba(60, 60, 67, 0.09)',
             fontSize: '0.72rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, flex: 1, overflowX: 'auto' }}>
+          {/* Quiet hairline progress track along bottom edge */}
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: '1.5px',
+              backgroundColor: 'transparent',
+              pointerEvents: 'none',
+            }}
+          >
+            <div
+              style={{
+                height: '100%',
+                width: `${summary.total > 0 ? Math.min(100, Math.round((summary.posted / summary.total) * 100)) : 0}%`,
+                backgroundColor: summary.allDone ? '#30D158' : (isDark ? 'rgba(255, 255, 255, 0.36)' : 'rgba(15, 23, 42, 0.35)'),
+                transition: 'width 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1, overflowX: 'auto', scrollbarWidth: 'none' }}>
             <span
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                height: '24px',
-                padding: '0 0.55rem',
-                borderRadius: '6px',
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#FFFFFF',
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
-                color: isDark ? '#F4F4F5' : '#0F172A',
-                fontSize: '0.6875rem',
+                fontSize: '0.75rem',
                 fontWeight: 600,
                 fontVariantNumeric: 'tabular-nums',
+                color: summary.allDone ? '#30D158' : (isDark ? 'rgba(255, 255, 255, 0.9)' : '#1C1C1E'),
                 whiteSpace: 'nowrap',
                 flexShrink: 0,
               }}
             >
-              <span
-                style={{
-                  width: '5px',
-                  height: '5px',
-                  borderRadius: '50%',
-                  backgroundColor: summary.allDone ? '#10B981' : isDark ? '#71717A' : '#94A3B8',
-                  flexShrink: 0,
-                }}
-              />
-              <span>{summary.posted}/{summary.total} Posted</span>
+              {summary.posted}/{summary.total}
             </span>
 
             {summary.perJob.length > 1 &&
@@ -1899,68 +1935,41 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 gap: '0.35rem',
                 color:
                   summary.allDone
-                    ? '#10B981'
+                    ? '#30D158'
                     : summary.errors > 0 && summary.running === 0
-                      ? isDark
-                        ? '#FCA5A5'
-                        : '#DC2626'
+                      ? '#FF453A'
                       : isDark
-                        ? '#A1A1AA'
-                        : '#475569',
+                        ? 'rgba(235, 235, 245, 0.5)'
+                        : '#64748B',
                 fontSize: '0.6875rem',
-                fontWeight: 500,
+                fontWeight: 400,
                 whiteSpace: 'nowrap',
               }}
             >
-              {summary.allDone ? (
-                <FiCheckCircle size={12} style={{ color: '#10B981', flexShrink: 0 }} />
-              ) : summary.errors > 0 ? (
-                <FiAlertCircle size={12} style={{ color: '#F59E0B', flexShrink: 0 }} />
-              ) : isPaused ? (
-                <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: '#F59E0B', flexShrink: 0 }} />
-              ) : summary.running > 0 ? (
-                <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: '#10B981', flexShrink: 0 }} />
-              ) : null}
               <span>
                 {summary.allDone
-                  ? `Completed all ${summary.posted} group(s)`
+                  ? `All ${summary.posted} posted`
                   : autoPauseReason
                     ? autoPauseReason
                     : summary.allFinished
-                      ? `${summary.posted}/${summary.total} posted (${summary.errors} failed${summary.skipped ? ` · ${summary.skipped} skipped` : ''})`
+                      ? `${summary.errors} failed${summary.skipped ? ` · ${summary.skipped} skipped` : ''}`
                       : isPaused
                         ? `Paused · ${summary.pending} left`
                         : summary.running > 0
-                          ? `${Math.min(parallelTabs, summary.running + summary.waiting)}x Tabs · Filling ${summary.running} (${summary.waiting} ready · ${summary.pending} queued)`
+                          ? `Filling ${summary.running} · ${summary.pending} left`
                           : summary.waiting > 0
-                            ? `${summary.waiting} tab${summary.waiting > 1 ? 's' : ''} ready to Post${summary.pending > 0 ? ` · ${summary.pending} next` : ''}`
+                            ? `${summary.waiting} ready${summary.pending > 0 ? ` · ${summary.pending} left` : ''}`
                             : `${summary.pending} queued`}
               </span>
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-            {/* Parallel Tab Concurrency Picker */}
-            <label
-              title="1x Tab = 1 tab sequential with Next; 2x+ Tabs = parallel worker tabs"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                height: '26px',
-                padding: '0 7px',
-                borderRadius: '6px',
-                backgroundColor: isDark ? '#22252A' : '#FFFFFF',
-                border: isDark ? '1px solid rgba(255,255,255,0.11)' : '1px solid #CBD5E1',
-                color: isDark ? '#E4E4E7' : '#0F172A',
-                fontSize: '0.6875rem',
-                fontWeight: 500,
-              }}
-            >
-              <FiZap size={11} style={{ color: isDark ? '#A1A1AA' : '#64748B', flexShrink: 0 }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            {/* Clean non-truncated Tab Concurrency Selector */}
+            <div title="Parallel worker tabs (1x = sequential)">
               <Select
-                width="82px"
-                height="24px"
+                width="68px"
+                height="26px"
                 isSearchable={false}
                 value={String(parallelTabs)}
                 onChange={(rawVal) => {
@@ -1970,7 +1979,6 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   try {
                     localStorage.setItem(PARALLEL_TABS_STORAGE_KEY, String(val));
                   } catch (_) { }
-                  // Trim extra idle/posted tabs if user lowered tab count (e.g. 3x -> 1x or 2x)
                   if (nativeTabs.length > val && bridge?.groupViewCloseTab) {
                     const keepIds = new Set<string>();
                     if (activeTabId) keepIds.add(activeTabId);
@@ -1991,29 +1999,29 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 }}
                 options={[1, 2, 3, 4, 5, 6].map((n) => ({
                   value: String(n),
-                  label: `${n}x Tabs`,
+                  label: `${n}x`,
                 }))}
               />
-            </label>
+            </div>
 
-            {/* Manual / Auto Post Switch */}
+            {/* Minimal Auto / Manual Switch (no outer box) */}
             <button
               type="button"
               role="switch"
               aria-checked={autoPostMode}
               className="ea-apple-switch-pill-btn"
               onClick={handleToggleAutoPost}
-              title={autoPostMode ? 'Auto Post is ON — automatically clicks Post and advances' : 'Manual Post — pre-fills parallel tabs for your review'}
+              title={autoPostMode ? 'Auto Post is ON' : 'Manual Post mode'}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
                 height: '26px',
-                padding: '0 8px',
-                borderRadius: '6px',
-                border: isDark ? '1px solid rgba(255,255,255,0.11)' : '1px solid #CBD5E1',
-                backgroundColor: isDark ? '#22252A' : '#FFFFFF',
-                color: isDark ? '#E4E4E7' : '#0F172A',
+                padding: '0 2px',
+                borderRadius: '9999px',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: isDark ? 'rgba(235, 235, 245, 0.78)' : '#334155',
                 fontSize: '0.6875rem',
                 fontWeight: 500,
                 cursor: 'pointer',
@@ -2024,20 +2032,23 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 className="ea-apple-switch-track ea-apple-switch-track--xs"
                 data-checked={autoPostMode ? 'true' : 'false'}
                 style={{
-                  width: '24px',
-                  height: '13px',
-                  borderRadius: '999px',
-                  backgroundColor: autoPostMode ? '#10B981' : isDark ? '#3F3F46' : '#CBD5E1',
+                  width: '28px',
+                  height: '16px',
+                  borderRadius: '9999px',
+                  backgroundColor: autoPostMode ? '#30D158' : isDark ? 'rgba(120, 120, 128, 0.42)' : 'rgba(120, 120, 128, 0.24)',
                   padding: '2px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: autoPostMode ? 'flex-end' : 'flex-start',
-                  transition: 'background-color 0.15s ease',
+                  transition: 'background-color 0.16s ease',
+                  boxSizing: 'border-box',
                 }}
               >
-                <div className="ea-apple-switch-knob" style={{ width: '9px', height: '9px', borderRadius: '50%', backgroundColor: '#FFFFFF' }} />
+                <div className="ea-apple-switch-knob" style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: '#FFFFFF', boxShadow: '0 1px 2px rgba(0,0,0,0.2)' }} />
               </div>
             </button>
+
+            <span style={{ width: '1px', height: '14px', backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }} aria-hidden="true" />
 
             {summary.waiting > 0 && (
               <button
@@ -2049,18 +2060,17 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                   alignItems: 'center',
                   gap: '5px',
                   height: '26px',
-                  padding: '0 10px',
-                  borderRadius: '6px',
+                  padding: '0 11px',
+                  borderRadius: '9999px',
                   border: 'none',
-                  backgroundColor: isDark ? '#F4F4F5' : '#0F172A',
-                  color: isDark ? '#111113' : '#FFFFFF',
+                  backgroundColor: '#30D158',
+                  color: '#052E16',
                   fontSize: '0.6875rem',
                   fontWeight: 600,
                   cursor: 'pointer',
                 }}
               >
-                <FiSend size={10} />
-                <span>Post Ready ({summary.waiting})</span>
+                <span>Post ({summary.waiting})</span>
               </button>
             )}
 
@@ -2071,15 +2081,18 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 title="Re-run fill on the currently focused tab"
                 style={{
                   height: '26px',
-                  padding: '0 9px',
-                  borderRadius: '6px',
-                  border: isDark ? '1px solid rgba(255,255,255,0.11)' : '1px solid #CBD5E1',
-                  backgroundColor: isDark ? '#22252A' : '#FFFFFF',
-                  color: isDark ? '#E4E4E7' : '#0F172A',
+                  padding: '0 8px',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  color: isDark ? 'rgba(235, 235, 245, 0.72)' : '#475569',
                   fontSize: '0.6875rem',
                   fontWeight: 500,
                   cursor: 'pointer',
+                  transition: 'background-color 0.14s ease, color 0.14s ease',
                 }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'; e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235, 235, 245, 0.72)' : '#475569'; }}
               >
                 Refill
               </button>
@@ -2093,19 +2106,22 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '5px',
+                  gap: '4px',
                   height: '26px',
                   padding: '0 9px',
-                  borderRadius: '6px',
-                  border: isDark ? '1px solid rgba(255,255,255,0.11)' : '1px solid #CBD5E1',
-                  backgroundColor: isDark ? '#22252A' : '#FFFFFF',
-                  color: isDark ? '#E4E4E7' : '#0F172A',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  color: isDark ? '#FFB340' : '#B45309',
                   fontSize: '0.6875rem',
                   fontWeight: 500,
                   cursor: 'pointer',
+                  transition: 'background-color 0.14s ease',
                 }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'rgba(255, 159, 10, 0.14)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
               >
-                <FiRotateCcw size={10} style={{ color: '#F59E0B' }} />
+                <FiRotateCcw size={10} />
                 <span>Retry ({summary.errors + summary.skipped})</span>
               </button>
             )}
@@ -2118,17 +2134,20 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '4px',
+                  gap: '3px',
                   height: '26px',
-                  padding: '0 10px',
-                  borderRadius: '6px',
-                  border: isDark ? '1px solid rgba(255,255,255,0.14)' : '1px solid #CBD5E1',
-                  backgroundColor: isDark ? '#272A30' : '#FFFFFF',
-                  color: isDark ? '#F4F4F5' : '#0F172A',
+                  padding: '0 8px',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  color: isDark ? 'rgba(235, 235, 245, 0.72)' : '#475569',
                   fontSize: '0.6875rem',
-                  fontWeight: 600,
+                  fontWeight: 500,
                   cursor: 'pointer',
+                  transition: 'background-color 0.14s ease, color 0.14s ease',
                 }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'; e.currentTarget.style.color = isDark ? '#FFFFFF' : '#0F172A'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = isDark ? 'rgba(235, 235, 245, 0.72)' : '#475569'; }}
               >
                 <span>Next</span>
                 <FiSkipForward size={11} />
@@ -2152,32 +2171,21 @@ export const GroupFloatingBrowserOverlay: React.FC<GroupFloatingBrowserOverlayPr
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '4px',
+                  gap: '5px',
                   height: '26px',
-                  padding: '0 10px',
-                  borderRadius: '6px',
-                  border: isPaused
-                    ? 'none'
-                    : isDark
-                      ? '1px solid rgba(255,255,255,0.11)'
-                      : '1px solid #CBD5E1',
+                  padding: '0 11px',
+                  borderRadius: '9999px',
+                  border: 'none',
                   backgroundColor: isPaused
-                    ? isDark
-                      ? '#F4F4F5'
-                      : '#0F172A'
-                    : isDark
-                      ? '#22252A'
-                      : '#FFFFFF',
+                    ? (isDark ? '#F5F5F7' : '#1C1C1E')
+                    : (isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)'),
                   color: isPaused
-                    ? isDark
-                      ? '#111113'
-                      : '#FFFFFF'
-                    : isDark
-                      ? '#E4E4E7'
-                      : '#0F172A',
+                    ? (isDark ? '#111113' : '#FFFFFF')
+                    : (isDark ? '#F5F5F7' : '#1C1C1E'),
                   fontSize: '0.6875rem',
                   fontWeight: 600,
                   cursor: 'pointer',
+                  transition: 'background-color 0.14s ease',
                 }}
               >
                 {isPaused ? <FiPlay size={10} /> : <FiPause size={10} />}

@@ -1545,10 +1545,10 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                         alignItems: 'center',
                         height: '24px',
                         padding: '0 0.5rem',
-                        borderRadius: '6px',
-                        border: '1px solid rgba(245, 158, 11, 0.25)',
-                        backgroundColor: 'rgba(245, 158, 11, 0.08)',
-                        color: '#F59E0B',
+                        borderRadius: '9999px',
+                        border: 'none',
+                        backgroundColor: 'rgba(255, 159, 10, 0.14)',
+                        color: '#FF9F0A',
                         fontSize: '0.6875rem',
                         fontWeight: 600,
                         whiteSpace: 'nowrap',
@@ -1566,11 +1566,11 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        height: '24px',
-                        padding: '0 0.5rem',
-                        borderRadius: '6px',
-                        border: `1px solid ${borderCol}`,
-                        backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF',
+                        height: '26px',
+                        padding: '0 10px',
+                        borderRadius: '9999px',
+                        border: 'none',
+                        backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.05)',
                         color: textMuted,
                         fontSize: '0.6875rem',
                         fontWeight: 500,
@@ -1588,15 +1588,15 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.25rem',
-                      height: '24px',
-                      padding: '0 0.5rem',
-                      borderRadius: '6px',
-                      border: `1px solid ${borderCol}`,
-                      backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF',
-                      color: copiedUrls ? '#10B981' : textMuted,
+                      gap: '4px',
+                      height: '26px',
+                      padding: '0 10px',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: copiedUrls ? 'rgba(48, 209, 88, 0.14)' : (isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.05)'),
+                      color: copiedUrls ? '#30D158' : textMuted,
                       fontSize: '0.6875rem',
-                      fontWeight: copiedUrls ? 600 : 500,
+                      fontWeight: 500,
                       whiteSpace: 'nowrap',
                       cursor: 'pointer',
                     }}
@@ -1611,11 +1611,11 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        height: '24px',
-                        padding: '0 0.5rem',
-                        borderRadius: '6px',
-                        border: `1px solid ${borderCol}`,
-                        backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF',
+                        height: '26px',
+                        padding: '0 10px',
+                        borderRadius: '9999px',
+                        border: 'none',
+                        backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.05)',
                         color: textMuted,
                         fontSize: '0.6875rem',
                         fontWeight: 500,
@@ -1634,17 +1634,17 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
           {isSavedPickerOpen && (
             <div
               style={{
-                padding: '0.75rem',
-                borderRadius: '10px',
-                border: `1px solid ${borderCol}`,
-                backgroundColor: isDark ? '#16191D' : '#F8FAFC',
+                padding: '12px',
+                borderRadius: '16px',
+                border: 'none',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.12)' : 'rgba(118, 118, 128, 0.06)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.6rem',
+                gap: '10px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: textPrimary, whiteSpace: 'nowrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '-0.01em', color: textPrimary, whiteSpace: 'nowrap' }}>
                   Select from General URL
                 </span>
                 {filteredSavedGroups.length > 0 && (
@@ -1654,11 +1654,12 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     style={{
                       backgroundColor: 'var(--accent-primary)',
                       border: 'none',
-                      borderRadius: '6px',
+                      borderRadius: '9999px',
                       color: '#FFFFFF',
                       fontSize: '0.6875rem',
                       fontWeight: 600,
-                      padding: '0.25rem 0.55rem',
+                      height: '26px',
+                      padding: '0 11px',
                       whiteSpace: 'nowrap',
                       cursor: 'pointer',
                     }}
@@ -1672,15 +1673,15 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.45rem',
-                  padding: '0 0.6rem',
-                  height: '32px',
-                  borderRadius: '7px',
-                  border: `1px solid ${borderCol}`,
-                  backgroundColor: isDark ? '#20242A' : '#FFFFFF',
+                  gap: '8px',
+                  padding: '0 12px',
+                  height: '36px',
+                  borderRadius: '9999px',
+                  border: 'none',
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : '#FFFFFF',
                 }}
               >
-                <FiSearch size={12} style={{ color: textMuted, flexShrink: 0 }} />
+                <FiSearch size={13} style={{ color: textMuted, flexShrink: 0 }} />
                 <input
                   type="text"
                   value={savedPickerSearch}
@@ -1691,7 +1692,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     border: 'none',
                     background: 'transparent',
                     color: textPrimary,
-                    fontSize: '0.75rem',
+                    fontSize: '0.78rem',
                     outline: 'none',
                   }}
                 />
@@ -1702,15 +1703,14 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '0.4rem',
-                    padding: '0.5rem 0.6rem',
-                    borderRadius: '8px',
-                    border: `1px solid ${borderCol}`,
-                    backgroundColor: isDark ? '#1D2025' : '#FFFFFF',
+                    gap: '6px',
+                    padding: '2px 0',
+                    border: 'none',
+                    backgroundColor: 'transparent',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: textMuted }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span style={{ fontSize: '0.6875rem', fontWeight: 500, color: textMuted }}>
                       Select Unselected From
                     </span>
                     {savedPickerUnselectedSource !== 'ALL_SAVED' && (
@@ -1720,9 +1720,9 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                         style={{
                           border: 'none',
                           background: 'transparent',
-                          color: isDark ? '#A1A1AA' : '#475569',
-                          fontSize: '0.65rem',
-                          fontWeight: 600,
+                          color: 'var(--accent-primary)',
+                          fontSize: '0.6875rem',
+                          fontWeight: 500,
                           cursor: 'pointer',
                           padding: 0,
                         }}
@@ -1732,7 +1732,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     )}
                   </div>
                   <Select
-                    height="32px"
+                    height="34px"
                     value={savedPickerUnselectedSource}
                     onChange={(val) => setSavedPickerUnselectedSource(val || 'ALL_SAVED')}
                     options={[
@@ -1759,18 +1759,19 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '6px',
+                        gap: '7px',
                         fontSize: '0.6875rem',
                         color: textMuted,
                         cursor: 'pointer',
                         userSelect: 'none',
+                        paddingTop: '2px',
                       }}
                     >
                       <input
                         type="checkbox"
                         checked={unselectFromOtherOnPick}
                         onChange={(e) => setUnselectFromOtherOnPick(e.target.checked)}
-                        style={{ accentColor: isDark ? '#F4F4F5' : '#0F172A', cursor: 'pointer' }}
+                        style={{ accentColor: 'var(--accent-primary)', cursor: 'pointer' }}
                       />
                       <span>Also unselect from other box when selected here</span>
                     </label>
@@ -1779,7 +1780,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               )}
 
               {savedCategories.length > 1 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {savedCategories.map((cat) => {
                     const active = savedPickerCategory === cat;
                     return (
@@ -1788,13 +1789,14 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                         type="button"
                         onClick={() => setSavedPickerCategory(cat)}
                         style={{
-                          padding: '0.18rem 0.55rem',
-                          borderRadius: '999px',
-                          border: active ? '1px solid var(--accent-primary)' : `1px solid ${borderCol}`,
-                          backgroundColor: active ? 'var(--accent-primary)' : (isDark ? '#20242A' : '#FFFFFF'),
+                          height: '26px',
+                          padding: '0 11px',
+                          borderRadius: '9999px',
+                          border: 'none',
+                          backgroundColor: active ? 'var(--accent-primary)' : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'),
                           color: active ? '#FFFFFF' : textMuted,
                           fontSize: '0.6875rem',
-                          fontWeight: 500,
+                          fontWeight: active ? 600 : 500,
                           cursor: 'pointer',
                         }}
                       >
@@ -1805,13 +1807,23 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                 </div>
               )}
 
-              <div style={{ maxHeight: '190px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.4rem', paddingRight: '2px' }}>
+              <div
+                style={{
+                  maxHeight: '210px',
+                  overflowY: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  borderRadius: '14px',
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+                  scrollbarWidth: 'thin',
+                }}
+              >
                 {loadingSavedGroups ? (
-                  <div style={{ fontSize: '0.75rem', color: textMuted, textAlign: 'center', padding: '0.75rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: textMuted, textAlign: 'center', padding: '14px' }}>
                     Loading saved groups...
                   </div>
                 ) : filteredSavedGroups.length === 0 ? (
-                  <div style={{ fontSize: '0.75rem', color: textMuted, textAlign: 'center', padding: '0.75rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: textMuted, textAlign: 'center', padding: '14px' }}>
                     {savedGroupLinks.length === 0
                       ? 'No saved groups yet — add them in General URL -> Group Links.'
                       : 'No matching saved groups.'}
@@ -1822,6 +1834,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     const origIdx = savedGroupLinks.findIndex((x) => x.id === g.id);
                     const serialLabel = String((origIdx >= 0 ? origIdx : idx) + 1).padStart(2, '0');
                     const usedInBoxes = getBoxesContainingGroupUrl(g.url);
+                    const isLastRow = idx === filteredSavedGroups.length - 1;
                     return (
                       <button
                         key={g.id}
@@ -1835,29 +1848,32 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                         style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '0.55rem',
+                          gap: '10px',
                           width: '100%',
-                          padding: '0.5rem 0.6rem',
-                          borderRadius: '8px',
-                          border: selected
-                            ? '1px solid rgba(50, 110, 230, 0.35)'
-                            : `1px solid ${borderCol}`,
+                          padding: '9px 12px',
+                          borderRadius: '0',
+                          border: 'none',
+                          borderBottom: isLastRow
+                            ? 'none'
+                            : isDark
+                              ? '0.5px solid rgba(255, 255, 255, 0.07)'
+                              : '0.5px solid rgba(60, 60, 67, 0.08)',
                           backgroundColor: selected
-                            ? (isDark ? 'rgba(50, 110, 230, 0.10)' : 'rgba(37, 99, 235, 0.06)')
-                            : (isDark ? '#20242A' : '#FFFFFF'),
+                            ? 'var(--accent-primary-alpha)'
+                            : 'transparent',
                           color: textPrimary,
                           textAlign: 'left',
                           cursor: 'pointer',
-                          transition: 'all 0.15s ease',
+                          transition: 'background-color 0.14s ease',
                         }}
                       >
                         <div
                           style={{
-                            width: '16px',
-                            height: '16px',
-                            borderRadius: '4px',
+                            width: '18px',
+                            height: '18px',
+                            borderRadius: '9999px',
                             backgroundColor: selected ? 'var(--accent-primary)' : 'transparent',
-                            border: selected ? 'none' : `1px solid ${borderCol}`,
+                            border: selected ? 'none' : (isDark ? '1.5px solid rgba(235,235,245,0.28)' : '1.5px solid rgba(60,60,67,0.25)'),
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -1865,19 +1881,21 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                             flexShrink: 0,
                           }}
                         >
-                          {selected && <FiCheck size={10} />}
+                          {selected && <FiCheck size={10} strokeWidth={3} />}
                         </div>
                         <span
                           style={{
-                            minWidth: '22px',
-                            height: '22px',
-                            padding: '0 4px',
-                            borderRadius: '6px',
-                            backgroundColor: selected ? 'rgba(50, 110, 230, 0.22)' : 'rgba(50, 110, 230, 0.14)',
-                            color: '#60A5FA',
-                            fontSize: '0.6875rem',
-                            fontWeight: 700,
-                            fontFamily: 'monospace',
+                            minWidth: '24px',
+                            height: '20px',
+                            padding: '0 6px',
+                            borderRadius: '9999px',
+                            backgroundColor: selected
+                              ? 'var(--accent-primary-alpha)'
+                              : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'),
+                            color: selected ? 'var(--accent-primary)' : textMuted,
+                            fontSize: '0.65625rem',
+                            fontWeight: 600,
+                            fontVariantNumeric: 'tabular-nums',
                             display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -1886,11 +1904,11 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                         >
                           {serialLabel}
                         </span>
-                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
                           <span
                             style={{
-                              fontSize: '0.75rem',
-                              fontWeight: 600,
+                              fontSize: '0.78rem',
+                              fontWeight: 500,
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
@@ -1933,14 +1951,16 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.25rem 0.25rem 0.25rem 0.55rem',
-              borderRadius: '8px',
-              border: isDark ? '1px solid rgba(255,255,255,0.1)' : '1px solid #CBD5E1',
-              backgroundColor: isDark ? '#141619' : '#FFFFFF',
+              gap: '8px',
+              height: '40px',
+              padding: '0 5px 0 12px',
+              borderRadius: '9999px',
+              border: 'none',
+              backgroundColor: isDark ? 'rgba(118, 118, 128, 0.14)' : 'rgba(118, 118, 128, 0.08)',
+              boxSizing: 'border-box',
             }}
           >
-            <FaFacebook size={13} style={{ color: '#1877F2', flexShrink: 0, opacity: 0.9 }} />
+            <FaFacebook size={14} style={{ color: '#1877F2', flexShrink: 0, opacity: 0.9 }} />
             <input
               type="text"
               value={groupUrlInput}
@@ -1955,8 +1975,8 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               style={{
                 flex: 1,
                 minWidth: 0,
-                fontSize: '0.75rem',
-                padding: '0.32rem 0.25rem',
+                fontSize: '0.78rem',
+                padding: '0 4px',
                 border: 'none',
                 backgroundColor: 'transparent',
                 color: textPrimary,
@@ -1970,18 +1990,19 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.25rem',
-                padding: '0.36rem 0.72rem',
-                borderRadius: '6px',
+                gap: '4px',
+                height: '30px',
+                padding: '0 12px',
+                borderRadius: '9999px',
                 border: 'none',
                 backgroundColor: groupUrlInput.trim()
                   ? 'var(--accent-primary)'
-                  : (isDark ? 'rgba(255,255,255,0.06)' : '#E2E8F0'),
+                  : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'),
                 color: groupUrlInput.trim() ? '#FFFFFF' : textMuted,
                 fontSize: '0.72rem',
                 fontWeight: 600,
                 cursor: groupUrlInput.trim() ? 'pointer' : 'not-allowed',
-                transition: 'all 0.15s ease',
+                transition: 'background-color 0.15s ease',
               }}
             >
               <FiPlus size={12} />
@@ -1992,18 +2013,29 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
           {groupUrls.length === 0 ? (
             <div
               style={{
-                fontSize: '0.6875rem',
+                fontSize: '0.75rem',
                 color: textMuted,
                 textAlign: 'center',
-                padding: '0.55rem 0.5rem',
-                borderRadius: '7px',
-                border: isDark ? '1px dashed rgba(255,255,255,0.08)' : '1px dashed #CBD5E1',
+                padding: '16px 12px',
+                borderRadius: '14px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.08)' : 'rgba(118, 118, 128, 0.05)',
+                border: 'none',
               }}
             >
               No groups added yet. Paste a Facebook group link above.
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '210px', overflowY: 'auto', paddingRight: '2px' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                maxHeight: '220px',
+                overflowY: 'auto',
+                borderRadius: '14px',
+                backgroundColor: isDark ? 'rgba(118, 118, 128, 0.12)' : '#FFFFFF',
+                scrollbarWidth: 'thin',
+              }}
+            >
               {groupUrls.map((u, idx) => {
                 const normKey = normGroupKey(u);
                 const rawNormKey = u.trim().replace(/\/+$/, '').toLowerCase();
@@ -2017,6 +2049,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                 const memberDisplay = formatGroupMemberCount(savedMatch?.member_count, savedMatch?.member_count_num);
                 const subMetaText = [savedSerialLabel, memberDisplay ? `${memberDisplay} members` : ''].filter(Boolean).join(' · ');
                 const isDone = postedUrls.includes(u);
+                const isLastDest = idx === groupUrls.length - 1;
                 return (
                   <div
                     key={u}
@@ -2024,13 +2057,15 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '0.6rem',
-                      padding: '0.55rem 0.65rem',
-                      borderRadius: '8px',
-                      backgroundColor: isDark ? '#20242A' : '#FFFFFF',
-                      border: isDone
-                        ? '1px solid rgba(16, 185, 129, 0.35)'
-                        : `1px solid ${borderCol}`,
+                      gap: '10px',
+                      padding: '9px 12px',
+                      backgroundColor: isDone ? 'rgba(48, 209, 88, 0.08)' : 'transparent',
+                      border: 'none',
+                      borderBottom: isLastDest
+                        ? 'none'
+                        : isDark
+                          ? '0.5px solid rgba(255, 255, 255, 0.07)'
+                          : '0.5px solid rgba(60, 60, 67, 0.08)',
                     }}
                   >
                     <button
@@ -2038,14 +2073,15 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                       onClick={() => toggleGroupPosted(u)}
                       title={isDone ? 'Posted for this listing (click to mark undone)' : 'Click to mark as posted'}
                       style={{
-                        width: '22px',
-                        height: '22px',
-                        borderRadius: '6px',
+                        width: '24px',
+                        height: '24px',
+                        borderRadius: '9999px',
                         border: 'none',
-                        backgroundColor: isDone ? 'rgba(16, 185, 129, 0.16)' : 'rgba(50, 110, 230, 0.14)',
-                        color: isDone ? '#10B981' : '#60A5FA',
+                        backgroundColor: isDone ? 'rgba(48, 209, 88, 0.18)' : (isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.06)'),
+                        color: isDone ? '#30D158' : textPrimary,
                         fontSize: '0.6875rem',
-                        fontWeight: 700,
+                        fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -2054,13 +2090,13 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                         padding: 0,
                       }}
                     >
-                      {isDone ? <FiCheck size={11} /> : idx + 1}
+                      {isDone ? <FiCheck size={12} strokeWidth={2.8} /> : idx + 1}
                     </button>
-                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <span
                         style={{
-                          fontSize: '0.75rem',
-                          fontWeight: 600,
+                          fontSize: '0.78rem',
+                          fontWeight: 500,
                           color: textPrimary,
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -2072,7 +2108,7 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                       {subMetaText && (
                         <span
                           style={{
-                            fontSize: '0.625rem',
+                            fontSize: '0.65625rem',
                             color: textMuted,
                             fontVariantNumeric: 'tabular-nums',
                             whiteSpace: 'nowrap',
@@ -2092,9 +2128,9 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                           }
                         }}
                         style={{
-                          width: '26px',
-                          height: '26px',
-                          borderRadius: '6px',
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '9999px',
                           border: 'none',
                           backgroundColor: 'transparent',
                           color: textMuted,
@@ -2102,18 +2138,18 @@ export const GroupPostSettingsPanel: React.FC<GroupPostSharedProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          transition: 'all 0.15s ease',
+                          transition: 'all 0.14s ease',
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.backgroundColor = 'rgba(50, 110, 230, 0.14)';
-                          e.currentTarget.style.color = '#60A5FA';
+                          e.currentTarget.style.backgroundColor = 'var(--accent-primary-alpha)';
+                          e.currentTarget.style.color = 'var(--accent-primary)';
                         }}
                         onMouseLeave={(e) => {
                           e.currentTarget.style.backgroundColor = 'transparent';
                           e.currentTarget.style.color = textMuted;
                         }}
                       >
-                        <FiMonitor size={12} />
+                        <FiMonitor size={13} />
                       </button>
                       <button
                         type="button"

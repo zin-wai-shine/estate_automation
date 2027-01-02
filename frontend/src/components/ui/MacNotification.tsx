@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { FiCheck, FiTrash2, FiCrosshair, FiX } from 'react-icons/fi';
+import { FiCheck, FiTrash2, FiInfo, FiAlertTriangle, FiAlertCircle, FiX } from 'react-icons/fi';
 import { useTheme } from '../../context/ThemeContext';
 
-export type MacNotificationType = 'success' | 'danger' | 'info';
+export type MacNotificationType = 'success' | 'danger' | 'warning' | 'info';
 
 export interface MacNotificationPayload {
   title: string;
@@ -16,23 +16,132 @@ interface MacNotificationItem extends MacNotificationPayload {
   id: string;
 }
 
+const LEADING_EMOJI_RE = /^(?:[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]+\s*)+/u;
+
+export function stripLeadingEmoji(text: string): string {
+  return String(text || '').replace(LEADING_EMOJI_RE, '').trim();
+}
+
+function inferNotificationMeta(raw: string): { type: MacNotificationType; title: string; message: string } {
+  const original = String(raw || '').trim();
+  const message = stripLeadingEmoji(original) || original;
+  const lower = message.toLowerCase();
+
+  if (
+    original.startsWith('❌') ||
+    lower.startsWith('error') ||
+    lower.includes('failed') ||
+    lower.includes('could not') ||
+    lower.includes('error ')
+  ) {
+    return { type: 'danger', title: 'Error', message };
+  }
+
+  if (original.startsWith('🗑️') || original.startsWith('🗑') || lower.includes('deleted') || lower.includes('removed')) {
+    return { type: 'danger', title: lower.includes('deleted') ? 'Deleted' : 'Removed', message };
+  }
+
+  if (
+    original.startsWith('⚠️') ||
+    original.startsWith('⚠') ||
+    lower.startsWith('please ') ||
+    lower.includes('missing') ||
+    lower.includes('warning') ||
+    lower.includes('required') ||
+    lower.startsWith('no ')
+  ) {
+    return { type: 'warning', title: 'Notice', message };
+  }
+
+  if (
+    original.startsWith('ℹ️') ||
+    original.startsWith('ℹ') ||
+    lower.startsWith('preparing ') ||
+    lower.startsWith('checking ') ||
+    lower.startsWith('opening ') ||
+    lower.startsWith('syncing ')
+  ) {
+    return { type: 'info', title: 'Info', message };
+  }
+
+  if (lower.includes('copied')) {
+    return { type: 'success', title: 'Copied', message };
+  }
+
+  if (lower.includes('saved')) {
+    return { type: 'success', title: 'Saved', message };
+  }
+
+  if (lower.includes('created')) {
+    return { type: 'success', title: 'Created', message };
+  }
+
+  if (lower.includes('updated')) {
+    return { type: 'success', title: 'Updated', message };
+  }
+
+  if (lower.includes('duplicated')) {
+    return { type: 'success', title: 'Duplicated', message };
+  }
+
+  if (lower.includes('loaded')) {
+    return { type: 'success', title: 'Loaded', message };
+  }
+
+  if (lower.includes('downloaded') || lower.includes('exported') || lower.includes('sliced')) {
+    return { type: 'success', title: 'Exported', message };
+  }
+
+  if (lower.includes('connected') || lower.includes('verified') || lower.includes('synced')) {
+    return { type: 'success', title: 'Success', message };
+  }
+
+  return { type: 'success', title: 'Success', message };
+}
+
 export function showMacNotification(payload: MacNotificationPayload | string, type: MacNotificationType = 'info') {
   if (typeof window === 'undefined') return;
   const detail: MacNotificationPayload =
     typeof payload === 'string'
-      ? {
-          title:
-            type === 'danger'
-              ? 'Error'
-              : type === 'success'
-                ? 'Success'
-                : 'Notification',
-          message: payload,
-          type,
-        }
-      : payload;
+      ? (() => {
+          const inferred = inferNotificationMeta(payload);
+          const resolvedType = type || inferred.type;
+          return {
+            title:
+              resolvedType === 'danger'
+                ? 'Error'
+                : resolvedType === 'warning'
+                  ? 'Notice'
+                  : resolvedType === 'success'
+                    ? inferred.title
+                    : 'Notification',
+            message: inferred.message,
+            type: resolvedType,
+          };
+        })()
+      : {
+          ...payload,
+          title: stripLeadingEmoji(payload.title) || payload.title,
+          message: stripLeadingEmoji(payload.message),
+        };
 
   window.dispatchEvent(new CustomEvent('ea_show_mac_notification', { detail }));
+}
+
+export function showMacToast(
+  rawMessage: string,
+  explicitType?: MacNotificationType,
+  explicitTitle?: string,
+  durationMs?: number,
+) {
+  if (typeof window === 'undefined' || !rawMessage) return;
+  const inferred = inferNotificationMeta(rawMessage);
+  showMacNotification({
+    title: explicitTitle ? stripLeadingEmoji(explicitTitle) : inferred.title,
+    message: inferred.message,
+    type: explicitType || inferred.type,
+    durationMs,
+  });
 }
 
 export const MacNotificationHost: React.FC = () => {
@@ -172,32 +281,42 @@ export const MacNotificationHost: React.FC = () => {
           backgroundColor:
             type === 'danger'
               ? (isDark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(239, 68, 68, 0.12)')
-              : type === 'info'
-                ? (isDark ? 'rgba(59, 130, 246, 0.16)' : 'rgba(59, 130, 246, 0.12)')
-                : (isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.12)'),
+              : type === 'warning'
+                ? (isDark ? 'rgba(255, 159, 10, 0.16)' : 'rgba(255, 159, 10, 0.12)')
+                : type === 'info'
+                  ? (isDark ? 'rgba(59, 130, 246, 0.16)' : 'rgba(59, 130, 246, 0.12)')
+                  : (isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.12)'),
           border:
             type === 'danger'
               ? (isDark ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid rgba(239, 68, 68, 0.25)')
-              : type === 'info'
-                ? (isDark ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid rgba(59, 130, 246, 0.25)')
-                : (isDark ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(16, 185, 129, 0.25)'),
+              : type === 'warning'
+                ? (isDark ? '1px solid rgba(255, 159, 10, 0.32)' : '1px solid rgba(255, 159, 10, 0.28)')
+                : type === 'info'
+                  ? (isDark ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid rgba(59, 130, 246, 0.25)')
+                  : (isDark ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(16, 185, 129, 0.25)'),
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           color:
             type === 'danger'
               ? '#EF4444'
-              : type === 'info'
-                ? '#3B82F6'
-                : '#10B981',
+              : type === 'warning'
+                ? '#FF9F0A'
+                : type === 'info'
+                  ? '#3B82F6'
+                  : '#10B981',
           flexShrink: 0,
           marginTop: '1px',
         }}
       >
         {type === 'danger' ? (
-          <FiTrash2 size={16} />
+          /delet|remov|disconnect|clear/i.test(`${notification.title} ${notification.message}`)
+            ? <FiTrash2 size={16} />
+            : <FiAlertCircle size={16} />
+        ) : type === 'warning' ? (
+          <FiAlertTriangle size={16} />
         ) : type === 'info' ? (
-          <FiCrosshair size={16} />
+          <FiInfo size={16} />
         ) : (
           <FiCheck size={16} strokeWidth={2.5} />
         )}

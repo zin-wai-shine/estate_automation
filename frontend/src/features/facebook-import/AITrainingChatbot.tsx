@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { showMacToast } from '../../components/ui/MacNotification';
 import type { DynamicAIBoxConfig, CanvasPromptOption } from './FacebookWorkflowCanvas';
 import { Button } from '../../components/ui/Button';
 import { Select } from '../../components/ui/Select';
@@ -1051,7 +1052,6 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
   const [inputValue, setInputValue] = useState<string>(() => currentSession?.inputValue || '');
   const [isGenerating, setIsGenerating] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Attached Raw Data State (file-like representation for raw property listing)
   const [attachedRawData, setAttachedRawData] = useState<string>(() => currentSession?.attachedRawData || initialDefaultRaw);
@@ -1301,14 +1301,6 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
     }
   }, [inputValue]);
 
-  // Toast timer
-  useEffect(() => {
-    if (toastMessage) {
-      const timer = setTimeout(() => setToastMessage(null), 2500);
-      return () => clearTimeout(timer);
-    }
-  }, [toastMessage]);
-
   const [expandedMsgIds, setExpandedMsgIds] = useState<Record<string, boolean>>({});
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState<string>('');
@@ -1499,7 +1491,7 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
   };
 
   const showToast = (msg: string) => {
-    setToastMessage(msg);
+    showMacToast(msg, undefined, 'AI Training', 2500);
   };
 
   const handleCopyText = (text: string, id: string) => {
@@ -1559,33 +1551,6 @@ export const AITrainingChatbot: React.FC<AITrainingChatbotProps> = ({
         position: 'relative',
       }}
     >
-      {/* Toast Feedback */}
-      {toastMessage && (
-        <div
-          style={{
-            position: 'absolute',
-            top: '20px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 110,
-            backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
-            border: `1px solid ${brandColor}`,
-            color: isDark ? '#FFFFFF' : 'var(--text-primary)',
-            padding: '6px 14px',
-            borderRadius: '16px',
-            fontSize: '0.75rem',
-            fontWeight: 400,
-            boxShadow: isDark ? '0 4px 14px rgba(0,0,0,0.4)' : '0 4px 14px rgba(0,0,0,0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.375rem',
-          }}
-        >
-          <SparklesIcon size={12} color={brandColor} />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
       {/* BODY CONTAINER */}
       <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' }}>
         {/* ========================================================= */}

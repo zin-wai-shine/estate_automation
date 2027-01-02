@@ -2008,13 +2008,25 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                     Workflow targets and executes exclusively inside these remembered tab links. When browser reopens, these exact URLs are restored automatically.
                   </div>
 
-                  {/* Tab Link Rows */}
-                  <div className="ea-fbs-mem-list" style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '2px' }}>
+                  {/* Tab Link Rows — iOS Inset Grouped Card */}
+                  <div
+                    className="ea-fbs-mem-list"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      borderRadius: '14px',
+                      overflow: 'hidden',
+                      backgroundColor: isDark ? 'rgba(118, 118, 128, 0.14)' : 'rgba(118, 118, 128, 0.08)',
+                      border: 'none',
+                      marginTop: '2px',
+                    }}
+                  >
                     {Array.from({ length: workerTabCount }).map((_, idx) => {
                       const mem = memorizedTabs[idx];
                       const tabNum = idx + 1;
                       const displayUrl = mem?.url ? mem.url.replace('https://', '') : 'https://chatgpt.com/ (Will memorize upon processing)';
                       const isBound = Boolean(mem?.url);
+                      const isLast = idx === workerTabCount - 1;
 
                       return (
                         <div
@@ -2024,24 +2036,36 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            gap: '6px',
-                            padding: '6px 10px',
-                            borderRadius: '6px',
-                            backgroundColor: isDark ? '#1D1F22' : '#FFFFFF',
-                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
-                            fontSize: '0.6875rem',
+                            gap: '8px',
+                            padding: '9px 12px',
+                            backgroundColor: 'transparent',
+                            border: 'none',
+                            borderBottom: isLast
+                              ? 'none'
+                              : isDark
+                                ? '0.5px solid rgba(255, 255, 255, 0.08)'
+                                : '0.5px solid rgba(60, 60, 67, 0.1)',
+                            fontSize: '0.72rem',
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
                             <span
                               className="ea-fbs-mem-idx"
                               style={{
                                 fontSize: '0.625rem',
                                 fontWeight: 700,
-                                padding: '1px 6px',
-                                borderRadius: '4px',
-                                backgroundColor: isDark ? '#2A2D32' : '#F1F5F9',
-                                color: isDark ? '#ECEEF0' : '#475569',
+                                fontVariantNumeric: 'tabular-nums',
+                                minWidth: '24px',
+                                height: '20px',
+                                padding: '0 6px',
+                                borderRadius: '9999px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                backgroundColor: isBound
+                                  ? (isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.07)')
+                                  : (isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.04)'),
+                                color: isBound ? 'var(--text-primary)' : 'var(--text-muted)',
                                 flexShrink: 0,
                               }}
                             >
@@ -2050,7 +2074,7 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                             <span
                               style={{
                                 color: isBound ? 'var(--text-primary)' : 'var(--text-muted)',
-                                fontWeight: isBound ? 600 : 400,
+                                fontWeight: isBound ? 500 : 400,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
@@ -2063,55 +2087,64 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                           </div>
 
                           {isBound && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (mem?.url) {
-                                    navigator.clipboard.writeText(mem.url);
-                                    setCopiedTabUrlIndex(tabNum);
-                                    setTimeout(() => setCopiedTabUrlIndex(null), 1500);
-                                  }
-                                }}
-                                title="Copy chat link"
-                                style={{
-                                  background: 'none',
-                                  border: 'none',
-                                  padding: '2px',
-                                  cursor: 'pointer',
-                                  color: copiedTabUrlIndex === tabNum ? '#10B981' : 'var(--text-muted)',
-                                }}
-                              >
-                                {copiedTabUrlIndex === tabNum ? <FiCheck size={11} /> : <FiCopy size={11} />}
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (mem?.url) {
+                                  navigator.clipboard.writeText(mem.url);
+                                  setCopiedTabUrlIndex(tabNum);
+                                  setTimeout(() => setCopiedTabUrlIndex(null), 1500);
+                                }
+                              }}
+                              title="Copy chat link"
+                              style={{
+                                width: '24px',
+                                height: '24px',
+                                borderRadius: '9999px',
+                                background: copiedTabUrlIndex === tabNum
+                                  ? 'rgba(48, 209, 88, 0.16)'
+                                  : 'transparent',
+                                border: 'none',
+                                padding: 0,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: copiedTabUrlIndex === tabNum ? '#30D158' : 'var(--text-muted)',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {copiedTabUrlIndex === tabNum ? <FiCheck size={12} /> : <FiCopy size={12} />}
+                            </button>
                           )}
                         </div>
                       );
                     })}
                   </div>
 
-                  {/* Actions: Refresh & Reset */}
-                  <div className="ea-fbs-mem-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '4px' }}>
+                  {/* Actions: Balanced Apple Pill Row */}
+                  <div className="ea-fbs-mem-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '4px' }}>
                     <button
                       type="button"
                       className="ea-fbs-sync-tabs-btn"
                       disabled={isLoadingMemorizedTabs}
                       onClick={loadLiveMemorizedTabs}
                       style={{
-                        background: 'none',
+                        height: '28px',
+                        padding: '0 12px',
+                        borderRadius: '9999px',
+                        backgroundColor: isDark ? 'rgba(118, 118, 128, 0.18)' : 'rgba(118, 118, 128, 0.1)',
                         border: 'none',
-                        padding: 0,
-                        color: '#06B6D4',
-                        fontSize: '0.5625rem',
+                        color: 'var(--accent-primary)',
+                        fontSize: '0.6875rem',
                         fontWeight: 600,
                         cursor: isLoadingMemorizedTabs ? 'wait' : 'pointer',
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '3px',
+                        gap: '5px',
                       }}
                     >
-                      <FiRefreshCw size={10} className={isLoadingMemorizedTabs ? 'animate-spin' : ''} />
+                      <FiRefreshCw size={11} className={isLoadingMemorizedTabs ? 'animate-spin' : ''} />
                       <span>{isLoadingMemorizedTabs ? 'Syncing...' : 'Sync Live Tabs'}</span>
                     </button>
 
@@ -2124,19 +2157,21 @@ export const FBHeroSettingsSidebox: React.FC<FBHeroSettingsSideboxProps> = ({
                           setMemorizedTabs([]);
                         }}
                         style={{
-                          background: 'none',
+                          height: '28px',
+                          padding: '0 12px',
+                          borderRadius: '9999px',
+                          backgroundColor: isDark ? 'rgba(255, 69, 58, 0.14)' : 'rgba(255, 69, 58, 0.1)',
                           border: 'none',
-                          padding: 0,
-                          color: '#EF4444',
-                          fontSize: '0.5625rem',
+                          color: '#FF453A',
+                          fontSize: '0.6875rem',
                           fontWeight: 600,
                           cursor: 'pointer',
-                          display: 'flex',
+                          display: 'inline-flex',
                           alignItems: 'center',
-                          gap: '3px',
+                          gap: '5px',
                         }}
                       >
-                        <FiTrash2 size={10} />
+                        <FiTrash2 size={11} />
                         <span>Reset Memory</span>
                       </button>
                     )}

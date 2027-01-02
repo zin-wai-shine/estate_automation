@@ -2221,6 +2221,38 @@ input[type="range"]::-moz-range-thumb {
     font-weight: 600 !important;
   }
 
+  /* Keep Enhance IMG photo tile overlay pill buttons compact on mobile */
+  .workflow-sidebar .ea-enh-tile-actions {
+    height: 26px !important;
+    padding: 0 4px !important;
+    gap: 2px !important;
+    border-radius: 9999px !important;
+    max-width: calc(100% - 8px) !important;
+  }
+
+  .workflow-sidebar button.ea-enh-tile-action-btn {
+    width: 22px !important;
+    min-width: 22px !important;
+    max-width: 22px !important;
+    height: 22px !important;
+    min-height: 22px !important;
+    max-height: 22px !important;
+    padding: 0 !important;
+    border-radius: 9999px !important;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .workflow-sidebar button.ea-enh-missing-retry {
+    height: 24px !important;
+    min-height: 24px !important;
+    padding: 0 10px !important;
+    border-radius: 9999px !important;
+    font-size: 0.625rem !important;
+    font-weight: 700 !important;
+  }
+
   /* ── Enhance IMG / FB Hero Settings Subpane Apple iOS Design ── */
   .workflow-sidebar .ea-fb-hero-settings .ea-fbs-scroll-body,
   .ea-fb-hero-settings .ea-fbs-scroll-body {
@@ -2587,22 +2619,29 @@ input[type="range"]::-moz-range-thumb {
   }
 
   .ea-fb-hero-settings .ea-fbs-mem-list {
-    gap: 6px !important;
+    gap: 0 !important;
+    border-radius: 14px !important;
+    overflow: hidden !important;
+    background-color: #1C1C1E !important;
+  }
+
+  [data-theme='light'] .ea-fb-hero-settings .ea-fbs-mem-list {
+    background-color: #F2F2F7 !important;
   }
 
   .workflow-sidebar .ea-fb-hero-settings .ea-fbs-mem-row,
   .ea-fb-hero-settings .ea-fbs-mem-row {
-    background-color: #1C1C1E !important;
+    background-color: transparent !important;
     border: none !important;
-    border-radius: 9999px !important;
-    min-height: 42px !important;
-    padding: 6px 14px !important;
+    border-radius: 0 !important;
+    min-height: 44px !important;
+    padding: 8px 14px !important;
     font-size: 0.875rem !important;
   }
 
   [data-theme='light'] .workflow-sidebar .ea-fb-hero-settings .ea-fbs-mem-row,
   [data-theme='light'] .ea-fb-hero-settings .ea-fbs-mem-row {
-    background-color: #F2F2F7 !important;
+    background-color: transparent !important;
   }
 
   .ea-fb-hero-settings .ea-fbs-mem-idx {
@@ -11503,7 +11542,13 @@ button.ea-set-row.is-clickable:hover {
   align-items: center;
 }
 
-.contract-mobile-switcher {
+.contract-mobile-switcher,
+.contract-mob-dock,
+.contract-mob-zoom-pill,
+.contract-page-add-label,
+.contract-mob-sheet-backdrop,
+.contract-mob-sheet-chrome,
+.contract-mob-tools-sheet {
   display: none;
 }
 
@@ -13490,14 +13535,68 @@ button.ea-set-row.is-clickable:hover {
   .contract-sub-toolbar {
     padding: 8px 12px;
     gap: 8px;
+    flex-wrap: nowrap;
+    min-height: 50px;
+    border-bottom: 0.5px solid var(--border-color);
+    background-color: var(--bg-secondary);
   }
 
+  .contract-sub-left {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .contract-sub-center {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+
+  .contract-sub-right {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .contract-right-tools-strip,
+  .contract-right-tools-divider,
+  .contract-expand-btn,
+  .contract-nav-zoom-wrap,
   .ea-desktop-only-flex {
     display: none !important;
   }
 
   .contract-title-input {
-    width: 130px;
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: 9999px;
+    font-size: 0.875rem;
+    padding: 0 10px;
+    background: transparent !important;
+    border-color: transparent !important;
+  }
+
+  .contract-file-menu-trigger {
+    border-radius: 9999px;
+    height: 32px;
+    padding: 0 11px;
+    font-size: 0.8rem;
+  }
+
+  .contract-docs-toolbar-pill {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .contract-toolbar-icon-btn,
+  .contract-toolbar-circle-btn {
+    width: 32px;
+    height: 32px;
     border-radius: 9999px;
   }
 
@@ -13513,63 +13612,626 @@ button.ea-set-row.is-clickable:hover {
   }
 
   .contract-mobile-switcher {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    margin: 8px 12px 4px;
-    padding: 3px;
-    border-radius: 9999px;
-    background-color: rgba(118, 118, 128, 0.24);
+    display: none !important;
   }
 
-  .contract-mobile-switcher button {
-    height: 34px;
+  .contract-paper-page-chip {
+    padding: 4px 11px;
     border-radius: 9999px;
-    border: none;
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 0.78rem;
+    font-size: 0.72rem;
     font-weight: 600;
+    letter-spacing: -0.01em;
+    border: none;
+    background-color: rgba(118, 118, 128, 0.2);
+    color: var(--text-secondary);
   }
 
-  .contract-mobile-switcher button.is-active {
-    background-color: #3A3A3C;
-    color: #FFFFFF;
+  .contract-paper-page-chip.is-active {
+    background-color: var(--accent-primary-alpha);
+    color: var(--accent-primary);
   }
 
-  [data-theme='light'] .contract-mobile-switcher button.is-active {
-    background-color: #FFFFFF;
-    color: #1C1C1E;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  .contract-paper-block {
+    border-radius: 10px;
+    outline-offset: 6px;
   }
 
+  .contract-block-floating-bar {
+    top: -46px;
+    right: 0;
+    max-width: calc(100vw - 36px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 4px 6px;
+    background-color: var(--glass-bg);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border: 0.5px solid var(--border-color);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+    color: var(--text-primary);
+  }
+
+  .contract-block-floating-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .contract-block-floating-bar button {
+    width: 32px;
+    height: 30px;
+    font-size: 0.9rem;
+    color: var(--text-primary);
+  }
+
+  .contract-block-floating-bar button:hover:not(:disabled) {
+    background-color: rgba(120, 120, 128, 0.22);
+    color: var(--text-primary);
+  }
+
+  .contract-bar-divider {
+    background-color: var(--border-color);
+    margin: 0 3px;
+  }
+
+  /* Keep canvas always visible beneath bottom sheet */
   .contract-workspace-grid {
     display: block;
     overflow: visible;
   }
 
-  .contract-left-panel,
-  .contract-right-panel,
-  .contract-canvas-scroll {
-    display: none;
+  .contract-workspace-grid .contract-canvas-scroll {
+    display: block;
     height: auto;
     border: none;
-    overflow: visible;
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
+    padding: 14px 12px max(152px, calc(env(safe-area-inset-bottom, 0px) + 132px));
   }
 
-  .contract-workspace-grid.mobile-pane-canvas .contract-canvas-scroll {
+  /* Compact frosted mobile zoom pill above bottom dock */
+  .contract-mob-zoom-pill {
+    position: fixed;
+    right: max(14px, env(safe-area-inset-right, 0px));
+    bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 64px);
+    z-index: 1095;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 36px;
+    padding: 0 4px;
+    border-radius: 9999px;
+    background-color: var(--glass-bg);
+    backdrop-filter: blur(24px) saturate(185%);
+    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    border: 0.5px solid var(--border-color);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .contract-mob-zoom-btn {
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+    transition: background-color 0.14s ease, transform 0.12s ease;
+  }
+
+  .contract-mob-zoom-btn:active:not(:disabled) {
+    background-color: rgba(120, 120, 128, 0.24);
+    transform: scale(0.92);
+  }
+
+  .contract-mob-zoom-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  .contract-mob-zoom-val {
+    min-width: 44px;
+    height: 28px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 0.74rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+  }
+
+  .contract-mob-zoom-val:active {
+    background-color: rgba(120, 120, 128, 0.2);
+  }
+
+  .contract-left-panel,
+  .contract-right-panel {
+    display: none;
+  }
+
+  /* Frosted Apple Floating Bottom Dock */
+  .contract-mob-dock {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: max(14px, env(safe-area-inset-bottom, 0px));
+    z-index: 1100;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 6px;
+    border-radius: 9999px;
+    background-color: var(--glass-bg);
+    backdrop-filter: blur(28px) saturate(190%);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    border: 0.5px solid var(--border-color);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    max-width: calc(100vw - 24px);
+  }
+
+  .contract-mob-dock-btn {
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 9999px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+  }
+
+  .contract-mob-dock-btn:active:not(:disabled) {
+    background-color: rgba(120, 120, 128, 0.22);
+    transform: scale(0.96);
+  }
+
+  .contract-mob-dock-btn.is-danger {
+    color: #FF453A;
+  }
+
+  .contract-mob-dock-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  /* Bottom Sheet Backdrop */
+  .contract-mob-sheet-backdrop {
     display: block;
-    padding: 12px 10px 40px;
+    position: fixed;
+    inset: 0;
+    z-index: 1190;
+    background-color: rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    animation: contractBackdropFade 0.18s ease;
   }
 
-  .contract-workspace-grid.mobile-pane-assign .contract-right-panel {
+  @keyframes contractBackdropFade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes contractSheetSlideUp {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 28px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  /* Shared Seamless Apple Sheet Header (sits cleanly atop 62vh sheet body) */
+  .contract-mob-sheet-chrome {
     display: flex;
-    padding: 10px 12px 40px;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 62vh;
+    z-index: 1202;
+    padding: 10px 18px 14px;
+    border-radius: 26px 26px 0 0;
+    background-color: var(--bg-secondary);
+    border-top: 0.5px solid rgba(255, 255, 255, 0.1);
+    border-bottom: none;
+    box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.32);
+    user-select: none;
+    -webkit-user-select: none;
+    animation: contractSheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
+  [data-theme='light'] .contract-mob-sheet-chrome {
+    border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+    box-shadow: 0 -12px 32px rgba(15, 23, 42, 0.12);
+  }
+
+  .contract-mob-sheet-handle {
+    width: 38px;
+    height: 4.5px;
+    border-radius: 9999px;
+    background-color: rgba(142, 142, 147, 0.42);
+    margin: 0 auto 14px;
+  }
+
+  .contract-mob-sheet-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .contract-mob-sheet-seg {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px;
+    padding: 3px;
+    border-radius: 9999px;
+    background-color: rgba(118, 118, 128, 0.18);
+  }
+
+  .contract-mob-sheet-seg button {
+    height: 34px;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .contract-mob-sheet-seg button.is-active {
+    background-color: var(--bg-surface-hover);
+    color: var(--text-primary);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  }
+
+  [data-theme='light'] .contract-mob-sheet-seg button.is-active {
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  }
+
+  .contract-mob-sheet-close {
+    width: 34px;
+    height: 34px;
+    border-radius: 9999px;
+    border: none;
+    background-color: rgba(118, 118, 128, 0.18);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 0.14s ease, transform 0.12s ease;
+  }
+
+  .contract-mob-sheet-close:active {
+    transform: scale(0.92);
+    background-color: rgba(118, 118, 128, 0.3);
+  }
+
+  /* Quick Tools Sheet Body — calm borderless Apple tiles */
+  .contract-mob-tools-sheet {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 62vh;
+    z-index: 1201;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 18px max(34px, env(safe-area-inset-bottom, 0px));
+    background-color: var(--bg-secondary);
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+    animation: contractSheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .contract-mob-tools-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .contract-mob-tool-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    min-height: 90px;
+    padding: 16px 18px;
+    border-radius: 18px;
+    border: none;
+    background-color: rgba(255, 255, 255, 0.055);
+    color: var(--text-primary);
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.12s ease, background-color 0.14s ease;
+  }
+
+  [data-theme='light'] .contract-mob-tool-card {
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  }
+
+  .contract-mob-tool-card svg {
+    width: 20px;
+    height: 20px;
+    color: var(--text-primary);
+    opacity: 0.88;
+  }
+
+  .contract-mob-tool-card:active:not(:disabled) {
+    transform: scale(0.97);
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+
+  [data-theme='light'] .contract-mob-tool-card:active:not(:disabled) {
+    background-color: rgba(15, 23, 42, 0.04);
+  }
+
+  .contract-mob-tool-card.is-danger {
+    color: #FF453A;
+    background-color: rgba(255, 69, 58, 0.12);
+  }
+
+  .contract-mob-tool-card.is-danger svg {
+    color: #FF453A;
+    opacity: 1;
+  }
+
+  .contract-mob-tool-card.is-danger:active:not(:disabled) {
+    background-color: rgba(255, 69, 58, 0.2);
+  }
+
+  .contract-mob-tool-card:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+  }
+
+  /* Popovers opened from Mobile Tools sheet */
+  .contract-page-num-dropdown {
+    position: fixed !important;
+    top: auto !important;
+    left: 16px !important;
+    right: 16px !important;
+    bottom: max(20px, env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+    max-width: calc(100vw - 32px) !important;
+    z-index: 1250 !important;
+    border-radius: 20px !important;
+    animation: contractSheetSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Mount RightPanel (Assign) & LeftPanel (Pages) inside bottom sheet */
+  .contract-workspace-grid.mobile-pane-assign .contract-right-panel,
   .contract-workspace-grid.mobile-pane-structure .contract-left-panel {
     display: flex;
-    padding: 10px 12px 40px;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 62vh;
+    width: 100%;
+    max-width: 100vw;
+    z-index: 1201;
+    border: none;
+    background-color: var(--bg-secondary);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 18px max(34px, env(safe-area-inset-bottom, 0px));
+    gap: 16px;
+    box-sizing: border-box;
+    animation: contractSheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Assign sheet — calm borderless Apple inset hierarchy */
+  .contract-workspace-grid.mobile-pane-assign .contract-inspector-tabs {
+    border: none;
+    background-color: rgba(118, 118, 128, 0.16);
+    padding: 4px;
+    gap: 3px;
+    border-radius: 9999px;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-inspector-tabs button {
+    height: 36px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    gap: 6px;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-inspector-tabs button.is-active {
+    background-color: var(--bg-surface-hover);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  }
+
+  [data-theme='light'] .contract-workspace-grid.mobile-pane-assign .contract-inspector-tabs button.is-active {
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-inspector-body {
+    gap: 18px;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-assign-accordion {
+    border: none;
+    border-radius: 16px;
+    background-color: rgba(255, 255, 255, 0.055);
+  }
+
+  [data-theme='light'] .contract-workspace-grid.mobile-pane-assign .contract-assign-accordion {
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-assign-trigger-btn {
+    height: 50px;
+    padding: 0 16px;
+    font-size: 0.875rem;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-assign-creator-inner {
+    border-top: 0.5px solid var(--border-color);
+    padding: 12px 16px 16px;
+    gap: 10px;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-fields-section-label {
+    padding: 0 4px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: -6px;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-empty-inspector {
+    border: none;
+    border-radius: 18px;
+    background-color: rgba(255, 255, 255, 0.045);
+    padding: 36px 24px !important;
+    gap: 12px;
+  }
+
+  [data-theme='light'] .contract-workspace-grid.mobile-pane-assign .contract-empty-inspector {
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-empty-icon {
+    font-size: 1.55rem !important;
+    opacity: 0.9;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-empty-inspector p {
+    font-size: 0.84rem;
+    line-height: 1.55;
+    max-width: 280px;
+  }
+
+  .contract-workspace-grid.mobile-pane-assign .contract-apple-inset-group {
+    border: none;
+    border-radius: 16px;
+    background-color: rgba(255, 255, 255, 0.055);
+  }
+
+  [data-theme='light'] .contract-workspace-grid.mobile-pane-assign .contract-apple-inset-group {
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  }
+
+  /* Pages sheet — balanced 3-column thumbnail grid with generous spacing */
+  .contract-workspace-grid.mobile-pane-structure .contract-nav-panel {
+    width: 100%;
+    padding: 0;
+    gap: 18px;
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-nav-header {
+    padding: 2px 4px 0;
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-panel-card-title {
+    font-size: 0.9rem;
+    font-weight: 600;
+    gap: 8px;
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-pages-count-badge {
+    border: none;
+    background-color: rgba(118, 118, 128, 0.22);
+    color: var(--text-secondary);
+    height: 20px;
+    min-width: 22px;
+    padding: 0 7px;
+    font-size: 0.72rem;
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-page-thumbs-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px 14px;
+    align-items: start;
+    justify-items: center;
+    width: 100%;
+    padding: 4px 2px 12px;
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-page-thumb-card {
+    width: 100%;
+    max-width: 112px;
+    gap: 10px;
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-page-thumb-paper {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 3 / 4;
+    border-radius: 12px;
+    padding: 14px 12px;
+    gap: 7px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-page-thumb-card.is-active .contract-page-thumb-paper {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px var(--accent-primary-alpha), 0 8px 20px rgba(0, 0, 0, 0.3);
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-page-add-paper {
+    background-color: rgba(118, 118, 128, 0.14);
+    border: 1.5px dashed rgba(142, 142, 147, 0.34);
+    box-shadow: none;
+    padding: 0;
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-page-add-label {
+    display: block;
+    color: var(--text-secondary);
+  }
+
+  .contract-workspace-grid.mobile-pane-structure .contract-page-thumb-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  /* Ensure Add Page menu appears above mobile bottom sheet */
+  .contract-add-page-menu {
+    z-index: 1280 !important;
   }
 }
 
@@ -14955,28 +15617,6 @@ button.ea-set-row.is-clickable:hover {
   min-width: 0;
 }
 
-.contract-files-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.contract-files-section-head h2 {
-  margin: 0;
-  font-size: 1.02rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
-}
-
-.contract-files-section-head p {
-  margin: 2px 0 0;
-  font-size: 0.78rem;
-  color: var(--text-muted);
-}
-
 .contract-files-primary-btn {
   height: 36px;
   padding: 0 16px;
@@ -15009,148 +15649,295 @@ button.ea-set-row.is-clickable:hover {
   opacity: 0.9;
 }
 
-.contract-files-templates-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 12px;
-}
-
-.contract-starter-card {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  border: 0.5px solid var(--border-color);
-  background-color: var(--bg-surface);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s var(--ease-apple), box-shadow 0.16s ease;
-}
-
-.contract-starter-card:hover {
-  border-color: var(--border-color-hover);
-  background-color: var(--bg-surface-hover);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.contract-starter-card.is-default {
-  border-color: var(--border-color-hover);
-}
-
-.contract-starter-thumb {
-  position: relative;
-  width: 44px;
-  height: 54px;
-  flex-shrink: 0;
-}
-
-.contract-starter-mini-sheet {
-  width: 100%;
-  height: 100%;
-  border-radius: 6px;
-  padding: 7px 6px;
-  box-sizing: border-box;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.contract-starter-mini-sheet .mini-head {
-  height: 4px;
-  width: 68%;
-  border-radius: 2px;
-  opacity: 0.85;
-}
-
-.contract-starter-mini-sheet .mini-line {
-  height: 2px;
-  width: 100%;
-  border-radius: 2px;
-  background-color: rgba(100, 116, 139, 0.35);
-}
-
-.contract-starter-mini-sheet .mini-line.short {
-  width: 65%;
-}
-
-.contract-starter-mini-sheet .mini-box {
-  margin-top: auto;
-  height: 12px;
-  border-radius: 2px;
-  border: 1px solid rgba(100, 116, 139, 0.25);
-}
-
-.contract-starter-plus-badge {
-  position: absolute;
-  right: -5px;
-  bottom: -4px;
-  width: 19px;
-  height: 19px;
-  border-radius: 9999px;
-  background-color: var(--accent-primary);
-  color: #FFFFFF;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.68rem;
-  box-shadow: 0 0 0 2px var(--bg-surface), 0 2px 6px rgba(var(--accent-rgb), 0.3);
-}
-
-.contract-starter-info {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.contract-starter-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.contract-starter-title-row strong {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.contract-starter-default-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  font-size: 0.62rem;
-  font-weight: 600;
-  background-color: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-primary);
-  flex-shrink: 0;
-}
-
-[data-theme='light'] .contract-starter-default-pill {
-  color: var(--accent-primary);
-}
-
-.contract-starter-info small {
-  font-size: 0.71rem;
-  color: var(--text-muted);
-}
-
 .contract-files-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.cf-toolbar-fallback {
+  justify-content: flex-end;
+}
+
+/* Navbar Contract Files Controls (Count + Search Icon + Crisp Grid/List Pill) */
+.cf-nav-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+  height: 36px;
+}
+
+.cf-nav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  background-color: rgba(118, 118, 128, 0.18);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+
+.cf-nav-icon-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border: none;
+  border-radius: 9999px;
+  background-color: rgba(118, 118, 128, 0.18);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.cf-nav-icon-btn:hover {
+  background-color: rgba(118, 118, 128, 0.28);
+}
+
+.cf-nav-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.cf-nav-icon-btn.has-query {
+  background-color: var(--accent-primary-alpha);
+  color: var(--accent-primary);
+}
+
+/* Dedicated pill toggle (isolated from .contract-files-view-seg so nothing clips!) */
+.cf-nav-view-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 3px;
+  border-radius: 9999px;
+  background-color: rgba(118, 118, 128, 0.18);
+  border: none;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.cf-nav-view-seg button {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  line-height: 1;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cf-nav-view-seg button.is-active {
+  background-color: #3A3A3C;
+  color: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+[data-theme='light'] .cf-nav-view-seg button.is-active {
+  background-color: #FFFFFF;
+  color: #1C1C1E;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* Full-width Apple Spotlight Search Overlay covering entire navbar */
+@keyframes cfSearchBarReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.cf-nav-search-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  background-color: var(--bg-secondary);
+  border-bottom: 0.5px solid var(--border-color);
+  animation: cfSearchBarReveal 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cf-nav-search-field {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 8px 0 12px;
+  border-radius: 9999px;
+  background-color: rgba(118, 118, 128, 0.18);
+  border: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  transition: background-color 0.15s ease;
+}
+
+.cf-nav-search-field:focus-within {
+  background-color: rgba(118, 118, 128, 0.24);
+}
+
+.cf-nav-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.cf-nav-search-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  padding: 0;
+}
+
+.cf-nav-search-field input::placeholder {
+  color: var(--text-muted);
+}
+
+.cf-nav-search-clear {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  border: none;
+  border-radius: 9999px;
+  background-color: rgba(142, 142, 147, 0.38);
+  color: var(--bg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cf-nav-search-cancel {
+  border: none;
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  padding: 6px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .cf-nav-controls {
+    gap: 6px;
+    height: 40px;
+    align-items: center;
+  }
+
+  .cf-nav-count {
+    height: 28px;
+    min-width: 28px;
+    padding: 0 9px;
+    font-size: 0.78rem;
+  }
+
+  /* Override global #header-action-portal button 42px / 15px padding rule */
+  #header-action-portal button.cf-nav-icon-btn {
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
+    padding: 0 !important;
+    border-radius: 9999px !important;
+    background-color: rgba(118, 118, 128, 0.2) !important;
+    color: var(--text-primary) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    box-sizing: border-box !important;
+  }
+
+  #header-action-portal button.cf-nav-icon-btn.has-query {
+    background-color: var(--accent-primary-alpha) !important;
+    color: var(--accent-primary) !important;
+  }
+
+  .cf-nav-view-seg {
+    height: 38px !important;
+    padding: 3px !important;
+    gap: 2px !important;
+    border-radius: 9999px !important;
+    box-sizing: border-box !important;
+    background-color: rgba(118, 118, 128, 0.2) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
+
+  #header-action-portal .cf-nav-view-seg button {
+    width: 32px !important;
+    min-width: 32px !important;
+    max-width: 32px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    max-height: 32px !important;
+    padding: 0 !important;
+    border-radius: 9999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Match exact mobile safe-area inset so search bar sits BELOW iOS status bar */
+  .cf-nav-search-overlay {
+    padding-top: calc(20px + env(safe-area-inset-top, 0px)) !important;
+    padding-bottom: 8px !important;
+    padding-left: max(14px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(14px, env(safe-area-inset-right, 0px)) !important;
+    height: calc(84px + env(safe-area-inset-top, 0px)) !important;
+    background-color: var(--bg-app);
+    align-items: center;
+  }
+
+  .cf-nav-search-field {
+    height: 40px;
+  }
 }
 
 .contract-files-title-group {
@@ -15746,19 +16533,6 @@ button.ea-set-row.is-clickable:hover {
     width: 100%;
     min-width: 0;
     gap: 8px;
-  }
-
-  .contract-files-templates-strip {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-
-  .contract-starter-card {
-    padding: 11px 12px;
-    border-radius: 14px;
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
   }
 
   .contract-files-grid {
@@ -16667,7 +17441,7 @@ button.ea-set-row.is-clickable:hover {
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
   .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
-  .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-content-action-btn):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+  .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-content-action-btn):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-enh-tile-action-btn):not(.ea-enh-missing-retry):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
     border-radius: 9999px !important;
     min-height: 32px !important;
     padding-left: 13px !important;
@@ -16768,7 +17542,7 @@ button.ea-set-row.is-clickable:hover {
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-sync-profile-settings-btn,
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-ext-tabgroups-refresh-btn,
   [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) .ea-trigger-inline-actions > button,
-  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-content-action-btn):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
+  [data-theme='light'] .workflow-sidebar:not(.sheet-viewer-mobile) button:not(.ea-apple-switch-track):not(.ea-apple-switch-pill-btn):not(.ea-content-mode-tabs > button):not(.ea-trigger-mode-tabs > button):not(.ea-fbs-seg-btn):not(.ea-ext-mode-seg > button):not(.ea-attach-tabs > button):not(.ea-attach-source-btn):not(.ea-content-source-pill):not(.ea-content-action-btn):not(.ea-ext-source-pills > button):not(.workflow-inspector-close-btn):not(.ea-prompt-preview-close-btn):not(.ea-prompt-preview-run-btn):not(.ea-custom-dropdown-option):not(.ea-media-action-btn):not(.ea-get-images-corner-btn):not(.ea-crop-tile-del-btn):not(.ea-enh-tile-action-btn):not(.ea-enh-missing-retry):not(.ea-ext-order-arrows > button):not(.ea-stepper-btn):not(.ea-mp-primary-btn):not(.ea-gp-primary-btn):not(.ea-gp-danger-btn):not(.ea-editable-desc-edit-btn):not(.ea-editable-desc-wrap button):not([role="switch"]):not(#workflow-sidebar-pinned-footer button):is([style*="height: 22px"], [style*="height: 24px"], [style*="height: 26px"], [style*="height: 28px"], [style*="height: 30px"], [style*="height: 32px"], [style*="height: 34px"], [style*="height: 36px"], [style*="height: 38px"], [style*="padding: 3px 7px"], [style*="padding: 3px 8px"], [style*="padding: 4px 8px"], [style*="padding: 4px 10px"], [style*="padding: 6px 12px"], [style*="padding: 6px 14px"]) {
     background-color: rgba(120, 120, 128, 0.1) !important;
     border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
     color: #1C1C1E !important;
@@ -17312,29 +18086,27 @@ button.ea-set-row.is-clickable:hover {
   }
 
   .ea-canvases-search-bar {
-    height: 34px !important;
-    padding: 0 12px !important;
+    height: 36px !important;
+    padding: 0 13px !important;
     border-radius: 9999px !important;
-    background-color: rgba(118, 118, 128, 0.18) !important;
-    border: 0.5px solid rgba(255, 255, 255, 0.08) !important;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+    border: none !important;
+    transition: box-shadow 0.15s ease, background-color 0.15s ease !important;
   }
 
   .ea-canvases-search-bar:focus-within {
-    background-color: rgba(118, 118, 128, 0.24) !important;
-    border-color: rgba(var(--accent-rgb), 0.55) !important;
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.14) !important;
+    background-color: rgba(118, 118, 128, 0.22) !important;
+    box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.32) !important;
   }
 
   [data-theme='light'] .ea-canvases-search-bar {
     background-color: rgba(118, 118, 128, 0.1) !important;
-    border: 0.5px solid rgba(60, 60, 67, 0.1) !important;
+    border: none !important;
   }
 
   [data-theme='light'] .ea-canvases-search-bar:focus-within {
     background-color: #FFFFFF !important;
-    border-color: rgba(var(--accent-rgb), 0.5) !important;
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12) !important;
+    box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.3) !important;
   }
 
   .ea-canvases-search-bar input {
@@ -17363,17 +18135,35 @@ button.ea-set-row.is-clickable:hover {
   }
 
   .ea-canvases-body {
-    padding: 10px 8px 12px !important;
-    gap: 12px !important;
+    padding: 14px 10px 18px !important;
+    gap: 20px !important;
     scrollbar-width: thin !important;
+    scrollbar-color: rgba(120, 120, 128, 0.28) transparent !important;
+  }
+
+  .ea-canvases-body::-webkit-scrollbar {
+    width: 5px !important;
+  }
+
+  .ea-canvases-body::-webkit-scrollbar-track {
+    background: transparent !important;
+  }
+
+  .ea-canvases-body::-webkit-scrollbar-thumb {
+    background-color: rgba(120, 120, 128, 0.26) !important;
+    border-radius: 9999px !important;
+  }
+
+  .ea-canvases-body::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(120, 120, 128, 0.45) !important;
   }
 
   .ea-canvases-section-title {
-    padding: 2px 10px 4px !important;
+    padding: 2px 10px 6px !important;
     font-size: 0.6875rem !important;
     font-weight: 600 !important;
-    letter-spacing: -0.005em !important;
-    color: rgba(235, 235, 245, 0.5) !important;
+    letter-spacing: 0.015em !important;
+    color: rgba(235, 235, 245, 0.48) !important;
   }
 
   [data-theme='light'] .ea-canvases-section-title {
@@ -17391,54 +18181,58 @@ button.ea-set-row.is-clickable:hover {
   }
 
   .ea-canvases-row-card {
-    min-height: 38px !important;
-    padding: 6px 10px !important;
-    border-radius: 10px !important;
-    border: 0.5px solid transparent !important;
-    transition: background-color 0.14s ease, border-color 0.14s ease !important;
+    min-height: 40px !important;
+    padding: 7px 11px !important;
+    border-radius: 11px !important;
+    border: none !important;
+    box-shadow: none !important;
+    transition: background-color 0.16s cubic-bezier(0.32, 0.72, 0, 1) !important;
   }
 
   .ea-canvases-row-card:hover {
     background-color: rgba(255, 255, 255, 0.06) !important;
-    border-color: rgba(255, 255, 255, 0.04) !important;
   }
 
   .ea-canvases-row-card[data-active='true'] {
-    background-color: rgba(255, 255, 255, 0.1) !important;
-    border-color: rgba(255, 255, 255, 0.12) !important;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2) !important;
+    background-color: var(--accent-primary-alpha) !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .ea-canvases-row-card[data-active='true'] .ea-canvases-row-icon svg {
+    color: var(--accent-primary) !important;
   }
 
   [data-theme='light'] .ea-canvases-row-card:hover {
     background-color: rgba(0, 0, 0, 0.04) !important;
-    border-color: transparent !important;
   }
 
   [data-theme='light'] .ea-canvases-row-card[data-active='true'] {
-    background-color: rgba(0, 0, 0, 0.065) !important;
-    border-color: rgba(60, 60, 67, 0.12) !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06) !important;
+    background-color: var(--accent-primary-alpha) !important;
+    border: none !important;
+    box-shadow: none !important;
   }
 
   .ea-canvases-row-title {
     font-size: 0.8125rem !important;
+    font-weight: 500 !important;
     letter-spacing: -0.012em !important;
   }
 
   .ea-canvases-active-badge {
     border-radius: 9999px !important;
-    padding: 1px 7px !important;
+    padding: 2px 8px !important;
     font-size: 0.625rem !important;
     font-weight: 600 !important;
     border: none !important;
-    background-color: rgba(120, 120, 128, 0.28) !important;
-    color: rgba(235, 235, 245, 0.88) !important;
-    line-height: 16px !important;
+    background-color: rgba(var(--accent-rgb), 0.18) !important;
+    color: var(--accent-primary) !important;
+    line-height: 14px !important;
   }
 
   [data-theme='light'] .ea-canvases-active-badge {
-    background-color: rgba(120, 120, 128, 0.14) !important;
-    color: #1C1C1E !important;
+    background-color: rgba(var(--accent-rgb), 0.14) !important;
+    color: var(--accent-primary) !important;
   }
 
   .ea-canvases-row-subtext[data-state='running'] {
@@ -17497,13 +18291,22 @@ button.ea-set-row.is-clickable:hover {
     background-color: rgba(0, 0, 0, 0.035) !important;
   }
 
+  .ea-canvases-row-close-btn {
+    opacity: 0.32;
+  }
+
+  .ea-canvases-row-card:hover .ea-canvases-row-close-btn,
+  .ea-canvases-row-card[data-active='true'] .ea-canvases-row-close-btn {
+    opacity: 0.85;
+  }
+
   .ea-canvases-group-open-btn {
-    height: 23px !important;
+    height: 24px !important;
     padding: 0 10px !important;
     border-radius: 9999px !important;
-    border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
-    background-color: rgba(120, 120, 128, 0.2) !important;
-    color: rgba(235, 235, 245, 0.88) !important;
+    border: none !important;
+    background-color: rgba(120, 120, 128, 0.16) !important;
+    color: rgba(235, 235, 245, 0.82) !important;
     font-size: 0.65625rem !important;
     font-weight: 600 !important;
     letter-spacing: -0.008em !important;
@@ -17511,11 +18314,11 @@ button.ea-set-row.is-clickable:hover {
   }
 
   .ea-canvases-group-open-btn:hover {
-    background-color: rgba(120, 120, 128, 0.32) !important;
+    background-color: rgba(120, 120, 128, 0.28) !important;
   }
 
   [data-theme='light'] .ea-canvases-group-open-btn {
-    border: 0.5px solid rgba(60, 60, 67, 0.12) !important;
+    border: none !important;
     background-color: rgba(120, 120, 128, 0.1) !important;
     color: #1C1C1E !important;
   }
@@ -18116,10 +18919,137 @@ button.ea-set-row.is-clickable:hover {
   background-color: var(--border-color);
 }
 
+.ea-subtle-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 120, 128, 0.28) transparent;
+}
+
+.ea-subtle-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.ea-subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ea-subtle-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(120, 120, 128, 0.28);
+  border-radius: 9999px;
+}
+
+.ea-subtle-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(120, 120, 128, 0.45);
+}
+
+.ea-crop-mobile-only {
+  display: none;
+}
+
+.ea-crop-format-more-wrap {
+  position: absolute;
+  top: 19px;
+  right: 19px;
+  z-index: 5;
+}
+
+.ea-crop-format-schematic-grid {
+  position: relative;
+  width: 74px;
+  height: 74px;
+}
+
 @media (max-width: 768px) {
+  .ea-crop-mobile-only {
+    display: inline;
+  }
+
   .ea-crop-home-shell {
-    padding: 0.75rem 0.875rem 2.5rem !important;
-    gap: 1rem !important;
+    padding: 0.65rem 0.875rem 2.5rem !important;
+    gap: 0.875rem !important;
+  }
+
+  /* Compact circular header pills so "Crop & Cut Studio" fits with zero clipping */
+  .ea-crop-hdr-studio-btn,
+  .ea-crop-hdr-new-btn {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    justify-content: center !important;
+  }
+
+  /* Full-width balanced segmented control (All | Crop | Grid) */
+  .ea-crop-seg-track {
+    width: 100% !important;
+    display: flex !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+  }
+
+  .ea-crop-seg-btn {
+    flex: 1 1 0 !important;
+    justify-content: center !important;
+    padding: 0 8px !important;
+    gap: 5px !important;
+    font-size: 0.75rem !important;
+  }
+
+  /* Sleek horizontal iOS Shortcuts-style format rows */
+  .ea-crop-format-card {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 13px !important;
+    padding: 10px 46px 10px 10px !important;
+    border-radius: 16px !important;
+    min-height: 76px !important;
+  }
+
+  .ea-crop-format-card:hover {
+    transform: none !important;
+  }
+
+  .ea-crop-format-preview {
+    width: 58px !important;
+    height: 58px !important;
+    flex: 0 0 58px !important;
+    border-radius: 13px !important;
+    overflow: hidden !important;
+  }
+
+  .ea-crop-format-schematic-grid {
+    width: 38px !important;
+    height: 38px !important;
+  }
+
+  .ea-crop-format-schematic-frame {
+    transform: scale(0.62) !important;
+    transform-origin: center !important;
+    flex-shrink: 0 !important;
+  }
+
+  .ea-crop-format-schematic-label {
+    font-size: 0.875rem !important;
+  }
+
+  .ea-crop-format-more-wrap {
+    top: 50% !important;
+    right: 10px !important;
+    transform: translateY(-50%) !important;
+  }
+
+  .ea-crop-format-meta {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    gap: 5px !important;
+  }
+
+  .ea-crop-format-subrow {
+    justify-content: flex-start !important;
+    gap: 8px !important;
+    flex-wrap: wrap !important;
   }
 }
 
@@ -18831,4 +19761,149 @@ button.ea-set-row.is-clickable:hover {
   width: 20px !important;
   height: 20px !important;
   color: var(--text-primary) !important;
+}
+
+/* Enhance IMG photo tile frosted action pill (desktop + mobile) */
+.workflow-sidebar .ea-enh-tile-actions {
+  height: 26px !important;
+  padding: 0 4px !important;
+  gap: 2px !important;
+  border-radius: 9999px !important;
+  border: none !important;
+  background-color: rgba(28, 28, 30, 0.8) !important;
+  backdrop-filter: blur(16px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
+  max-width: calc(100% - 8px) !important;
+  box-sizing: border-box !important;
+}
+
+.workflow-sidebar button.ea-enh-tile-action-btn {
+  width: 22px !important;
+  min-width: 22px !important;
+  max-width: 22px !important;
+  height: 22px !important;
+  min-height: 22px !important;
+  max-height: 22px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 9999px !important;
+  border: none !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: background-color 0.14s ease !important;
+}
+
+.workflow-sidebar button.ea-enh-tile-action-btn:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+.workflow-sidebar button.ea-enh-missing-retry {
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 10px !important;
+  border-radius: 9999px !important;
+  border: none !important;
+  font-size: 0.625rem !important;
+  font-weight: 700 !important;
+  background-color: rgba(255, 159, 10, 0.94) !important;
+  color: #1C1C1E !important;
+}
+
+/* Mobile Contract Editor Back button (hidden on desktop) */
+.contract-mob-back-btn {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .contract-mob-back-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    border-radius: 9999px;
+    border: none;
+    background-color: rgba(118, 118, 128, 0.2);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, transform 0.12s ease;
+  }
+
+  .contract-mob-back-btn:active {
+    transform: scale(0.94);
+    background-color: rgba(118, 118, 128, 0.32);
+  }
+
+  /* Unified single mobile navbar (matches menu navbar safe-area gap for iOS Add to Home Screen) */
+  .contract-sub-toolbar,
+  .contract-preview-topbar {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 45 !important;
+    height: calc(84px + env(safe-area-inset-top, 0px)) !important;
+    min-height: calc(84px + env(safe-area-inset-top, 0px)) !important;
+    max-height: none !important;
+    box-sizing: border-box !important;
+    padding: calc(20px + env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 8px max(14px, env(safe-area-inset-left, 0px)) !important;
+    background-color: var(--bg-main) !important;
+    border-bottom: 0.5px solid var(--border-color) !important;
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+    flex-shrink: 0 !important;
+    gap: 6px !important;
+  }
+
+  .contract-preview-topbar {
+    gap: 8px !important;
+  }
+
+  .contract-preview-title-wrap {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    min-width: 0 !important;
+    flex: 1 !important;
+  }
+
+  /* Keep File trigger compact as circular icon on mobile navbar */
+  .contract-sub-left {
+    gap: 6px !important;
+    flex: 1 !important;
+    min-width: 0 !important;
+  }
+
+  .contract-file-menu-trigger {
+    width: 34px !important;
+    min-width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    justify-content: center !important;
+    border-radius: 9999px !important;
+    border: none !important;
+    background-color: rgba(118, 118, 128, 0.16) !important;
+  }
+
+  .contract-file-menu-label,
+  .contract-file-menu-chev {
+    display: none !important;
+  }
+
+  .contract-sub-center .contract-toolbar-group {
+    gap: 2px !important;
+  }
+
+  .contract-sub-center .contract-toolbar-icon-btn,
+  .contract-sub-right .contract-toolbar-circle-btn {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+  }
 }

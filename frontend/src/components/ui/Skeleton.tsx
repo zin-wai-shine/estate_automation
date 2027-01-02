@@ -1088,35 +1088,6 @@ export const ContractFilesSkeleton: React.FC = () => (
   <div className="contract-files-page">
     <div className="contract-files-container">
       <div className="contract-files-section">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <Skeleton width="180px" height="18px" />
-          <Skeleton width="310px" height="12px" muted />
-        </div>
-        <div className="contract-files-templates-strip">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                padding: '10px 12px',
-                borderRadius: '12px',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-secondary)',
-              }}
-            >
-              <Skeleton width="44px" height="54px" borderRadius="6px" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
-                <Skeleton width="76%" height="13px" />
-                <Skeleton width="52%" height="10px" muted />
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="contract-files-section">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Skeleton width="128px" height="18px" />

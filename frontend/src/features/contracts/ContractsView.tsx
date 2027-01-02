@@ -28,8 +28,12 @@ import {
   FiHash,
   FiMaximize2,
   FiMinimize2,
+  FiSliders,
+  FiLayers,
+  FiTrash2,
 } from 'react-icons/fi';
 import { Select } from '../../components/ui/Select';
+import { showMacToast } from '../../components/ui/MacNotification';
 import type {
   ContractBlock,
   ContractDocument,
@@ -469,7 +473,9 @@ export const ContractsView: React.FC = () => {
     },
     [syncScrollAndScaleDom]
   );
-  const [mobilePane, setMobilePane] = useState<'canvas' | 'assign' | 'structure'>('canvas');
+  const [mobilePane, setMobilePane] = useState<'canvas' | 'assign' | 'structure' | 'tools'>('canvas');
+  const mobilePaneRef = useRef(mobilePane);
+  mobilePaneRef.current = mobilePane;
   const [exportingType, setExportingType] = useState<'pdf' | 'docx' | null>(null);
 
   // Undo/Redo stacks (ref-backed so global Ctrl+Z / Cmd+Z always sees fresh snapshots)
@@ -600,8 +606,79 @@ export const ContractsView: React.FC = () => {
     };
 
     window.addEventListener('wheel', onWheel, { passive: false, capture: true });
+
+    // Mobile two-finger pinch-to-zoom at 60fps on the contract editor canvas
+    let pinchStartDist = 0;
+    let pinchStartZoom = 100;
+    let pinchMid: { x: number; y: number } | null = null;
+    let pinchActive = false;
+
+    const getTouchDist = (t: TouchList) =>
+      Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (studioModeRef.current !== 'editor' || mobilePaneRef.current !== 'canvas') return;
+      if (e.touches.length !== 2) return;
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.contract-canvas-scroll')) return;
+      const dist = getTouchDist(e.touches);
+      if (dist < 10) return;
+      pinchActive = true;
+      pinchStartDist = dist;
+      pinchStartZoom = zoomExactRef.current || zoomRef.current || 100;
+      pinchMid = {
+        x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+        y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+      };
+      const canvasEl = document.querySelector<HTMLElement>('.contract-canvas-scroll');
+      if (canvasEl) canvasEl.dataset.wheelZoomActive = '1';
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinchActive || e.touches.length !== 2) return;
+      e.preventDefault();
+      const dist = getTouchDist(e.touches);
+      if (pinchStartDist <= 0) return;
+      const nextFloat = Math.max(35, Math.min(200, pinchStartZoom * (dist / pinchStartDist)));
+      const prevFloat = zoomExactRef.current || pinchStartZoom;
+      zoomExactRef.current = nextFloat;
+      pinchMid = {
+        x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+        y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+      };
+      syncScrollAndScaleDom(prevFloat / 100, nextFloat / 100, pinchMid.x, pinchMid.y);
+
+      const now = performance.now();
+      const rounded = Math.round(nextFloat);
+      if (now - wheelLastUiCommitRef.current >= 75 && rounded !== zoomRef.current) {
+        wheelLastUiCommitRef.current = now;
+        zoomRef.current = rounded;
+        setZoom(rounded);
+      }
+    };
+
+    const endPinch = () => {
+      if (!pinchActive) return;
+      pinchActive = false;
+      pinchStartDist = 0;
+      const canvasEl = document.querySelector<HTMLElement>('.contract-canvas-scroll');
+      if (canvasEl) delete canvasEl.dataset.wheelZoomActive;
+      const finalInt = Math.round(zoomExactRef.current);
+      zoomRef.current = finalInt;
+      setZoom(finalInt);
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+    window.addEventListener('touchend', endPinch, { passive: true, capture: true });
+    window.addEventListener('touchcancel', endPinch, { passive: true, capture: true });
+
     return () => {
       window.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('touchstart', onTouchStart, true);
+      window.removeEventListener('touchmove', onTouchMove, true);
+      window.removeEventListener('touchend', endPinch, true);
+      window.removeEventListener('touchcancel', endPinch, true);
       if (wheelRafRef.current) cancelAnimationFrame(wheelRafRef.current);
       if (wheelUiSyncTimerRef.current) clearTimeout(wheelUiSyncTimerRef.current);
     };
@@ -2435,7 +2512,7 @@ export const ContractsView: React.FC = () => {
 
       <button
         type="button"
-        className={`contract-toolbar-circle-btn ${isFullPage ? 'is-active' : ''}`}
+        className={`contract-toolbar-circle-btn contract-expand-btn ${isFullPage ? 'is-active' : ''}`}
         onClick={() => setIsFullPage((v) => !v)}
         title={isFullPage ? 'Exit full view (Esc)' : 'Expand full view (⇧⌘F)'}
         aria-label={isFullPage ? 'Exit full view' : 'Expand full view'}
@@ -2504,8 +2581,6 @@ export const ContractsView: React.FC = () => {
       {studioMode === 'files' ? (
         <ContractFilesView
           contracts={contracts}
-          templates={templates}
-          defaultTemplateId={defaultTemplateId}
           isLoading={isWorkspaceLoading && contracts.length === 0}
           onOpenContract={handleOpenContractFile}
           onCreateNewContract={handleCreateNewContractFromLibrary}
@@ -2542,7 +2617,18 @@ export const ContractsView: React.FC = () => {
       ) : studioMode === 'preview' ? (
         <div className="contract-preview-page">
           <header className="contract-preview-topbar">
-            <div className="contract-preview-title-wrap">{headerTitleInput}</div>
+            <div className="contract-preview-title-wrap">
+              <button
+                type="button"
+                className="contract-mob-back-btn"
+                onClick={() => navigate('/contracts')}
+                title="Back to contracts"
+                aria-label="Back to contracts"
+              >
+                <FiArrowLeft size={18} />
+              </button>
+              {headerTitleInput}
+            </div>
             {headerPreviewControls}
           </header>
           <div className="contract-preview-scroll">
@@ -2586,6 +2672,15 @@ export const ContractsView: React.FC = () => {
           {/* Studio Sub-Toolbar (Calm Apple Studio Bar beneath app navbar) */}
           <header className="contract-sub-toolbar">
             <div className="contract-sub-left">
+              <button
+                type="button"
+                className="contract-mob-back-btn"
+                onClick={() => navigate('/contracts')}
+                title="Back to contracts"
+                aria-label="Back to contracts"
+              >
+                <FiArrowLeft size={18} />
+              </button>
               <div className="contract-docs-dropdown-wrap">
                 <button
                   ref={fileMenuTriggerRef}
@@ -2601,8 +2696,8 @@ export const ContractsView: React.FC = () => {
                   title="File options"
                 >
                   <FiFileText />
-                  <span>File</span>
-                  <FiChevronDown className={fileMenuOpen ? 'is-rotated' : ''} />
+                  <span className="contract-file-menu-label">File</span>
+                  <FiChevronDown className={`contract-file-menu-chev ${fileMenuOpen ? 'is-rotated' : ''}`} />
                 </button>
                 <FileMenuPopover
                   open={fileMenuOpen}
@@ -2963,18 +3058,6 @@ export const ContractsView: React.FC = () => {
                 >
                   <FiHash />
                 </button>
-                <PageNumbersPopover
-                  open={pageNumbersOpen}
-                  style={activeDoc.style}
-                  triggerRef={pageNumbersTriggerRef}
-                  onClose={() => setPageNumbersOpen(false)}
-                  onUpdateStyle={(patch) =>
-                    updateActiveDoc(
-                      (prev) => ({ ...prev, style: { ...prev.style, ...patch } }),
-                      'style'
-                    )
-                  }
-                />
               </div>
 
               <button
@@ -3012,7 +3095,7 @@ export const ContractsView: React.FC = () => {
             </div>
           </div>
 
-          <span className="contract-toolbar-divider" aria-hidden="true" />
+          <span className="contract-toolbar-divider contract-right-tools-divider" aria-hidden="true" />
 
           {headerDocumentControls}
         </div>
@@ -3076,6 +3159,19 @@ export const ContractsView: React.FC = () => {
         }}
       />
 
+      <PageNumbersPopover
+        open={pageNumbersOpen}
+        style={activeDoc.style}
+        triggerRef={pageNumbersTriggerRef}
+        onClose={() => setPageNumbersOpen(false)}
+        onUpdateStyle={(patch) =>
+          updateActiveDoc(
+            (prev) => ({ ...prev, style: { ...prev.style, ...patch } }),
+            'style'
+          )
+        }
+      />
+
       <SignPlacePopover
         open={signPlaceOpen}
         doc={activeDoc}
@@ -3115,30 +3211,307 @@ export const ContractsView: React.FC = () => {
         }}
       />
 
-      {/* Mobile Mode Switcher (Apple Segmented Control) */}
-      <div className="contract-mobile-switcher">
-        <button
-          type="button"
-          className={mobilePane === 'canvas' ? 'is-active' : ''}
+      {/* Mobile Sheet Backdrop (tap to hide) */}
+      {mobilePane !== 'canvas' && (
+        <div
+          className="contract-mob-sheet-backdrop"
           onClick={() => setMobilePane('canvas')}
-        >
-          Document
-        </button>
-        <button
-          type="button"
-          className={mobilePane === 'assign' ? 'is-active' : ''}
-          onClick={() => setMobilePane('assign')}
-        >
-          Assign &amp; Table
-        </button>
-        <button
-          type="button"
-          className={mobilePane === 'structure' ? 'is-active' : ''}
-          onClick={() => setMobilePane('structure')}
-        >
-          Pages &amp; Style
-        </button>
-      </div>
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Mobile Bottom Sheet Chrome (shared frosted header for Tools / Assign / Pages) */}
+      {mobilePane !== 'canvas' && (
+        <div className="contract-mob-sheet-chrome" role="dialog" aria-label="Contract tools">
+          <div className="contract-mob-sheet-handle" />
+          <div className="contract-mob-sheet-head">
+            <div className="contract-mob-sheet-seg" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === 'tools'}
+                className={mobilePane === 'tools' ? 'is-active' : ''}
+                onClick={() => setMobilePane('tools')}
+              >
+                Tools
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === 'assign'}
+                className={mobilePane === 'assign' ? 'is-active' : ''}
+                onClick={() => setMobilePane('assign')}
+              >
+                Assign
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === 'structure'}
+                className={mobilePane === 'structure' ? 'is-active' : ''}
+                onClick={() => setMobilePane('structure')}
+              >
+                Pages
+              </button>
+            </div>
+            <button
+              type="button"
+              className="contract-mob-sheet-close"
+              onClick={() => setMobilePane('canvas')}
+              aria-label="Close panel"
+            >
+              <FiX size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Quick Tools Bottom Sheet Body */}
+      {mobilePane === 'tools' && (
+        <div className="contract-mob-tools-sheet">
+          <div className="contract-mob-tools-grid">
+            <button
+              type="button"
+              className="contract-mob-tool-card"
+              onClick={() => {
+                setInspectorTab('fields');
+                setAssignDrawerOpenSignal((s) => s + 1);
+                setMobilePane('assign');
+              }}
+            >
+              <FiTag size={18} />
+              <span>Assign Field</span>
+            </button>
+            <button
+              type="button"
+              className="contract-mob-tool-card"
+              onClick={() => {
+                handleAddBlock(activePage.id, 'text', activeBlockId || undefined);
+                setMobilePane('canvas');
+                showMacToast('Added new text block', 'success', 'Block Added');
+              }}
+            >
+              <FiPlus size={18} />
+              <span>Add Text</span>
+            </button>
+            <button
+              type="button"
+              className="contract-mob-tool-card"
+              onClick={() => {
+                handleAddBlock(activePage.id, 'table', activeBlockId || undefined);
+                setMobilePane('canvas');
+                showMacToast('Inserted table below', 'success', 'Table Inserted');
+              }}
+            >
+              <FiGrid size={18} />
+              <span>Insert Table</span>
+            </button>
+            <button
+              type="button"
+              className="contract-mob-tool-card"
+              onClick={() => {
+                setMobilePane('canvas');
+                setPageNumbersOpen(false);
+                setPageFooterOpen(false);
+                setInsertTableOpen(false);
+                setFileMenuOpen(false);
+                setSignPlaceTargetTab(selectedPageId || (activePage.signPlace ? activePage.id : 'global'));
+                setSignPlaceOpen(true);
+              }}
+            >
+              <FiPenTool size={18} />
+              <span>Sign Place</span>
+            </button>
+            <button
+              type="button"
+              className="contract-mob-tool-card"
+              onClick={() => {
+                setMobilePane('canvas');
+                setSignPlaceOpen(false);
+                setPageFooterOpen(false);
+                setInsertTableOpen(false);
+                setFileMenuOpen(false);
+                setPageNumbersOpen(true);
+              }}
+            >
+              <FiHash size={18} />
+              <span>Page Numbers</span>
+            </button>
+            <button
+              type="button"
+              className="contract-mob-tool-card"
+              onClick={() => {
+                setMobilePane('canvas');
+                if (selectedPageId) {
+                  handleOpenPageFooterForPage(selectedPageId);
+                  return;
+                }
+                setSignPlaceOpen(false);
+                setPageNumbersOpen(false);
+                setInsertTableOpen(false);
+                setFileMenuOpen(false);
+                setPageFooterOpen(true);
+              }}
+            >
+              <FiFileText size={18} />
+              <span>Page Footer</span>
+            </button>
+            <button
+              type="button"
+              className="contract-mob-tool-card is-danger"
+              disabled={!activeBlockId}
+              onClick={() => {
+                if (!activeBlockId) return;
+                const blk = activePage.blocks.find((b) => b.id === activeBlockId);
+                if (!blk) return;
+                if (blk.type === 'text') {
+                  updateActiveDoc(
+                    (prev) => ({
+                      ...prev,
+                      pages: prev.pages.map((p) =>
+                        p.id !== activePage.id
+                          ? p
+                          : {
+                              ...p,
+                              blocks: p.blocks.map((b) =>
+                                b.id === activeBlockId && b.type === 'text'
+                                  ? { ...b, contentHtml: '' }
+                                  : b
+                              ),
+                            }
+                      ),
+                    }),
+                    `clear:${activeBlockId}`
+                  );
+                  showMacToast('Cleared block text', 'info', 'Cleared');
+                } else {
+                  handleDeleteBlock(activePage.id, activeBlockId);
+                  showMacToast('Removed selected block', 'danger', 'Removed');
+                }
+                setMobilePane('canvas');
+              }}
+            >
+              <FiTrash2 size={18} />
+              <span>Clear Block</span>
+            </button>
+            <button
+              type="button"
+              className="contract-mob-tool-card"
+              onClick={() => {
+                setMobilePane('canvas');
+                navigate(`/contracts/${encodeURIComponent(activeDoc.id)}/preview`);
+              }}
+            >
+              <FiEye size={18} />
+              <span>Preview</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Mobile Zoom Pill (above bottom dock, hidden on desktop) */}
+      {mobilePane === 'canvas' && (
+        <div className="contract-mob-zoom-pill" role="group" aria-label="Page zoom">
+          <button
+            type="button"
+            className="contract-mob-zoom-btn"
+            disabled={zoom <= 35}
+            aria-label="Zoom out"
+            onClick={() => applyZoom(Math.max(35, zoom - 15))}
+          >
+            <FiMinus size={14} />
+          </button>
+          <button
+            type="button"
+            className="contract-mob-zoom-val"
+            aria-label="Reset zoom"
+            title="Tap to toggle Fit / 100%"
+            onClick={() => {
+              const fit = computeFitZoom();
+              applyZoom(Math.abs(zoom - fit) <= 4 ? 100 : fit);
+            }}
+          >
+            {zoom}%
+          </button>
+          <button
+            type="button"
+            className="contract-mob-zoom-btn"
+            disabled={zoom >= 200}
+            aria-label="Zoom in"
+            onClick={() => applyZoom(Math.min(200, zoom + 15))}
+          >
+            <FiPlus size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Floating Apple Mobile Bottom Dock (hidden when sheet open or on desktop) */}
+      {mobilePane === 'canvas' && (
+        <nav className="contract-mob-dock" aria-label="Contract mobile controls">
+          <button
+            type="button"
+            className="contract-mob-dock-btn"
+            onClick={() => setMobilePane('tools')}
+          >
+            <FiSliders size={16} />
+            <span>Tools</span>
+          </button>
+          <button
+            type="button"
+            className="contract-mob-dock-btn"
+            onClick={() => setMobilePane('assign')}
+          >
+            <FiTag size={16} />
+            <span>Assign</span>
+          </button>
+          <button
+            type="button"
+            className="contract-mob-dock-btn"
+            onClick={() => setMobilePane('structure')}
+          >
+            <FiLayers size={16} />
+            <span>Pages</span>
+          </button>
+          <button
+            type="button"
+            className="contract-mob-dock-btn is-danger"
+            disabled={!activeBlockId}
+            onClick={() => {
+              if (!activeBlockId) return;
+              const blk = activePage.blocks.find((b) => b.id === activeBlockId);
+              if (!blk) return;
+              if (blk.type === 'text') {
+                updateActiveDoc(
+                  (prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((p) =>
+                      p.id !== activePage.id
+                        ? p
+                        : {
+                            ...p,
+                            blocks: p.blocks.map((b) =>
+                              b.id === activeBlockId && b.type === 'text'
+                                ? { ...b, contentHtml: '' }
+                                : b
+                            ),
+                          }
+                    ),
+                  }),
+                  `clear:${activeBlockId}`
+                );
+                showMacToast('Cleared block text', 'info', 'Cleared');
+              } else {
+                handleDeleteBlock(activePage.id, activeBlockId);
+                showMacToast('Removed selected block', 'danger', 'Removed');
+              }
+            }}
+            title="Clear active block"
+          >
+            <FiTrash2 size={16} />
+            <span>Clear</span>
+          </button>
+        </nav>
+      )}
 
       {/* 3-Column Studio Body */}
       <div className={`contract-workspace-grid mobile-pane-${mobilePane}`}>

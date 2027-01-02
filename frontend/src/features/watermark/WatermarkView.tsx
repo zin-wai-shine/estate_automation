@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { showMacToast } from '../../components/ui/MacNotification';
 import {
   FiCheck,
   FiUploadCloud,
@@ -811,7 +812,7 @@ export const WatermarkView: React.FC = () => {
   const [isFormatDropdownOpen, setIsFormatDropdownOpen] = useState(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isSlicing, setIsSlicing] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  // Modal State for Crop & Watermark Studio
   const [isDragOver, setIsDragOver] = useState(false);
   const [showAddPresetModal, setShowAddPresetModal] = useState<boolean>(false);
   const [showResetConfirmModal, setShowResetConfirmModal] = useState<boolean>(false);
@@ -839,9 +840,8 @@ export const WatermarkView: React.FC = () => {
   const [formatSearchQuery, setFormatSearchQuery] = useState<string>('');
   const [formatCategoryFilter, setFormatCategoryFilter] = useState<'all' | 'standard' | 'grid' | 'watermark'>('all');
 
-  // Dedicated Format Editor Modal state (Handles both Create New and Edit)
+  // Create New Format Modal state
   const [formatEditorOpen, setFormatEditorOpen] = useState<boolean>(false);
-  const [editingFormatTarget, setEditingFormatTarget] = useState<CropStudioFormat | null>(null);
   const [cardMenuFormatId, setCardMenuFormatId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -851,16 +851,7 @@ export const WatermarkView: React.FC = () => {
     return () => window.removeEventListener('click', closeMenu);
   }, [cardMenuFormatId]);
   const [editorFormName, setEditorFormName] = useState<string>('');
-  const [editorFormDesc, setEditorFormDesc] = useState<string>('');
   const [editorFormMode, setEditorFormMode] = useState<'standard' | 'grid'>('standard');
-  const [editorFormWidth, setEditorFormWidth] = useState<number>(1080);
-  const [editorFormHeight, setEditorFormHeight] = useState<number>(1350);
-  const [editorFormAspect, setEditorFormAspect] = useState<string>('4:5');
-  const [editorFormFitMode, setEditorFormFitMode] = useState<'cover' | 'contain'>('cover');
-  const [editorFormFocusPos, setEditorFormFocusPos] = useState<WatermarkPosition>('center');
-  const [editorFormZoom, setEditorFormZoom] = useState<number>(1);
-  const [editorFormGridLayoutId, setEditorFormGridLayoutId] = useState<string>('two-squares');
-  const [editorFormWatermarkEnabled, setEditorFormWatermarkEnabled] = useState<boolean>(false);
 
   const activeStudioFormat = useMemo(() => {
     return cropStudioFormats.find((f) => f.id === selectedStudioFormatId) || null;
@@ -966,125 +957,52 @@ export const WatermarkView: React.FC = () => {
 
   // Open modal to Create a Brand New Format
   const handleOpenCreateFormatModal = () => {
-    setEditingFormatTarget(null);
     setEditorFormName('');
-    setEditorFormDesc('');
     setEditorFormMode('standard');
-    setEditorFormWidth(1080);
-    setEditorFormHeight(1350);
-    setEditorFormAspect('4:5');
-    setEditorFormFitMode('cover');
-    setEditorFormFocusPos('center');
-    setEditorFormZoom(1);
-    setEditorFormGridLayoutId('two-squares');
-    setEditorFormWatermarkEnabled(false);
     setFormatEditorOpen(true);
   };
 
-  // Open modal to Edit an Existing Format
-  const handleOpenEditFormatModal = (format: CropStudioFormat) => {
-    setEditingFormatTarget(format);
-    setEditorFormName(format.name);
-    setEditorFormDesc(format.description || '');
-    setEditorFormMode(format.mode || 'standard');
-    setEditorFormWidth(format.targetWidth || 1080);
-    setEditorFormHeight(format.targetHeight || 1350);
-    setEditorFormAspect(format.aspect || '4:5');
-    setEditorFormFitMode(format.fitMode || 'cover');
-    setEditorFormFocusPos(format.focusPosition || 'center');
-    setEditorFormZoom(format.cropZoom || 1);
-    setEditorFormGridLayoutId(format.gridLayoutId || 'two-squares');
-    setEditorFormWatermarkEnabled(Boolean(format.watermarkConfig?.enabled));
-    setFormatEditorOpen(true);
-  };
-
-  // Confirm Save inside the Format Editor modal (Supports Create and Edit)
+  // Confirm Create inside the Create New Format modal
   const handleSaveFormatFromEditor = () => {
     if (!editorFormName.trim()) {
       showToast('⚠️ Please enter a format name');
       return;
     }
 
-    const resolvedAspect =
-      (editorFormWidth === 1080 && editorFormHeight === 1350) ? '4:5' :
-      (editorFormWidth === 1200 && editorFormHeight === 1200) || (editorFormWidth === 1080 && editorFormHeight === 1080) ? '1:1' :
-      (editorFormWidth === 1920 && editorFormHeight === 1080) ? '16:9' :
-      (editorFormWidth === 1080 && editorFormHeight === 1920) ? '9:16' :
-      (editorFormWidth === 1440 && editorFormHeight === 1080) ? '4:3' :
-      (editorFormWidth === 1620 && editorFormHeight === 1080) ? '3:2' :
-      (editorFormWidth === 1774 && editorFormHeight === 887) ? '2:1' :
-      (editorFormAspect && editorFormAspect !== 'Custom' ? editorFormAspect : `${editorFormWidth}:${editorFormHeight}`);
+    const newId = `format-${Date.now()}`;
+    const defaultGridLayoutId = 'two-squares';
+    const defaultDesc = editorFormMode === 'grid'
+      ? `${SOCIAL_GRID_LAYOUTS.find((l) => l.id === defaultGridLayoutId)?.name || 'Grid Split'} (Multi-Tile Slicing)`
+      : '1080 × 1350 px • Fill (Cover)';
 
-    if (editingFormatTarget) {
-      // UPDATE EXISTING FORMAT
-      const updated: CropStudioFormat = {
-        ...editingFormatTarget,
-        name: editorFormName.trim(),
-        description: editorFormDesc.trim() || `${editorFormWidth} × ${editorFormHeight} px • ${editorFormFitMode === 'cover' ? 'Fill (Cover)' : 'Fit (Contain)'}`,
-        mode: editorFormMode,
-        targetWidth: editorFormWidth,
-        targetHeight: editorFormHeight,
-        aspect: resolvedAspect,
-        fitMode: editorFormFitMode,
-        focusPosition: editorFormFocusPos,
-        cropZoom: editorFormZoom,
-        gridLayoutId: editorFormMode === 'grid' ? editorFormGridLayoutId : undefined,
-        watermarkConfig: editorFormWatermarkEnabled
-          ? (editingFormatTarget.watermarkConfig?.logoUrl || editingFormatTarget.watermarkConfig?.text
-              ? { ...editingFormatTarget.watermarkConfig, enabled: true }
-              : { ...loadActiveWatermarkConfig().config, enabled: true })
-          : (editingFormatTarget.watermarkConfig
-              ? { ...editingFormatTarget.watermarkConfig, enabled: false }
-              : undefined),
-        updatedAt: Date.now(),
-      };
+    const newFormat: CropStudioFormat = {
+      id: newId,
+      name: editorFormName.trim(),
+      description: defaultDesc,
+      mode: editorFormMode,
+      targetWidth: editorFormMode === 'grid' ? 1200 : 1080,
+      targetHeight: editorFormMode === 'grid' ? 1200 : 1350,
+      aspect: editorFormMode === 'grid' ? '1:1' : '4:5',
+      fitMode: 'cover',
+      focusPosition: 'center',
+      cropZoom: 1,
+      gridLayoutId: editorFormMode === 'grid' ? defaultGridLayoutId : undefined,
+      watermarkConfig: undefined,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
 
-      setCropStudioFormats((prev) => {
-        const next = prev.map((f) => (f.id === updated.id ? updated : f));
-        saveCropFormatsList(next);
-        return next;
-      });
+    setCropStudioFormats((prev) => {
+      const next = [newFormat, ...prev];
+      saveCropFormatsList(next);
+      return next;
+    });
 
-      syncCropFormatToWorkflowConfig(updated);
-      showToast(`✨ Updated format "${updated.name}" successfully!`);
-    } else {
-      // CREATE BRAND NEW FORMAT
-      const newId = `format-${Date.now()}`;
-      const defaultDesc = editorFormMode === 'grid'
-        ? `${SOCIAL_GRID_LAYOUTS.find((l) => l.id === editorFormGridLayoutId)?.name || 'Grid Split'} (Multi-Tile Slicing)`
-        : `${editorFormWidth} × ${editorFormHeight} px • ${editorFormFitMode === 'cover' ? 'Fill (Cover)' : 'Fit (Contain)'}`;
-
-      const newFormat: CropStudioFormat = {
-        id: newId,
-        name: editorFormName.trim(),
-        description: editorFormDesc.trim() || defaultDesc,
-        mode: editorFormMode,
-        targetWidth: editorFormMode === 'grid' ? 1200 : editorFormWidth,
-        targetHeight: editorFormMode === 'grid' ? 1200 : editorFormHeight,
-        aspect: editorFormMode === 'grid' ? '1:1' : resolvedAspect,
-        fitMode: editorFormFitMode,
-        focusPosition: editorFormFocusPos,
-        cropZoom: editorFormZoom,
-        gridLayoutId: editorFormMode === 'grid' ? editorFormGridLayoutId : undefined,
-        watermarkConfig: editorFormWatermarkEnabled
-          ? { ...loadActiveWatermarkConfig().config, enabled: true }
-          : undefined,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-
-      setCropStudioFormats((prev) => {
-        const next = [newFormat, ...prev];
-        saveCropFormatsList(next);
-        return next;
-      });
-
-      setSelectedStudioFormatId(newId);
-      setActiveCropFormatId(newId);
-      syncCropFormatToWorkflowConfig(newFormat);
-      showToast(`✨ Created new format "${newFormat.name}"!`);
-      handleUseFormatAndOpenStudio(newFormat);
-    }
+    setSelectedStudioFormatId(newId);
+    setActiveCropFormatId(newId);
+    syncCropFormatToWorkflowConfig(newFormat);
+    showToast(`✨ Created new format "${newFormat.name}"!`);
+    handleUseFormatAndOpenStudio(newFormat);
 
     setFormatEditorOpen(false);
   };
@@ -1138,17 +1056,6 @@ export const WatermarkView: React.FC = () => {
     setActiveStudioTab('canvas');
     showToast(`✨ Loaded "${format.name}" in Studio Canvas`);
   };
-
-  const PRESET_RATIO_CHIPS = [
-    { label: '4:5 Portrait', w: 1080, h: 1350, aspect: '4:5' },
-    { label: '1:1 Square', w: 1080, h: 1080, aspect: '1:1' },
-    { label: '1:1 Square HD', w: 1200, h: 1200, aspect: '1:1' },
-    { label: '16:9 Landscape', w: 1920, h: 1080, aspect: '16:9' },
-    { label: '9:16 Story/Reel', w: 1080, h: 1920, aspect: '9:16' },
-    { label: '2:1 Hero Banner', w: 1774, h: 887, aspect: '2:1' },
-    { label: '4:3 Standard', w: 1440, h: 1080, aspect: '4:3' },
-    { label: '3:2 Classic Photo', w: 1620, h: 1080, aspect: '3:2' },
-  ];
 
   const filteredFormats = useMemo(() => {
     return cropStudioFormats.filter((f) => {
@@ -1310,10 +1217,7 @@ export const WatermarkView: React.FC = () => {
   }, []);
 
   const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 2800);
+    showMacToast(msg, undefined, undefined, 2800);
   };
 
   // Sync target dimensions when original preset is active
@@ -2484,6 +2388,7 @@ export const WatermarkView: React.FC = () => {
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           <button
             type="button"
+            className="ea-crop-hdr-studio-btn"
             onClick={() => setActiveStudioTab('canvas')}
             style={{
               display: 'inline-flex',
@@ -2510,12 +2415,14 @@ export const WatermarkView: React.FC = () => {
               e.currentTarget.style.borderColor = 'var(--border-color)';
             }}
             title="Open Studio Canvas workspace"
+            aria-label="Open Studio Canvas"
           >
-            <FiSliders size={13} />
-            <span>Studio<span className="hide-on-mobile"> Canvas</span></span>
+            <FiSliders size={14} />
+            <span className="hide-on-mobile">Studio Canvas</span>
           </button>
           <button
             type="button"
+            className="ea-crop-hdr-new-btn"
             onClick={handleOpenCreateFormatModal}
             style={{
               display: 'inline-flex',
@@ -2540,9 +2447,11 @@ export const WatermarkView: React.FC = () => {
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = 'var(--accent-primary)';
             }}
+            title="Create New Format"
+            aria-label="Create New Format"
           >
-            <FiPlus size={14} strokeWidth={2.4} />
-            <span><span className="hide-on-mobile">Create </span>New Format</span>
+            <FiPlus size={16} strokeWidth={2.4} />
+            <span className="hide-on-mobile">Create New Format</span>
           </button>
         </div>
       ) : (
@@ -3089,37 +2998,6 @@ export const WatermarkView: React.FC = () => {
         onChange={handleUploadImages}
       />
 
-      {/* Toast Notification */}
-      <AnimatePresence>
-        {toastMessage && (
-          <motion.div
-            initial={{ opacity: 0, y: -15 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            style={{
-              position: 'fixed',
-              top: '68px',
-              right: '24px',
-              zIndex: 99999,
-              backgroundColor: isDark ? '#1E293B' : '#0F172A',
-              color: '#F8FAFC',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
-              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.3)',
-              fontSize: '0.8125rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <FiCheck style={{ color: '#22C55E' }} />
-            <span>{toastMessage}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* Main Studio Viewport: Switch between Home (Formats Manager) and Studio Canvas */}
       {activeStudioTab === 'home' ? (
         <div
@@ -3207,6 +3085,7 @@ export const WatermarkView: React.FC = () => {
             <div
               role="tablist"
               aria-label="Format categories"
+              className="ea-crop-seg-track"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -3222,18 +3101,21 @@ export const WatermarkView: React.FC = () => {
                 {
                   id: 'all' as const,
                   label: 'All',
+                  mobileLabel: 'All',
                   count: cropStudioFormats.length,
                   icon: null,
                 },
                 {
                   id: 'standard' as const,
                   label: 'Crop & Watermark',
+                  mobileLabel: 'Crop',
                   count: cropStudioFormats.filter((f) => f.mode !== 'grid').length,
                   icon: <FiScissors size={12} />,
                 },
                 {
                   id: 'grid' as const,
                   label: 'Grid Split',
+                  mobileLabel: 'Grid',
                   count: cropStudioFormats.filter((f) => f.mode === 'grid').length,
                   icon: <FiGrid size={12} />,
                 },
@@ -3245,6 +3127,7 @@ export const WatermarkView: React.FC = () => {
                     type="button"
                     role="tab"
                     aria-selected={isActive}
+                    className="ea-crop-seg-btn"
                     onClick={() => setFormatCategoryFilter(seg.id)}
                     style={{
                       height: '30px',
@@ -3270,7 +3153,8 @@ export const WatermarkView: React.FC = () => {
                     }}
                   >
                     {seg.icon}
-                    <span>{seg.label}</span>
+                    <span className="hide-on-mobile">{seg.label}</span>
+                    <span className="ea-crop-mobile-only">{seg.mobileLabel}</span>
                     <span
                       style={{
                         fontSize: '0.6875rem',
@@ -3384,13 +3268,7 @@ export const WatermarkView: React.FC = () => {
                     {/* Visual Schematic Preview Stage */}
                     <div className="ea-crop-format-preview">
                       {isGrid && gridLayout ? (
-                        <div
-                          style={{
-                            position: 'relative',
-                            width: '74px',
-                            height: '74px',
-                          }}
-                        >
+                        <div className="ea-crop-format-schematic-grid">
                           {gridLayout.tiles.map((tile) => (
                             <div
                               key={tile.id}
@@ -3410,6 +3288,7 @@ export const WatermarkView: React.FC = () => {
                         </div>
                       ) : (
                         <div
+                          className="ea-crop-format-schematic-frame"
                           style={{
                             position: 'relative',
                             width: `${previewW}px`,
@@ -3424,6 +3303,7 @@ export const WatermarkView: React.FC = () => {
                           }}
                         >
                           <span
+                            className="ea-crop-format-schematic-label"
                             style={{
                               fontSize: '0.6875rem',
                               fontWeight: 600,
@@ -3450,9 +3330,10 @@ export const WatermarkView: React.FC = () => {
                           )}
                         </div>
                       )}
+                    </div>
 
-                      {/* Top-right floating circular actions button */}
-                      <div style={{ position: 'absolute', top: '9px', right: '9px' }}>
+                    {/* Floating circular actions button (Top-right on desktop, vertically centered right on mobile) */}
+                    <div className="ea-crop-format-more-wrap">
                         <button
                           type="button"
                           className={`ea-crop-format-more-btn${isMenuOpen ? ' is-open' : ''}`}
@@ -3471,18 +3352,6 @@ export const WatermarkView: React.FC = () => {
                             className="ea-crop-format-menu"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <button
-                              type="button"
-                              className="ea-crop-format-menu-item"
-                              onClick={() => {
-                                setCardMenuFormatId(null);
-                                handleOpenEditFormatModal(fmt);
-                              }}
-                            >
-                              <FiEdit2 size={13} />
-                              <span>Edit Format</span>
-                            </button>
-
                             <button
                               type="button"
                               className="ea-crop-format-menu-item"
@@ -3510,11 +3379,10 @@ export const WatermarkView: React.FC = () => {
                             </button>
                           </div>
                         )}
-                      </div>
                     </div>
 
                     {/* Clean Card Metadata */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0, padding: '2px 2px 0' }}>
+                    <div className="ea-crop-format-meta" style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0, padding: '2px 2px 0' }}>
                       <h3
                         title={fmt.name}
                         style={{
@@ -3531,7 +3399,7 @@ export const WatermarkView: React.FC = () => {
                         {fmt.name}
                       </h3>
 
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div className="ea-crop-format-subrow" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                         <span
                           style={{
                             fontSize: '0.75rem',
@@ -7989,7 +7857,7 @@ export const WatermarkView: React.FC = () => {
       </div>
       )}
 
-      {/* Format Editor Modal (Create New & Edit Format) */}
+      {/* Create New Format Modal */}
       <AnimatePresence>
         {formatEditorOpen && (
           <div
@@ -8011,7 +7879,7 @@ export const WatermarkView: React.FC = () => {
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               style={{
                 width: '100%',
-                maxWidth: editingFormatTarget ? '560px' : '520px',
+                maxWidth: '520px',
                 maxHeight: '90vh',
                 display: 'flex',
                 flexDirection: 'column',
@@ -8034,29 +7902,13 @@ export const WatermarkView: React.FC = () => {
                   borderBottom: '0.5px solid var(--border-color)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div
-                    style={{
-                      width: '36px',
-                      height: '36px',
-                      borderRadius: '11px',
-                      backgroundColor: 'var(--accent-primary-alpha)',
-                      color: 'var(--accent-primary)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {editingFormatTarget ? <FiEdit2 size={16} /> : <FiPlus size={18} strokeWidth={2.4} />}
-                  </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                      {editingFormatTarget ? `Edit Format: ${editingFormatTarget.name}` : 'Create New Format'}
+                    <h3 style={{ margin: 0, fontSize: '1.0625rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                      Create New Format
                     </h3>
-                    <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                      {editingFormatTarget
-                        ? 'Update dimensions, aspect ratio, framing, and watermark settings.'
-                        : 'Choose a format type and name to open in Studio.'}
+                    <p style={{ margin: '3px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                      Choose a format type and name to open in Studio.
                     </p>
                   </div>
                 </div>
@@ -8091,17 +7943,15 @@ export const WatermarkView: React.FC = () => {
                 </button>
               </div>
 
-              {/* Modal Body */}
-              {!editingFormatTarget ? (
-                /* Create Format: Choose Type & Enter Name */
-                <div
-                  style={{
-                    padding: '1.35rem 1.4rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '1.25rem',
-                  }}
-                >
+              {/* Modal Body: Choose Type & Enter Name */}
+              <div
+                style={{
+                  padding: '1.35rem 1.4rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '1.25rem',
+                }}
+              >
                   {/* 1. Choose Format Type */}
                   <div>
                     <label
@@ -8331,375 +8181,6 @@ export const WatermarkView: React.FC = () => {
                     />
                   </div>
                 </div>
-              ) : (
-                /* Modal Body for Edit (Scrollable) */
-                <div
-                  style={{
-                    padding: '1.25rem 1.5rem',
-                    overflowY: 'auto',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '1.2rem',
-                  }}
-                >
-                  {/* 1. Format Name & Description */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                      Format Name <span style={{ color: '#EF4444' }}>*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={editorFormName}
-                      onChange={(e) => setEditorFormName(e.target.value)}
-                      placeholder="e.g. FB Hero Cut, Instagram 4:5 Feed, TikTok 9:16"
-                      style={{
-                        width: '100%',
-                        height: '38px',
-                        padding: '0 12px',
-                        borderRadius: '8px',
-                        border: '1px solid var(--border-color)',
-                        backgroundColor: 'var(--bg-main)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.8125rem',
-                        outline: 'none',
-                        boxSizing: 'border-box',
-                      }}
-                      autoFocus
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                      Description (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={editorFormDesc}
-                      onChange={(e) => setEditorFormDesc(e.target.value)}
-                      placeholder="e.g. Standard Facebook Post 1080x1350 with Bolthaven watermark"
-                      style={{
-                        width: '100%',
-                        height: '36px',
-                        padding: '0 12px',
-                        borderRadius: '8px',
-                        border: '1px solid var(--border-color)',
-                        backgroundColor: 'var(--bg-main)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.8125rem',
-                        outline: 'none',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-                </div>
-
-                {/* 2. Crop Mode (Standard vs Grid) */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                    Mode
-                  </label>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: '8px',
-                      padding: '3px',
-                      borderRadius: '10px',
-                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : 'var(--bg-surface-hover)',
-                      border: '1px solid var(--border-color)',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setEditorFormMode('standard')}
-                      style={{
-                        padding: '8px 12px',
-                        borderRadius: '7px',
-                        border: 'none',
-                        backgroundColor: editorFormMode === 'standard' ? 'var(--accent-primary)' : 'transparent',
-                        color: editorFormMode === 'standard' ? '#FFFFFF' : 'var(--text-secondary)',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px',
-                      }}
-                    >
-                      <FiScissors size={13} />
-                      <span>Standard Crop</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditorFormMode('grid')}
-                      style={{
-                        padding: '8px 12px',
-                        borderRadius: '7px',
-                        border: 'none',
-                        backgroundColor: editorFormMode === 'grid' ? 'var(--accent-primary)' : 'transparent',
-                        color: editorFormMode === 'grid' ? '#FFFFFF' : 'var(--text-secondary)',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px',
-                      }}
-                    >
-                      <FiGrid size={13} />
-                      <span>Grid Split Tiles</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* 3. Quick Ratio Preset Chips */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                    Quick Aspect Ratio Presets
-                  </label>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                    {PRESET_RATIO_CHIPS.map((chip) => {
-                      const isSelected = editorFormWidth === chip.w && editorFormHeight === chip.h;
-                      return (
-                        <button
-                          key={chip.label}
-                          type="button"
-                          onClick={() => {
-                            setEditorFormWidth(chip.w);
-                            setEditorFormHeight(chip.h);
-                            setEditorFormAspect(chip.aspect);
-                          }}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: '6px',
-                            border: `1px solid ${isSelected ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                            backgroundColor: isSelected ? 'var(--accent-primary-alpha)' : 'transparent',
-                            color: isSelected ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                            fontSize: '0.75rem',
-                            fontWeight: isSelected ? 700 : 500,
-                            cursor: 'pointer',
-                            transition: 'all 0.12s ease',
-                          }}
-                        >
-                          {chip.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* 4. Target Dimensions */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: '10px', alignItems: 'center' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Target Width (px)
-                    </label>
-                    <input
-                      type="number"
-                      value={editorFormWidth}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10) || 1080;
-                        setEditorFormWidth(val);
-                      }}
-                      style={{
-                        width: '100%',
-                        height: '36px',
-                        padding: '0 10px',
-                        borderRadius: '7px',
-                        border: '1px solid var(--border-color)',
-                        backgroundColor: 'var(--bg-main)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.8125rem',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-                  <span style={{ marginTop: '20px', color: 'var(--text-muted)', fontWeight: 700 }}>×</span>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Target Height (px)
-                    </label>
-                    <input
-                      type="number"
-                      value={editorFormHeight}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10) || 1350;
-                        setEditorFormHeight(val);
-                      }}
-                      style={{
-                        width: '100%',
-                        height: '36px',
-                        padding: '0 10px',
-                        borderRadius: '7px',
-                        border: '1px solid var(--border-color)',
-                        backgroundColor: 'var(--bg-main)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.8125rem',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-                </div>
-
-                {/* 5. Framing Style (Fill Cover vs Fit Contain) */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                    Framing Style
-                  </label>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: '8px',
-                      padding: '3px',
-                      borderRadius: '8px',
-                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : 'var(--bg-surface-hover)',
-                      border: '1px solid var(--border-color)',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setEditorFormFitMode('cover')}
-                      style={{
-                        padding: '7px 10px',
-                        borderRadius: '6px',
-                        border: 'none',
-                        backgroundColor: editorFormFitMode === 'cover' ? 'var(--accent-primary)' : 'transparent',
-                        color: editorFormFitMode === 'cover' ? '#FFFFFF' : 'var(--text-secondary)',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Fill (Cover)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditorFormFitMode('contain')}
-                      style={{
-                        padding: '7px 10px',
-                        borderRadius: '6px',
-                        border: 'none',
-                        backgroundColor: editorFormFitMode === 'contain' ? 'var(--accent-primary)' : 'transparent',
-                        color: editorFormFitMode === 'contain' ? '#FFFFFF' : 'var(--text-secondary)',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Fit (Contain)
-                    </button>
-                  </div>
-                </div>
-
-                {/* 6. Focal Anchor (9-point position grid) */}
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                      Focal Anchor Point
-                    </label>
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
-                      {POSITION_LABELS[editorFormFocusPos] || 'Center'}
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(3, 1fr)',
-                      gap: '6px',
-                      maxWidth: '180px',
-                      padding: '6px',
-                      borderRadius: '8px',
-                      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : 'var(--bg-surface-hover)',
-                      border: '1px solid var(--border-color)',
-                    }}
-                  >
-                    {[
-                      { pos: 'top-left', label: 'TL' },
-                      { pos: 'top', label: 'T' },
-                      { pos: 'top-right', label: 'TR' },
-                      { pos: 'left', label: 'L' },
-                      { pos: 'center', label: 'C' },
-                      { pos: 'right', label: 'R' },
-                      { pos: 'bottom-left', label: 'BL' },
-                      { pos: 'bottom', label: 'B' },
-                      { pos: 'bottom-right', label: 'BR' },
-                    ].map((cell) => {
-                      const isAnchor = editorFormFocusPos === cell.pos;
-                      return (
-                        <button
-                          key={cell.pos}
-                          type="button"
-                          onClick={() => setEditorFormFocusPos(cell.pos as WatermarkPosition)}
-                          style={{
-                            height: '28px',
-                            borderRadius: '5px',
-                            border: `1px solid ${isAnchor ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                            backgroundColor: isAnchor ? 'var(--accent-primary)' : 'transparent',
-                            color: isAnchor ? '#FFFFFF' : 'var(--text-secondary)',
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {cell.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* 7. Grid Layout selection (if mode === 'grid') */}
-                {editorFormMode === 'grid' && (
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                      Grid Slicing Preset
-                    </label>
-                    <Select
-                      value={editorFormGridLayoutId}
-                      onChange={(val) => setEditorFormGridLayoutId(val)}
-                      options={SOCIAL_GRID_LAYOUTS.map((g) => ({
-                        value: g.id,
-                        label: `${g.name} (${g.tileCount} Tiles • ${g.subtitle})`,
-                      }))}
-                      width="100%"
-                      height="36px"
-                    />
-                  </div>
-                )}
-
-                {/* 8. Watermark Toggle */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'var(--bg-surface-hover)',
-                    border: '1px solid var(--border-color)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <FiShield size={15} style={{ color: editorFormWatermarkEnabled ? 'var(--accent-primary)' : 'var(--text-muted)' }} />
-                    <div>
-                      <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        Apply Watermark Automatically
-                      </div>
-                      <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>
-                        Embed your active logo watermark onto images cropped with this format.
-                      </div>
-                    </div>
-                  </div>
-                  <SwitchToggle
-                    checked={editorFormWatermarkEnabled}
-                    onChange={(checked) => setEditorFormWatermarkEnabled(checked)}
-                  />
-                </div>
-              </div>
-            )}
 
               {/* Modal Footer */}
               <div
@@ -8719,7 +8200,7 @@ export const WatermarkView: React.FC = () => {
                     height: '38px',
                     padding: '0 18px',
                     borderRadius: '9999px',
-                    border: '0.5px solid var(--border-color)',
+                    border: 'none',
                     backgroundColor: 'rgba(120, 120, 128, 0.16)',
                     color: 'var(--text-primary)',
                     fontSize: '0.84375rem',
@@ -8758,8 +8239,8 @@ export const WatermarkView: React.FC = () => {
                     transition: 'background-color 0.14s ease, opacity 0.14s ease',
                   }}
                 >
-                  {editingFormatTarget ? <FiSave size={14} /> : <FiPlus size={15} strokeWidth={2.4} />}
-                  <span>{editingFormatTarget ? 'Save Changes' : 'Create Format'}</span>
+                  <FiPlus size={15} strokeWidth={2.4} />
+                  <span>Create Format</span>
                 </button>
               </div>
             </motion.div>

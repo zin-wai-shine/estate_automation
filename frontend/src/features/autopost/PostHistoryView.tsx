@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../context/ThemeContext';
+import { showMacToast } from '../../components/ui/MacNotification';
 import {
   FiClock,
   FiSearch,
@@ -164,7 +165,6 @@ const PostHistoryViewContent: React.FC<PostHistoryViewProps> = () => {
   const [historyFilter, setHistoryFilter] = useState<'all' | 'published' | 'scheduled' | 'failed'>('all');
   const [historySearch, setHistorySearch] = useState('');
   const [historyDetailItem, setHistoryDetailItem] = useState<AutoPostItem | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isRetryingPostId, setIsRetryingPostId] = useState<string | null>(null);
   const [isDeletingAll, setIsDeletingAll] = useState(false);
@@ -309,8 +309,7 @@ const PostHistoryViewContent: React.FC<PostHistoryViewProps> = () => {
   }, []);
 
   const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    showMacToast(msg, undefined, undefined, 3000);
   };
 
   const handleCopy = (text: string, key: string) => {
@@ -464,20 +463,6 @@ const PostHistoryViewContent: React.FC<PostHistoryViewProps> = () => {
 
   return (
     <div style={{ maxWidth: '1440px', margin: '0 auto', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-
-      {/* Toast */}
-      {toastMessage && (
-        <div style={{
-          position: 'fixed', bottom: '24px', right: '24px',
-          backgroundColor: '#1E293B', color: '#FFFFFF',
-          padding: '10px 18px', borderRadius: '10px',
-          boxShadow: '0 10px 25px rgba(0,0,0,0.3)', zIndex: 9999,
-          fontSize: '0.875rem', fontWeight: 500,
-          border: '1px solid rgba(255,255,255,0.1)',
-        }}>
-          {toastMessage}
-        </div>
-      )}
 
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border-color)' }}>

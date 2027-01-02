@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '../../context/ThemeContext';
+import { showMacToast } from '../../components/ui/MacNotification';
 import {
   FiCheckCircle,
   FiRefreshCw,
@@ -322,12 +323,8 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
     showToast(`✅ Connected Instagram account ${cleanHandle}`);
   };
 
-  // Toast State
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
   const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    showMacToast(msg, undefined, undefined, 3500);
   };
 
   const mapBackendTikTokToUI = (a: TikTokAccount): ManagedTikTokAccount => {
@@ -1006,34 +1003,6 @@ export const AuthManagerView: React.FC<AuthManagerViewProps> = ({
 
   return (
     <div className="ea-auth-shell">
-      {/* Frosted Apple Toast Notification */}
-      {toastMessage && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            backgroundColor: 'var(--glass-bg)',
-            WebkitBackdropFilter: 'blur(22px) saturate(180%)',
-            backdropFilter: 'blur(22px) saturate(180%)',
-            color: 'var(--text-primary)',
-            border: '0.5px solid var(--border-color)',
-            padding: '10px 18px',
-            borderRadius: '9999px',
-            boxShadow: 'var(--glass-shadow)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            zIndex: 99999,
-            fontWeight: 600,
-            fontSize: '0.8125rem',
-          }}
-        >
-          <FiCheckCircle style={{ color: '#30D158', fontSize: '0.95rem', flexShrink: 0 }} />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
       {/* Clean Summary & Actions Strip */}
       <div
         style={{

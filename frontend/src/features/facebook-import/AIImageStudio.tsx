@@ -300,7 +300,6 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
   const [openMenuSessionId, setOpenMenuSessionId] = useState<string | null>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showOriginalMap, setShowOriginalMap] = useState<Record<string, boolean>>({});
   const [expandedPromptIds, setExpandedPromptIds] = useState<Record<string, boolean>>({});
@@ -721,14 +720,6 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
       el.style.overflowY = 'hidden';
     }
   }, [inputValue]);
-
-  // Toast timer
-  useEffect(() => {
-    if (toastMessage) {
-      const timer = setTimeout(() => setToastMessage(null), 2500);
-      return () => clearTimeout(timer);
-    }
-  }, [toastMessage]);
 
   const showToast = (msg: string) => {
     const lower = msg.toLowerCase();
@@ -1430,33 +1421,6 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
           to { opacity: 1; }
         }
       `}</style>
-      {/* Toast Feedback */}
-      {toastMessage && (
-        <div
-          style={{
-            position: 'absolute',
-            top: '20px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 110,
-            backgroundColor: isDark ? 'var(--bg-secondary)' : 'var(--bg-surface)',
-            border: `1px solid ${brandColor}`,
-            color: isDark ? '#FFFFFF' : 'var(--text-primary)',
-            padding: '6px 14px',
-            borderRadius: '16px',
-            fontSize: '0.75rem',
-            fontWeight: 400,
-            boxShadow: isDark ? '0 4px 14px rgba(0,0,0,0.4)' : '0 4px 14px rgba(0,0,0,0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.375rem',
-          }}
-        >
-          <HiSparkles style={{ fontSize: '13px', color: brandColor }} />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
       {/* Hidden file input for uploading images */}
       <input
         ref={fileInputRef}
@@ -3955,8 +3919,7 @@ export const AIImageStudio: React.FC<AIImageStudioProps> = ({
                           if (lightboxModal.photoIndex === undefined || !onPhotoEnhanced) return;
                           onPhotoEnhanced(lightboxModal.photoIndex, lightboxModal.enhancedUrl);
                           setAppliedPhotoMap((prev) => ({ ...prev, [`photo-${lightboxModal.photoIndex}`]: true }));
-                          setToastMessage(`Applied to Photo #${lightboxModal.photoIndex}`);
-                          setTimeout(() => setToastMessage(null), 3000);
+                          showToast(`Applied to Photo #${lightboxModal.photoIndex}`);
                         }}
                       >
                         <FiCheck />

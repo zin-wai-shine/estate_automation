@@ -7392,14 +7392,16 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                       return (
                         <div
                           key={`missing-pos-${item.position}`}
+                          className="ea-enh-tile is-missing"
                           style={{
                             position: 'relative',
-                            borderRadius: '7px',
+                            borderRadius: '12px',
                             overflow: 'hidden',
-                            border: '1px dashed #F59E0B',
-                            backgroundColor: isDark ? '#1E293B' : '#FEF3C7',
+                            border: '1px solid rgba(255, 159, 10, 0.42)',
+                            backgroundColor: isDark ? '#1C1C1E' : '#FFFBEB',
                             aspectRatio: '1 / 1',
                             width: '100%',
+                            boxShadow: 'inset 0 0 0 0.5px rgba(255, 159, 10, 0.16)',
                           }}
                         >
                           {item.sourceImage?.url && (
@@ -7411,23 +7413,26 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 height: '100%',
                                 objectFit: 'cover',
                                 display: 'block',
-                                opacity: 0.6,
-                                filter: 'grayscale(25%)',
+                                opacity: 0.48,
+                                filter: 'grayscale(30%)',
                               }}
                             />
                           )}
                           <div
                             style={{
                               position: 'absolute',
-                              top: '4px',
-                              left: '4px',
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              backgroundColor: 'rgba(0, 0, 0, 0.75)',
+                              top: '6px',
+                              left: '6px',
+                              padding: '2px 7px',
+                              borderRadius: '9999px',
+                              backgroundColor: 'rgba(0, 0, 0, 0.62)',
                               color: '#FFFFFF',
-                              fontSize: '0.5625rem',
-                              fontWeight: 700,
-                              backdropFilter: 'blur(4px)',
+                              fontSize: '0.625rem',
+                              fontWeight: 600,
+                              fontVariantNumeric: 'tabular-nums',
+                              backdropFilter: 'blur(10px)',
+                              WebkitBackdropFilter: 'blur(10px)',
+                              lineHeight: 1.2,
                               zIndex: 2,
                             }}
                           >
@@ -7436,14 +7441,19 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           <div
                             style={{
                               position: 'absolute',
-                              top: '4px',
-                              right: '4px',
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              backgroundColor: '#F59E0B',
-                              color: '#FFFFFF',
-                              fontSize: '0.5625rem',
-                              fontWeight: 700,
+                              top: '6px',
+                              right: '6px',
+                              width: '18px',
+                              height: '18px',
+                              borderRadius: '9999px',
+                              backgroundColor: '#FF9F0A',
+                              color: '#1C1C1E',
+                              fontSize: '0.6875rem',
+                              fontWeight: 800,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.28)',
                               zIndex: 2,
                             }}
                             title="Missing"
@@ -7457,13 +7467,14 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               display: 'flex',
                               alignItems: 'flex-end',
                               justifyContent: 'center',
-                              padding: '6px',
-                              background: 'linear-gradient(to top, rgba(0,0,0,0.75) 0%, transparent 60%)',
+                              padding: '8px',
+                              background: 'linear-gradient(to top, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.14) 55%, transparent 100%)',
                               zIndex: 3,
                             }}
                           >
                             <button
                               type="button"
+                              className="ea-enh-missing-retry"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedGroupName(currentGroup?.name || boxConfig.browserGroupName || targetGroupName || 'Enhance IMG');
@@ -7471,24 +7482,26 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               }}
                               disabled={isAutomating || isRunningTwoStage}
                               style={{
-                                background: '#F59E0B',
+                                height: '24px',
+                                backgroundColor: 'rgba(255, 159, 10, 0.92)',
                                 border: 'none',
-                                borderRadius: '5px',
-                                color: '#000000',
-                                fontSize: '0.5625rem',
+                                borderRadius: '9999px',
+                                color: '#1C1C1E',
+                                fontSize: '0.625rem',
                                 fontWeight: 700,
-                                padding: '4px 8px',
+                                padding: '0 10px',
                                 cursor: (isAutomating || isRunningTwoStage) ? 'not-allowed' : 'pointer',
                                 opacity: (isAutomating || isRunningTwoStage) ? 0.55 : 1,
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: '3px',
+                                gap: '4px',
+                                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)',
                                 position: 'relative',
                                 zIndex: 4,
                               }}
                               title={`Queue & enhance missing Photo #${item.position}`}
                             >
-                              <FiPlay size={8} />
+                              <FiPlay size={9} />
                               <span>Retry</span>
                             </button>
                           </div>
@@ -7502,24 +7515,26 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                     const isHovered = hoveredEnhancedCardKey === cardKey;
                     const displayUrl = withCacheBust(img.url, cacheBustTimestamp);
                     const overlayBtnStyle: React.CSSProperties = {
-                      width: '24px',
-                      height: '24px',
-                      borderRadius: '6px',
-                      border: '1px solid rgba(255, 255, 255, 0.2)',
-                      backgroundColor: 'rgba(15, 23, 42, 0.85)',
-                      color: '#F8FAFC',
+                      width: '22px',
+                      height: '22px',
+                      minWidth: '22px',
+                      minHeight: '22px',
+                      borderRadius: '9999px',
+                      border: 'none',
+                      backgroundColor: 'transparent',
+                      color: '#F5F5F7',
                       cursor: 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       padding: 0,
-                      backdropFilter: 'blur(6px)',
-                      transition: 'transform 0.12s ease, background-color 0.12s ease',
+                      transition: 'background-color 0.12s ease, transform 0.12s ease',
                     };
 
                     return (
                       <div
                         key={cardKey}
+                        className="ea-enh-tile"
                         onMouseEnter={() => setHoveredEnhancedCardKey(cardKey)}
                         onMouseLeave={() => setHoveredEnhancedCardKey((prev) => (prev === cardKey ? null : prev))}
                         onClick={() => {
@@ -7536,18 +7551,18 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                         }}
                         style={{
                           position: 'relative',
-                          borderRadius: '7px',
+                          borderRadius: '12px',
                           overflow: 'hidden',
                           border: isHovered
-                            ? '1px solid rgba(16, 185, 129, 0.6)'
+                            ? '1.5px solid rgba(48, 209, 88, 0.72)'
                             : isDark
-                              ? '1px solid rgba(255, 255, 255, 0.12)'
-                              : '1px solid var(--border-color)',
-                          backgroundColor: isDark ? '#1E293B' : '#E2E8F0',
+                              ? '0.5px solid rgba(255, 255, 255, 0.1)'
+                              : '0.5px solid rgba(60, 60, 67, 0.12)',
+                          backgroundColor: isDark ? '#1C1C1E' : '#E5E7EB',
                           aspectRatio: '1 / 1',
                           width: '100%',
                           cursor: 'pointer',
-                          transition: 'border-color 0.15s ease',
+                          transition: 'border-color 0.16s ease, transform 0.16s ease',
                         }}
                       >
                         <img
@@ -7566,64 +7581,81 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           }}
                         />
 
-                        {/* Top-left position badge */}
+                        {/* Top-left position pill */}
                         <div
                           style={{
                             position: 'absolute',
-                            top: '4px',
-                            left: '4px',
-                            padding: '1px 5px',
-                            borderRadius: '4px',
-                            backgroundColor: 'rgba(0, 0, 0, 0.72)',
+                            top: '6px',
+                            left: '6px',
+                            padding: '2px 7px',
+                            borderRadius: '9999px',
+                            backgroundColor: 'rgba(0, 0, 0, 0.58)',
                             color: '#FFFFFF',
-                            fontSize: '0.5625rem',
-                            fontWeight: 700,
-                            backdropFilter: 'blur(4px)',
+                            fontSize: '0.625rem',
+                            fontWeight: 600,
+                            fontVariantNumeric: 'tabular-nums',
+                            backdropFilter: 'blur(10px)',
+                            WebkitBackdropFilter: 'blur(10px)',
+                            lineHeight: 1.2,
                             zIndex: 2,
                           }}
                         >
                           #{posNum}
                         </div>
 
-                        {/* Top-right compact Enhanced badge */}
+                        {/* Top-right circular Enhanced badge */}
                         <div
                           style={{
                             position: 'absolute',
-                            top: '4px',
-                            right: '4px',
-                            padding: '1px 5px',
-                            borderRadius: '4px',
-                            backgroundColor: '#10B981',
+                            top: '6px',
+                            right: '6px',
+                            width: '18px',
+                            height: '18px',
+                            borderRadius: '9999px',
+                            backgroundColor: '#30D158',
                             color: '#FFFFFF',
-                            fontSize: '0.5625rem',
-                            fontWeight: 700,
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+                            fontSize: '0.625rem',
+                            fontWeight: 800,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
                             zIndex: 2,
                           }}
                           title="Enhanced"
                         >
-                          ✓
+                          <FiCheck size={11} strokeWidth={3} />
                         </div>
 
-                        {/* Hover-only action button bar overlaid above image */}
+                        {/* Hover-only frosted Apple pill action bar */}
                         <div
+                          className="ea-enh-tile-actions"
                           style={{
                             position: 'absolute',
-                            inset: 0,
-                            display: 'flex',
-                            alignItems: 'flex-end',
+                            left: '50%',
+                            bottom: '6px',
+                            transform: 'translateX(-50%)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
                             justifyContent: 'center',
-                            gap: '4px',
-                            padding: '6px 4px',
-                            background: 'linear-gradient(to top, rgba(15, 23, 42, 0.88) 0%, rgba(15, 23, 42, 0.28) 55%, transparent 100%)',
+                            gap: '2px',
+                            height: '26px',
+                            padding: '0 4px',
+                            borderRadius: '9999px',
+                            backgroundColor: 'rgba(28, 28, 30, 0.78)',
+                            backdropFilter: 'blur(16px) saturate(180%)',
+                            WebkitBackdropFilter: 'blur(16px) saturate(180%)',
+                            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.36)',
+                            maxWidth: 'calc(100% - 10px)',
                             opacity: isHovered ? 1 : 0,
                             pointerEvents: isHovered ? 'auto' : 'none',
-                            transition: 'opacity 0.15s ease',
+                            transition: 'opacity 0.16s ease',
                             zIndex: 3,
                           }}
                         >
                           <button
                             type="button"
+                            className="ea-enh-tile-action-btn"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleRegetSingleImage(posNum);
@@ -7639,6 +7671,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           </button>
                           <button
                             type="button"
+                            className="ea-enh-tile-action-btn"
                             onClick={(e) => {
                               e.stopPropagation();
                               fetch(`http://127.0.0.1:9224/reveal-file?file=${encodeURIComponent(img.filename)}`).catch(() => { });
@@ -7650,6 +7683,7 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           </button>
                           <button
                             type="button"
+                            className="ea-enh-tile-action-btn"
                             onClick={(e) => {
                               e.stopPropagation();
                               const targetUrl = displayUrl || img.url;
@@ -7663,19 +7697,20 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                                 currentIndex: clickedIdx,
                               });
                             }}
-                            style={{ ...overlayBtnStyle, color: '#34D399' }}
+                            style={{ ...overlayBtnStyle, color: '#30D158' }}
                             title="View Full Resolution"
                           >
                             <FiMaximize2 size={11} />
                           </button>
                           <button
                             type="button"
+                            className="ea-enh-tile-action-btn"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleDeleteEnhancedImage(img);
                             }}
                             disabled={deletingPos === posNum}
-                            style={{ ...overlayBtnStyle, color: '#F87171' }}
+                            style={{ ...overlayBtnStyle, color: '#FF453A' }}
                             title={`Delete photo #${posNum}`}
                           >
                             <FiTrash2 size={11} />
@@ -7815,28 +7850,35 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          padding: '5px 8px',
-                          borderRadius: '6px',
-                          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#FFFFFF',
-                          border: isMissing ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid var(--border-color)',
+                          padding: '7px 10px',
+                          borderRadius: '12px',
+                          backgroundColor: isMissing
+                            ? (isDark ? 'rgba(255, 159, 10, 0.08)' : 'rgba(255, 159, 10, 0.08)')
+                            : (isDark ? 'rgba(118, 118, 128, 0.14)' : 'rgba(118, 118, 128, 0.08)'),
+                          border: 'none',
                           minWidth: 0,
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                           <div
                             className="ea-ext-queue-index"
                             style={{
-                              width: '18px',
-                              height: '18px',
-                              borderRadius: '4px',
-                              backgroundColor: isCompleted ? 'rgba(16, 185, 129, 0.15)' : isMissing ? 'rgba(245, 158, 11, 0.15)' : isDark ? '#0F172A' : '#E2E8F0',
-                              border: isCompleted ? '1px solid rgba(16, 185, 129, 0.4)' : isMissing ? '1px solid rgba(245, 158, 11, 0.4)' : 'none',
+                              width: '20px',
+                              height: '20px',
+                              borderRadius: '9999px',
+                              backgroundColor: isCompleted
+                                ? 'rgba(48, 209, 88, 0.18)'
+                                : isMissing
+                                  ? 'rgba(255, 159, 10, 0.2)'
+                                  : isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)',
+                              border: 'none',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
                               fontSize: '0.625rem',
                               fontWeight: 700,
-                              color: isCompleted ? '#10B981' : isMissing ? '#F59E0B' : 'var(--text-primary)',
+                              fontVariantNumeric: 'tabular-nums',
+                              color: isCompleted ? '#30D158' : isMissing ? '#FF9F0A' : 'var(--text-primary)',
                               flexShrink: 0,
                             }}
                           >
@@ -7844,8 +7886,9 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           </div>
                           <span
                             style={{
-                              fontSize: '0.6875rem',
+                              fontSize: '0.72rem',
                               fontWeight: 600,
+                              letterSpacing: '-0.01em',
                               color: 'var(--text-primary)',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
@@ -7866,13 +7909,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                               }}
                               title={`Queue and enhance Image #${job.original_position} again`}
                               style={{
-                                padding: '1px 5px',
+                                padding: '2px 7px',
                                 fontSize: '0.5625rem',
                                 fontWeight: 600,
-                                backgroundColor: 'rgba(245, 158, 11, 0.15)',
-                                color: '#F59E0B',
-                                border: '1px solid rgba(245, 158, 11, 0.4)',
-                                borderRadius: '4px',
+                                backgroundColor: 'rgba(255, 159, 10, 0.18)',
+                                color: '#FF9F0A',
+                                border: 'none',
+                                borderRadius: '9999px',
                                 cursor: 'pointer',
                                 display: 'inline-flex',
                                 alignItems: 'center',
@@ -7886,13 +7929,13 @@ export const ExternalBrowserSidebar: React.FC<ExternalBrowserSidebarProps> = ({
                           <span
                             className="ea-ext-queue-status"
                             style={{
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              fontSize: '0.5625rem',
+                              padding: '2px 8px',
+                              borderRadius: '9999px',
+                              fontSize: '0.625rem',
                               fontWeight: 600,
-                              backgroundColor: `${badgeColor}18`,
+                              backgroundColor: `${badgeColor}20`,
                               color: badgeColor,
-                              border: `1px solid ${badgeColor}33`,
+                              border: 'none',
                               whiteSpace: 'nowrap',
                             }}
                           >

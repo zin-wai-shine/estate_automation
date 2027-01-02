@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { showMacToast } from '../../components/ui/MacNotification';
 import {
   FiZap, FiRefreshCw, FiExternalLink, FiPlay, FiList,
   FiCheckCircle, FiXCircle, FiClock, FiAlertCircle,
@@ -418,14 +419,12 @@ export const N8NAutomationView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'workflows' | 'history' | 'settings'>('workflows');
   const [runModal, setRunModal] = useState<N8NWorkflow | null>(null);
   const [detailRecord, setDetailRecord] = useState<N8NLocalRecord | N8NExecution | null>(null);
-  const [toast, setToast] = useState('');
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const hasFetched = useRef(false);
 
   const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 3500);
+    showMacToast(msg, undefined, undefined, 3500);
   };
 
   const loadAll = useCallback(async (isRefresh = false) => {
@@ -518,19 +517,6 @@ export const N8NAutomationView: React.FC = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
-
-      {/* Toast */}
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: '1.5rem', left: '50%', transform: 'translateX(-50%)',
-          backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '0.625rem',
-          padding: '0.625rem 1.125rem', zIndex: 9999, color: '#f1f5f9',
-          fontSize: '0.8125rem', fontWeight: 500, boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
-          pointerEvents: 'none', maxWidth: '400px', textAlign: 'center',
-        }}>
-          {toast}
-        </div>
-      )}
 
       {/* Page Header */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.875rem' }}>

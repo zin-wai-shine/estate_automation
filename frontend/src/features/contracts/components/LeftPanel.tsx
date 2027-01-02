@@ -129,6 +129,9 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
             <div className="contract-page-thumb-paper contract-page-add-paper">
               <FiPlus />
             </div>
+            <span className="contract-page-thumb-label contract-page-add-label">
+              New Page
+            </span>
           </button>
 
           {doc.pages.map((page, idx) => {

@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { ConfirmActionModal } from '../../components/ui/ConfirmSafetyCheckbox';
 import { DataTable } from '../../components/ui/DataTable';
+import { showMacToast } from '../../components/ui/MacNotification';
 import {
   FiPlus,
   FiExternalLink,
@@ -59,7 +60,6 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [rawUrlsText, setRawUrlsText] = useState<string>('');
   const [isSaving, setIsSaving] = useState(false);
-  const [notification, setNotification] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [viewingGroup, setViewingGroup] = useState<UrlGroupItem | null>(null);
   const [viewModalCopied, setViewModalCopied] = useState(false);
@@ -139,8 +139,7 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
       setRawUrlsText('');
 
       const count = newGroup.url_count || validUrls.length || 1;
-      setNotification(`Saved group #${newGroup.serial} with ${count} link${count === 1 ? '' : 's'} successfully!`);
-      setTimeout(() => setNotification(''), 4000);
+      showMacToast(`Saved group #${newGroup.serial} with ${count} link${count === 1 ? '' : 's'} successfully!`, 'success', 'Saved', 4000);
     } catch (err: any) {
       alert(err.message || 'Failed to save URL group');
     } finally {
@@ -156,8 +155,7 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
       setTimeout(() => setCopiedId(null), 2000);
 
       const count = group.url_count || 1;
-      setNotification(`Copied all ${count} link${count === 1 ? '' : 's'} from Serial #${group.serial} to clipboard!`);
-      setTimeout(() => setNotification(''), 3500);
+      showMacToast(`Copied all ${count} link${count === 1 ? '' : 's'} from Serial #${group.serial} to clipboard!`, 'success', 'Copied', 3500);
     } catch (err) {
       console.error('Failed to copy to clipboard:', err);
     }
@@ -192,8 +190,7 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
           await deleteUrlGroup(id);
           setUrlGroups((prev) => prev.filter((g) => g.id !== id));
           if (viewingGroup?.id === id) setViewingGroup(null);
-          setNotification('Link group deleted.');
-          setTimeout(() => setNotification(''), 3000);
+          showMacToast('Link group deleted.', 'danger', 'Deleted', 3000);
         } catch (err: any) {
           alert(err.message || 'Failed to delete');
         }
@@ -212,8 +209,7 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
         try {
           await clearAllUrlGroups();
           setUrlGroups([]);
-          setNotification('All URL groups cleared.');
-          setTimeout(() => setNotification(''), 3000);
+          showMacToast('All URL groups cleared.', 'danger', 'Cleared', 3000);
         } catch (err: any) {
           alert(err.message || 'Failed to clear');
         }
@@ -587,28 +583,6 @@ export const AddUrlView: React.FC<AddUrlViewProps> = () => {
               Add Property URL
             </Button>
           </div>
-        </div>
-      )}
-
-      {/* Alert Notification Toast */}
-      {notification && (
-        <div
-          style={{
-            padding: '0.75rem 1rem',
-            borderRadius: '12px',
-            backgroundColor: 'var(--status-info-bg)',
-            color: 'var(--status-info)',
-            fontSize: '0.8125rem',
-            fontWeight: 500,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            border: '0.5px solid var(--border-color)',
-            animation: 'fadeIn 0.2s ease',
-          }}
-        >
-          <FiCheckCircle style={{ flexShrink: 0 }} />
-          <span>{notification}</span>
         </div>
       )}
 

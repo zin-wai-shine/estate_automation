@@ -309,7 +309,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                   className="ea-canvases-row-title"
                   style={{
                     fontSize: '0.8rem',
-                    fontWeight: isViewing || isRunning ? 600 : 500,
+                    fontWeight: isRunning ? 600 : 500,
                     color: 'var(--text-primary)',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -503,7 +503,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
           top: 'calc(12px + env(safe-area-inset-top, 0px))',
           bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
           left: 'max(12px, env(safe-area-inset-left, 0px))',
-          width: '296px',
+          width: '316px',
           maxWidth: 'calc(100vw - 24px)',
           zIndex: 99999,
           backgroundColor: panelBg,
@@ -727,7 +727,7 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
 
           {/* 2. Workflow Groups (Create, Organize, and 1-click Open All in Group) */}
           {workflowGroups.length > 0 && (
-            <div className="ea-canvases-section" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="ea-canvases-section" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {openFormats.length > 0 && (
                 <div className="ea-canvases-divider" style={{ height: '1px', backgroundColor: borderCol, margin: '2px 4px 0' }} />
               )}
@@ -936,13 +936,13 @@ export const WorkflowCanvasListDrawer: React.FC<WorkflowCanvasListDrawerProps> =
                         className="ea-canvases-group-members"
                         style={{
                           marginLeft: '14px',
-                          paddingLeft: '8px',
-                          paddingTop: '3px',
-                          paddingBottom: '2px',
-                          borderLeft: `1px solid ${borderCol}`,
+                          paddingLeft: '10px',
+                          paddingTop: '6px',
+                          paddingBottom: '4px',
+                          borderLeft: `0.5px solid ${borderCol}`,
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: '3px',
+                          gap: '4px',
                         }}
                       >
                         {members.length > 0 ? (

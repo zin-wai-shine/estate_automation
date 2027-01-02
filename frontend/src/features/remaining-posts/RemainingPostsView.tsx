@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import JSZip from 'jszip';
 import { useTheme } from '../../context/ThemeContext';
+import { showMacToast } from '../../components/ui/MacNotification';
 import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import {
   getRemainingPosts,
@@ -232,7 +233,6 @@ export const RemainingPostsView: React.FC<RemainingPostsViewProps> = ({ onNaviga
   useEffect(() => {
     setRemainingConfirmChecked(false);
   }, [deleteConfirmId, showClearAllModal]);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Detail Modal ("View the whole of things") State
   const [viewingPost, setViewingPost] = useState<RemainingPost | null>(null);
@@ -258,8 +258,7 @@ export const RemainingPostsView: React.FC<RemainingPostsViewProps> = ({ onNaviga
   }, []);
 
   const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    showMacToast(msg, undefined, undefined, 3000);
   };
 
   const handleCopyText = (text: string, key: string) => {
@@ -497,32 +496,6 @@ export const RemainingPostsView: React.FC<RemainingPostsViewProps> = ({ onNaviga
         gap: '1.25rem',
       }}
     >
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            backgroundColor: '#10B981',
-            color: '#FFFFFF',
-            padding: '10px 18px',
-            borderRadius: '8px',
-            fontSize: '0.8125rem',
-            fontWeight: 600,
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.25)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            animation: 'fadeIn 0.2s ease',
-          }}
-        >
-          <FiCheck />
-          {toastMessage}
-        </div>
-      )}
-
       {/* Embedded CSS for property cards & gallery */}
       <style>{`
         .property-card {

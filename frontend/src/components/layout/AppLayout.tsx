@@ -198,6 +198,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const isCurrentlyInCanvas = Boolean(isCanvasMode || isWorkflowCanvasRoute());
   const isContractStudio = activeTab === 'contracts';
   const isContractWorkspaceView = !isMobile && isContractStudio && /^\/contracts\/.+/.test(location.pathname);
+  const isMobileContractWorkspaceView = isMobile && isContractStudio && /^\/contracts\/.+/.test(location.pathname);
 
   useEffect(() => {
     const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -434,7 +435,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           flexShrink: 0,
           backgroundColor: 'transparent',
           borderBottom: 'none',
-          display: (isMobile && isCurrentlyInCanvas) || isContractWorkspaceView ? 'none' : 'flex',
+          display: (isMobile && isCurrentlyInCanvas) || isContractWorkspaceView || isMobileContractWorkspaceView ? 'none' : 'flex',
           alignItems: 'center',
           position: 'fixed',
           top: 0,
@@ -1083,7 +1084,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             paddingTop: isCurrentlyInCanvas
               ? 0
               : isContractStudio
-                ? (isMobile ? 'calc(76px + env(safe-area-inset-top, 0px))' : 0)
+                ? (isMobile && !isMobileContractWorkspaceView ? 'calc(76px + env(safe-area-inset-top, 0px))' : 0)
                 : (isMobile ? 'calc(92px + env(safe-area-inset-top, 0px))' : '0.75rem'),
             paddingRight: isCurrentlyInCanvas || isContractStudio
               ? 0

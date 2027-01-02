@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { showMacToast } from '../../components/ui/MacNotification';
 import {
   FiCpu,
   FiEye,
@@ -94,7 +95,6 @@ export const AIModelsSettingsSection: React.FC = () => {
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [editingKeyId, setEditingKeyId] = useState<string | null>(null);
   const [tempKeyValues, setTempKeyValues] = useState<Record<string, string>>({});
-  const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
 
   // Model Routing Preferences (persisted)
   const [copywriterModel, setCopywriterModel] = useState<string>(() => getModelRoutingPrefs().copywriterModel);
@@ -155,8 +155,7 @@ export const AIModelsSettingsSection: React.FC = () => {
   }, []);
 
   const showToast = (msg: string) => {
-    setSavedFeedback(msg);
-    setTimeout(() => setSavedFeedback(null), 2500);
+    showMacToast(msg, undefined, undefined, 2800);
   };
 
   const handleAddCustomModel = (e: React.FormEvent) => {
@@ -429,13 +428,6 @@ export const AIModelsSettingsSection: React.FC = () => {
           </button>
         </div>
       </div>
-
-      {savedFeedback && (
-        <div className="ea-set-banner">
-          <FiCheckCircle size={14} style={{ color: '#30D158', flexShrink: 0 }} />
-          <span style={{ color: 'var(--text-secondary)' }}>{savedFeedback}</span>
-        </div>
-      )}
 
       {/* Sub-Tab 1: API Keys & Credentials */}
       {activeSubTab === 'credentials' && (

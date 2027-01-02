@@ -6682,7 +6682,6 @@ export const FacebookWorkflowCanvas = forwardRef<
     const [lightboxPan, setLightboxPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [isDraggingLightbox, setIsDraggingLightbox] = useState<boolean>(false);
     const [lightboxContextMenu, setLightboxContextMenu] = useState<{ x: number; y: number; url: string } | null>(null);
-    const [lightboxToast, setLightboxToast] = useState<string | null>(null);
     const lightboxDragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
     const lightboxImageContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -42003,8 +42002,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                     setZoomScale(1);
                                     setLightboxPan({ x: 0, y: 0 });
                                     setLightboxImageIndex(updatedList.length - 1);
-                                    setLightboxToast(`Added cropped photo #${newIndex} (original #${activeIdx + 1} kept)`);
-                                    setTimeout(() => setLightboxToast(null), 2600);
+                                    triggerMacNotification('Cropped Photo Added', `Added cropped photo #${newIndex} (original #${activeIdx + 1} kept).`, 'success');
                                 }}
                             />
                         )}
@@ -42088,8 +42086,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                     const writable = await handle.createWritable();
                                                     await writable.write(blob);
                                                     await writable.close();
-                                                    setLightboxToast('Image saved');
-                                                    setTimeout(() => setLightboxToast(null), 2000);
+                                                    triggerMacNotification('Image Saved', 'Image saved successfully.', 'success');
                                                     return;
                                                 }
 
@@ -42103,8 +42100,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 URL.revokeObjectURL(objUrl);
                                             } catch (err: any) {
                                                 if (err?.name === 'AbortError') return;
-                                                setLightboxToast('Could not save image');
-                                                setTimeout(() => setLightboxToast(null), 2000);
+                                                triggerMacNotification('Save Failed', 'Could not save image.', 'danger');
                                             }
                                         },
                                     },
@@ -42160,12 +42156,10 @@ export const FacebookWorkflowCanvas = forwardRef<
                                                 await navigator.clipboard.write([
                                                     new ClipboardItem({ 'image/png': toPngBlob() }),
                                                 ]);
-                                                setLightboxToast('Image copied to clipboard');
-                                                setTimeout(() => setLightboxToast(null), 2000);
+                                                triggerMacNotification('Copied', 'Image copied to clipboard.', 'success');
                                             } catch (err) {
                                                 console.warn('Copy image failed:', err);
-                                                setLightboxToast('Could not copy image to clipboard');
-                                                setTimeout(() => setLightboxToast(null), 2000);
+                                                triggerMacNotification('Copy Failed', 'Could not copy image to clipboard.', 'danger');
                                             }
                                         },
                                     },
@@ -42176,8 +42170,7 @@ export const FacebookWorkflowCanvas = forwardRef<
                                             setLightboxContextMenu(null);
                                             try {
                                                 await navigator.clipboard.writeText(targetUrl);
-                                                setLightboxToast('Image address copied');
-                                                setTimeout(() => setLightboxToast(null), 2000);
+                                                triggerMacNotification('Copied', 'Image address copied to clipboard.', 'success');
                                             } catch { }
                                         },
                                     },
@@ -42211,26 +42204,6 @@ export const FacebookWorkflowCanvas = forwardRef<
                             </div>
                         )}
 
-                        {lightboxToast && (
-                            <div
-                                style={{
-                                    position: 'fixed',
-                                    top: '24px',
-                                    left: '50%',
-                                    transform: 'translateX(-50%)',
-                                    padding: '6px 14px',
-                                    borderRadius: '16px',
-                                    backgroundColor: 'rgba(16, 185, 129, 0.92)',
-                                    color: '#FFFFFF',
-                                    fontSize: '0.75rem',
-                                    fontWeight: 600,
-                                    zIndex: 1000001,
-                                    boxShadow: '0 6px 20px rgba(0,0,0,0.45)',
-                                }}
-                            >
-                                {lightboxToast}
-                            </div>
-                        )}
                     </div>,
                     document.body
                 );

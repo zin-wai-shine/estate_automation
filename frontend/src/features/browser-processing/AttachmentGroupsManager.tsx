@@ -1046,21 +1046,21 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
           ? {
               display: 'flex',
               flexDirection: 'column',
-              gap: '10px',
-              padding: '12px 14px',
-              borderRadius: '10px',
-              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.025)' : '#FFFFFF',
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+              gap: '12px',
+              padding: '14px',
+              borderRadius: '16px',
+              backgroundColor: isDark ? 'rgba(118, 118, 128, 0.08)' : 'rgba(118, 118, 128, 0.05)',
+              border: 'none',
             }
           : {
-              borderRadius: '12px',
-              backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#FFFFFF',
-              border: '1px solid var(--border-color)',
-              boxShadow: isDark ? '0 1px 3px rgba(0,0,0,0.2)' : '0 1px 3px rgba(0,0,0,0.05)',
-              padding: '0.875rem 1rem',
+              borderRadius: '16px',
+              backgroundColor: isDark ? 'rgba(118, 118, 128, 0.08)' : '#FFFFFF',
+              border: isDark ? 'none' : '0.5px solid rgba(60, 60, 67, 0.1)',
+              boxShadow: 'none',
+              padding: '14px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '0.75rem',
+              gap: '12px',
             }
       }
     >
@@ -1095,11 +1095,12 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                 className="ea-attach-count-badge"
                 style={{
                   fontSize: '0.6875rem',
-                  fontWeight: 700,
+                  fontWeight: 600,
+                  fontVariantNumeric: 'tabular-nums',
                   padding: '2px 8px',
-                  borderRadius: '999px',
-                  backgroundColor: '#326EE6',
-                  color: '#FFFFFF',
+                  borderRadius: '9999px',
+                  backgroundColor: 'var(--accent-primary-alpha)',
+                  color: 'var(--accent-primary)',
                 }}
               >
                 {totalCondoImagesCount}/10
@@ -1155,18 +1156,16 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                 style={{
                   border:
                     allowReorder && dragOverStepIdx === sIdx && dragStepIdx !== sIdx
-                      ? '1px dashed #10B981'
-                      : isDark
-                      ? '1px solid rgba(255, 255, 255, 0.08)'
-                      : '1px solid #E2E8F0',
-                  borderRadius: '8px',
-                  backgroundColor: isDark ? 'rgba(0, 0, 0, 0.22)' : '#F8FAFC',
-                  padding: '10px 12px',
+                      ? '1px dashed #30D158'
+                      : 'none',
+                  borderRadius: '14px',
+                  backgroundColor: isDark ? 'rgba(118, 118, 128, 0.12)' : '#F5F5F7',
+                  padding: '12px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '8px',
+                  gap: '10px',
                   opacity: allowReorder && dragStepIdx === sIdx ? 0.55 : 1,
-                  transition: 'border-color 0.15s ease, opacity 0.15s ease',
+                  transition: 'opacity 0.15s ease',
                 }}
               >
                 {/* Group Top Bar: Title + Reorder + Source Selector + Trash */}
@@ -1244,13 +1243,13 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                       <span
                         className="ea-attach-main-badge"
                         style={{
-                          padding: '2px 8px',
-                          borderRadius: '5px',
-                          fontSize: '0.6875rem',
+                          padding: '2px 9px',
+                          borderRadius: '9999px',
+                          fontSize: '0.65625rem',
                           fontWeight: 600,
-                          backgroundColor: isDark ? 'rgba(59, 130, 246, 0.16)' : '#E2E8F0',
-                          color: isDark ? '#93C5FD' : '#334155',
-                          border: isDark ? '1px solid rgba(59, 130, 246, 0.3)' : 'none',
+                          backgroundColor: isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(0, 0, 0, 0.06)',
+                          color: isDark ? 'rgba(235, 235, 245, 0.78)' : '#475569',
+                          border: 'none',
                         }}
                       >
                         {step.sourceType === 'folder' ? 'Folder' : step.sourceType === 'upload' ? 'Upload' : step.sourceType === 'reference' ? 'Reference' : 'Workflow'}
@@ -1599,36 +1598,36 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                           style={{
                             flex: 1,
                             minWidth: 0,
-                            height: '30px',
-                            padding: '0 10px',
-                            borderRadius: '6px',
-                            border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
-                            backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                            color: isDark ? '#ECEEF0' : '#0F172A',
-                            fontSize: '0.72rem',
+                            height: '34px',
+                            padding: '0 8px 0 11px',
+                            borderRadius: '10px',
+                            border: 'none',
+                            backgroundColor: isDark ? 'rgba(118, 118, 128, 0.16)' : '#FFFFFF',
+                            color: isDark ? '#F5F5F7' : '#1C1C1E',
+                            fontSize: '0.73rem',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            gap: '6px',
+                            gap: '8px',
                             overflow: 'hidden',
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, overflow: 'hidden' }}>
-                            <FiFolder size={12} style={{ color: step.folderSourceType === 'gdrive' ? '#60A5FA' : (isDark ? '#9BA1A8' : '#64748B'), flexShrink: 0 }} />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0, overflow: 'hidden' }}>
+                            <FiFolder size={13} style={{ color: step.folderSourceType === 'gdrive' ? 'var(--accent-primary)' : (isDark ? 'rgba(235,235,245,0.6)' : '#64748B'), flexShrink: 0 }} />
                             <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', fontWeight: 500 }}>
                               {step.folderName || (step.folderSourceType === 'gdrive' ? 'Google Drive Folder' : (condoName || 'Condo Building'))}
                             </span>
                           </div>
                           <span
                             style={{
-                              fontSize: '0.6rem',
+                              fontSize: '0.625rem',
                               fontWeight: 600,
-                              padding: '1px 6px',
-                              borderRadius: '4px',
+                              padding: '2px 8px',
+                              borderRadius: '9999px',
                               backgroundColor: step.folderSourceType === 'gdrive'
-                                ? 'rgba(50, 110, 230, 0.18)'
-                                : (isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9'),
-                              color: step.folderSourceType === 'gdrive' ? '#60A5FA' : (isDark ? '#9BA1A8' : '#64748B'),
+                                ? 'var(--accent-primary-alpha)'
+                                : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'),
+                              color: step.folderSourceType === 'gdrive' ? 'var(--accent-primary)' : (isDark ? '#AEAEB2' : '#64748B'),
                               flexShrink: 0,
                             }}
                           >
@@ -1943,14 +1942,12 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                       borderRadius: '9999px',
                                       fontSize: '0.6875rem',
                                       fontWeight: 600,
-                                      border: isManuallyChosen
-                                        ? (isDark ? '1px solid rgba(10, 132, 255, 0.35)' : '1px solid #93C5FD')
-                                        : (isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(0, 0, 0, 0.08)'),
+                                      border: 'none',
                                       backgroundColor: isManuallyChosen
-                                        ? (isDark ? 'rgba(10, 132, 255, 0.16)' : '#EFF6FF')
-                                        : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9'),
+                                        ? 'var(--accent-primary-alpha)'
+                                        : (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'),
                                       color: isManuallyChosen
-                                        ? (isDark ? '#64D2FF' : '#007AFF')
+                                        ? 'var(--accent-primary)'
                                         : (isDark ? '#E5E5EA' : 'var(--text-secondary)'),
                                       boxShadow: 'none',
                                       cursor: 'pointer',
@@ -2024,24 +2021,20 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                         handleUpdateStep(step.id, { selectedIndices: cleanUpdated });
                                       }}
                                       style={{
-                                        width: '64px',
-                                        height: '64px',
-                                        borderRadius: '8px',
+                                        width: '62px',
+                                        height: '62px',
+                                        borderRadius: '10px',
                                         border: isSelected
-                                          ? (isDark ? '2px solid rgba(5, 150, 105, 0.95)' : '2px solid #059669')
-                                          : (isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1'),
-                                        opacity: isSelected ? 1 : 0.45,
+                                          ? '2px solid #30D158'
+                                          : 'none',
+                                        opacity: isSelected ? 1 : 0.48,
                                         overflow: 'hidden',
                                         position: 'relative',
                                         flexShrink: 0,
                                         cursor: 'pointer',
-                                        backgroundColor: isSelected
-                                          ? (isDark ? 'rgba(5, 150, 105, 0.08)' : 'rgba(5, 150, 105, 0.04)')
-                                          : (isDark ? 'var(--bg-main)' : '#F1F5F9'),
-                                        boxShadow: isSelected
-                                          ? (isDark ? '0 0 0 1px rgba(5, 150, 105, 0.3), 0 2px 8px rgba(5, 150, 105, 0.25)' : '0 0 0 1px rgba(5, 150, 105, 0.2), 0 2px 8px rgba(5, 150, 105, 0.2)')
-                                          : 'none',
-                                        transition: 'all 0.15s ease',
+                                        backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#E5E7EB',
+                                        boxShadow: 'none',
+                                        transition: 'opacity 0.15s ease, transform 0.14s ease',
                                       }}
                                     >
                                       {img.data_url ? (
@@ -2309,33 +2302,37 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                       <div
                         style={{
                           width: '100%',
-                          height: '30px',
-                          padding: '0 10px',
-                          borderRadius: '6px',
-                          border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #CBD5E1',
-                          backgroundColor: isDark ? '#25282B' : '#FFFFFF',
-                          color: isDark ? '#ECEEF0' : '#0F172A',
-                          fontSize: '0.72rem',
+                          height: '34px',
+                          padding: '0 8px 0 11px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          backgroundColor: isDark ? 'rgba(118, 118, 128, 0.16)' : '#FFFFFF',
+                          color: isDark ? '#F5F5F7' : '#1C1C1E',
+                          fontSize: '0.73rem',
                           fontWeight: 500,
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
+                          gap: '8px',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
-                          <FiLayers size={12} style={{ color: isDark ? '#9BA1A8' : '#64748B', flexShrink: 0 }} />
-                          <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '7px', overflow: 'hidden' }}>
+                          <FiLayers size={13} style={{ color: isDark ? 'rgba(235,235,245,0.6)' : '#64748B', flexShrink: 0 }} />
+                          <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {selectedSource?.title || 'Select workflow source...'}
                           </span>
                         </div>
                         <span
                           style={{
                             fontSize: '0.625rem',
-                            padding: '1px 6px',
-                            borderRadius: '5px',
-                            backgroundColor: isDark ? '#2A2D32' : '#F1F5F9',
-                            color: isDark ? '#9BA1A8' : '#64748B',
-                            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #E2E8F0',
+                            fontWeight: 600,
+                            fontVariantNumeric: 'tabular-nums',
+                            padding: '2px 8px',
+                            borderRadius: '9999px',
+                            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
+                            color: isDark ? 'rgba(235,235,245,0.72)' : '#64748B',
+                            border: 'none',
+                            flexShrink: 0,
                           }}
                         >
                           {sourceImages.length} photo{sourceImages.length !== 1 ? 's' : ''}
@@ -2525,19 +2522,17 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                               type="button"
                               onClick={() => setManualChooseModalStepId(step.id)}
                               style={{
-                                height: '26px',
-                                padding: '0 10px',
-                                borderRadius: '8px',
+                                height: '28px',
+                                padding: '0 11px',
+                                borderRadius: '9999px',
                                 fontSize: '0.6875rem',
-                                fontWeight: 500,
-                                border: isManuallyChosen
-                                  ? (isDark ? '1px solid rgba(59, 130, 246, 0.5)' : '1px solid #93C5FD')
-                                  : (isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(0, 0, 0, 0.08)'),
+                                fontWeight: 600,
+                                border: 'none',
                                 backgroundColor: isManuallyChosen
-                                  ? (isDark ? 'rgba(37, 99, 235, 0.2)' : '#EFF6FF')
-                                  : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9'),
+                                  ? 'var(--accent-primary-alpha)'
+                                  : (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'),
                                 color: isManuallyChosen
-                                  ? (isDark ? '#93C5FD' : '#1D4ED8')
+                                  ? 'var(--accent-primary)'
                                   : 'var(--text-secondary)',
                                 boxShadow: 'none',
                                 cursor: 'pointer',
@@ -2548,7 +2543,7 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 transition: 'all 0.15s ease',
                               }}
                             >
-                              <FiCheckSquare size={13} color={isManuallyChosen ? (isDark ? '#93C5FD' : '#1D4ED8') : 'var(--text-secondary)'} style={{ flexShrink: 0 }} />
+                              <FiCheckSquare size={12} color={isManuallyChosen ? 'var(--accent-primary)' : 'var(--text-secondary)'} style={{ flexShrink: 0 }} />
                               <span style={{ whiteSpace: 'nowrap' }}>
                                 {isManuallyChosen ? (
                                   <>
@@ -2625,24 +2620,20 @@ export const AttachmentGroupsManager: React.FC<AttachmentGroupsManagerProps> = R
                                 });
                               }}
                               style={{
-                                width: '64px',
-                                height: '64px',
-                                borderRadius: '8px',
+                                width: '62px',
+                                height: '62px',
+                                borderRadius: '10px',
                                 border: isSelected
-                                  ? (isDark ? '2px solid rgba(5, 150, 105, 0.95)' : '2px solid #059669')
-                                  : (isDark ? '1px dashed var(--border-color)' : '1px dashed #CBD5E1'),
-                                opacity: isSelected ? 1 : 0.45,
+                                  ? '2px solid #30D158'
+                                  : 'none',
+                                opacity: isSelected ? 1 : 0.48,
                                 overflow: 'hidden',
                                 position: 'relative',
                                 flexShrink: 0,
                                 cursor: 'pointer',
-                                backgroundColor: isSelected
-                                  ? (isDark ? 'rgba(5, 150, 105, 0.08)' : 'rgba(5, 150, 105, 0.04)')
-                                  : (isDark ? 'var(--bg-main)' : '#F1F5F9'),
-                                boxShadow: isSelected
-                                  ? (isDark ? '0 0 0 1px rgba(5, 150, 105, 0.3), 0 2px 8px rgba(5, 150, 105, 0.25)' : '0 0 0 1px rgba(5, 150, 105, 0.2), 0 2px 8px rgba(5, 150, 105, 0.2)')
-                                  : 'none',
-                                transition: 'all 0.15s ease',
+                                backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#E5E7EB',
+                                boxShadow: 'none',
+                                transition: 'opacity 0.15s ease, transform 0.14s ease',
                               }}
                             >
                               {img.url ? (

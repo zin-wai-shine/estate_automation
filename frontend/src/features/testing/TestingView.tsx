@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../../components/ui/Button';
 import { Modal, useScrollLock } from '../../components/ui/Modal';
+import { showMacNotification } from '../../components/ui/MacNotification';
 import { LiveBrowserModal } from './LiveBrowserModal';
 import { isEditableEventTarget } from '../workflow/canvasShortcuts';
 import {
@@ -267,7 +268,6 @@ export const TestingView: React.FC = () => {
       return true;
     }
   });
-  const [appleNoti, setAppleNoti] = useState<{ id: string; title: string; subtitle: string } | null>(null);
 
   // Photo Gallery Actions Dropdown State
   const [isDownloadDropdownOpen, setIsDownloadDropdownOpen] = useState<boolean>(false);
@@ -362,17 +362,15 @@ export const TestingView: React.FC = () => {
   }, [previewModal]);
 
   const showAppleNotification = (title: string, subtitle: string) => {
-    setAppleNoti({ id: String(Date.now()), title, subtitle });
+    const lower = `${title} ${subtitle}`.toLowerCase();
+    const isErr = lower.includes('fail') || lower.includes('error') || lower.includes('could not');
+    showMacNotification({
+      title,
+      message: subtitle,
+      type: isErr ? 'danger' : 'success',
+      durationMs: 4500,
+    });
   };
-
-  useEffect(() => {
-    if (appleNoti) {
-      const timer = setTimeout(() => {
-        setAppleNoti(null);
-      }, 4500);
-      return () => clearTimeout(timer);
-    }
-  }, [appleNoti]);
 
   // Helper for detecting first property image coordinates directly on current capture
   const detectPropertyImageCoords = async (screenshotBase64: string): Promise<{ result: any; finalScreenshot: string }> => {
@@ -2294,103 +2292,6 @@ export const TestingView: React.FC = () => {
           100% { transform: rotate(360deg); }
         }
       `}</style>
-      {/* Premium Minimal Toast Notification with Framer Motion */}
-      <AnimatePresence>
-        {appleNoti && (
-          <motion.div
-            initial={{ opacity: 0, y: -20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.98 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-            style={{
-              position: 'fixed',
-              top: '24px',
-              left: '50%',
-              x: '-50%',
-              zIndex: 99999,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '12px',
-              padding: '12px 16px',
-              borderRadius: '12px',
-              backgroundColor: 'rgba(15, 23, 42, 0.85)',
-              backdropFilter: 'blur(20px)',
-              WebkitBackdropFilter: 'blur(20px)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-              boxShadow: '0 8px 30px rgba(0, 0, 0, 0.3)',
-              minWidth: '320px',
-              maxWidth: '450px',
-              color: '#FFFFFF',
-              fontFamily: '"Helvetica Neue", Helvetica, Arial, sans-serif',
-              overflow: 'hidden',
-            }}
-          >
-            {/* Minimal Icon */}
-            <div
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '50%',
-                backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <FiCheck style={{ color: '#10B981', fontSize: '16px' }} />
-            </div>
-
-            {/* Text Content */}
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
-              <div style={{ fontSize: '14px', fontWeight: 600, color: '#F8FAFC', letterSpacing: '-0.01em' }}>
-                {appleNoti.title}
-              </div>
-              <div style={{ fontSize: '13px', color: '#94A3B8', lineHeight: 1.4 }}>
-                {appleNoti.subtitle}
-              </div>
-            </div>
-
-            {/* Close button */}
-            <button
-              type="button"
-              onClick={() => setAppleNoti(null)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                width: '24px',
-                height: '24px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#64748B',
-                cursor: 'pointer',
-                flexShrink: 0,
-                transition: 'color 0.2s',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.color = '#F8FAFC')}
-              onMouseLeave={(e) => (e.currentTarget.style.color = '#64748B')}
-            >
-              <FiX style={{ fontSize: '14px' }} />
-            </button>
-
-            {/* Minimal Progress Bar */}
-            <motion.div
-              initial={{ width: '100%' }}
-              animate={{ width: '0%' }}
-              transition={{ duration: 4.5, ease: 'linear' }}
-              style={{
-                position: 'absolute',
-                bottom: 0,
-                left: 0,
-                height: '2px',
-                backgroundColor: 'rgba(255, 255, 255, 0.2)',
-              }}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* Top Navbar Portals: Title, Status Badge & Action Toolbar */}
       {headerTitleEl &&
         createPortal(

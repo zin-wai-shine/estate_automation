@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FiPlus,
   FiSearch,
@@ -10,18 +11,16 @@ import {
   FiDownload,
   FiEdit2,
   FiMoreHorizontal,
-  FiStar,
+  FiX,
 } from 'react-icons/fi';
-import type { ContractDocument, ContractTemplate } from '../types';
+import type { ContractDocument } from '../types';
 import { collectReferencedKeys } from '../utils/templateEngine';
 
 interface ContractFilesViewProps {
   contracts: ContractDocument[];
-  templates: ContractTemplate[];
-  defaultTemplateId: string;
   isLoading?: boolean;
   onOpenContract: (docId: string) => void;
-  onCreateNewContract: (template?: ContractTemplate) => void;
+  onCreateNewContract: () => void;
   onDuplicateContract: (docId: string) => void;
   onRenameContract: (docId: string, nextName: string) => void;
   onDeleteContract: (docId: string) => void;
@@ -48,8 +47,6 @@ function formatRelativeDate(ts: number): string {
 
 export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
   contracts,
-  templates,
-  defaultTemplateId,
   isLoading = false,
   onOpenContract,
   onCreateNewContract,
@@ -60,12 +57,60 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
   onExportDocx,
 }) => {
   const [query, setQuery] = useState('');
+  const [searchExpanded, setSearchExpanded] = useState(false);
   const [viewLayout, setViewLayout] = useState<'grid' | 'list'>('grid');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [menuPlacement, setMenuPlacement] = useState<'outside-right' | 'inside-below'>('outside-right');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [busyExportId, setBusyExportId] = useState<string | null>(null);
+  const [headerActionEl, setHeaderActionEl] = useState<HTMLElement | null>(null);
+  const [searchBarRect, setSearchBarRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const syncPortal = () => {
+      setHeaderActionEl(document.getElementById('header-action-portal'));
+    };
+    syncPortal();
+    window.addEventListener('resize', syncPortal);
+    return () => window.removeEventListener('resize', syncPortal);
+  }, []);
+
+  useEffect(() => {
+    if (!searchExpanded) {
+      setSearchBarRect(null);
+      return;
+    }
+    const updateRect = () => {
+      const host = headerActionEl?.closest('header') || headerActionEl?.parentElement?.parentElement;
+      if (host) {
+        const r = host.getBoundingClientRect();
+        setSearchBarRect({
+          top: Math.max(0, r.top),
+          left: Math.max(0, r.left),
+          width: r.width,
+          height: Math.max(52, r.height),
+        });
+      } else {
+        setSearchBarRect({
+          top: 0,
+          left: 0,
+          width: window.innerWidth,
+          height: 56,
+        });
+      }
+    };
+    updateRect();
+    window.addEventListener('resize', updateRect);
+    const id = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 30);
+    return () => {
+      window.removeEventListener('resize', updateRect);
+      window.clearTimeout(id);
+    };
+  }, [searchExpanded, headerActionEl]);
 
   const sortedContracts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -105,104 +150,116 @@ export const ContractFilesView: React.FC<ContractFilesViewProps> = ({
     }
   };
 
+  const navControls = (
+    <div className="cf-nav-controls">
+      <span className="cf-nav-count" title={`${sortedContracts.length} contract files`}>
+        {sortedContracts.length}
+      </span>
+
+      <button
+        type="button"
+        className={`cf-nav-icon-btn ${query.trim() ? 'has-query' : ''}`}
+        onClick={() => setSearchExpanded(true)}
+        aria-label="Search contract files"
+        title="Search files"
+      >
+        <FiSearch size={16} />
+      </button>
+
+      <div className="cf-nav-view-seg" role="group" aria-label="View layout">
+        <button
+          type="button"
+          className={viewLayout === 'grid' ? 'is-active' : ''}
+          onClick={() => setViewLayout('grid')}
+          title="Grid view"
+          aria-label="Grid view"
+        >
+          <FiGrid size={15} />
+        </button>
+        <button
+          type="button"
+          className={viewLayout === 'list' ? 'is-active' : ''}
+          onClick={() => setViewLayout('list')}
+          title="List view"
+          aria-label="List view"
+        >
+          <FiList size={15} />
+        </button>
+      </div>
+    </div>
+  );
+
+  const searchOverlay = searchExpanded && typeof document !== 'undefined' && createPortal(
+    <div
+      className="cf-nav-search-overlay"
+      style={searchBarRect ? {
+        top: `${searchBarRect.top}px`,
+        left: `${searchBarRect.left}px`,
+        width: `${searchBarRect.width}px`,
+        height: `${searchBarRect.height}px`,
+      } : undefined}
+      role="search"
+      aria-label="Search contract files"
+    >
+      <div className="cf-nav-search-field">
+        <FiSearch size={16} className="cf-nav-search-icon" />
+        <input
+          ref={searchInputRef}
+          type="text"
+          placeholder="Search contract files..."
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setQuery('');
+              setSearchExpanded(false);
+            }
+          }}
+        />
+        {query && (
+          <button
+            type="button"
+            className="cf-nav-search-clear"
+            onClick={() => {
+              setQuery('');
+              searchInputRef.current?.focus();
+            }}
+            aria-label="Clear search"
+          >
+            <FiX size={13} />
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        className="cf-nav-search-cancel"
+        onClick={() => {
+          setQuery('');
+          setSearchExpanded(false);
+        }}
+      >
+        Cancel
+      </button>
+    </div>,
+    document.body
+  );
+
   return (
     <div
       className="contract-files-page"
       onClick={() => setOpenMenuId(null)}
     >
+      {headerActionEl && createPortal(navControls, headerActionEl)}
+      {searchOverlay}
+
       <div className="contract-files-container">
-        {/* Section 1: Start a New Contract */}
+        {/* Created Contract Files */}
         <section className="contract-files-section">
-          <div className="contract-files-section-head">
-            <div>
-              <h2>Start a New Contract</h2>
-              <p>Begin with a clean sheet or launch from a saved default template.</p>
+          {!headerActionEl && (
+            <div className="contract-files-toolbar cf-toolbar-fallback">
+              {navControls}
             </div>
-          </div>
-
-          <div className="contract-files-templates-strip">
-            {templates.map((tpl) => {
-              const isDefault = tpl.id === defaultTemplateId;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  className={`contract-starter-card ${isDefault ? 'is-default' : ''}`}
-                  onClick={() => onCreateNewContract(tpl)}
-                >
-                  <div className="contract-starter-thumb">
-                    <div
-                      className="contract-starter-mini-sheet"
-                      style={{
-                        backgroundColor: tpl.style.pageBg || '#FFFFFF',
-                        color: tpl.style.headingColor || '#0F172A',
-                      }}
-                    >
-                      <div className="mini-head" style={{ backgroundColor: tpl.style.headingColor || '#0F172A' }} />
-                      <div className="mini-line" />
-                      <div className="mini-line short" />
-                      <div className="mini-box" />
-                    </div>
-                    <span className="contract-starter-plus-badge">
-                      <FiPlus />
-                    </span>
-                  </div>
-                  <div className="contract-starter-info">
-                    <div className="contract-starter-title-row">
-                      <strong>{tpl.name}</strong>
-                      {isDefault && (
-                        <span className="contract-starter-default-pill">
-                          <FiStar /> Default
-                        </span>
-                      )}
-                    </div>
-                    <small>{tpl.category || 'Contract Template'}</small>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Section 2: Created Contract Files */}
-        <section className="contract-files-section">
-          <div className="contract-files-toolbar">
-            <div className="contract-files-title-group">
-              <h2>Contract Files</h2>
-              <span className="contract-files-count-pill">{sortedContracts.length}</span>
-            </div>
-
-            <div className="contract-files-controls">
-              <div className="contract-files-search-wrap">
-                <FiSearch />
-                <input
-                  type="text"
-                  placeholder="Search files..."
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-
-              <div className="contract-files-view-seg" role="group" aria-label="View layout">
-                <button
-                  type="button"
-                  className={viewLayout === 'grid' ? 'is-active' : ''}
-                  onClick={() => setViewLayout('grid')}
-                  title="Grid view"
-                >
-                  <FiGrid />
-                </button>
-                <button
-                  type="button"
-                  className={viewLayout === 'list' ? 'is-active' : ''}
-                  onClick={() => setViewLayout('list')}
-                  title="List view"
-                >
-                  <FiList />
-                </button>
-              </div>
-            </div>
-          </div>
+          )}
 
           {isLoading ? (
             <div className="contract-files-grid">

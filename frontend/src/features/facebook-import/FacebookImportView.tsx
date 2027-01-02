@@ -344,7 +344,6 @@ export const FacebookImportView: React.FC<FacebookImportViewProps> = ({
     } catch {}
   };
 
-  const [toastMessage] = useState<string | null>(null);
   const showToast = (msg: string) => {
     const lower = msg.toLowerCase();
     const isErr = lower.includes('fail') || lower.includes('error') || msg.includes('⚠️') || msg.includes('❌');
@@ -6312,32 +6311,6 @@ style={{
           </div>
         </div>
       </Modal>
-
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            backgroundColor: '#10B981',
-            color: '#FFFFFF',
-            padding: '10px 18px',
-            borderRadius: '8px',
-            fontSize: '0.8125rem',
-            fontWeight: 600,
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.25)',
-            zIndex: 99999,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            animation: 'fadeIn 0.2s ease',
-          }}
-        >
-          <FiCheck />
-          {toastMessage}
-        </div>
-      )}
     </div>
   );
 };
